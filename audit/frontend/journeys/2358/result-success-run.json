@@ -1,0 +1,26 @@
+{
+  "tag": "success-run",
+  "name": "Quincy Adair Sandbox",
+  "final_url": "chrome-error://chromewebdata/",
+  "payment_ids": [
+    "pay_0Nt3uXc2YFpuQm5YuCRE4"
+  ],
+  "navigations": [
+    "https://test.checkout.dodopayments.com/session/cks_0Nt3uRLnkpaJ7r1GpDJ7k",
+    "https://test.checkout.dodopayments.com/session/cks_0Nt3uRLnkpaJ7r1GpDJ7k",
+    "https://api.custom.hs.dodopayments.com/payments/redirect/pay_0Nt3uXc2YFpuQm5YuCRE4/merchant_1732168295/pay_0Nt3uXc2YFpuQm5YuCRE4_1",
+    "https://payments-test.cashfree.com/subs-checkout/checkout/simulator/CARD/b89JCN4MzUIJiOicGbhJCLiQ1VKJiOiAXe0Jye.Lc0nIsxWduJiOiUGc5RFduVWb5FGciwyN4kDNyYDO5cTM6ICc4VmIsICbsVnbiojIklkbhxGciwSO4MjNyMDMxojIklEduFGajJXZtJCLiYzM3YzM2ETM0cTO1gjN4ADO0EjI6ICZJV2YuVmclZWZSJWdzJye.5q1rS7Q7uGrO3qLWzO10JUj1GxcPQRaR4BfY-mgQtjMlLA0Nc8UqMV8OXXkNYpZOiF?auth_id=1480868598065948160",
+    "https://payments-test.cashfree.com/subs-checkout/checkout/simulator/CARD/b89JCN4MzUIJiOicGbhJCLiQ1VKJiOiAXe0Jye.Lc0nIsxWduJiOiUGc5RFduVWb5FGciwyN4kDNyYDO5cTM6ICc4VmIsICbsVnbiojIklkbhxGciwSO4MjNyMDMxojIklEduFGajJXZtJCLiYzM3YzM2ETM0cTO1gjN4ADO0EjI6ICZJV2YuVmclZWZSJWdzJye.5q1rS7Q7uGrO3qLWzO10JUj1GxcPQRaR4BfY-mgQtjMlLA0Nc8UqMV8OXXkNYpZOiF?auth_id=1480868598065948160",
+    "https://payments-test.cashfree.com/redirect?state=mandateAuthorizationCallback",
+    "https://payments-test.cashfree.com/subs-checkout/checkout/status/b89JCN4MzUIJiOicGbhJCLiQ1VKJiOiAXe0Jye.Lc0nIsxWduJiOiUGc5RFduVWb5FGciwyN4kDNyYDO5cTM6ICc4VmIsICbsVnbiojIklkbhxGciwSO4MjNyMDMxojIklEduFGajJXZtJCLiYzM3YzM2ETM0cTO1gjN4ADO0EjI6ICZJV2YuVmclZWZSJWdzJye.5q1rS7Q7uGrO3qLWzO10JUj1GxcPQRaR4BfY-mgQtjMlLA0Nc8UqMV8OXXkNYpZOiF",
+    "https://payments-test.cashfree.com/subs-checkout/checkout/status/b89JCN4MzUIJiOicGbhJCLiQ1VKJiOiAXe0Jye.Lc0nIsxWduJiOiUGc5RFduVWb5FGciwyN4kDNyYDO5cTM6ICc4VmIsICbsVnbiojIklkbhxGciwSO4MjNyMDMxojIklEduFGajJXZtJCLiYzM3YzM2ETM0cTO1gjN4ADO0EjI6ICZJV2YuVmclZWZSJWdzJye.5q1rS7Q7uGrO3qLWzO10JUj1GxcPQRaR4BfY-mgQtjMlLA0Nc8UqMV8OXXkNYpZOiF",
+    "https://payments-test.cashfree.com/redirect?state=mandateRedirect",
+    "https://test.checkout.dodopayments.com/status/pay_0Nt3uXc2YFpuQm5YuCRE4/wallet-return?status=succeeded&payment_id=pay_0Nt3uXc2YFpuQm5YuCRE4&payment_intent_client_secret=REDACTED&amount=19900&manual_retry_allowed=false&signature=REDACTED&signature_algorithm=HMAC-SHA512",
+    "https://test.checkout.dodopayments.com/status/pay_0Nt3uXc2YFpuQm5YuCRE4/wallet-return?status=succeeded&payment_id=pay_0Nt3uXc2YFpuQm5YuCRE4&payment_intent_client_secret=REDACTED&amount=19900&manual_retry_allowed=false&signature=REDACTED&signature_algorithm=HMAC-SHA512",
+    "https://test.checkout.dodopayments.com/status/w3jI0ryG/succeeded",
+    "https://test.checkout.dodopayments.com/status/w3jI0ryG/succeeded",
+    "chrome-error://chromewebdata/"
+  ],
+  "final_text": "This site can’t be reached\n\nlocalhost refused to connect.\n\nTry:\n\nChecking the connection\nChecking the proxy and the firewall\nERR_CONNECTION_REFUSED\nReload\nDetails",
+  "finished_at": "2026-11-30T10:03:30.561Z"
+}

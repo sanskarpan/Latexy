@@ -1,0 +1,80 @@
+{
+  "synthetic_users": [
+    {
+      "id": "3741ddba-124f-4302-bdec-5c6ceaaa48a8",
+      "email": "qa-2358-1796031438@example.test"
+    },
+    {
+      "id": "992751a1-83df-401f-82d0-5bf3edeb01df",
+      "email": "qa-2358-card-attempt-1796031780@example.test"
+    },
+    {
+      "id": "811fdecf-5fa7-4c2c-8cb8-0eb3f3e512e7",
+      "email": "qa-2358-card-attempt-1796031817@example.test"
+    },
+    {
+      "id": "ac37d52c-fded-4739-ac1d-ca08aa15151c",
+      "email": "qa-2358-card-success-1796032147@example.test"
+    },
+    {
+      "id": "7f9f5322-bf7e-45bc-9ecb-00df0f8abf7e",
+      "email": "qa-2358-success-run-1796032939@example.test"
+    },
+    {
+      "id": "12ce523d-902e-4498-9a72-5bc1f9ce6fcd",
+      "email": "qa-2358-upi-probe-1796033110@example.test"
+    }
+  ],
+  "provider_subscriptions": [
+    {
+      "subscription_id": "sub_0Nt3qQnTYjTNQ1wMT99Yl",
+      "before": "pending",
+      "after": "cancelled",
+      "http_status": 200
+    },
+    {
+      "subscription_id": "sub_0Nt3qweKDCu1gmr6fLOWF",
+      "before": "pending",
+      "after": "cancelled",
+      "http_status": 200
+    },
+    {
+      "subscription_id": "sub_0Nt3ua9lMajPFAlPswHzB",
+      "before": "cancelled",
+      "after": "cancelled",
+      "http_status": 200
+    },
+    {
+      "subscription_id": "sub_0Nt3vJ20GvrfSM0av91t7",
+      "before": "pending",
+      "after": "cancelled",
+      "http_status": 200
+    }
+  ],
+  "provider_payment_ids": [
+    "pay_0Nt3qQn9ArcyGpjgVX0IY",
+    "pay_0Nt3qwe55kTsLEVNO3kDw",
+    "pay_0Nt3uXc2YFpuQm5YuCRE4",
+    "pay_0Nt3vHDBMzeQOj3i7Oc7H"
+  ],
+  "deleted": {
+    "billing_webhook_events": "DELETE 6",
+    "sessions": "DELETE 8",
+    "subscription_history": "DELETE 6",
+    "subscription_status_history": "DELETE 0",
+    "trial_attributions": "DELETE 0",
+    "payments": "DELETE 1",
+    "subscriptions": "DELETE 5",
+    "users": "DELETE 6"
+  },
+  "remaining": {
+    "users": 0,
+    "subscriptions": 0,
+    "payments": 0,
+    "sessions": 0,
+    "subscription_history": 0,
+    "subscription_status_history": 0,
+    "trial_attributions": 0,
+    "billing_webhook_events": 0
+  }
+}
