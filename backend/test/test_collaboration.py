@@ -597,13 +597,25 @@ class TestCollaboratorRoutesRevokeLiveSessions:
     async def test_remove_collaborator_revokes_access(self) -> None:
         from app.api import resume_routes
 
-        db = _QueuedDB(MagicMock(id="11111111-1111-4111-8111-111111111111", user_id="alice"), MagicMock(role="editor"))
+        shared = MagicMock(
+            id="11111111-1111-4111-8111-111111111111",
+            user_id="alice",
+            share_token="leaked-share-token",
+            share_token_created_at=None,
+        )
+        db = _QueuedDB(
+            MagicMock(id="11111111-1111-4111-8111-111111111111", user_id="alice"),
+            MagicMock(role="editor"),
+            shared,
+        )
         spy = AsyncMock(return_value=1)
 
         with patch.object(resume_routes.collab_manager, "revoke_access", spy):
             await resume_routes.remove_collaborator("11111111-1111-4111-8111-111111111111", "bob", db=db, user_id="alice")
 
         assert db.commits == 1
+        assert shared.share_token != "leaked-share-token"
+        assert shared.share_token_created_at is not None
         spy.assert_awaited_once_with("11111111-1111-4111-8111-111111111111", "bob", reason="Access removed")
 
     @pytest.mark.asyncio

@@ -2084,7 +2084,9 @@ async def _accepted_anonymous_share_pdf(
         )
         if response.status_code != 200 or not response.body.startswith(b"%PDF-"):
             return None
-        return generate_presigned_url(manifest.pdf.key, ttl=3600)
+        return generate_presigned_url(
+            manifest.pdf.key, ttl=settings.SHARE_PDF_URL_TTL_SECONDS
+        )
     except HTTPException:
         # Pending, failed, cancelled, unaccepted, or otherwise unavailable
         # artifacts remain in the existing no-URL/processing response state.
@@ -2102,7 +2104,9 @@ async def get_shared_resume(
 ):
     """
     Public endpoint — no auth required.
-    Returns metadata + a presigned PDF URL for a shared resume.
+    Returns metadata + a short-lived presigned PDF URL for a shared resume.
+    The URL lifetime is capped at the revocation SLO so revoking the token
+    cannot leave a leaked bucket capability usable for an hour.
     If the share was created with anonymous=True, serves the redacted PDF.
     Records a view in resume_views with Redis-based 5-min debounce (Feature 43).
     """
@@ -2213,7 +2217,9 @@ async def get_shared_resume(
         try:
             from ..services.storage_service import generate_presigned_url
 
-            pdf_url = generate_presigned_url(compilation.pdf_path, ttl=3600)
+            pdf_url = generate_presigned_url(
+                compilation.pdf_path, ttl=settings.SHARE_PDF_URL_TTL_SECONDS
+            )
         except Exception as exc:
             logger.warning("Could not generate presigned URL (%s)", type(exc).__name__)
 
@@ -2274,7 +2280,9 @@ async def get_shared_resume(
                 if repaired.rowcount:
                     compilation.pdf_path = share_key
                     await db.commit()
-                    pdf_url = generate_presigned_url(share_key, ttl=3600)
+                    pdf_url = generate_presigned_url(
+                        share_key, ttl=settings.SHARE_PDF_URL_TTL_SECONDS
+                    )
                 else:
                     # Another worker repaired the row while the upload was in
                     # flight.  Preserve its winner and presign that path.
@@ -2288,7 +2296,10 @@ async def get_shared_resume(
                                     "Could not remove losing share repair object (%s)",
                                     type(exc).__name__,
                                 )
-                        pdf_url = generate_presigned_url(compilation.pdf_path, ttl=3600)
+                        pdf_url = generate_presigned_url(
+                            compilation.pdf_path,
+                            ttl=settings.SHARE_PDF_URL_TTL_SECONDS,
+                        )
             except Exception as exc:
                 logger.error("Could not upload PDF from temp dir for share (%s)", type(exc).__name__)
 

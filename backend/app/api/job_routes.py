@@ -1558,7 +1558,7 @@ async def create_batch_tailor(
     result = await db.execute(sa_select(Resume).where(Resume.id == body.resume_id, Resume.user_id == user_id))
     parent = result.scalar_one_or_none()
     if parent is None:
-        raise HTTPException(status_code=403, detail="Resume not found or access denied")
+        raise HTTPException(status_code=404, detail="Resume not found")
 
     stored_compiler = (parent.resume_settings or {}).get("compiler")
     compiler = stored_compiler if stored_compiler in settings.ALLOWED_LATEX_COMPILERS else settings.DEFAULT_LATEX_COMPILER
@@ -1845,7 +1845,7 @@ async def get_batch_status(
 
     meta = parse_ownership_metadata(raw, batch_id, id_field="batch_id")
     if meta.get("user_id") != user_id:
-        raise HTTPException(status_code=403, detail="Access denied")
+        raise HTTPException(status_code=404, detail="Batch not found")
 
     statuses: List[BatchJobStatus] = []
     for entry in meta["jobs"]:
@@ -1937,7 +1937,13 @@ async def get_job_state(
             meta = parse_ownership_metadata(meta_raw, job_id)
             job_owner = meta.get("user_id")
             if job_owner is not None and job_owner != user_id:
-                raise HTTPException(status_code=403, detail="Access denied")
+                # Uniform not-found: a cross-user probe must not learn whether
+                # the UUID exists. Log the real reason server-side.
+                logger.info(
+                    "job_state_denied",
+                    extra={"job_id": job_id, "actor_id": user_id, "reason": "owner_mismatch"},
+                )
+                raise HTTPException(status_code=404, detail="Job not found")
 
         raw = await r.get(f"latexy:job:{job_id}:state")
         if not raw:
@@ -2027,7 +2033,11 @@ async def get_job_result(
             meta = parse_ownership_metadata(meta_raw, job_id)
             job_owner = meta.get("user_id")
             if job_owner is not None and job_owner != user_id:
-                raise HTTPException(status_code=403, detail="Access denied")
+                logger.info(
+                    "job_result_denied",
+                    extra={"job_id": job_id, "actor_id": user_id, "reason": "owner_mismatch"},
+                )
+                raise HTTPException(status_code=404, detail="Job not found")
 
         # The durable arbiter is authoritative once it has a terminal
         # decision. Consult it even when Redis still contains an older success
@@ -2102,7 +2112,11 @@ async def get_job_stream(
         meta = parse_ownership_metadata(meta_raw, job_id)
         job_owner = meta.get("user_id")
         if job_owner is not None and job_owner != user_id:
-            raise HTTPException(status_code=403, detail="Access denied")
+            logger.info(
+                "job_stream_denied",
+                extra={"job_id": job_id, "actor_id": user_id, "reason": "owner_mismatch"},
+            )
+            raise HTTPException(status_code=404, detail="Job not found")
 
         stream_key = f"latexy:stream:{job_id}"
         # XRANGE min is inclusive. When the caller passes a last-seen stream_id we must
@@ -2158,7 +2172,11 @@ async def cancel_job(
         meta = parse_ownership_metadata(meta_raw, job_id)
         job_owner = meta.get("user_id")
         if job_owner is not None and job_owner != user_id:
-            raise HTTPException(status_code=403, detail="Access denied")
+            logger.info(
+                "job_cancel_denied",
+                extra={"job_id": job_id, "actor_id": user_id, "reason": "owner_mismatch"},
+            )
+            raise HTTPException(status_code=404, detail="Job not found")
 
         # Linearize cancellation in PostgreSQL before exposing a Redis cancel
         # flag.  A worker that races this lock can no longer commit success and
