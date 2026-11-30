@@ -17,6 +17,11 @@ PHASES = frozenset({
     "queue_wait", "source_prepare", "cache_lookup", "tex_process", "output_drain",
     "event_publication", "artifact_storage", "artifact_download", "geometry_inspection", "finalization",
     "model_planning", "model_call", "patch_validation", "quality_review",
+    # Compile stage instrumentation (#2337). Fixed labels only; no identifiers.
+    "worker_claim", "pdflatex_pass", "pdftotext", "geometry", "r2_put", "r2_head",
+    "finalize_db_connect", "finalize_query", "finalize_authority_lock_wait",
+    "finalize_advisory_lock_wait", "finalize_manifest_commit", "finalize_durable_commit",
+    "finalization_total", "terminal_publish",
 })
 OUTCOMES = frozenset({"success", "error", "cancelled", "cache_hit", "cache_miss"})
 ENGINE_PHASE_SECONDS = Histogram(

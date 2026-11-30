@@ -27,9 +27,11 @@ from typing import Any, Dict, Optional
 
 from celery.exceptions import SoftTimeLimitExceeded
 
+from ..core import compile_spans
 from ..core.celery_app import celery_app, get_task_priority
 from ..core.config import get_compile_timeout, resolve_plan_family, settings
 from ..core.engine_observability import PhaseTimer, record_phase
+from ..core.finalization_options import finalize_stage_a_enabled
 from ..core.logging import get_logger
 from ..core.observability import record_compile
 from ..core.tracing import traced
@@ -685,9 +687,60 @@ def _extract_pdf_text(pdf_file: Path, job_id: str) -> Optional[str]:
         return None
 
 
-# ------------------------------------------------------------------ #
-#  Shared artifact / bookkeeping helpers (also used by orchestrator) #
-# ------------------------------------------------------------------ #
+def _extract_text_with_span(pdf_file: Path, job_id: str) -> Optional[str]:
+    with compile_spans.span("pdftotext") as span:
+        extracted = _extract_pdf_text(pdf_file, job_id)
+        span.set("found", bool(extracted))
+    return extracted
+
+
+def _persist_output_and_extract(
+    job_id: str,
+    job_dir: Path,
+    pdf_file: Path,
+    *,
+    prepared_render_request: Optional[Dict[str, Any]],
+    page_count: Optional[int],
+    stage_a: Optional[bool] = None,
+) -> tuple[Optional[bytes], Optional[str]]:
+    """Persist compiled output and extract ATS text, joining both before return.
+
+    Stage A overlaps pdftotext (local CPU) with the Redis/R2 publication path.
+    The caller still finalizes only after this helper returns, so artifact
+    publication, exactly-once finalization and terminal ordering are unchanged.
+    On a publication error the extraction thread is joined before re-raising.
+    """
+    enabled = finalize_stage_a_enabled() if stage_a is None else stage_a
+    if not enabled:
+        extracted_text = _extract_text_with_span(pdf_file, job_id)
+        pdf_bytes = (
+            cache_compile_output(job_id, job_dir, render_request=prepared_render_request, page_count=page_count)
+            if prepared_render_request
+            else cache_compile_output(job_id, job_dir)
+        )
+        return pdf_bytes, extracted_text
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="render-extract") as pool:
+        extraction = pool.submit(compile_spans.with_active(_extract_text_with_span), pdf_file, job_id)
+        try:
+            pdf_bytes = (
+                cache_compile_output(job_id, job_dir, render_request=prepared_render_request, page_count=page_count)
+                if prepared_render_request
+                else cache_compile_output(job_id, job_dir)
+            )
+        finally:
+            extracted_text = extraction.result()
+    return pdf_bytes, extracted_text
+
+
+def _publish_terminal_event(job_id: str, event_type: str, payload: Dict[str, Any]) -> str:
+    """Publish exactly one terminal event and record its own publish span."""
+    with compile_spans.span("terminal_publish", event=event_type) as span:
+        entry_id = publish_event(job_id, event_type, payload)
+        span.set("accepted", bool(entry_id))
+    return entry_id
 
 
 def cache_compile_log(job_id: str, log_text: str) -> None:
@@ -1015,16 +1068,23 @@ def commit_latex_finalization(
 
         engine = create_async_engine(normalize_database_url(settings.DATABASE_URL), poolclass=NullPool)
         factory = async_sessionmaker(engine, expire_on_commit=False)
+
+        async def _open(session, stage: str) -> None:
+            with compile_spans.span("finalize_db_connect", stage=stage):
+                await session.connection()
+
         try:
             # First acquire and release the authority lock. This preflight
             # prevents cancellation/replacement from causing an upload, while
             # keeping object storage outside any DB row lock.
             async with factory() as session:
-                existing = await session.scalar(
-                    select(JobFinalization)
-                    .where(JobFinalization.job_id == job_id)
-                    .with_for_update()
-                )
+                await _open(session, "preflight")
+                with compile_spans.span("finalize_authority_lock_wait", stage="preflight"):
+                    existing = await session.scalar(
+                        select(JobFinalization)
+                        .where(JobFinalization.job_id == job_id)
+                        .with_for_update()
+                    )
                 if existing is not None and existing.state == "completed":
                     canonical = existing.result_payload if isinstance(existing.result_payload, dict) else None
                     await session.rollback()
@@ -1041,16 +1101,17 @@ def commit_latex_finalization(
                 if existing is None:
                     await session.rollback()
                     return LatexFinalizationResult(False, terminal_status="failed")
-                authorized = await session.scalar(
-                    select(JobFinalization.id).where(
-                        JobFinalization.job_id == job_id,
-                        JobFinalization.owner_token == lifecycle_owner,
-                        JobFinalization.owner_epoch == owner_epoch,
-                        JobFinalization.cancel_requested.is_(False),
-                        JobFinalization.lease_expires_at.is_not(None),
-                        JobFinalization.lease_expires_at > func.clock_timestamp(),
+                with compile_spans.span("finalize_query", query="authorization"):
+                    authorized = await session.scalar(
+                        select(JobFinalization.id).where(
+                            JobFinalization.job_id == job_id,
+                            JobFinalization.owner_token == lifecycle_owner,
+                            JobFinalization.owner_epoch == owner_epoch,
+                            JobFinalization.cancel_requested.is_(False),
+                            JobFinalization.lease_expires_at.is_not(None),
+                            JobFinalization.lease_expires_at > func.clock_timestamp(),
+                        )
                     )
-                )
                 if existing is not None and authorized is None:
                     outcome = await commit_success(
                         session,
@@ -1081,11 +1142,12 @@ def commit_latex_finalization(
                         terminal_status="cancelled" if outcome is FinalizationOutcome.CANCELLED else "failed",
                     )
 
-                has_compilation = bool(
-                    await session.scalar(
-                        select(Compilation.id).where(Compilation.job_id == job_id)
+                with compile_spans.span("finalize_query", query="compilation_exists"):
+                    has_compilation = bool(
+                        await session.scalar(
+                            select(Compilation.id).where(Compilation.job_id == job_id)
+                        )
                     )
-                )
                 await session.rollback()
 
             pdf_path = pdf_sha256 = None
@@ -1147,13 +1209,15 @@ def commit_latex_finalization(
                             compilation.status = "failed"
                             compilation.error_message = failure_message
                             compilation.error_class = "storage"
-                        await session.commit()
+                        with compile_spans.span("finalize_storage_failure"):
+                            await session.commit()
                     else:
                         await session.rollback()
                     return LatexFinalizationResult(False, canonical, terminal_status=terminal_status)
 
                 if not pdf_bytes:
                     async with factory() as failure_session:
+                        await _open(failure_session, "storage_failure")
                         return await _record_storage_failure(failure_session)
                 try:
                     # Guest renders already have a device-scoped immutable
@@ -1171,9 +1235,10 @@ def commit_latex_finalization(
                         pdf_path, pdf_sha256 = manifest.pdf.key, manifest.pdf.sha256
                         render_manifest = manifest.model_dump()
                     elif has_compilation:
-                        pdf_path, pdf_sha256 = upload_compilation_pdf(
-                            job_id, lifecycle_owner, pdf_bytes
-                        )
+                        with compile_spans.span("r2_put", object_kind="compilation_pdf", bytes=len(pdf_bytes)):
+                            pdf_path, pdf_sha256 = upload_compilation_pdf(
+                                job_id, lifecycle_owner, pdf_bytes
+                            )
                     else:
                         raise ValueError("Guest render manifest unavailable")
                 except SoftTimeLimitExceeded:
@@ -1183,17 +1248,20 @@ def commit_latex_finalization(
                     raise
                 except Exception:
                     async with factory() as failure_session:
+                        await _open(failure_session, "storage_failure")
                         return await _record_storage_failure(failure_session)
                 pdf_size = len(pdf_bytes)
 
             # Reacquire the authority and let commit_success take the required
             # arbiter -> Compilation -> Resume locks for the one DB commit.
             async with factory() as session:
-                existing = await session.scalar(
-                    select(JobFinalization)
-                    .where(JobFinalization.job_id == job_id)
-                    .with_for_update()
-                )
+                await _open(session, "commit")
+                with compile_spans.span("finalize_authority_lock_wait", stage="commit"):
+                    existing = await session.scalar(
+                        select(JobFinalization)
+                        .where(JobFinalization.job_id == job_id)
+                        .with_for_update()
+                    )
                 if existing is not None and existing.state == "completed":
                     canonical = existing.result_payload if isinstance(existing.result_payload, dict) else None
                     await session.rollback()
@@ -1239,7 +1307,8 @@ def commit_latex_finalization(
                     FinalizationOutcome.FAILED,
                     FinalizationOutcome.FENCED,
                 }:
-                    await session.commit()
+                    with compile_spans.span("finalize_durable_commit"):
+                        await session.commit()
                 else:
                     await session.rollback()
                 if outcome in {FinalizationOutcome.ACCEPTED, FinalizationOutcome.ALREADY_COMPLETED} and committed_compilation:
@@ -1718,8 +1787,39 @@ def compile_latex_task(
     # Timing instrumentation (#1281) — captured before anything else so
     # cold_start/queue_wait reflect the true start of this task's execution.
     _task_monotonic_start = time.monotonic()
+    span_collector = compile_spans.CompileSpanCollector()
+    span_collector.bind()
+    task_outcome = "unknown"
+    span_emitted = False
+
+    def _emit_compile_spans(outcome: str) -> None:
+        """Emit one bounded stage-span line on every terminal path."""
+        nonlocal span_emitted
+        if span_emitted:
+            return
+        span_emitted = True
+        total_task_seconds = time.monotonic() - _task_monotonic_start
+        submit_to_terminal = (
+            total_task_seconds + _queue_wait_seconds
+            if _queue_wait_seconds is not None
+            else None
+        )
+        span_collector.emit(
+            logger,
+            job_id,
+            outcome=outcome,
+            queue_wait_seconds=_queue_wait_seconds,
+            cold_start_seconds=_cold_start_seconds,
+            submit_to_terminal_seconds=submit_to_terminal,
+            total_task_seconds=total_task_seconds,
+        )
+
     _cold_start_seconds = consume_cold_start_seconds()
     _queue_wait_seconds = compute_queue_wait_seconds(job_id)
+    if _queue_wait_seconds is not None:
+        compile_spans.record("queue_wait", _queue_wait_seconds)
+    if _cold_start_seconds is not None:
+        compile_spans.record("worker_start", _cold_start_seconds)
 
     # Resolve and validate compiler — None means "use configured default"
     compiler = compiler or settings.DEFAULT_LATEX_COMPILER
@@ -1746,7 +1846,12 @@ def compile_latex_task(
 
     lifecycle_owner = f"{worker_id}:{uuid.uuid4()}"
     queue_redis = get_worker_redis()
-    if not admit_worker(queue_redis, job_id, lifecycle_owner, quota_refund, user_id):
+    with compile_spans.span("worker_claim") as claim_span:
+        admitted = admit_worker(queue_redis, job_id, lifecycle_owner, quota_refund, user_id)
+        claim_span.set("admitted", admitted)
+    if not admitted:
+        _emit_compile_spans("admission_failed")
+        compile_spans.unbind()
         return {
             "success": False,
             "job_id": job_id,
@@ -1761,6 +1866,8 @@ def compile_latex_task(
     # epoch after a lease can be taken over by a duplicate delivery.
     lifecycle_epoch = current_owner_epoch(job_id) if lifecycle_owned else None
     if lifecycle_owned and lifecycle_epoch is None:
+        _emit_compile_spans("admission_failed")
+        compile_spans.unbind()
         return {"success": False, "job_id": job_id, "error": "Job ownership unavailable"}
 
     def _log_task_timing(
@@ -1775,6 +1882,8 @@ def compile_latex_task(
         compilation_time this task already reports in its result payload.
         """
         reporting_seconds = time.monotonic() - reporting_start if reporting_start is not None else None
+        nonlocal task_outcome
+        task_outcome = outcome
         logger.info(
             "compile_task_timing",
             extra={
@@ -1819,7 +1928,9 @@ def compile_latex_task(
     job_dir: Optional[Path] = None
     render_lease = None
     auxiliary_workspace = None
+    first_pass_span = None
     source_prepare = PhaseTimer("source_prepare")
+    source_span = compile_spans.start("source_prepare_stage")
     try:
         # ── Validation ──────────────────────────────────────────────
         publish_event(
@@ -1832,8 +1943,13 @@ def compile_latex_task(
             },
         )
 
-        if not latex_service.validate_latex_content(latex_content):
+        with compile_spans.span("validation") as validation_span:
+            valid_content = latex_service.validate_latex_content(latex_content)
+            validation_span.set("valid", valid_content)
+        if not valid_content:
             source_prepare.finish("error")
+            source_span.finish("error")
+            task_outcome = "validation_error"
             error_msg = (
                 r"Invalid LaTeX: missing \documentclass, "
                 r"\begin{document}, or \end{document}"
@@ -1855,7 +1971,7 @@ def compile_latex_task(
             result = {"success": False, "job_id": job_id, "error": error_msg}
             terminal_accepted = publish_job_result(job_id, result)
             if terminal_accepted:
-                publish_event(
+                _publish_terminal_event(
                     job_id,
                     "job.failed",
                     {
@@ -1882,11 +1998,13 @@ def compile_latex_task(
         if watermark:
             if not _WATERMARK_RE.match(watermark) or len(watermark) > _WATERMARK_MAX_LEN:
                 source_prepare.finish("error")
+                source_span.finish("error")
+                task_outcome = "invalid_watermark"
                 error_msg = "Invalid watermark text"
                 result = {"success": False, "job_id": job_id, "error": error_msg}
                 terminal_accepted = publish_job_result(job_id, result)
                 if terminal_accepted:
-                    publish_event(
+                    _publish_terminal_event(
                         job_id,
                         "job.failed",
                         {
@@ -2008,16 +2126,19 @@ def compile_latex_task(
         # Includes validation, source/settings transforms and auto-fit probes;
         # excludes cache lookup, coalescing, final TeX and artifact publication.
         source_prepare.finish()
+        source_span.finish()
         _cache_reporting_start = time.monotonic()
-        from ..core.engine_observability import engine_span
-
-        with engine_span("cache_lookup"):
+        with compile_spans.span("cache_lookup") as cache_span:
             cached_result = restore_compile_cache(content_cache_key, job_id, prepared_render_request) if prepared_render_request else restore_compile_cache(content_cache_key, job_id)
+            cache_span.set("hit", cached_result is not None)
         if cached_result is None and prepared_render_request and content_cache_key and not cache_only:
             from ..services.render_engine.coalescing import await_render_slot
 
-            render_lease = await_render_slot(queue_redis, content_cache_key, job_id, timeout)
-            cached_result = restore_compile_cache(content_cache_key, job_id, prepared_render_request)
+            with compile_spans.span("cache_coalesce_wait") as coalesce_span:
+                render_lease = await_render_slot(queue_redis, content_cache_key, job_id, timeout)
+                cached_result = restore_compile_cache(content_cache_key, job_id, prepared_render_request)
+                coalesce_span.set("hit", cached_result is not None)
+        span_collector.set_context("cache_hit", cached_result is not None)
         if cached_result is not None:
             render_cached_bytes = cached_result.pop("_pdf_bytes", None)
             for contextual_key in (
@@ -2054,16 +2175,21 @@ def compile_latex_task(
             replayed = False
             if lifecycle_owned:
                 if not begin_finalizing(queue_redis, job_id, lifecycle_owner, lifecycle_epoch):
+                    task_outcome = "finalization_failed"
                     return {"success": False, "job_id": job_id, "error": "Job ownership expired"}
-                finalization = commit_latex_finalization(
-                    job_id,
-                    lifecycle_owner,
-                    lifecycle_epoch,
-                    cached_result,
-                    cached_pdf_bytes or b"",
-                    0.0,
-                )
+                with compile_spans.span("finalization_total", origin="cache") as finalization_span:
+                    finalization = commit_latex_finalization(
+                        job_id,
+                        lifecycle_owner,
+                        lifecycle_epoch,
+                        cached_result,
+                        cached_pdf_bytes or b"",
+                        0.0,
+                    )
+                    finalization_span.set("accepted", bool(finalization))
+                    finalization_span.set("replayed", bool(finalization.replayed))
                 if not finalization:
+                    task_outcome = "finalization_failed"
                     failure = finalization.canonical_result or {
                         "success": False,
                         "job_id": job_id,
@@ -2071,7 +2197,7 @@ def compile_latex_task(
                     }
                     terminal_accepted = publish_job_result(job_id, failure)
                     if terminal_accepted:
-                        publish_event(
+                        _publish_terminal_event(
                             job_id,
                             "job.cancelled" if finalization.terminal_status == "cancelled" else "job.failed",
                             {"stage": "finalization", "error_code": failure.get("error", "finalization_failed")},
@@ -2109,7 +2235,7 @@ def compile_latex_task(
                         "page_count": cached_result.get("page_count") or 1,
                     },
                 )
-            completion_event = publish_event(
+            completion_event = _publish_terminal_event(
                 job_id,
                 "job.completed",
                 {
@@ -2225,6 +2351,8 @@ def compile_latex_task(
             workspace = str(job_dir)
 
         _perf_start = time.perf_counter()
+        first_pass_span = compile_spans.start("pdflatex_pass", pass_number=1)
+        compile_spans.bump("pdflatex_passes")
         with traced("latex.compile", compiler=compiler, docker=_use_docker):
             start_time = time.time()
             from ..services.render_engine.backend import start_engine_process
@@ -2260,6 +2388,8 @@ def compile_latex_task(
 
             def _fail_read_escape(escaped: str) -> Dict[str, Any]:
                 """Terminate the job without publishing the log, PDF or extracted text."""
+                if first_pass_span is not None:
+                    first_pass_span.finish("error")
                 logger.warning(f"[{job_id}] engine read outside the job directory: {escaped}")
                 safe_error = engine_output_error(escaped)
                 escape_result = {
@@ -2269,7 +2399,7 @@ def compile_latex_task(
                 }
                 terminal_accepted = publish_job_result(job_id, escape_result)
                 if terminal_accepted:
-                    publish_event(
+                    _publish_terminal_event(
                         job_id,
                         "job.failed",
                         {
@@ -2329,7 +2459,7 @@ def compile_latex_task(
                         result = {"success": False, "job_id": job_id, "cancelled": True}
                         terminal_accepted = publish_job_result(job_id, result)
                         if terminal_accepted:
-                            publish_event(job_id, "job.cancelled", {})
+                            _publish_terminal_event(job_id, "job.cancelled", {})
                         # Withhold interrupted output until recorder validation, and
                         # move the row out of "processing" — DELETE /jobs/{job_id} is a
                         # shipped endpoint, so this is a reachable terminal path.
@@ -2350,6 +2480,7 @@ def compile_latex_task(
                             terminal_result=result,
                         )
                         _log_task_timing("cancelled", time.time() - start_time)
+                        first_pass_span.finish("cancelled")
                         return _terminal_failure(result, accepted=terminal_accepted)
 
                     # ── Timeout check ────────────────────────────────────────
@@ -2366,7 +2497,7 @@ def compile_latex_task(
                         result = {"success": False, "job_id": job_id, "error": "compile_timeout"}
                         terminal_accepted = publish_job_result(job_id, result)
                         if terminal_accepted:
-                            publish_event(
+                            _publish_terminal_event(
                                 job_id,
                                 "job.failed",
                                 {
@@ -2389,6 +2520,7 @@ def compile_latex_task(
                             terminal_result=result,
                         )
                         _log_task_timing("compile_timeout", time.time() - start_time)
+                        first_pass_span.finish("error")
                         return _terminal_failure(result, accepted=terminal_accepted)
             finally:
                 watchdog_reason = watchdog.stop()
@@ -2399,7 +2531,7 @@ def compile_latex_task(
                 result = {"success": False, "job_id": job_id, "cancelled": True}
                 terminal_accepted = publish_job_result(job_id, result)
                 if terminal_accepted:
-                    publish_event(job_id, "job.cancelled", {})
+                    _publish_terminal_event(job_id, "job.cancelled", {})
                 from ..services.render_engine.log_gating import interrupted_log
 
                 cache_compile_log(job_id, interrupted_log(compiler, transcript))
@@ -2414,6 +2546,7 @@ def compile_latex_task(
                     terminal_result=result,
                 )
                 _log_task_timing("cancelled", time.time() - start_time)
+                first_pass_span.finish("cancelled")
                 return _terminal_failure(result, accepted=terminal_accepted)
 
             if watchdog_reason == "timeout":
@@ -2428,7 +2561,7 @@ def compile_latex_task(
                 result = {"success": False, "job_id": job_id, "error": "compile_timeout"}
                 terminal_accepted = publish_job_result(job_id, result)
                 if terminal_accepted:
-                    publish_event(
+                    _publish_terminal_event(
                         job_id,
                         "job.failed",
                         {
@@ -2451,10 +2584,13 @@ def compile_latex_task(
                     terminal_result=result,
                 )
                 _log_task_timing("compile_timeout", time.time() - start_time)
+                first_pass_span.finish("error")
                 return _terminal_failure(result, accepted=terminal_accepted)
 
             proc.wait()
             compilation_time = time.time() - start_time
+            first_pass_span.set("returncode", proc.returncode)
+            first_pass_span.finish("success" if proc.returncode == 0 else "error")
         _compile_duration = time.perf_counter() - _perf_start
         process_timing.finish()
         # Everything from here on is post-subprocess bookkeeping (recorder check,
@@ -2514,7 +2650,7 @@ def compile_latex_task(
                 result = {"success": False, "job_id": job_id, "error": error_msg}
                 terminal_accepted = publish_job_result(job_id, result)
                 if terminal_accepted:
-                    publish_event(
+                    _publish_terminal_event(
                         job_id,
                         "job.failed",
                         {
@@ -2543,7 +2679,13 @@ def compile_latex_task(
             )
 
             try:
-                pdf_bytes = cache_compile_output(job_id, job_dir, render_request=prepared_render_request, page_count=page_count) if prepared_render_request else cache_compile_output(job_id, job_dir)
+                pdf_bytes, extracted_text = _persist_output_and_extract(
+                    job_id,
+                    job_dir,
+                    pdf_file,
+                    prepared_render_request=prepared_render_request,
+                    page_count=page_count,
+                )
             except UntrustedFileError:
                 return _fail_read_escape("<untrusted generated artifact>")
             except BoundedReadError:
@@ -2554,7 +2696,7 @@ def compile_latex_task(
                 result = {"success": False, "job_id": job_id, "error": error_msg}
                 terminal_accepted = publish_job_result(job_id, result)
                 if terminal_accepted:
-                    publish_event(
+                    _publish_terminal_event(
                         job_id,
                         "job.failed",
                         {
@@ -2576,8 +2718,6 @@ def compile_latex_task(
                 _log_task_timing("pdf_too_large", _compile_duration, _reporting_start)
                 return _terminal_failure(result, accepted=terminal_accepted)
 
-            # Preview readiness precedes auxiliary ATS extraction.
-            extracted_text = _extract_pdf_text(pdf_file, job_id)
             # For Beamer, slide_count == page_count (one PDF page per slide)
             slide_count = page_count if is_beamer else None
 
@@ -2603,16 +2743,21 @@ def compile_latex_task(
             replayed = False
             if lifecycle_owned:
                 if not begin_finalizing(queue_redis, job_id, lifecycle_owner, lifecycle_epoch):
+                    task_outcome = "finalization_failed"
                     return {"success": False, "job_id": job_id, "error": "Job ownership expired"}
-                finalization = commit_latex_finalization(
-                    job_id,
-                    lifecycle_owner,
-                    lifecycle_epoch,
-                    result,
-                    pdf_bytes,
-                    compilation_time,
-                )
+                with compile_spans.span("finalization_total", origin="compile") as finalization_span:
+                    finalization = commit_latex_finalization(
+                        job_id,
+                        lifecycle_owner,
+                        lifecycle_epoch,
+                        result,
+                        pdf_bytes,
+                        compilation_time,
+                    )
+                    finalization_span.set("accepted", bool(finalization))
+                    finalization_span.set("replayed", bool(finalization.replayed))
                 if not finalization:
+                    task_outcome = "finalization_failed"
                     failure = finalization.canonical_result or {
                         "success": False,
                         "job_id": job_id,
@@ -2621,7 +2766,7 @@ def compile_latex_task(
                     terminal_status = finalization.terminal_status or "failed"
                     terminal_accepted = publish_job_result(job_id, failure)
                     if terminal_accepted:
-                        publish_event(
+                        _publish_terminal_event(
                             job_id,
                             "job.cancelled" if terminal_status == "cancelled" else "job.failed",
                             {"stage": "finalization", "error_code": failure.get("error", "finalization_failed")},
@@ -2641,6 +2786,7 @@ def compile_latex_task(
                 if persistence_outcome == CompilationPersistenceOutcome.STORAGE_FAILURE:
                     return {"success": False, "job_id": job_id, "error": "Compiled PDF could not be durably stored"}
             if not publish_job_result(job_id, result):
+                task_outcome = "terminal_publish_failed"
                 return {"success": False, "job_id": job_id, "error": "Job ownership expired"}
             remember_compile_cache(content_cache_key, job_id)
 
@@ -2656,7 +2802,7 @@ def compile_latex_task(
                     },
                 )
 
-            completion_event = publish_event(
+            completion_event = _publish_terminal_event(
                 job_id,
                 "job.completed",
                 {
@@ -2710,7 +2856,7 @@ def compile_latex_task(
             result["latex_error_line"] = first_latex_error
         terminal_accepted = publish_job_result(job_id, result)
         if terminal_accepted:
-            publish_event(
+            _publish_terminal_event(
                 job_id,
                 "job.failed",
                 {
@@ -2751,7 +2897,7 @@ def compile_latex_task(
         result = {"success": False, "job_id": job_id, "error": "compile_timeout"}
         terminal_accepted = publish_job_result(job_id, result)
         if terminal_accepted:
-            publish_event(
+            _publish_terminal_event(
                 job_id,
                 "job.failed",
                 {
@@ -2783,7 +2929,7 @@ def compile_latex_task(
             result = {"success": False, "job_id": job_id, "cancelled": True}
             terminal_accepted = publish_job_result(job_id, result)
             if terminal_accepted:
-                publish_event(job_id, "job.cancelled", {})
+                _publish_terminal_event(job_id, "job.cancelled", {})
             from ..services.render_engine.log_gating import interrupted_log
 
             cache_compile_log(job_id, interrupted_log(compiler, transcript))
@@ -2809,7 +2955,7 @@ def compile_latex_task(
             result = {"success": False, "job_id": job_id, "error": "compile_timeout"}
             terminal_accepted = publish_job_result(job_id, result)
             if terminal_accepted:
-                publish_event(
+                _publish_terminal_event(
                     job_id,
                     "job.failed",
                     {
@@ -2836,7 +2982,7 @@ def compile_latex_task(
         result = {"success": False, "job_id": job_id, "error": str(exc)}
         terminal_accepted = publish_job_result(job_id, result)
         if terminal_accepted:
-            publish_event(job_id, "job.failed", {"stage": "latex_compilation", "error_code": "render_pass_failed",
+            _publish_terminal_event(job_id, "job.failed", {"stage": "latex_compilation", "error_code": "render_pass_failed",
                 "error_message": str(exc), "retryable": False})
         reconcile_compilation_record(job_id, success=False, error_message=str(exc),
             lifecycle_owner=reconcile_owner, lifecycle_epoch=lifecycle_epoch, terminal_result=result)
@@ -2864,7 +3010,7 @@ def compile_latex_task(
         result = {"success": False, "job_id": job_id, "error": "LaTeX compilation failed"}
         terminal_accepted = publish_job_result(job_id, result)
         if terminal_accepted:
-            publish_event(
+            _publish_terminal_event(
                 job_id,
                 "job.failed",
                 {
@@ -2886,6 +3032,15 @@ def compile_latex_task(
         return _terminal_failure(result, accepted=terminal_accepted)
     finally:
         source_prepare.finish("error")
+        source_span.finish("error")
+        if first_pass_span is not None:
+            first_pass_span.finish("error")
+        try:
+            _emit_compile_spans(task_outcome)
+        except Exception:
+            # Diagnostics must never replace a compile outcome or mask cleanup.
+            pass
+        compile_spans.unbind()
         process_obj = locals().get("proc")
         if process_obj is not None:
             from ..services.render_engine.backend import close_engine_session

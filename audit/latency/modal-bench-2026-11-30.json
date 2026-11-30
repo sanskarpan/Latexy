@@ -1,0 +1,769 @@
+{
+  "app": "latexy-latency-bench-20261130",
+  "app_url": "https://modal.com/apps/sanskarpandey2004/main/deployed/latexy-latency-bench-20261130",
+  "run_url": "https://modal.com/apps/sanskarpandey2004/main/ap-StRLGdJzS4mSlgmG16MIsW",
+  "date": "2026-11-30",
+  "note": "Warm image, no concurrent load. Evicted-cache samples call POSIX_FADV_DONTNEED on TeX/font files. cpu.stat was unavailable in the Modal sandbox (cpu_stat_available=false), so throttle counters are not claimed.",
+  "runs": [
+    {
+      "app": "latexy-latency-bench-20261130",
+      "case": "resume",
+      "runs": 1,
+      "cold": true,
+      "pid": 2,
+      "process_age_seconds": 6.139,
+      "samples": [
+        {
+          "case": "resume",
+          "run": 1,
+          "container_invocation": 1,
+          "process_age_seconds": 6.139,
+          "cold_requested": true,
+          "cold_cache_evicted_files": 28324,
+          "wall_seconds": 0.901769,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.475327,
+            0.423012
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 1,
+          "pdf_bytes": 110670,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        }
+      ],
+      "config": "default (evicted-cache invocation)"
+    },
+    {
+      "app": "latexy-latency-bench-20261130",
+      "case": "resume",
+      "runs": 5,
+      "cold": false,
+      "pid": 2,
+      "process_age_seconds": 10.978,
+      "samples": [
+        {
+          "case": "resume",
+          "run": 1,
+          "container_invocation": 2,
+          "process_age_seconds": 7.567,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.863037,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.441064,
+            0.418221
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 1,
+          "pdf_bytes": 110670,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        },
+        {
+          "case": "resume",
+          "run": 2,
+          "container_invocation": 3,
+          "process_age_seconds": 8.393,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.824988,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.407577,
+            0.41362
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 1,
+          "pdf_bytes": 110670,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        },
+        {
+          "case": "resume",
+          "run": 3,
+          "container_invocation": 4,
+          "process_age_seconds": 9.246,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.852865,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.420062,
+            0.429395
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 1,
+          "pdf_bytes": 110670,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        },
+        {
+          "case": "resume",
+          "run": 4,
+          "container_invocation": 5,
+          "process_age_seconds": 10.104,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.857072,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.425526,
+            0.428054
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 1,
+          "pdf_bytes": 110670,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        },
+        {
+          "case": "resume",
+          "run": 5,
+          "container_invocation": 6,
+          "process_age_seconds": 10.978,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.872598,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.429097,
+            0.439643
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 1,
+          "pdf_bytes": 110670,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        }
+      ],
+      "config": "default (warm)"
+    },
+    {
+      "app": "latexy-latency-bench-20261130",
+      "case": "resume",
+      "runs": 1,
+      "cold": true,
+      "pid": 2,
+      "process_age_seconds": 4.443,
+      "samples": [
+        {
+          "case": "resume",
+          "run": 1,
+          "container_invocation": 1,
+          "process_age_seconds": 4.442,
+          "cold_requested": true,
+          "cold_cache_evicted_files": 28324,
+          "wall_seconds": 0.802662,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.416167,
+            0.383863
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 1,
+          "pdf_bytes": 110670,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        }
+      ],
+      "config": "cpu=1.0,mem=2048 (evicted-cache invocation)"
+    },
+    {
+      "app": "latexy-latency-bench-20261130",
+      "case": "resume",
+      "runs": 5,
+      "cold": false,
+      "pid": 2,
+      "process_age_seconds": 9.088,
+      "samples": [
+        {
+          "case": "resume",
+          "run": 1,
+          "container_invocation": 2,
+          "process_age_seconds": 5.973,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.78314,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.395019,
+            0.385529
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 1,
+          "pdf_bytes": 110670,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        },
+        {
+          "case": "resume",
+          "run": 2,
+          "container_invocation": 3,
+          "process_age_seconds": 6.76,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.786648,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.404558,
+            0.379521
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 1,
+          "pdf_bytes": 110670,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        },
+        {
+          "case": "resume",
+          "run": 3,
+          "container_invocation": 4,
+          "process_age_seconds": 7.55,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.788759,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.389059,
+            0.397103
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 1,
+          "pdf_bytes": 110670,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        },
+        {
+          "case": "resume",
+          "run": 4,
+          "container_invocation": 5,
+          "process_age_seconds": 8.324,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.772749,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.391748,
+            0.378367
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 1,
+          "pdf_bytes": 110670,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        },
+        {
+          "case": "resume",
+          "run": 5,
+          "container_invocation": 6,
+          "process_age_seconds": 9.088,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.761956,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.381771,
+            0.377283
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 1,
+          "pdf_bytes": 110670,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        }
+      ],
+      "config": "cpu=1.0,mem=2048 (warm)"
+    },
+    {
+      "app": "latexy-latency-bench-20261130",
+      "case": "ten_page",
+      "runs": 1,
+      "cold": true,
+      "pid": 2,
+      "process_age_seconds": 30.651,
+      "samples": [
+        {
+          "case": "ten_page",
+          "run": 1,
+          "container_invocation": 7,
+          "process_age_seconds": 30.65,
+          "cold_requested": true,
+          "cold_cache_evicted_files": 28324,
+          "wall_seconds": 0.897619,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.469424,
+            0.424374
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 10,
+          "pdf_bytes": 94720,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        }
+      ],
+      "config": "default (evicted-cache invocation)"
+    },
+    {
+      "app": "latexy-latency-bench-20261130",
+      "case": "ten_page",
+      "runs": 5,
+      "cold": false,
+      "pid": 2,
+      "process_age_seconds": 35.505,
+      "samples": [
+        {
+          "case": "ten_page",
+          "run": 1,
+          "container_invocation": 8,
+          "process_age_seconds": 32.083,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.869248,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.438571,
+            0.426502
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 10,
+          "pdf_bytes": 94720,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        },
+        {
+          "case": "ten_page",
+          "run": 2,
+          "container_invocation": 9,
+          "process_age_seconds": 32.943,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.858846,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.427787,
+            0.427894
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 10,
+          "pdf_bytes": 94720,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        },
+        {
+          "case": "ten_page",
+          "run": 3,
+          "container_invocation": 10,
+          "process_age_seconds": 33.814,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.867777,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.438462,
+            0.425731
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 10,
+          "pdf_bytes": 94720,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        },
+        {
+          "case": "ten_page",
+          "run": 4,
+          "container_invocation": 11,
+          "process_age_seconds": 34.656,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.839664,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.418112,
+            0.418094
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 10,
+          "pdf_bytes": 94720,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        },
+        {
+          "case": "ten_page",
+          "run": 5,
+          "container_invocation": 12,
+          "process_age_seconds": 35.504,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.846938,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.426355,
+            0.417351
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 10,
+          "pdf_bytes": 94720,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        }
+      ],
+      "config": "default (warm)"
+    },
+    {
+      "app": "latexy-latency-bench-20261130",
+      "case": "ten_page",
+      "runs": 1,
+      "cold": true,
+      "pid": 2,
+      "process_age_seconds": 22.17,
+      "samples": [
+        {
+          "case": "ten_page",
+          "run": 1,
+          "container_invocation": 7,
+          "process_age_seconds": 22.169,
+          "cold_requested": true,
+          "cold_cache_evicted_files": 28324,
+          "wall_seconds": 0.781095,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.385169,
+            0.393506
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 10,
+          "pdf_bytes": 94720,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        }
+      ],
+      "config": "cpu=1.0,mem=2048 (evicted-cache invocation)"
+    },
+    {
+      "app": "latexy-latency-bench-20261130",
+      "case": "ten_page",
+      "runs": 5,
+      "cold": false,
+      "pid": 2,
+      "process_age_seconds": 26.825,
+      "samples": [
+        {
+          "case": "ten_page",
+          "run": 1,
+          "container_invocation": 8,
+          "process_age_seconds": 23.685,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.772222,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.386726,
+            0.383012
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 10,
+          "pdf_bytes": 94720,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        },
+        {
+          "case": "ten_page",
+          "run": 2,
+          "container_invocation": 9,
+          "process_age_seconds": 24.463,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.776854,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.391261,
+            0.383146
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 10,
+          "pdf_bytes": 94720,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        },
+        {
+          "case": "ten_page",
+          "run": 3,
+          "container_invocation": 10,
+          "process_age_seconds": 25.245,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.780953,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.391299,
+            0.387218
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 10,
+          "pdf_bytes": 94720,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        },
+        {
+          "case": "ten_page",
+          "run": 4,
+          "container_invocation": 11,
+          "process_age_seconds": 26.027,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.781012,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.38274,
+            0.395883
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 10,
+          "pdf_bytes": 94720,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        },
+        {
+          "case": "ten_page",
+          "run": 5,
+          "container_invocation": 12,
+          "process_age_seconds": 26.825,
+          "cold_requested": false,
+          "cold_cache_evicted_files": 0,
+          "wall_seconds": 0.796392,
+          "pass_count": 2,
+          "pass_seconds": [
+            0.396971,
+            0.396877
+          ],
+          "pass_returncodes": [
+            0,
+            0
+          ],
+          "page_count": 10,
+          "pdf_bytes": 94720,
+          "cpu_stat_available": false,
+          "cpu_stat_before": {},
+          "cpu_stat_after": {},
+          "cpu_stat_delta": {
+            "usage_usec": 0,
+            "nr_throttled": 0,
+            "throttled_usec": 0
+          }
+        }
+      ],
+      "config": "cpu=1.0,mem=2048 (warm)"
+    }
+  ]
+}
