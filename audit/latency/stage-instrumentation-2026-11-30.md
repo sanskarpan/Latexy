@@ -209,6 +209,12 @@ ruff check <all changed files>  → All checks passed!
 The skipped tests are environment-gated (no local `pdflatex` / optional
 integration fixtures), not failures.
 
+Environment note: a broader Windows run also hits pre-existing, platform-only
+failures in `test_deploy_manifests.py` (requires `bash`) and
+`test_renderer_callsites.py` (VM `\workspace\...` path confinement differs on
+Windows). The same renderer-callsite failures reproduce on the clean main
+checkout, so they are not caused by this branch. CI runs on Linux.
+
 ---
 
 ## 4. Risks and rollback
