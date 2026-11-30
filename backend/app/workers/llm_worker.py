@@ -17,6 +17,7 @@ from ..core.celery_app import celery_app, get_task_priority
 from ..core.config import settings
 from ..core.logging import get_logger
 from ..core.observability import record_llm_call
+from ..core.openai_origin import resolve_openai_base_url
 from ..core.tracing import traced
 from ..services.llm_attempt_recording import record_llm_attempt_best_effort
 from ..services.llm_service import llm_service, parse_delimited_optimization
@@ -139,7 +140,7 @@ def optimize_resume_task(
 
         snapshot = project_literal_bullets(latex_content)
         if snapshot.nodes and len(snapshot.nodes) <= 24:
-            platform_base = bool(settings.OPENAI_BASE_URL) and api_key == settings.OPENAI_API_KEY
+            platform_base = bool(settings.OPENAI_BASE_URL) and not user_api_key
             effective_model = model or (
                 settings.OPENAI_MODEL if platform_base or not settings.OPENAI_BASE_URL else "gpt-4o-mini"
             )
@@ -150,7 +151,7 @@ def optimize_resume_task(
             try:
                 compact = optimize_snapshot(
                     snapshot, client_factory=openai.OpenAI, api_key=api_key, model=effective_model,
-                    base_url=settings.OPENAI_BASE_URL if platform_base else None,
+                    base_url=resolve_openai_base_url(api_key, platform_key=not user_api_key),
                     count_tokens=llm_service.count_tokens, cancelled=lambda: is_cancelled(job_id),
                     job_description=job_description, direction={"style": optimization_level},
                 )
@@ -237,12 +238,15 @@ def optimize_resume_task(
 
         # Route the platform key through an OpenAI-compatible base URL when
         # configured (e.g. Gemini); BYOK keys keep native OpenAI unchanged.
-        _use_platform_base = bool(settings.OPENAI_BASE_URL) and api_key == settings.OPENAI_API_KEY
+        _use_platform_base = bool(settings.OPENAI_BASE_URL) and not user_api_key
+        # Explicit origin: a BYOK key is always pinned to api.openai.com and
+        # never inherits the platform proxy from the process environment.
+        client = openai.OpenAI(
+            api_key=api_key,
+            base_url=resolve_openai_base_url(api_key, platform_key=not user_api_key),
+        )
         if _use_platform_base:
-            client = openai.OpenAI(api_key=api_key, base_url=settings.OPENAI_BASE_URL)
             model_name = settings.OPENAI_MODEL
-        else:
-            client = openai.OpenAI(api_key=api_key)
 
         # Gemini's OpenAI-compat models "think" by default, consuming the token
         # budget before ever emitting the closing <<<END_LATEX>>> delimiter —

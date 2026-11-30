@@ -79,7 +79,12 @@ async def test_deep_worker_invalid_output_never_publishes_success(monkeypatch, c
         completed = next(call for call in events.call_args_list if call.args[1] == "job.completed")
         assert completed.args[2]["pdf_job_id"] is None
     provider.__aexit__.assert_awaited_once()
-    factory.assert_called_once_with(api_key="test-key", timeout=60.0, max_retries=0)
+    factory.assert_called_once_with(
+        api_key="test-key",
+        base_url="https://api.openai.com/v1",
+        timeout=60.0,
+        max_retries=0,
+    )
 
 
 @pytest.mark.asyncio

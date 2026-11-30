@@ -280,7 +280,7 @@ def test_combined_worker_uses_opt_in_validated_patch_and_retains_byok_isolation(
     monkeypatch.setattr(orchestrator, "publish_event", events)
     result = orchestrator._run_llm_stage("job", SOURCE, None, "balanced", "tenant-key", model="gpt-4o-mini")
     assert result[0] == SOURCE.replace("Built Python", "Developed Python")
-    assert "base_url" not in factory.call_args.kwargs
+    assert factory.call_args.kwargs["base_url"] == "https://api.openai.com/v1"
     assert [call.args[1] for call in events.call_args_list] == ["job.progress", "llm.complete"]
     assert events.call_args_list[-1].args[2]["source_revision"] == snapshot.revision
 

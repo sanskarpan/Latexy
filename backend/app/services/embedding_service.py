@@ -57,7 +57,13 @@ class EmbeddingService:
             if not settings.OPENAI_API_KEY:
                 raise RuntimeError("OPENAI_API_KEY not configured")
             from openai import AsyncOpenAI
-            self._client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+
+            from ..core.openai_origin import resolve_openai_base_url
+
+            self._client = AsyncOpenAI(
+                api_key=settings.OPENAI_API_KEY,
+                base_url=resolve_openai_base_url(settings.OPENAI_API_KEY, platform_key=True),
+            )
         return self._client
 
     # ------------------------------------------------------------------ #

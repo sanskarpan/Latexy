@@ -17,6 +17,11 @@ import openai
 
 from ...core.config import settings
 from ...core.engine_observability import engine_span
+from ...core.openai_origin import (
+    OFFICIAL_OPENAI_BASE_URL,
+    is_platform_openai_key,
+    resolve_openai_base_url,
+)
 from ..llm_attempt_recording import record_llm_attempt_best_effort
 from ..render_engine.cancellation import CancellationPoll
 from .budgets import BudgetExceeded
@@ -63,7 +68,8 @@ class ProviderSpec:
         return (input_tokens * self.input_per_million + output_tokens * self.output_per_million) / 1_000_000
 
 
-BYOK_ENDPOINTS = {"openai": None, "anthropic": "https://api.anthropic.com/v1/messages",
+BYOK_ENDPOINTS = {"openai": OFFICIAL_OPENAI_BASE_URL,
+                  "anthropic": "https://api.anthropic.com/v1/messages",
                   "openrouter": "https://openrouter.ai/api/v1"}
 
 
@@ -90,9 +96,13 @@ def resolve_provider(api_key: str, model: str | None, *, selected_provider: str 
 
 
 def _resolve_implicit_provider(api_key: str, model: str | None) -> ProviderSpec:
-    platform = bool(settings.OPENAI_BASE_URL) and api_key == settings.OPENAI_API_KEY
-    base_url = settings.OPENAI_BASE_URL if platform else None
-    host = urlparse(base_url or "https://api.openai.com").hostname
+    platform = is_platform_openai_key(api_key)
+    # BYOK keys always resolve to the official endpoint. The platform key may
+    # use the configured OpenAI-compatible proxy. Never leave this implicit:
+    # the SDK would otherwise inherit OPENAI_BASE_URL from the environment for
+    # a user key.
+    base_url = resolve_openai_base_url(api_key, platform_key=platform)
+    host = urlparse(base_url).hostname
     provider = (
         "openai"
         if host == "api.openai.com"
@@ -331,9 +341,14 @@ class SemanticProvider:
                     self._clients[key] = (self.client_factory or httpx.Client)(timeout=timeout, follow_redirects=False,
                         headers={"x-api-key": self.api_key, "anthropic-version": "2023-06-01"})
                 else:
-                    kwargs = {"api_key": self.api_key, "max_retries": 0, "timeout": timeout}
-                    if self.spec.base_url:
-                        kwargs["base_url"] = self.spec.base_url
+                    # Always pin base_url. A missing value here is how the SDK
+                    # previously inherited the platform proxy for BYOK keys.
+                    kwargs = {
+                        "api_key": self.api_key,
+                        "base_url": self.spec.base_url or OFFICIAL_OPENAI_BASE_URL,
+                        "max_retries": 0,
+                        "timeout": timeout,
+                    }
                     self._clients[key] = (self.client_factory or openai.OpenAI)(**kwargs)
             return self._clients[key]
 

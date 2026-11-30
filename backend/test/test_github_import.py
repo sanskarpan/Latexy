@@ -150,7 +150,9 @@ class TestSummarizeProject:
                 _repo("acme"), "# Acme\nA useful project", {"Python": 100}, None
             )
 
-        openai_client.assert_called_once_with(api_key="sk-platform")
+        openai_client.assert_called_once_with(
+            api_key="sk-platform", base_url="https://api.openai.com/v1"
+        )
         assert summary["summary"] == "Platform summary"
         assert summary["suggested_bullets"] == ["Built a service"]
 
@@ -165,7 +167,9 @@ class TestSummarizeProject:
                 "sk-user",
             )
 
-        openai_client.assert_called_once_with(api_key="sk-user")
+        openai_client.assert_called_once_with(
+            api_key="sk-user", base_url="https://api.openai.com/v1"
+        )
 
     def test_no_available_key_degrades_to_metadata(self, monkeypatch):
         monkeypatch.setattr(gh.settings, "OPENAI_API_KEY", "")

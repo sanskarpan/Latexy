@@ -326,7 +326,7 @@ def test_byok_never_inherits_platform_endpoint_or_fallback_price(monkeypatch):
     monkeypatch.setattr(settings, "OPENAI_BASE_URL", "https://example.invalid/v1")
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "platform-key")
     monkeypatch.setattr(settings, "OPENAI_MODEL", "custom-model")
-    assert resolve_provider("byok-key", "gpt-4o-mini").base_url is None
+    assert resolve_provider("byok-key", "gpt-4o-mini").base_url == "https://api.openai.com/v1"
     with pytest.raises(BudgetExceeded):
         resolve_provider("platform-key", "gpt-4o-mini")
 

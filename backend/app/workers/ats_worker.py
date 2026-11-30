@@ -19,6 +19,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from ..core.celery_app import celery_app, get_task_priority
 from ..core.config import settings
 from ..core.logging import get_logger
+from ..core.openai_origin import resolve_openai_base_url
 from ..core.tracing import traced
 from ..services.ats_scoring_service import ats_scoring_service
 from ..services.deep_ats_response import DeepATSResponse
@@ -786,7 +787,12 @@ async def _async_deep_analyze(
 
     # Close the provider transport on success, errors, and cancellation. Keep
     # provider retries below Celery's job-level retry/time-limit boundary.
-    async with AsyncOpenAI(api_key=resolved_key, timeout=60.0, max_retries=0) as client:
+    async with AsyncOpenAI(
+        api_key=resolved_key,
+        base_url=resolve_openai_base_url(resolved_key, platform_key=not api_key),
+        timeout=60.0,
+        max_retries=0,
+    ) as client:
         response = await client.chat.completions.create(
             model=settings.OPENAI_MODEL,
             response_format={"type": "json_object"},

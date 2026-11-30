@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import settings
 from ..core.logging import get_logger
+from ..core.openai_origin import resolve_openai_base_url
 from ..core.redis import cache_manager
 from ..database.connection import get_db
 from ..database.models import BulletVariantSet, Resume
@@ -116,6 +117,19 @@ class ResolvedAIKey(NamedTuple):
 
     def __bool__(self) -> bool:  # `if not api_key:` stays readable at call sites
         return self.key is not None
+
+
+def _openai_client(resolved: ResolvedAIKey):
+    """Build an async OpenAI client whose origin matches the credential owner.
+
+    A BYOK key is pinned to the official OpenAI endpoint; only the platform key
+    may use the configured platform proxy. Passing the resolver's ``byok`` flag
+    (instead of re-comparing secrets) preserves the credential's provenance.
+    """
+    return openai.AsyncOpenAI(
+        api_key=resolved.key,
+        base_url=resolve_openai_base_url(resolved.key, platform_key=not resolved.byok),
+    )
 
 
 async def _resolve_ai_api_key(
@@ -493,7 +507,7 @@ async def generate_bullets(
 
     try:
         start = time.monotonic()
-        client = openai.AsyncOpenAI(api_key=resolved.key)
+        client = _openai_client(resolved)
         response = await client.chat.completions.create(
             model=settings.OPENAI_MODEL,
             messages=[
@@ -617,7 +631,7 @@ async def generate_phrase_library(
         raise HTTPException(status_code=503, detail="Phrase library is temporarily unavailable")
     quota_ticket = await _charge_ai_assist(db, user_id, resolved)
     try:
-        client = openai.AsyncOpenAI(api_key=resolved.key)
+        client = _openai_client(resolved)
         response = await client.chat.completions.create(
             model=settings.OPENAI_MODEL,
             messages=[
@@ -725,7 +739,7 @@ async def generate_summary(
 
     try:
         start = time.monotonic()
-        client = openai.AsyncOpenAI(api_key=resolved.key)
+        client = _openai_client(resolved)
         response = await client.chat.completions.create(
             model=settings.OPENAI_MODEL,
             messages=[
@@ -811,6 +825,7 @@ async def explain_latex_error(
             error_line=request.error_line,
             api_key=resolved.key,
             on_llm_call=_charge_on_llm,
+            platform_key=not resolved.byok,
         )
 
         # The service swallows LLM failures and falls back to the pattern table —
@@ -953,7 +968,7 @@ async def generate_bullet_variants(
         prompt_parts.append(f"Target job description:\n{body.job_description}")
 
     try:
-        client = openai.AsyncOpenAI(api_key=resolved.key)
+        client = _openai_client(resolved)
         response = await client.chat.completions.create(
             model=settings.OPENAI_MODEL,
             messages=[
@@ -1280,7 +1295,7 @@ async def generate_latex(
             "Existing document context (style reference only; never repeat it):\n" + request.document_context
         )
     try:
-        client = openai.AsyncOpenAI(api_key=resolved.key)
+        client = _openai_client(resolved)
         response = await client.chat.completions.create(
             model=settings.OPENAI_MODEL,
             messages=[
@@ -1518,7 +1533,7 @@ async def generate_table_from_image(
     quota_ticket = await _charge_ai_assist(db, user_id, resolved)
     encoded = base64.b64encode(normalized).decode("ascii")
     try:
-        client = openai.AsyncOpenAI(api_key=resolved.key)
+        client = _openai_client(resolved)
         response = await client.chat.completions.create(
             model=settings.OPENAI_MODEL,
             messages=[
@@ -1629,7 +1644,7 @@ async def _generate_math_body(
         if transcription_only
         else "Convert the user's mathematical description or expression faithfully; do not solve it unless explicitly asked."
     )
-    client = openai.AsyncOpenAI(api_key=resolved.key)
+    client = _openai_client(resolved)
     response = await client.chat.completions.create(
         model=settings.OPENAI_MODEL,
         messages=[
@@ -1830,7 +1845,7 @@ async def rewrite_text(
     user_prompt = "\n".join(user_parts)
 
     try:
-        client = openai.AsyncOpenAI(api_key=resolved.key)
+        client = _openai_client(resolved)
         response = await client.chat.completions.create(
             model=settings.OPENAI_MODEL,
             messages=[
@@ -1959,7 +1974,7 @@ async def document_assistant(
     user_parts.append(f"USER REQUEST:\n{request.message.strip()}")
 
     try:
-        client = openai.AsyncOpenAI(api_key=resolved.key)
+        client = _openai_client(resolved)
         response = await client.chat.completions.create(
             model=settings.OPENAI_MODEL,
             messages=[
@@ -2018,7 +2033,7 @@ async def suggest_synonyms(
     quota_ticket = await _charge_ai_assist(db, user_id, resolved)
     user_prompt = json.dumps({"text": request.text, "context": request.context or ""}, ensure_ascii=False)
     try:
-        client = openai.AsyncOpenAI(api_key=resolved.key)
+        client = _openai_client(resolved)
         response = await client.chat.completions.create(
             model=settings.OPENAI_MODEL,
             messages=[
@@ -2475,7 +2490,7 @@ async def salary_estimate(
 
     try:
         start = time.monotonic()
-        client = openai.AsyncOpenAI(api_key=resolved.key)
+        client = _openai_client(resolved)
         response = await client.chat.completions.create(
             model="gpt-4o-mini",
             messages=[
@@ -2998,7 +3013,7 @@ async def translate_resume(
         )
 
         try:
-            llm_client = openai.AsyncOpenAI(api_key=resolved.key)
+            llm_client = _openai_client(resolved)
             response = await llm_client.chat.completions.create(
                 model=settings.OPENAI_MODEL,
                 messages=[
@@ -3241,7 +3256,7 @@ async def reorder_sections_endpoint(
 
     try:
         start = time.monotonic()
-        llm_client = openai.AsyncOpenAI(api_key=resolved.key)
+        llm_client = _openai_client(resolved)
         response = await llm_client.chat.completions.create(
             model="gpt-4o-mini",
             messages=[

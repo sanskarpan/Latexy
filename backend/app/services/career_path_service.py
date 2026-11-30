@@ -503,6 +503,7 @@ Write a concise (3–5 paragraphs) career development plan in Markdown. Cover:
         Falls back to the platform key.
         """
         from ..core.config import settings
+        from ..core.openai_origin import resolve_openai_base_url
 
         resolved_key = api_key or settings.OPENAI_API_KEY
         if not resolved_key:
@@ -510,7 +511,10 @@ Write a concise (3–5 paragraphs) career development plan in Markdown. Cover:
 
         from openai import AsyncOpenAI
 
-        client = AsyncOpenAI(api_key=resolved_key)
+        client = AsyncOpenAI(
+            api_key=resolved_key,
+            base_url=resolve_openai_base_url(resolved_key, platform_key=not api_key),
+        )
         response = await client.chat.completions.create(
             model="gpt-4o-mini",
             messages=[
