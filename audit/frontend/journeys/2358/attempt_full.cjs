@@ -99,7 +99,13 @@ async function main() {
   });
   page.on("response", (r) => {
     const u = r.url();
-    if (/dodopayments\.com\/(payments|subscriptions|checkouts)|cashfree\.com/.test(u) && !/\.(js|css|png|svg|woff2?)/.test(u)) {
+    let parsed;
+    try { parsed = new URL(u); } catch { return; }
+    const host = parsed.hostname.toLowerCase();
+    const providerHost = host === "dodopayments.com" || host.endsWith(".dodopayments.com");
+    const cashfreeHost = host === "cashfree.com" || host.endsWith(".cashfree.com");
+    const providerApiPath = /^\/(payments|subscriptions|checkouts)(\/|$)/.test(parsed.pathname);
+    if (((providerHost && providerApiPath) || cashfreeHost) && !/\.(js|css|png|svg|woff2?)$/.test(parsed.pathname)) {
       console.log("response:", r.status(), r.request().method(), u.slice(0, 220));
       const m = u.match(/(pay_[A-Za-z0-9]+)/); if (m) paymentIds.add(m[1]);
     }
@@ -163,14 +169,24 @@ async function main() {
   }
   console.log("clicked Pay");
 
-  await page.waitForURL(/payments-test\.cashfree\.com\/subs-checkout\/checkout\/simulator\//, { timeout: 90000 });
+  await page.waitForURL((u) => {
+    let parsed;
+    try { parsed = new URL(u); } catch { return false; }
+    return parsed.hostname.toLowerCase() === "payments-test.cashfree.com"
+      && parsed.pathname.startsWith("/subs-checkout/checkout/simulator/");
+  }, { timeout: 90000 });
   console.log("simulator URL:", page.url());
   await page.screenshot({ path: path.join(__dirname, `${tag}-04-cashfree-simulator.png`), fullPage: true });
   console.log("SIM TEXT:\n", (await page.locator("body").innerText()).slice(0, 1500));
 
   await page.getByText("Simulate Success", { exact: true }).click();
   console.log("clicked Simulate Success");
-  await page.waitForURL((u) => !u.toString().includes("cashfree.com"), { timeout: 90000 });
+  await page.waitForURL((u) => {
+    let parsed;
+    try { parsed = new URL(u); } catch { return false; }
+    const host = parsed.hostname.toLowerCase();
+    return host !== "cashfree.com" && !host.endsWith(".cashfree.com");
+  }, { timeout: 90000 });
   console.log("left cashfree:", page.url());
   await page.waitForLoadState("domcontentloaded", { timeout: 30000 }).catch(() => {});
   await page.waitForTimeout(15000);
