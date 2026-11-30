@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from ...core import compile_spans
 from ...core.config import settings
 from ...database.models import (
     Compilation,
@@ -53,6 +54,14 @@ def _factory():
     return engine, async_sessionmaker(engine, expire_on_commit=False)
 
 
+def _object_kind(key: str) -> str:
+    for marker, kind in (("/pdf/", "pdf"), ("/synctex/", "synctex"),
+                         ("/geometry/", "geometry"), ("/manifests/", "manifest")):
+        if marker in key:
+            return kind
+    return "object"
+
+
 def _storage_objects_present(expected: list[tuple[str, int]]) -> bool:
     """Check at most four independent objects within the caller's GC locks.
 
@@ -62,8 +71,16 @@ def _storage_objects_present(expected: list[tuple[str, int]]) -> bool:
     """
     if not 1 <= len(expected) <= 4:
         raise ValueError("Invalid render storage check count")
+
+    def _head(item: tuple[str, int]) -> int:
+        key, _ = item
+        with compile_spans.span("r2_head", object_kind=_object_kind(key)) as span:
+            size = storage_service.head_size(key)
+            span.set("bytes", size)
+            return size
+
     with ThreadPoolExecutor(max_workers=len(expected), thread_name_prefix="render-storage-check") as pool:
-        actual = list(pool.map(storage_service.head_size, [key for key, _ in expected]))
+        actual = list(pool.map(compile_spans.with_active(_head), expected))
     return all(size == required for size, (_, required) in zip(actual, expected, strict=True))
 
 
@@ -131,6 +148,21 @@ async def _record_sweep_telemetry(factory, result: dict[str, Any], started: floa
         return
 
 
+def registration_object_checks(manifest: RenderManifest) -> list[tuple[str, int]]:
+    """Binary objects that still need an existence HEAD under the GC lock.
+
+    The manifest object itself is deliberately excluded: this finalization just
+    wrote a unique content-addressed manifest with a synchronous PUT, and the
+    sweep's ORPHAN_GRACE_SECONDS protects every newly written object. Cached
+    binary objects can be older, so they retain the HEAD check.
+    """
+    return [
+        (reference.key, reference.size)
+        for reference in (manifest.pdf, manifest.synctex, manifest.geometry)
+        if reference
+    ]
+
+
 async def register_manifest(manifest: RenderManifest, factory=None) -> bool:
     engine = None
     if factory is None:
@@ -151,16 +183,27 @@ async def register_manifest(manifest: RenderManifest, factory=None) -> bool:
                 return False
             key = manifest_key(manifest.owner_scope_sha256, manifest.artifact_id)
             references = [manifest.pdf, manifest.synctex, manifest.geometry]
-            for object_key in sorted([key] + [ref.key for ref in references if ref]):
-                await _lock(session, object_key)
+            with compile_spans.span(
+                "finalize_advisory_lock_wait",
+                lock_count=len([ref for ref in references if ref]) + 1,
+            ):
+                for object_key in sorted([key] + [ref.key for ref in references if ref]):
+                    await _lock(session, object_key)
             # GC may have removed an old unreferenced binary after cache lookup
             # but before registration. Holding the same per-object advisory lock
             # ensures that this check and reference commit precede deletion.
-            expected = [(ref.key, ref.size) for ref in references if ref]
-            expected.append((key, len(canonical_json(manifest.model_dump()))))
+            #
+            # The manifest object itself is intentionally not HEADed: this
+            # finalization just wrote a unique, freshly timestamped object with
+            # a synchronous PUT that returned success, so existence is already
+            # established. The 1h ORPHAN_GRACE_SECONDS sweep cannot delete an
+            # object that new. Binary objects may be older cache-reused objects,
+            # so their HEAD checks stay inside the same GC advisory locks.
+            expected = registration_object_checks(manifest)
             if not _storage_objects_present(expected):
                 return False
-            ensure_storage_database()
+            with compile_spans.span("r2_put", object_kind="database_marker", bytes=len(_binding())):
+                ensure_storage_database()
             values = {"artifact_id": manifest.artifact_id, "job_id": manifest.job_id,
                 "owner_epoch": manifest.owner_epoch, "owner_token_sha256": manifest.owner_token_sha256,
                 "owner_scope_kind": manifest.owner_scope_kind, "manifest_key": key,
@@ -169,7 +212,8 @@ async def register_manifest(manifest: RenderManifest, factory=None) -> bool:
                 "payload": manifest.model_dump(), "created_at": datetime.fromtimestamp(manifest.created_at, timezone.utc),
                 "expires_at": min(authority.expires_at, datetime.fromtimestamp(manifest.expires_at, timezone.utc))}
             await session.execute(insert(RenderArtifactManifest).values(**values).on_conflict_do_nothing(index_elements=["artifact_id"]))
-            await session.commit()
+            with compile_spans.span("finalize_manifest_commit"):
+                await session.commit()
             return True
     finally:
         if engine:
