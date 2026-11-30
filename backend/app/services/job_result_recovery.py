@@ -110,7 +110,10 @@ async def recover_terminal_job(
         "error": _OUTPUT_UNAVAILABLE_ERROR if output_unavailable else (
             None if state == "completed" else ("Job cancelled" if state == "cancelled" else "Job failed")
         ),
-        "error_code": "output_unavailable" if output_unavailable else None,
+        "error_code": "output_unavailable" if output_unavailable else payload.get("error_code"),
+        "error_class": payload.get("error_class"),
+        "error_message": payload.get("error_message"),
+        "retryable": payload.get("retryable") if isinstance(payload.get("retryable"), bool) else None,
         "output_unavailable": output_unavailable,
         # A completed finalization row is not by itself authority to publish a
         # candidate PDF.  The arbiter records candidate completions too, so the
@@ -118,6 +121,25 @@ async def recover_terminal_job(
         "pdf_path": None,
         "pdf_size": None,
     }
+
+    # The durable arbiter payload is intentionally compact, but the typed
+    # Compilation row already retains the allowlisted error class and the
+    # compiler's first-error line.  Surface both to API clients instead of the
+    # generic "Job failed" fallback.
+    if state in {"failed", "fenced"}:
+        compilation = await session.scalar(
+            select(Compilation).where(
+                Compilation.job_id == job_id,
+                Compilation.user_id == user_id,
+            )
+        )
+        if compilation is not None:
+            if compilation.error_class:
+                result["error_class"] = compilation.error_class
+            if compilation.error_message:
+                result["error_message"] = compilation.error_message
+            if not result["error_code"]:
+                result["error_code"] = "latex_error"
 
     # A completed arbiter row may have been written before Redis publication.
     # Expose its immutable PDF pointer only if the exact user-owned compilation

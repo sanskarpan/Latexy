@@ -65,7 +65,10 @@ async def test_bootstrap_keeps_existing_lightweight_caps(counter_redis, path, wi
         await limiter.check_rate_limit("user:test", path)
     assert exc.value.status_code == 429
     assert exc.value.detail == f"Rate limit exceeded: {limit} calls per {window}"
-    assert exc.value.headers == {"Retry-After": retry_after}
+    assert exc.value.headers["Retry-After"] == retry_after
+    assert exc.value.headers["X-RateLimit-Limit"] == str(limit)
+    assert exc.value.headers["X-RateLimit-Remaining"] == "0"
+    assert exc.value.headers["X-RateLimit-Window"] in {"60", "3600"}
 
     # The shared lightweight budget cannot be bypassed by rotating these paths.
     for other_path in ("/me", "/config/entitlements", "/config/feature-flags"):
@@ -133,7 +136,13 @@ async def test_middleware_ip_budget_survives_token_rotation(counter_redis):
 
         second = await client.get("/compile", headers={"Authorization": "Bearer rotated-token-two"})
         assert second.status_code == 429
-        assert second.json() == {"error": "Rate limit exceeded: 1200 calls per minute", "retry_after": 60}
+        body = second.json()
+        assert body["error"]["code"] == "rate_limited"
+        assert body["error"]["message"] == "Rate limit exceeded: 1200 calls per minute"
+        assert body["retry_after"] == 60
+        assert second.headers["Retry-After"] == "60"
+        assert second.headers["X-RateLimit-Limit"] == "1200"
+        assert second.headers["X-RateLimit-Remaining"] == "0"
 
 
 async def test_lightweight_ip_pressure_does_not_429_expensive_requests(counter_redis):
@@ -181,4 +190,69 @@ async def test_middleware_routes_bootstrap_to_bounded_lightweight_budget(counter
         response = await client.get("/config/entitlements")
         assert response.status_code == 429
         assert response.headers["Retry-After"] == "60"
-        assert response.json() == {"error": "Rate limit exceeded: 300 calls per minute", "retry_after": 60}
+        body = response.json()
+        assert body["error"]["code"] == "rate_limited"
+        assert body["error"]["message"] == "Rate limit exceeded: 300 calls per minute"
+        assert body["error"]["details"] == {"retry_after": 60}
+        assert body["retry_after"] == 60
+        assert response.headers["X-RateLimit-Limit"] == "300"
+        assert response.headers["X-RateLimit-Window"] == "60"
+
+
+class OperationLimitRedis:
+    """Sorted-set pipeline stand-in for the BYOK operation limiter."""
+
+    def __init__(self, count: int):
+        self.count = count
+
+    def pipeline(self):
+        return self
+
+    def zremrangebyscore(self, *args):
+        return self
+
+    def zcard(self, *args):
+        return self
+
+    def zadd(self, *args):
+        return self
+
+    def expire(self, *args):
+        return self
+
+    async def execute(self):
+        current = self.count
+        self.count += 1
+        return [None, current, None, None]
+
+
+async def test_byok_429_uses_standard_envelope_and_rate_headers(monkeypatch):
+    app = FastAPI()
+    app.add_middleware(rate_limiting.APIKeyRateLimitMiddleware)
+
+    @app.post("/byok/validate")
+    async def validate():
+        return {"valid": False}
+
+    monkeypatch.setattr(
+        rate_limiting.redis_manager,
+        "redis_client",
+        OperationLimitRedis(count=9),
+    )
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        allowed = await client.post("/byok/validate")
+        assert allowed.status_code == 200
+        assert allowed.headers["X-RateLimit-Limit"] == "10"
+        assert allowed.headers["X-RateLimit-Remaining"] == "0"
+
+        rejected = await client.post("/byok/validate")
+        assert rejected.status_code == 429
+        body = rejected.json()
+        assert body["error"]["code"] == "rate_limited"
+        assert body["error"]["details"] == {"retry_after": 300}
+        assert body["retry_after"] == 300
+        assert rejected.headers["Retry-After"] == "300"
+        assert rejected.headers["X-RateLimit-Limit"] == "10"
+        assert rejected.headers["X-RateLimit-Remaining"] == "0"
+        assert rejected.headers["X-RateLimit-Window"] == "300"

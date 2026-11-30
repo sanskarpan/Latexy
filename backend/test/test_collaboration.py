@@ -1277,6 +1277,34 @@ class TestCollabWebSocket:
         assert check.await_count == 3
         assert check.await_args.args == ("f05", ("editor", "owner"))
 
+    def test_general_frame_budget_rejects_before_handler(self) -> None:
+        """Every collab frame type is budgeted before ACL/database work."""
+        resume = MagicMock()
+        resume.id = "00000000-0000-0000-0000-000000000008"
+        resume.user_id = "alice"
+        db = self._db_returning(resume, "Alice")
+        with (
+            patch("app.api.ws_routes._consume_ws_ticket", AsyncMock(return_value="alice")),
+            patch("app.database.connection.get_async_db_session", self._fake_db_session(db)),
+            patch("app.services.collab_manager._subscribe", AsyncMock(return_value=None)),
+            patch("app.api.ws_routes.collab_frame_budget_allowed", return_value=False),
+            patch("app.api.ws_routes.handle_collab_message", AsyncMock()) as handle,
+        ):
+            client = self._client()
+            try:
+                with client.websocket_connect(
+                    "/ws/collab/00000000-0000-0000-0000-000000000008?ticket=owner"
+                ) as ws:
+                    ws.send_bytes(_make_sync_update(b"\x01\x02\x03"))
+                    notice = ws.receive_bytes()
+            finally:
+                client.close()
+
+        assert notice[0] == MSG_PERMISSION_DENIED
+        payload, _ = _decode_varbuffer(notice, 1)
+        assert json.loads(payload)["code"] == "frame_rate_limited"
+        handle.assert_not_awaited()
+
     def test_editor_document_update_is_accepted(self) -> None:
         """The same frame from an editor is persisted and fanned out."""
         resume = MagicMock()

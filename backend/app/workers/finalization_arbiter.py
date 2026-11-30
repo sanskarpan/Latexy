@@ -90,6 +90,7 @@ class FinalizationOutcome(str, Enum):
     ALREADY_COMPLETED = "already_completed"
     NO_ROW = "no_row"
     CANCELLED = "cancelled"
+    ALREADY_CANCELLED = "already_cancelled"
     FENCED = "fenced"
     FAILED = "failed"
     BUSY = "busy"
@@ -722,7 +723,13 @@ async def request_cancel(session, *, job_id: str, reason_code: str = "cancelled"
                 job_id,
                 {"success": False, "job_id": job_id, "cancelled": True},
             )
-        return FinalizationOutcome.CANCELLED
+        # A second cancel must be distinguishable from the call that
+        # linearized the decision: the API returns the existing terminal state
+        # and the event publisher must not append another terminal event.  A
+        # row inserted by this call (the first cancel) is still the winner.
+        if row.id == inserted_row_id:
+            return FinalizationOutcome.CANCELLED
+        return FinalizationOutcome.ALREADY_CANCELLED
     row.cancel_requested = True
     row.state = FinalizationState.CANCELLED.value
     row.terminal_result = FinalizationState.CANCELLED.value

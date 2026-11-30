@@ -1470,7 +1470,10 @@ async def _update_compilation_record(
                             job_id=job_id,
                             reason_code="worker_cancelled",
                         )
-                        if outcome is FinalizationOutcome.CANCELLED:
+                        if outcome in {
+                            FinalizationOutcome.CANCELLED,
+                            FinalizationOutcome.ALREADY_CANCELLED,
+                        }:
                             # Preserve the exact payload that the caller will
                             # pass through publish_job_result's equality
                             # guard, including its cancellation metadata.
@@ -1489,7 +1492,11 @@ async def _update_compilation_record(
                             result_payload=terminal_result,
                         )
                         durable_terminal_status = "failed"
-                    if outcome not in {FinalizationOutcome.ACCEPTED, FinalizationOutcome.CANCELLED}:
+                    if outcome not in {
+                        FinalizationOutcome.ACCEPTED,
+                        FinalizationOutcome.CANCELLED,
+                        FinalizationOutcome.ALREADY_CANCELLED,
+                    }:
                         await session.rollback()
                         return CompilationPersistenceOutcome.STORAGE_FAILURE
 

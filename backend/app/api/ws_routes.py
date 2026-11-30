@@ -31,7 +31,7 @@ from fastapi import Depends, HTTPException
 from fastapi.websockets import WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
-from ..core.event_bus import event_bus
+from ..core.event_bus import InvalidReplayCursor, ReplayError, event_bus
 from ..core.log_sanitize import sanitize_for_log
 from ..core.logging import get_logger
 from ..core.redis import get_redis_client
@@ -40,12 +40,15 @@ from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..services.collab_manager import (
     MAX_CHAT_FRAME_BYTES,
     CollabAccess,
+    _build_permission_denied,
     _safe_chat_label,
+    collab_frame_budget_allowed,
     collab_manager,
     handle_collab_message,
     is_chat_frame,
     notify_if_read_only,
     reset_chat_rate_limit,
+    reset_collab_frame_budget,
 )
 from ..services.entitlement_service import entitlement_service
 from .job_metadata import parse_ownership_metadata
@@ -236,14 +239,42 @@ async def jobs_websocket(websocket: WebSocket) -> None:
                     )
                     continue
 
-                replayed = await event_bus.subscribe(job_id, websocket, last_event_id)
-                subscribed_jobs.add(job_id)
+                # The ack is emitted by the bus only after the Pub/Sub listener
+                # is active and before replay starts, so it is always the first
+                # frame and live events cannot overtake replayed history.
+                async def _send_subscribed_ack(
+                    _job_id: str = job_id,
+                ) -> None:
+                    await websocket.send_json({
+                        "type": "subscribed",
+                        "job_id": _job_id,
+                        "replayed_count": 0,
+                    })
 
-                await websocket.send_json({
-                    "type": "subscribed",
-                    "job_id": job_id,
-                    "replayed_count": replayed,
-                })
+                try:
+                    replayed = await event_bus.subscribe(
+                        job_id,
+                        websocket,
+                        last_event_id,
+                        on_subscribed=_send_subscribed_ack,
+                    )
+                except InvalidReplayCursor as exc:
+                    await _send_error(
+                        websocket,
+                        "invalid_last_event_id",
+                        str(exc),
+                        job_id=job_id,
+                    )
+                    continue
+                except ReplayError as exc:
+                    await _send_error(
+                        websocket,
+                        "replay_unavailable",
+                        str(exc),
+                        job_id=job_id,
+                    )
+                    continue
+                subscribed_jobs.add(job_id)
                 logger.debug(f"WS subscribed to job {job_id} (replayed {replayed})")
 
             elif msg_type == "unsubscribe":
@@ -262,7 +293,14 @@ async def jobs_websocket(websocket: WebSocket) -> None:
                         websocket, "forbidden", "Access denied for this job", job_id=job_id
                     )
                     continue
-                await _request_cancellation(job_id)
+                cancellation = await _request_cancellation(job_id)
+                if cancellation is not None:
+                    await websocket.send_json({
+                        "type": "cancelled",
+                        "job_id": job_id,
+                        "state": cancellation.state,
+                        "message": cancellation.message,
+                    })
 
             elif msg_type == "ping":
                 await websocket.send_json({
@@ -668,6 +706,18 @@ async def collab_websocket(websocket: WebSocket, resume_id: str) -> None:
                 )
                 break
 
+            # Bound every collaboration frame before entitlement/DB/ACL work.
+            # This is the general ingress budget, not the chat-specific limit.
+            if not collab_frame_budget_allowed(client_id, len(data)):
+                await room.send_to(
+                    client_id,
+                    _build_permission_denied(
+                        "frame_rate_limited",
+                        "Too many collaboration frames",
+                    ),
+                )
+                continue
+
             # An established room is not a permanent entitlement. Recheck
             # before processing any update/chat frame after a plan change.
             if not await _collab_capabilities_available(user_id, owner_id):
@@ -694,6 +744,7 @@ async def collab_websocket(websocket: WebSocket, resume_id: str) -> None:
     finally:
         await _stop_background_task(heartbeat_task, "collaboration heartbeat")
         reset_chat_rate_limit(client_id)
+        reset_collab_frame_budget(client_id)
         await room.remove(client_id)
         await collab_manager.maybe_cleanup(resume_id)
         logger.info(
@@ -704,82 +755,30 @@ async def collab_websocket(websocket: WebSocket, resume_id: str) -> None:
         )
 
 
-async def _request_cancellation(job_id: str) -> None:
+async def _request_cancellation(job_id: str):
     """
-    Set the cancellation flag in Redis.  Workers poll is_cancelled()
-    and will stop gracefully.  Also publish a provisional cancelled
-    event so the client gets immediate feedback.
+    Idempotently cancel a job through the shared REST/WS cancellation service.
 
-    Mirrors the REST cancel_job path: the event is assigned a monotonic
-    sequence and written to the Redis Stream (for replay on reconnect)
-    in addition to being published to the live Pub/Sub channel.
+    The durable arbiter is the linearization point; only the first request
+    publishes the single ``job.cancelled`` terminal event.  Repeat requests
+    return the existing terminal state without appending anything.
     """
-    _JOB_TTL = 86400
     try:
         r = await get_redis_client()
-        # The DB arbiter is the cancellation linearization point.  Redis is
-        # updated only after this commit so a worker cannot publish a success
-        # after cancellation and still be considered refundable.
         from ..database.connection import get_async_db_session
-        from ..workers.finalization_arbiter import FinalizationOutcome
-        from ..workers.finalization_arbiter import request_cancel as request_cancel_finalization
-        from ..workers.job_lifecycle import request_cancel_async
+        from ..services.job_cancellation import request_job_cancellation
 
         async with get_async_db_session() as session:
-            db_cancel = await request_cancel_finalization(session, job_id=job_id)
-            await session.commit()
-        if db_cancel in {
-            FinalizationOutcome.ALREADY_COMPLETED,
-            FinalizationOutcome.FAILED,
-            FinalizationOutcome.FENCED,
-        }:
-            return
-        await r.set(f"latexy:job:{job_id}:cancel", "1", ex=3600)
-        await request_cancel_async(r, job_id)
-        cancel_result = {"success": False, "job_id": job_id, "cancelled": True}
-        await r.set(
-            f"latexy:job:{job_id}:state",
-            json.dumps({"status": "cancelled", "stage": "cancelled", "percent": 100, "last_updated": time.time()}),
-            ex=_JOB_TTL,
-        )
-        await r.set(f"latexy:job:{job_id}:result", json.dumps(cancel_result), ex=_JOB_TTL)
-
-        event_id = str(uuid.uuid4())
-        seq_key = f"latexy:job:{job_id}:seq"
-        seq = await r.incr(seq_key)
-        await r.expire(seq_key, _JOB_TTL)
-
-        cancel_event = {
-            "event_id": event_id,
-            "job_id": job_id,
-            "timestamp": time.time(),
-            "sequence": seq,
-            "type": "job.cancelled",
-        }
-        payload_json = json.dumps(cancel_event)
-
-        stream_key = f"latexy:stream:{job_id}"
-        entry_id = await r.xadd(
-            stream_key,
-            {
-                "payload": payload_json,
-                "type": "job.cancelled",
-                "sequence": str(seq),
-                "event_id": event_id,
-            },
-            maxlen=10000,
-            approximate=True,
-        )
-        await r.expire(stream_key, _JOB_TTL)
-
-        await r.publish(
-            f"latexy:events:{job_id}",
-            json.dumps({"type": "event", "event": cancel_event, "stream_id": entry_id}),
-        )
-        logger.info(f"Cancellation requested for job {sanitize_for_log(job_id)}")
+            return await request_job_cancellation(
+                session,
+                r,
+                job_id,
+                reason_code="ws_cancelled",
+            )
     except Exception as exc:
         logger.error(
-            "Failed to set cancel flag for job %s",
+            "Failed to cancel job %s",
             sanitize_for_log(job_id),
             extra={"error_type": type(exc).__name__},
         )
+        return None

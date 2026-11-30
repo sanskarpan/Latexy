@@ -772,3 +772,48 @@ class TestDeveloperAPI:
             headers={"Authorization": f"Bearer {other_session}"},
         )
         assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_failed_terminal_exposes_typed_compiler_error(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    """R-D05: developer API results carry the compiler error class/message."""
+    await _ensure_developer_api_schema(db_session)
+    user_id, _ = await _create_user(db_session, plan="pro")
+    session_token = await _create_session(db_session, user_id)
+    created = await _create_key(client, session_token, name="Typed failure key")
+    job_id = str(uuid.uuid4())
+    db_session.add(
+        Compilation(
+            id=str(uuid.uuid4()),
+            job_id=job_id,
+            user_id=user_id,
+            status="failed",
+            error_class="engine",
+            error_message="! Undefined control sequence.",
+        )
+    )
+    db_session.add(
+        JobFinalization(
+            job_id=job_id,
+            user_id=user_id,
+            state="failed",
+            terminal_result="failed",
+            result_payload={"success": False, "error_code": "latex_error"},
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        )
+    )
+    await db_session.commit()
+
+    response = await client.get(
+        f"/api/v1/jobs/{job_id}",
+        headers={"Authorization": f"Bearer {created['full_key']}"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "failed"
+    assert body["error_code"] == "latex_error"
+    assert body["error_class"] == "engine"
+    assert body["error_message"] == "! Undefined control sequence."

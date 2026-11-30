@@ -290,6 +290,30 @@ class TestCancelRedisState:
             data = resp.json()
             assert data.get("success") is True
 
+    async def test_repeat_cancel_returns_existing_state_and_one_terminal_event(
+        self, client: AsyncClient
+    ):
+        job_id = str(uuid.uuid4())
+        await _seed_anonymous_job_meta(job_id)
+
+        first = await client.delete(f"/jobs/{job_id}")
+        second = await client.delete(f"/jobs/{job_id}")
+
+        assert first.status_code == 200
+        assert first.json()["message"] == "Cancellation requested"
+        assert second.status_code == 200
+        assert second.json()["message"] == "Job already cancelled"
+        assert second.json()["state"] == "cancelled"
+
+        r = await get_redis_client()
+        entries = await r.xrange(f"latexy:stream:{job_id}")
+        cancelled = [
+            fields
+            for _entry_id, fields in entries
+            if fields.get("type") == "job.cancelled"
+        ]
+        assert len(cancelled) == 1
+
 
 # ---------------------------------------------------------------------------
 # Multi-job isolation

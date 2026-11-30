@@ -71,7 +71,7 @@ async def test_repeated_cancel_is_idempotent_and_preserves_cancelled_compilation
         assert await request_cancel(session, job_id=job_id) is FinalizationOutcome.CANCELLED
         await session.commit()
     async with db_session_factory() as session:
-        assert await request_cancel(session, job_id=job_id) is FinalizationOutcome.CANCELLED
+        assert await request_cancel(session, job_id=job_id) is FinalizationOutcome.ALREADY_CANCELLED
         await session.commit()
 
     async with db_session_factory() as session:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 import uuid
-from typing import Annotated, Dict, Optional
+from typing import Annotated, Any, Dict, Optional
 
 from fastapi import Depends, Header, HTTPException
 from fastapi.responses import FileResponse
@@ -128,6 +128,11 @@ class V1JobResponse(BaseModel):
     poll_url: str
     result: Optional[Dict] = None
     error: Optional[str] = None
+    # Typed terminal diagnostics mirror the first-party job result endpoint.
+    error_code: Optional[str] = None
+    error_class: Optional[str] = None
+    error_message: Optional[str] = None
+    retryable: Optional[bool] = None
     pdf_url: Optional[str] = None
 
 
@@ -522,6 +527,20 @@ async def get_job_v1(
                 raise HTTPException(status_code=503, detail="Job status temporarily unavailable") from exc
     pdf_url = f"/api/v1/jobs/{job_id}/pdf" if pdf_available and result and result.get("success") else None
 
+    terminal_error: dict[str, Any] = {}
+    if result and not result.get("success"):
+        terminal_error = {
+            "error_code": (recovery or {}).get("error_code") or result.get("error_code"),
+            "error_class": (recovery or {}).get("error_class") or result.get("error_class"),
+            "error_message": (
+                (recovery or {}).get("error_message")
+                or result.get("error_message")
+                or result.get("latex_error_line")
+                or result.get("error")
+            ),
+            "retryable": result.get("retryable") if isinstance(result.get("retryable"), bool) else None,
+        }
+
     return V1JobResponse(
         job_id=job_id,
         status=state.get("status", "queued"),
@@ -533,6 +552,7 @@ async def get_job_v1(
             else recovery["error"] if recovery else "Job failed"
         ),
         pdf_url=pdf_url,
+        **terminal_error,
     )
 
 
