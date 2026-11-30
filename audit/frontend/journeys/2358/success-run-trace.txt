@@ -1,0 +1,56 @@
+﻿nav: https://test.checkout.dodopayments.com/session/cks_0Nt3uRLnkpaJ7r1GpDJ7k
+nav: https://test.checkout.dodopayments.com/session/cks_0Nt3uRLnkpaJ7r1GpDJ7k
+response: 200 POST https://api.custom.hs.dodopayments.com/payments/session_tokens
+response: 200 POST https://api.custom.hs.dodopayments.com/payments/session_tokens
+layout: v2-iframe
+v2 pay enabled: true
+values: [{"aria":"Card number","id":"","v":"4576 2389 1277 1450","invalid":"false"},{"aria":"Expiry","id":"","v":"06 / 32","invalid":"false"},{"aria":"Security code","id":"","v":"123","invalid":"false"},{"aria":"Full Name","id":"dodo-full-name","v":"Quincy Adair Sandbox","invalid":"false"},{"aria":"Country","id":"dodo-billing-country","v":"IN","invalid":"false"},{"aria":"Zip Code","id":"dodo-billing-zipcode","v":"110001","invalid":"false"},{"aria":null,"id":"","v":"on","invalid":null}]
+clicked Pay
+response: 200 POST https://api.custom.hs.dodopayments.com/payments/pay_0Nt3uXc2YFpuQm5YuCRE4/confirm
+response: 200 GET https://api.custom.hs.dodopayments.com/payments/redirect/pay_0Nt3uXc2YFpuQm5YuCRE4/merchant_1732168295/pay_0Nt3uXc2YFpuQm5YuCRE4_1
+nav: https://api.custom.hs.dodopayments.com/payments/redirect/pay_0Nt3uXc2YFpuQm5YuCRE4/merchant_1732168295/pay_0Nt3uXc2YFpuQm5YuCRE4_1
+response: 200 GET https://payments-test.cashfree.com/subs-checkout/checkout/simulator/CARD/b89JCN4MzUIJiOicGbhJCLiQ1VKJiOiAXe0Jye.Lc0nIsxWduJiOiUGc5RFduVWb5FGciwyN4kDNyYDO5cTM6ICc4VmIsICbsVnbiojIklkbhxGciwSO4MjNyMDMxojIklEduFGajJXZtJCLiYz
+nav: https://payments-test.cashfree.com/subs-checkout/checkout/simulator/CARD/b89JCN4MzUIJiOicGbhJCLiQ1VKJiOiAXe0Jye.Lc0nIsxWduJiOiUGc5RFduVWb5FGciwyN4kDNyYDO5cTM6ICc4VmIsICbsVnbiojIklkbhxGciwSO4MjNyMDMxojIklEduFGajJXZtJCLiYzM3YzM2ETM0cTO1gjN4ADO0EjI6ICZJV2YuVmclZWZSJWdzJye.5q1rS7Q7uGrO3qLWzO10JUj1GxcPQRaR4BfY-mgQtjMlLA0Nc8UqMV8OXXkNYpZOiF?auth_id=1480868598065948160
+nav: https://payments-test.cashfree.com/subs-checkout/checkout/simulator/CARD/b89JCN4MzUIJiOicGbhJCLiQ1VKJiOiAXe0Jye.Lc0nIsxWduJiOiUGc5RFduVWb5FGciwyN4kDNyYDO5cTM6ICc4VmIsICbsVnbiojIklkbhxGciwSO4MjNyMDMxojIklEduFGajJXZtJCLiYzM3YzM2ETM0cTO1gjN4ADO0EjI6ICZJV2YuVmclZWZSJWdzJye.5q1rS7Q7uGrO3qLWzO10JUj1GxcPQRaR4BfY-mgQtjMlLA0Nc8UqMV8OXXkNYpZOiF?auth_id=1480868598065948160
+simulator URL: https://payments-test.cashfree.com/subs-checkout/checkout/simulator/CARD/b89JCN4MzUIJiOicGbhJCLiQ1VKJiOiAXe0Jye.Lc0nIsxWduJiOiUGc5RFduVWb5FGciwyN4kDNyYDO5cTM6ICc4VmIsICbsVnbiojIklkbhxGciwSO4MjNyMDMxojIklEduFGajJXZtJCLiYzM3YzM2ETM0cTO1gjN4ADO0EjI6ICZJV2YuVmclZWZSJWdzJye.5q1rS7Q7uGrO3qLWzO10JUj1GxcPQRaR4BfY-mgQtjMlLA0Nc8UqMV8OXXkNYpZOiF?auth_id=1480868598065948160
+response: 200 GET https://cashfreelogo.cashfree.com/cashfreepayments/favicon_new.ico
+SIM TEXT:
+ Simulator - CARD
+This is a Payment Gateway simulating service and no actual debit occurs. Click on the respective button to send the response.
+Simulate Failure
+Simulate Success
+Powered by
+clicked Simulate Success
+response: 200 POST https://payments-test.cashfree.com/sbcuiapi/api/v1/checkout/simulator/1480868598065948160
+nav: https://payments-test.cashfree.com/redirect?state=mandateAuthorizationCallback
+response: 200 GET https://cashfreelogo.cashfree.com/cashfreepayments/favicon_new.ico
+response: 200 POST https://payments-test.cashfree.com/subs-checkout/checkout/status/b89JCN4MzUIJiOicGbhJCLiQ1VKJiOiAXe0Jye.Lc0nIsxWduJiOiUGc5RFduVWb5FGciwyN4kDNyYDO5cTM6ICc4VmIsICbsVnbiojIklkbhxGciwSO4MjNyMDMxojIklEduFGajJXZtJCLiYzM3YzM2ET
+nav: https://payments-test.cashfree.com/subs-checkout/checkout/status/b89JCN4MzUIJiOicGbhJCLiQ1VKJiOiAXe0Jye.Lc0nIsxWduJiOiUGc5RFduVWb5FGciwyN4kDNyYDO5cTM6ICc4VmIsICbsVnbiojIklkbhxGciwSO4MjNyMDMxojIklEduFGajJXZtJCLiYzM3YzM2ETM0cTO1gjN4ADO0EjI6ICZJV2YuVmclZWZSJWdzJye.5q1rS7Q7uGrO3qLWzO10JUj1GxcPQRaR4BfY-mgQtjMlLA0Nc8UqMV8OXXkNYpZOiF
+nav: https://payments-test.cashfree.com/subs-checkout/checkout/status/b89JCN4MzUIJiOicGbhJCLiQ1VKJiOiAXe0Jye.Lc0nIsxWduJiOiUGc5RFduVWb5FGciwyN4kDNyYDO5cTM6ICc4VmIsICbsVnbiojIklkbhxGciwSO4MjNyMDMxojIklEduFGajJXZtJCLiYzM3YzM2ETM0cTO1gjN4ADO0EjI6ICZJV2YuVmclZWZSJWdzJye.5q1rS7Q7uGrO3qLWzO10JUj1GxcPQRaR4BfY-mgQtjMlLA0Nc8UqMV8OXXkNYpZOiF
+response: 200 GET https://cashfreelogo.cashfree.com/cashfreepayments/favicon_new.ico
+response: 200 GET https://payments-test.cashfree.com/sbcuiapi/api/v1/checkout/merchant
+response: 200 GET https://payments-test.cashfree.com/sbcuiapi/api/v1/checkout/subscription
+response: 200 GET https://payments-test.cashfree.com/sbcuiapi/api/v1/checkout/subscription-and-auth-details
+response: 200 POST https://payments-test.cashfree.com/sbcuiapi/api/v1/checkout/amplitude-event
+nav: https://payments-test.cashfree.com/redirect?state=mandateRedirect
+response: 200 GET https://cashfreelogo.cashfree.com/cashfreepayments/favicon_new.ico
+response: 302 POST https://api.custom.hs.dodopayments.com/payments/pay_0Nt3uXc2YFpuQm5YuCRE4/merchant_1732168295/redirect/response/cashfree
+nav: https://test.checkout.dodopayments.com/status/pay_0Nt3uXc2YFpuQm5YuCRE4/wallet-return?status=succeeded&payment_id=pay_0Nt3uXc2YFpuQm5YuCRE4&payment_intent_client_secret=REDACTED&amount=19900&manual_retry_allowed=false&signature=REDACTED&signature_algorithm=HMAC-SHA512
+left cashfree: https://test.checkout.dodopayments.com/status/pay_0Nt3uXc2YFpuQm5YuCRE4/wallet-return?status=succeeded&payment_id=pay_0Nt3uXc2YFpuQm5YuCRE4&payment_intent_client_secret=REDACTED&amount=19900&manual_retry_allowed=false&signature=REDACTED&signature_algorithm=HMAC-SHA512
+nav: https://test.checkout.dodopayments.com/status/pay_0Nt3uXc2YFpuQm5YuCRE4/wallet-return?status=succeeded&payment_id=pay_0Nt3uXc2YFpuQm5YuCRE4&payment_intent_client_secret=REDACTED&amount=19900&manual_retry_allowed=false&signature=REDACTED&signature_algorithm=HMAC-SHA512
+nav: https://test.checkout.dodopayments.com/status/w3jI0ryG/succeeded
+nav: https://test.checkout.dodopayments.com/status/w3jI0ryG/succeeded
+nav: chrome-error://chromewebdata/
+FINAL URL: chrome-error://chromewebdata/
+FINAL TEXT:
+ This site canΓÇÖt be reached
+
+localhost refused to connect.
+
+Try:
+
+Checking the connection
+Checking the proxy and the firewall
+ERR_CONNECTION_REFUSED
+Reload
+Details

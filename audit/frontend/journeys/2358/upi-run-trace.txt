@@ -1,0 +1,30 @@
+﻿nav: https://test.checkout.dodopayments.com/session/cks_0Nt3uyoEqt3geuRyuK6KR
+nav: https://test.checkout.dodopayments.com/session/cks_0Nt3uyoEqt3geuRyuK6KR
+response: 200 POST https://api.custom.hs.dodopayments.com/payments/session_tokens
+response: 200 POST https://api.custom.hs.dodopayments.com/payments/session_tokens
+pay button: { text: 'Pay Now', disabled: 'false' }
+clicked UPI Pay Now
+response: 200 POST https://api.custom.hs.dodopayments.com/payments/pay_0Nt3vHDBMzeQOj3i7Oc7H/confirm
+response: 200 GET https://api.custom.hs.dodopayments.com/payments/redirect/pay_0Nt3vHDBMzeQOj3i7Oc7H/merchant_1732168295/pay_0Nt3vHDBMzeQOj3i7Oc7H_1
+nav: https://api.custom.hs.dodopayments.com/payments/redirect/pay_0Nt3vHDBMzeQOj3i7Oc7H/merchant_1732168295/pay_0Nt3vHDBMzeQOj3i7Oc7H_1
+response: 200 GET https://payments-test.cashfree.com/subs-checkout/checkout/simulator/UPI/3R9JCN4MzUIJiOicGbhJCLiQ1VKJiOiAXe0Jye.es0nIsxWduJiOiUGc5RFduVWb5FGciwSNxITNyYDO5cTM6ICc4VmIsICbsVnbiojIklkbhxGciwSO4MjNyMDMxojIklEduFGajJXZtJCLiQDO
+nav: https://payments-test.cashfree.com/subs-checkout/checkout/simulator/UPI/3R9JCN4MzUIJiOicGbhJCLiQ1VKJiOiAXe0Jye.es0nIsxWduJiOiUGc5RFduVWb5FGciwSNxITNyYDO5cTM6ICc4VmIsICbsVnbiojIklkbhxGciwSO4MjNyMDMxojIklEduFGajJXZtJCLiQDO1cDNxgTMxUTN1kjN4ADO0EjI6ICZJV2YuVmclZWZSJWdzJye.y2HOj2rKgBJz91u7L7m92PveldJcZvt_lqDL-jp4hk52fjOMjouS4QQkXuO_9LPW8p?auth_id=1480869556071964160
+nav: https://payments-test.cashfree.com/subs-checkout/checkout/simulator/UPI/3R9JCN4MzUIJiOicGbhJCLiQ1VKJiOiAXe0Jye.es0nIsxWduJiOiUGc5RFduVWb5FGciwSNxITNyYDO5cTM6ICc4VmIsICbsVnbiojIklkbhxGciwSO4MjNyMDMxojIklEduFGajJXZtJCLiQDO1cDNxgTMxUTN1kjN4ADO0EjI6ICZJV2YuVmclZWZSJWdzJye.y2HOj2rKgBJz91u7L7m92PveldJcZvt_lqDL-jp4hk52fjOMjouS4QQkXuO_9LPW8p?auth_id=1480869556071964160
+response: 200 GET https://cashfreelogo.cashfree.com/cashfreepayments/favicon_new.ico
+URL after pay: https://payments-test.cashfree.com/subs-checkout/checkout/simulator/UPI/3R9JCN4MzUIJiOicGbhJCLiQ1VKJiOiAXe0Jye.es0nIsxWduJiOiUGc5RFduVWb5FGciwSNxITNyYDO5cTM6ICc4VmIsICbsVnbiojIklkbhxGciwSO4MjNyMDMxojIklEduFGajJXZtJCLiQDO1cDNxgTMxUTN1kjN4ADO0EjI6ICZJV2YuVmclZWZSJWdzJye.y2HOj2rKgBJz91u7L7m92PveldJcZvt_lqDL-jp4hk52fjOMjouS4QQkXuO_9LPW8p?auth_id=1480869556071964160
+PAGES: [
+  'https://payments-test.cashfree.com/subs-checkout/checkout/simulator/UPI/3R9JCN4MzUIJiOicGbhJCLiQ1VKJiOiAXe0Jye.es0nIsxWduJiOiUGc5RFduVWb5FGciwSNxITNyYDO5cTM6ICc4VmIsICbsVnbiojIklkbhxGciwSO4MjNyMDMxojIklEduFGajJXZtJCLiQDO1cDNxgTMxUTN1kjN4ADO0EjI6ICZJV2YuVmclZWZSJWdzJye.y2HOj2rKgBJz91u7L7m92PveldJcZvt_lqDL-jp4hk52fjOMjouS4QQkXuO_9LPW8p?auth_id=1480869556071964160'
+]
+TEXT after pay:
+ Simulator - UPI
+This is a Payment Gateway simulating service and no actual debit occurs. Click on the respective button to send the response.
+Simulate Failure
+Simulate Success
+Powered by
+NAVS: [
+  "https://test.checkout.dodopayments.com/session/cks_0Nt3uyoEqt3geuRyuK6KR",
+  "https://test.checkout.dodopayments.com/session/cks_0Nt3uyoEqt3geuRyuK6KR",
+  "https://api.custom.hs.dodopayments.com/payments/redirect/pay_0Nt3vHDBMzeQOj3i7Oc7H/merchant_1732168295/pay_0Nt3vHDBMzeQOj3i7Oc7H_1",
+  "https://payments-test.cashfree.com/subs-checkout/checkout/simulator/UPI/3R9JCN4MzUIJiOicGbhJCLiQ1VKJiOiAXe0Jye.es0nIsxWduJiOiUGc5RFduVWb5FGciwSNxITNyYDO5cTM6ICc4VmIsICbsVnbiojIklkbhxGciwSO4MjNyMDMxojIklEduFGajJXZtJCLiQDO1cDNxgTMxUTN1kjN4ADO0EjI6ICZJV2YuVmclZWZSJWdzJye.y2HOj2rKgBJz91u7L7m92PveldJcZvt_lqDL-jp4hk52fjOMjouS4QQkXuO_9LPW8p?auth_id=1480869556071964160",
+  "https://payments-test.cashfree.com/subs-checkout/checkout/simulator/UPI/3R9JCN4MzUIJiOicGbhJCLiQ1VKJiOiAXe0Jye.es0nIsxWduJiOiUGc5RFduVWb5FGciwSNxITNyYDO5cTM6ICc4VmIsICbsVnbiojIklkbhxGciwSO4MjNyMDMxojIklEduFGajJXZtJCLiQDO1cDNxgTMxUTN1kjN4ADO0EjI6ICZJV2YuVmclZWZSJWdzJye.y2HOj2rKgBJz91u7L7m92PveldJcZvt_lqDL-jp4hk52fjOMjouS4QQkXuO_9LPW8p?auth_id=1480869556071964160"
+]
