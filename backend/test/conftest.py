@@ -114,6 +114,10 @@ os.environ["CELERY_RESULT_BACKEND"] = _TEST_REDIS_URL
 os.environ["OPENAI_API_KEY"] = ""  # always disable live LLM in tests — use mocks instead
 os.environ["RESEND_API_KEY"] = ""  # invitations/digests must never email real recipients from tests
 os.environ.setdefault("RATE_LIMIT_ENABLED", "false")
+# Compile admission is Redis-backed and session-scoped. Individual admission
+# tests opt in with monkeypatch; ordinary submission tests must not accumulate
+# reservations for mocked workers that never start.
+os.environ.setdefault("COMPILE_ADMISSION_ENABLED", "false")
 # DEBUG=true in tests to get verbose error messages in responses.
 # Production validation is tested explicitly in test_health.py via DEBUG=false assertions.
 os.environ.setdefault("DEBUG", "true")

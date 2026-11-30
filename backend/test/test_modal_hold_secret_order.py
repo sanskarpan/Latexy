@@ -129,6 +129,10 @@ def _execute_secret_assembly(tree: ast.Module, opaque: dict[str, dict[str, str]]
         "_redis_secret_name": "backup-redis",
         "_DEPLOYMENT_TRAFFIC_HOLD_VALUE": hold,
         "_MODAL_TRAFFIC_RELEASE_APPROVED_SHA": "b" * 40,
+        # The hold secret also binds the compile-pool snapshot. An empty
+        # mapping keeps this secret-precedence test focused on the three
+        # canonical hold values.
+        "_compile_pool_binding_env": {},
     }
     exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), "secret_assembly", "exec"), namespace)
     namespace["_fake_modal"] = fake_modal
@@ -141,9 +145,16 @@ def test_hold_binding_is_a_single_canonical_override_after_every_other_secret() 
     call = _modal_secret_call(hold_assignment, "from_dict")
     assert call is not None and len(call.args) == 1
     binding = call.args[0]
-    assert isinstance(binding, ast.Dict) and len(binding.keys) == 3
-    bindings = {key.value: value for key, value in zip(binding.keys, binding.values)}
+    assert isinstance(binding, ast.Dict) and len(binding.keys) == 4
+    bindings = {
+        key.value: value
+        for key, value in zip(binding.keys, binding.values)
+        if isinstance(key, ast.Constant)
+    }
     assert set(bindings) == {"MODAL_DEPLOYMENT_TRAFFIC_HOLD", "MODAL_REDIS_SECRET_NAME", "MODAL_TRAFFIC_RELEASE_APPROVED_SHA"}
+    starred = [value for key, value in zip(binding.keys, binding.values) if key is None]
+    assert len(starred) == 1
+    assert isinstance(starred[0], ast.Name) and starred[0].id == "_compile_pool_binding_env"
     assert isinstance(bindings["MODAL_DEPLOYMENT_TRAFFIC_HOLD"], ast.Name)
     assert bindings["MODAL_DEPLOYMENT_TRAFFIC_HOLD"].id == "_DEPLOYMENT_TRAFFIC_HOLD_VALUE"
     assert isinstance(bindings["MODAL_REDIS_SECRET_NAME"], ast.Name)

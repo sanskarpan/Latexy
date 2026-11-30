@@ -239,8 +239,21 @@ class PublicArtifactRouteTests(unittest.IsolatedAsyncioTestCase):
     async def test_compile_admission_binds_accepted_compilation_for_durable_recovery(self):
         db = _AdmissionSession()
         api_key = SimpleNamespace(user_id=USER_ID, id="developer-key")
+        admission = public_api_routes.CompileAdmissionDecision(
+            allowed=True,
+            reason="admitted",
+            queue_position=1,
+            queue_depth=1,
+            in_flight=0,
+            max_queue_depth=8,
+            max_in_flight=10,
+            max_pending=18,
+            retry_after_seconds=None,
+        )
         with (
             patch.object(public_api_routes, "_authorize", new=AsyncMock(return_value=("pro", None))),
+            patch.object(public_api_routes, "get_redis_client", new=AsyncMock(return_value=object())),
+            patch.object(public_api_routes, "reserve_compile_admission_async", new=AsyncMock(return_value=admission)),
             patch.object(public_api_routes, "_write_initial_redis_state", new=AsyncMock()),
             patch.object(public_api_routes, "_mark_dispatch_started", new=AsyncMock()),
             patch.object(public_api_routes, "_mark_dispatch_accepted", new=AsyncMock()),

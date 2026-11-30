@@ -145,6 +145,7 @@ def test_invoking_tuple_reaches_both_api_and_compile_worker_images(monkeypatch, 
     namespace = {"os": os, "re": __import__("re"), "texlive_image": Image(),
                  "deployment_traffic_held": deployment_traffic_held,
                  "modal_redis_secret_name": modal_redis_secret_name,
+                 "_compile_pool_binding_env": {},
                  "_BACKEND_DIR": ROOT / "backend", "_IGNORE": []}
     exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), "image_inputs", "exec"), namespace)
     for image_name in ("api_image", "latex_image"):
@@ -203,6 +204,7 @@ def test_verified_deploy_sha_reaches_both_api_and_compile_worker_images(monkeypa
     namespace = {"os": os, "re": __import__("re"), "texlive_image": Image(),
                  "deployment_traffic_held": deployment_traffic_held,
                  "modal_redis_secret_name": modal_redis_secret_name,
+                 "_compile_pool_binding_env": {},
                  "_BACKEND_DIR": ROOT / "backend", "_IGNORE": []}
     exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), "image_inputs", "exec"), namespace)
     for image_name in ("api_image", "latex_image"):

@@ -67,6 +67,24 @@ class Settings(BaseSettings):
     COMPILE_TIMEOUT_PRO: int = 240
     COMPILE_TIMEOUT_BYOK: int = 240
 
+    # Product-side compile admission paired with the Modal warm pool. The
+    # in-flight bound comes from the compile worker's configured
+    # ``max_containers``; this setting only bounds the waiting backlog, so
+    # accepted work can never grow without limit. A reservation older than the
+    # TTL is treated as abandoned (worker/API crash) and pruned.
+    COMPILE_ADMISSION_ENABLED: bool = True
+    COMPILE_ADMISSION_MAX_QUEUE_DEPTH: int = Field(default=8, ge=0, le=500)
+    COMPILE_ADMISSION_RETRY_AFTER_SECONDS: int = Field(default=10, ge=1, le=300)
+    COMPILE_ADMISSION_RESERVATION_TTL_SECONDS: int = Field(default=1800, ge=60, le=7200)
+
+    # Optional ``Idempotency-Key`` on job submission. A claim is held briefly
+    # while the first request is in flight, then retained for the replay window
+    # after acceptance. Replays return the original job id without a second
+    # charge or dispatch.
+    JOB_IDEMPOTENCY_ENABLED: bool = True
+    JOB_IDEMPOTENCY_CLAIM_TTL_SECONDS: int = Field(default=60, ge=5, le=600)
+    JOB_IDEMPOTENCY_RESULT_TTL_SECONDS: int = Field(default=86400, ge=60, le=604800)
+
     # Docker
     LATEX_DOCKER_IMAGE: str = "texlive/texlive:latest"
     # The LaTeX engine runs in that image when a docker CLI is available. When it is
@@ -784,6 +802,18 @@ class Settings(BaseSettings):
             raise ValueError(
                 "REDIS_CAPACITY_WARNING_RATIO must be lower than "
                 "REDIS_CAPACITY_CRITICAL_RATIO."
+            )
+
+        if self.COMPILE_ADMISSION_RESERVATION_TTL_SECONDS <= self.COMPILE_ADMISSION_RETRY_AFTER_SECONDS:
+            raise ValueError(
+                "COMPILE_ADMISSION_RESERVATION_TTL_SECONDS must exceed "
+                "COMPILE_ADMISSION_RETRY_AFTER_SECONDS."
+            )
+
+        if self.JOB_IDEMPOTENCY_RESULT_TTL_SECONDS <= self.JOB_IDEMPOTENCY_CLAIM_TTL_SECONDS:
+            raise ValueError(
+                "JOB_IDEMPOTENCY_RESULT_TTL_SECONDS must exceed "
+                "JOB_IDEMPOTENCY_CLAIM_TTL_SECONDS."
             )
 
         capacity_credentials = (

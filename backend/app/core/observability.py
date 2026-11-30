@@ -99,6 +99,77 @@ COMPILE_PAGES = Histogram(
     buckets=(1, 2, 3, 4, 5, 8, 12, 20),
 )
 
+# ── Compile admission metrics (#2337 decision 4) ─────────────────────────────
+# Fixed decision labels only. Job ids, sources, users and documents never
+# become labels or log fields.
+COMPILE_ADMISSION_DECISIONS_TOTAL = Counter(
+    "latexy_compile_admission_decisions_total",
+    "Compile admission decisions by bounded outcome.",
+    ["decision"],  # admitted|already_reserved|queue_full|disabled|unavailable
+)
+COMPILE_ADMISSION_QUEUE_DEPTH = Gauge(
+    "latexy_compile_admission_queue_depth",
+    "Compile jobs admitted but not yet started (waiting backlog).",
+)
+COMPILE_ADMISSION_IN_FLIGHT = Gauge(
+    "latexy_compile_admission_in_flight",
+    "Compile jobs that have started and not yet released their slot.",
+)
+COMPILE_ADMISSION_SPAWN_BACKLOG = Gauge(
+    "latexy_compile_admission_spawn_backlog",
+    "Waiting compile jobs with no free slot within the configured pool maximum.",
+)
+COMPILE_ADMISSION_QUEUE_WAIT_SECONDS = Histogram(
+    "latexy_compile_admission_queue_wait_seconds",
+    "Time from compile admission reservation to worker start.",
+    buckets=(.01, .05, .1, .25, .5, 1, 2, 5, 10, 20, 40, 90, 180),
+)
+COMPILE_ACQUISITIONS_TOTAL = Counter(
+    "latexy_compile_acquisitions_total",
+    "Compile tasks by container acquisition kind.",
+    ["kind"],  # cold|warm
+)
+
+_COMPILE_ADMISSION_DECISIONS = frozenset({
+    "admitted", "already_reserved", "queue_full", "disabled", "unavailable",
+})
+_COMPILE_ACQUISITION_KINDS = frozenset({"cold", "warm"})
+
+
+def record_compile_admission_decision(decision: str) -> None:
+    """Count one admission decision using a fixed, low-cardinality label."""
+    if decision in _COMPILE_ADMISSION_DECISIONS:
+        COMPILE_ADMISSION_DECISIONS_TOTAL.labels(decision=decision).inc()
+
+
+def set_compile_admission_gauges(
+    *, queue_depth: int, in_flight: int, spawn_backlog: int,
+) -> None:
+    """Publish bounded admission gauges; negative values are ignored."""
+    for gauge, value in (
+        (COMPILE_ADMISSION_QUEUE_DEPTH, queue_depth),
+        (COMPILE_ADMISSION_IN_FLIGHT, in_flight),
+        (COMPILE_ADMISSION_SPAWN_BACKLOG, spawn_backlog),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            continue
+        gauge.set(value)
+
+
+def observe_compile_queue_wait(seconds: float) -> None:
+    """Observe reservation-to-start wait; invalid values are ignored."""
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+        return
+    if seconds < 0 or seconds != seconds or seconds == float("inf"):
+        return
+    COMPILE_ADMISSION_QUEUE_WAIT_SECONDS.observe(seconds)
+
+
+def record_compile_acquisition(kind: str) -> None:
+    """Count a cold or warm compile-worker acquisition."""
+    if kind in _COMPILE_ACQUISITION_KINDS:
+        COMPILE_ACQUISITIONS_TOTAL.labels(kind=kind).inc()
+
 # ── ATS scoring metrics ──────────────────────────────────────────────────────
 ATS_SCORES_TOTAL = Counter(
     "latexy_ats_scores_total",
