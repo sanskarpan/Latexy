@@ -209,7 +209,7 @@ async def test_d14_anonymous_disabled_operation_keeps_existing_pre_auth_denial(o
 def sandbox_provider(monkeypatch):
     create = AsyncMock()
     provider = Mock(return_value=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))))
-    key = AsyncMock(return_value=SimpleNamespace(key="sandbox-dummy-key"))
+    key = AsyncMock(return_value=ai_routes.ResolvedAIKey("sandbox-dummy-key", byok=True))
     ticket = object()
     charge = AsyncMock(return_value=ticket)
     refund = AsyncMock()
