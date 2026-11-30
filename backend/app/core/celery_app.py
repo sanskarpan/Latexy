@@ -829,6 +829,42 @@ def _extract_job_id(args, kwargs) -> str | None:
     return None
 
 
+# Only tasks whose retry needs identifiers/scalars are replayable from a DLQ
+# entry. Compile/LLM tasks carry user content that must not be retained for
+# seven days, so they remain list/resolve-only.
+_SAFE_DLQ_RETRY_TASKS = frozenset(
+    {
+        "app.workers.cleanup_worker.cleanup_temp_files_task",
+        "app.workers.cleanup_worker.cleanup_expired_jobs_task",
+        "app.workers.email_worker.send_weekly_digest",
+    }
+)
+_SAFE_DLQ_RETRY_KEYS = frozenset({"user_id", "max_age_hours", "batch_size", "task_type"})
+
+
+def _safe_dlq_retry_payload(task_name: str, args, kwargs) -> dict | None:
+    """Return a replayable subset for identifier-only tasks, else ``None``.
+
+    Caller content is never retained: only an exact allowlisted task name and
+    the small scalar keys its retry needs may cross into the DLQ entry.
+    """
+    if task_name not in _SAFE_DLQ_RETRY_TASKS:
+        return None
+    if args:
+        return None
+    if not isinstance(kwargs, dict):
+        return None
+    safe_kwargs = {}
+    for key, value in kwargs.items():
+        if key not in _SAFE_DLQ_RETRY_KEYS:
+            return None
+        if value is None or isinstance(value, (str, int)):
+            safe_kwargs[key] = value
+        else:
+            return None
+    return {"args": [], "kwargs": safe_kwargs}
+
+
 def _safe_payload_repr(value, max_len: int = 256) -> str:
     """Describe payload structure without retaining any caller-supplied text.
 
@@ -1072,6 +1108,9 @@ def on_task_failure(
                     # Structural diagnostics only: entries persist for 7 days.
                     "args": _safe_payload_repr(args),
                     "kwargs": _safe_payload_repr(kwargs),
+                    # Retry is only possible for identifier-only tasks; user
+                    # content is never copied into the seven-day DLQ.
+                    "retry": _safe_dlq_retry_payload(task.name, args, kwargs),
                     "timestamp": __import__("time").time(),
                 }
             )
