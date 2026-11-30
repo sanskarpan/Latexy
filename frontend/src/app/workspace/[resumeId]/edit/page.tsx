@@ -123,6 +123,7 @@ import OfflineBanner, { useOnlineStatus } from '@/components/OfflineBanner'
 import { saveDraft, getDraft, getPendingDrafts, deleteDraftIfUnchanged, pendingDraftCount, recoveredDraftBaseline } from '@/lib/offline-drafts'
 import { clearAllOfflineCompiledPdfs, getOfflineCompiledPdf, getRememberedOfflinePdfOwner, OFFLINE_PDF_OWNER_KEY, rememberOfflinePdfOwner, saveOfflineCompiledPdf } from '@/lib/offline-pdfs'
 import { resolveRetryableCompletedPdfJobId } from '@/lib/pdf-retry-target'
+import { loadTerminalPdfBlob } from '@/lib/terminal-pdf-link'
 import { checkpointRecoverySourceForRead, createCheckpointRecoveryPreview, isCurrentCheckpointRecoveryPreview, type CheckpointRecoveryPreview } from '@/lib/checkpoint-recovery-preview'
 import { enqueueCompile, getQueuedCompiles, dequeueCompile } from '@/lib/compile-queue'
 import { acquireReconnectReservation, compileReconnectReservationKey, draftReconnectReservationKey } from '@/lib/reconnect-reservations'
@@ -1672,6 +1673,19 @@ export default function ResumeEditPage() {
   const ownedAiJobId = ownsRenderedJobState ? aiJobId : null
   const { state: compileStream } = useJobStream(ownedCompileJobId)
   const { state: aiStream } = useJobStream(ownedAiJobId)
+  // The terminal link belongs to the stream whose pdf_job_id matches. Never
+  // borrow another job's presigned URL while a replacement is in flight.
+  const terminalPdfSourcesFor = useCallback((jobId: string | null) => {
+    if (!jobId) return []
+    if (compileStream.pdfJobId === jobId) {
+      return [{ pdf_url: compileStream.pdfUrl, pdf_url_expires_at: compileStream.pdfUrlExpiresAt }]
+    }
+    if (aiStream.pdfJobId === jobId) {
+      return [{ pdf_url: aiStream.pdfUrl, pdf_url_expires_at: aiStream.pdfUrlExpiresAt }]
+    }
+    return []
+  }, [compileStream.pdfJobId, compileStream.pdfUrl, compileStream.pdfUrlExpiresAt,
+    aiStream.pdfJobId, aiStream.pdfUrl, aiStream.pdfUrlExpiresAt])
   const sourceHash = useSourceHash(latexContent)
   const streamArtifact = lastStartedJobKind === 'ai' ? aiStream.artifact : compileStream.artifact
   const recoveredArtifactIsCurrent = Boolean(recoveredAcceptedArtifact
@@ -1932,7 +1946,7 @@ export default function ResumeEditPage() {
     if (retryJobId && isActive()) {
       setOfflinePdfError(null)
       try {
-        const blob = await apiClient.downloadPdf(retryJobId)
+        const blob = await loadTerminalPdfBlob(retryJobId, terminalPdfSourcesFor(retryJobId))
         if (!isActive() || activePdfJobId.current !== retryJobId) return
         setPreviewBlob(blob, false, retryJobId)
         void saveCachedPdf(blob)
@@ -1955,7 +1969,7 @@ export default function ResumeEditPage() {
     }
   }, [
     aiStream, acceptedArtifactRecoveryRetryIdentity, clearArtifactPreviewError, compileStream, compiler, isCurrentOfflinePdfIdentity, loadOfflinePdf, offlinePdfOwnerId, retryArtifact,
-    ownsRenderedJobState, resumeId, saveCachedPdf, sessionUserId, setPreviewBlob, setRightTab,
+    ownsRenderedJobState, resumeId, saveCachedPdf, sessionUserId, setPreviewBlob, setRightTab, terminalPdfSourcesFor,
   ])
 
   const shareOrDownloadPdf = useCallback(async () => {
@@ -1969,7 +1983,7 @@ export default function ResumeEditPage() {
       ? (compileStream.pdfJobId ?? aiStream.pdfJobId ?? activePdfJobId.current ?? ownedCompileJobId ?? ownedAiJobId)
       : null
     try {
-      if (!blob && id) blob = await apiClient.downloadPdf(id)
+      if (!blob && id) blob = await loadTerminalPdfBlob(id, terminalPdfSourcesFor(id))
       if (!isActive() || sourceAtRenderRef.current !== sourceAtStart) return
       if (!blob) throw new Error('No compiled PDF is available yet')
       const filename = `${title.replace(/\s+/g, '_') || 'resume'}.pdf`
@@ -1991,7 +2005,7 @@ export default function ResumeEditPage() {
     } catch {
       if (isActive()) setOfflinePdfError('Sharing or downloading the PDF failed. Retry when storage or network access is available.')
     }
-  }, [aiStream.pdfJobId, compileStream.pdfJobId, isCurrentOfflinePdfIdentity, offlinePdfOwnerId, ownedAiJobId, ownedCompileJobId, ownsRenderedJobState, resumeId, title, displayedArtifact, canExportDisplayedArtifact])
+  }, [aiStream.pdfJobId, compileStream.pdfJobId, isCurrentOfflinePdfIdentity, offlinePdfOwnerId, ownedAiJobId, ownedCompileJobId, ownsRenderedJobState, resumeId, title, displayedArtifact, canExportDisplayedArtifact, terminalPdfSourcesFor])
   // A session/resume switch is rendered before the identity effect below can
   // clear the previous job id. Do not let useJobStream re-subscribe to that
   // old id during the transition render.
@@ -2363,7 +2377,7 @@ export default function ResumeEditPage() {
       activePdfJobId.current = pdfJobId
       const ownerAtStart = sessionUserId
       const generationAtStart = offlinePdfIdentityRef.current.generation
-      apiClient.downloadPdf(pdfJobId).then((blob) => {
+      loadTerminalPdfBlob(pdfJobId, terminalPdfSourcesFor(pdfJobId)).then((blob) => {
         if (!ownerAtStart || !isCurrentOfflinePdfIdentity(ownerAtStart, resumeId, generationAtStart) || activePdfJobId.current !== pdfJobId) return
         setPreviewBlob(blob, false, pdfJobId)
         // This is a successful response for the authenticated compile job tied
@@ -2385,6 +2399,7 @@ export default function ResumeEditPage() {
     compileStream.status, compileStream.pdfJobId, compileStream.artifact,
     aiStream.status, aiStream.pdfJobId, aiStream.artifact, lastStartedJobKind,
     isCurrentOfflinePdfIdentity, isOnline, loadOfflinePdf, resumeId, saveCachedPdf, sessionUserId, setPreviewBlob, setRightTab,
+    terminalPdfSourcesFor,
   ])
 
   // Cleanup blob URL on unmount
@@ -3037,7 +3052,13 @@ export default function ResumeEditPage() {
           const terminal = await pollJobCompletion((id) => apiClient.getJobState(id), fullId, { isActive })
           if (terminal !== 'completed') throw new Error('Full-quality render did not complete')
           if (!isActive()) return
-          const blob = await apiClient.downloadPdf(fullId)
+          let terminalState: Awaited<ReturnType<typeof apiClient.getJobState>> | null = null
+          try {
+            terminalState = await apiClient.getJobState(fullId)
+          } catch {
+            // Stable /download remains the fallback when the snapshot is unavailable.
+          }
+          const blob = await loadTerminalPdfBlob(fullId, [terminalState])
           if (!isActive()) return
           if (!blob) throw new Error('No compiled PDF is available yet')
           downloadBlob(blob, `${title.replace(/\s+/g, '_') || 'resume'}.pdf`)
@@ -3050,7 +3071,7 @@ export default function ResumeEditPage() {
     }
     try {
       const blob = artifactPreview.verified && artifactPreview.verified.artifact.artifact_id === displayedArtifact?.artifact_id
-        ? artifactPreview.verified.blob : id ? await apiClient.downloadPdf(id) : offlinePdfBlobRef.current
+        ? artifactPreview.verified.blob : id ? await loadTerminalPdfBlob(id, terminalPdfSourcesFor(id)) : offlinePdfBlobRef.current
       if (!isActive() || sourceAtRenderRef.current !== sourceAtStart) return
       if (!blob) throw new Error('No compiled PDF is available yet')
       downloadBlob(blob, `${title.replace(/\s+/g, '_') || 'resume'}.pdf`)

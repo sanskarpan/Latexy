@@ -8862,6 +8862,33 @@ class ApiClient {
     return res.blob()
   }
 
+  /**
+   * Fetch a short-lived, pre-signed PDF URL without API credentials.
+   *
+   * Presigned links are bearer capabilities: they must not receive the API
+   * bearer token, trace headers, or telemetry context, and must never appear
+   * in a log line or error message. Callers fall back to the stable
+   * `/download/{jobId}` route when this throws (for example expiry, revocation,
+   * or a missing R2 CORS policy for browser fetches).
+   */
+  async fetchPdfFromUrl(url: string, signal?: AbortSignal): Promise<Blob> {
+    const res = await fetch(url, {
+      method: 'GET',
+      credentials: 'omit',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+      signal,
+    })
+    if (!res.ok) throw new Error(`Presigned PDF fetch failed: HTTP ${res.status}`)
+    const blob = await res.blob()
+    if (!blob.size) throw new Error('Presigned PDF response was empty')
+    const header = new Uint8Array(await blob.slice(0, 5).arrayBuffer())
+    const isPdf = header.length === 5
+      && header[0] === 0x25 && header[1] === 0x50 && header[2] === 0x44 && header[3] === 0x46 && header[4] === 0x2d
+    if (!isPdf) throw new Error('Presigned PDF response was not a PDF')
+    return blob
+  }
+
   async downloadArtifactPdf(
     jobId: string,
     artifactId: string,

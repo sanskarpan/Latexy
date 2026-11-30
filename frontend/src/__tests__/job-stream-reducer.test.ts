@@ -59,6 +59,19 @@ describe('useJobStream REST recovery synthesis', () => {
     })
     expect(events).toEqual([])
   })
+
+  test('carries the additive terminal PDF link from the REST result', () => {
+    const events = buildJobResultRecoveryEvents('pdf-job', {
+      success: true,
+      job_id: 'pdf-job',
+      pdf_job_id: 'pdf-job',
+      pdf_url: 'https://r2.example.com/render.pdf?X-Amz-Signature=result-secret',
+      pdf_url_expires_at: 1_800_000_300,
+    })
+    const state = events.reduce(streamReducer, initialState)
+    expect(state.pdfUrl).toBe('https://r2.example.com/render.pdf?X-Amz-Signature=result-secret')
+    expect(state.pdfUrlExpiresAt).toBe(1_800_000_300)
+  })
 })
 
 // ─── reset ────────────────────────────────────────────────────────────────────
@@ -192,6 +205,67 @@ describe('jobStreamReducer — job.completed', () => {
     expect(s.status).toBe('completed')
     expect(s.pdfJobId).toBe('pdf-abc')
     expect(s.compilationTime).toBe(1.2)
+  })
+
+  test('stores the additive terminal pdf_url from the completion event', () => {
+    const s = jobStreamReducer(
+      initialState,
+      {
+        ...BASE_EVENT,
+        type: 'job.completed',
+        pdf_job_id: 'pdf-abc',
+        ats_score: null,
+        ats_details: null,
+        changes_made: [],
+        compilation_time: 1.2,
+        optimization_time: 0,
+        tokens_used: 0,
+        page_count: 1,
+        pdf_url: 'https://r2.example.com/event.pdf?X-Amz-Signature=event-secret',
+        pdf_url_expires_at: 1_800_000_300,
+      },
+    )
+    expect(s.pdfUrl).toBe('https://r2.example.com/event.pdf?X-Amz-Signature=event-secret')
+    expect(s.pdfUrlExpiresAt).toBe(1_800_000_300)
+  })
+
+  test('enriches a completed state with a fresh link from /state', () => {
+    const completed = jobStreamReducer(initialState, {
+      ...BASE_EVENT,
+      type: 'job.completed',
+      pdf_job_id: 'pdf-abc',
+      ats_score: null,
+      ats_details: null,
+      changes_made: [],
+      compilation_time: 1.2,
+      optimization_time: 0,
+      tokens_used: 0,
+      page_count: 1,
+      pdf_url: null,
+      pdf_url_expires_at: null,
+    })
+    const enriched = jobStreamReducer(completed, {
+      type: '__terminal_pdf__',
+      pdf_url: 'https://r2.example.com/state.pdf?X-Amz-Signature=state-secret',
+      pdf_url_expires_at: 1_800_000_400,
+    })
+
+    expect(enriched.status).toBe('completed')
+    expect(enriched.pdfUrl).toBe('https://r2.example.com/state.pdf?X-Amz-Signature=state-secret')
+    expect(enriched.pdfUrlExpiresAt).toBe(1_800_000_400)
+  })
+
+  test('clears the previous terminal link when a new job is queued', () => {
+    const queued = jobStreamReducer(
+      {
+        ...initialState,
+        pdfUrl: 'https://r2.example.com/old.pdf?X-Amz-Signature=old-secret',
+        pdfUrlExpiresAt: 1_800_000_300,
+      },
+      { ...BASE_EVENT, type: 'job.queued', job_type: 'latex', user_id: null, estimated_seconds: 10 },
+    )
+    expect(queued.pdfUrl).toBeNull()
+    expect(queued.pdfUrlExpiresAt).toBeNull()
   })
 
   test('preserves extractedPdfText set by a prior job.pdf_extracted event', () => {

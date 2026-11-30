@@ -134,6 +134,8 @@ export function useJobStatus(
         warnings: state.atsDetails?.warnings,
         strengths: state.atsDetails?.strengths,
         pdf_job_id: state.pdfJobId,
+        pdf_url: state.pdfUrl,
+        pdf_url_expires_at: state.pdfUrlExpiresAt,
         changes_made: state.changesMade,
         compilation_time: state.compilationTime,
         optimization_time: state.optimizationTime,
@@ -279,6 +281,8 @@ export function useJobStatus(
           success: true,
           result: {
             pdf_job_id: state.pdfJobId,
+            pdf_url: state.pdfUrl,
+            pdf_url_expires_at: state.pdfUrlExpiresAt,
             ats_score: state.atsScore,
             ats_details: state.atsDetails,
             changes_made: state.changesMade,

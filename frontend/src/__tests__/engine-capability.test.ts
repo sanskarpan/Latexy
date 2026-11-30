@@ -57,7 +57,7 @@ describe('staged engine capability contract', () => {
       expect(source).toContain("if (!engineSupported || editorMode !== 'pdf'")
       expect(source).toContain('<EngineCapabilityNotice capability={engineCapability} />')
       expect(source).toContain("autoCompile || (engineSupported && editorMode === 'pdf')")
-      expect(source).toContain('apiClient.downloadPdf(')
+      expect(source).toContain('loadTerminalPdfBlob(')
       expect(source).not.toMatch(/setEditorMode\('source'\)/)
     }
     expect(saved).toContain('readOnly={!canEditDocument}')

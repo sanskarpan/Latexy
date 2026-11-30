@@ -97,9 +97,9 @@ describe('editor save reliability', () => {
     expect(retryHandler).toContain('resolveRetryableCompletedPdfJobId(')
     expect(retryHandler).toContain('ownerAtStart === offlinePdfOwnerId')
     expect(retryHandler).toContain('isCurrentOfflinePdfIdentity(ownerAtStart, resumeId, generationAtStart)')
-    expect(retryHandler).toContain('apiClient.downloadPdf(retryJobId)')
+    expect(retryHandler).toContain('loadTerminalPdfBlob(retryJobId, terminalPdfSourcesFor(retryJobId))')
     expect(retryHandler).toContain('activePdfJobId.current !== retryJobId')
-    expect(retryHandler.indexOf('apiClient.downloadPdf(retryJobId)'))
+    expect(retryHandler.indexOf('loadTerminalPdfBlob(retryJobId, terminalPdfSourcesFor(retryJobId))'))
       .toBeLessThan(retryHandler.indexOf('await loadOfflinePdf()'))
   })
 

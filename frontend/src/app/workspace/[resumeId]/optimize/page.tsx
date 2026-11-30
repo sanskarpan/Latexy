@@ -35,6 +35,7 @@ import PublicationsPanel from '@/components/PublicationsPanel'
 import GuidedIntakePanel from '@/components/GuidedIntakePanel'
 import { EMPTY_INTAKE, intakeIsEmpty, type GuidedIntake } from '@/lib/guided-intake'
 import { downloadBlob } from '@/lib/download'
+import { loadTerminalPdfBlob } from '@/lib/terminal-pdf-link'
 import SessionLoadError from '@/components/SessionLoadError'
 
 const TRIM_INSTRUCTION =
@@ -322,7 +323,9 @@ export default function OptimizationSuitePage() {
       if (stream.status !== 'completed' || !stream.pdfJobId) return
 
       try {
-        const blob = await apiClient.downloadPdf(stream.pdfJobId)
+        const blob = await loadTerminalPdfBlob(stream.pdfJobId, [
+          { pdf_url: stream.pdfUrl, pdf_url_expires_at: stream.pdfUrlExpiresAt },
+        ])
         const nextUrl = URL.createObjectURL(blob)
 
         if (pdfUrlRef.current) {
@@ -359,7 +362,7 @@ export default function OptimizationSuitePage() {
       scoreOptimizationReviewRef.current = false
       apiClient.trackCompilation(activeJobId, 'failed')
     }
-  }, [stream.status, stream.pdfJobId, stream.streamingLatex, activeJobId, activeJobKind, stream.tokensUsed, refetchATS, compareOriginalLatex])
+  }, [stream.status, stream.pdfJobId, stream.pdfUrl, stream.pdfUrlExpiresAt, stream.streamingLatex, activeJobId, activeJobKind, stream.tokensUsed, refetchATS, compareOriginalLatex])
 
   useEffect(() => {
     return () => {
@@ -1201,7 +1204,9 @@ export default function OptimizationSuitePage() {
                       onClick={async () => {
                         if (!stream.pdfJobId) return
                         try {
-                          const blob = await apiClient.downloadPdf(stream.pdfJobId)
+                          const blob = await loadTerminalPdfBlob(stream.pdfJobId, [
+                            { pdf_url: stream.pdfUrl, pdf_url_expires_at: stream.pdfUrlExpiresAt },
+                          ])
                           downloadBlob(blob, 'resume_optimized.pdf')
                         } catch {
                           toast.error('Failed to download PDF')

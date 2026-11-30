@@ -38,6 +38,7 @@ import type { ArtifactReadyEvent } from '@/lib/event-types'
 import { useQuickATSScore } from '@/hooks/useQuickATSScore'
 import { FIRST_USE_ENGINE_RESUME_TEMPLATE as DEMO_RESUME_TEMPLATE } from '@/lib/first-use-resume'
 import { insertProjectLatex } from '@/lib/github-projects-latex'
+import { loadTerminalPdfBlob } from '@/lib/terminal-pdf-link'
 import { useFeatureFlags } from '@/contexts/FeatureFlagsContext'
 import { useEntitlements } from '@/contexts/EntitlementsContext'
 import CapabilityGate from '@/components/CapabilityGate'
@@ -401,7 +402,9 @@ export default function TryPage() {
           }
           if (disposed || controller.signal.aborted || !isCurrentGeneration()) return
           try {
-            const blob = await apiClient.downloadPdf(pdfJobId, controller.signal)
+            const blob = await loadTerminalPdfBlob(pdfJobId, [
+              { pdf_url: stream.pdfUrl, pdf_url_expires_at: stream.pdfUrlExpiresAt },
+            ], { signal: controller.signal })
             if (disposed || controller.signal.aborted || !isCurrentGeneration()) return
             const url = URL.createObjectURL(blob)
             if (disposed || controller.signal.aborted || !isCurrentGeneration()) {
@@ -426,7 +429,7 @@ export default function TryPage() {
       disposed = true
       controller.abort()
     }
-  }, [stream.status, stream.pdfJobId, stream.artifact, activeJobId])
+  }, [stream.status, stream.pdfJobId, stream.pdfUrl, stream.pdfUrlExpiresAt, stream.artifact, activeJobId])
 
   // Keep completion analytics and ATS refresh independent from PDF-fetch
   // lifetime. Source edits can change refetchATS without restarting a pending
@@ -599,7 +602,9 @@ export default function TryPage() {
     const sourceAtStart = latexContent
     try {
       const blob = artifactPreview.verified && artifactPreview.verified.artifact.artifact_id === displayedArtifact?.artifact_id
-        ? artifactPreview.verified.blob : await apiClient.downloadPdf(downloadId)
+        ? artifactPreview.verified.blob : await loadTerminalPdfBlob(downloadId, [
+          { pdf_url: stream.pdfUrl, pdf_url_expires_at: stream.pdfUrlExpiresAt },
+        ])
       if (previewRequestIdentityRef.current !== identityAtStart || sourceAtRenderRef.current !== sourceAtStart) return
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')

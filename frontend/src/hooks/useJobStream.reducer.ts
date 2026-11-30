@@ -45,6 +45,10 @@ export interface JobStreamState {
   tokensUsed: number | null
   /** Page count from last successful pdflatex compile */
   pageCount: number | null
+  /** Short-lived owner-scoped PDF link from the terminal event/state/result. */
+  pdfUrl: string | null
+  /** Unix seconds at which `pdfUrl` expires. */
+  pdfUrlExpiresAt: number | null
   /** Plain text extracted from the compiled PDF via pdftotext (ATS pre-flight) */
   extractedPdfText: string | null
   error: string | null
@@ -76,6 +80,8 @@ export const initialState: JobStreamState = {
   optimizationTime: null,
   tokensUsed: null,
   pageCount: null,
+  pdfUrl: null,
+  pdfUrlExpiresAt: null,
   extractedPdfText: null,
   error: null,
   errorCode: null,
@@ -91,6 +97,11 @@ export type ReducerAction =
   | AnyEvent
   | { type: '__reset__' }
   | {
+      type: '__terminal_pdf__'
+      pdf_url?: string | null
+      pdf_url_expires_at?: number | null
+    }
+  | {
       type: '__snapshot__'
       status: 'queued' | 'processing'
       stage: string
@@ -103,6 +114,16 @@ const TERMINAL_EVENT_TYPES = new Set<AnyEvent['type']>(['job.completed', 'job.fa
 
 export function jobStreamReducer(state: JobStreamState, action: ReducerAction): JobStreamState {
   if (action.type === '__reset__') return { ...initialState }
+  if (action.type === '__terminal_pdf__') {
+    // Additive enrichment from /state. Never clears a link already carried by
+    // the terminal event, and never turns a malformed value into a URL.
+    if (typeof action.pdf_url !== 'string' || !action.pdf_url) return state
+    return {
+      ...state,
+      pdfUrl: action.pdf_url,
+      pdfUrlExpiresAt: action.pdf_url_expires_at ?? state.pdfUrlExpiresAt,
+    }
+  }
   if (action.type === '__snapshot__') {
     if (TERMINAL_STATES.has(state.status)) return state
     return {
@@ -132,6 +153,8 @@ export function jobStreamReducer(state: JobStreamState, action: ReducerAction): 
       optimizationTime: event.optimization_time ?? state.optimizationTime,
       tokensUsed: event.tokens_used ?? state.tokensUsed,
       pageCount: event.page_count ?? state.pageCount,
+      pdfUrl: event.pdf_url ?? state.pdfUrl,
+      pdfUrlExpiresAt: event.pdf_url_expires_at ?? state.pdfUrlExpiresAt,
     }
   }
 
@@ -163,7 +186,7 @@ export function jobStreamReducer(state: JobStreamState, action: ReducerAction): 
       if (state.artifact?.artifact_id === event.artifact_id) return state
       return { ...state, artifact: event, pageCount: event.page_count }
     case 'job.queued':
-      return { ...state, status: 'queued', stage: '', percent: 0, extractedPdfText: null, pageCount: null }
+      return { ...state, status: 'queued', stage: '', percent: 0, extractedPdfText: null, pageCount: null, pdfUrl: null, pdfUrlExpiresAt: null }
 
     case 'job.started':
       return {
@@ -219,6 +242,8 @@ export function jobStreamReducer(state: JobStreamState, action: ReducerAction): 
         optimizationTime: event.optimization_time,
         tokensUsed: event.tokens_used,
         pageCount: event.page_count ?? state.pageCount,
+        pdfUrl: event.pdf_url ?? state.pdfUrl,
+        pdfUrlExpiresAt: event.pdf_url_expires_at ?? state.pdfUrlExpiresAt,
         error: null,
         errorCode: null,
         timeoutError: null,

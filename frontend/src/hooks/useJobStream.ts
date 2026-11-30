@@ -166,6 +166,8 @@ export function buildJobResultRecoveryEvents(jobId: string, result: RecoverableJ
     optimization_time: result?.optimization_time ?? 0,
     tokens_used: result?.tokens_used ?? 0,
     page_count: result?.page_count,
+    pdf_url: result?.pdf_url ?? null,
+    pdf_url_expires_at: result?.pdf_url_expires_at ?? null,
   } as unknown as AnyEvent)
   return events
 }
@@ -293,6 +295,12 @@ export function useJobStream(jobId: string | null, options?: { fingerprint?: str
           return // terminal → stop polling
         }
         if (snap?.status === 'completed') {
+          // Carry the additive short-lived link from the state snapshot before
+          // the authoritative result arrives. The consumer validates expiry and
+          // falls back to /download if it is absent or unusable.
+          if (typeof snap.pdf_url === 'string' && snap.pdf_url) {
+            dispatch({ type: '__terminal_pdf__', pdf_url: snap.pdf_url, pdf_url_expires_at: snap.pdf_url_expires_at ?? null })
+          }
           let result: Awaited<ReturnType<typeof apiClient.getJobResult>> | null = null
           try {
             result = await apiClient.getJobResult(jobId)
