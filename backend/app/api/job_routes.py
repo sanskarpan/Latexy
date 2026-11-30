@@ -676,15 +676,17 @@ async def submit_job(
     idempotent_replay = False
     admission_started = time.perf_counter()
     try:
-        ip_address = http_request.client.host if http_request.client else None
+        request_client = getattr(http_request, "client", None)
+        ip_address = request_client.host if request_client else None
         job_id = str(uuid.uuid4())
 
         # A repeated logical submit must return the original job without a
         # second charge or dispatch. The claim is scoped to this caller and
         # compared against a hash of the submitted request body.
+        request_headers = getattr(http_request, "headers", None)
         try:
             idempotency_key = normalize_idempotency_key(
-                http_request.headers.get(IDEMPOTENCY_HEADER)
+                request_headers.get(IDEMPOTENCY_HEADER) if request_headers is not None else None
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
