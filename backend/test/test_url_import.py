@@ -275,7 +275,9 @@ class TestExtractProjects:
                 "portfolio page text", "https://me.example.com", None
             )
 
-        openai_client.assert_called_once_with(api_key="sk-platform")
+        openai_client.assert_called_once_with(
+            api_key="sk-platform", base_url="https://api.openai.com/v1"
+        )
         assert out[0]["title"] == "Latexy"
 
     def test_byok_key_takes_precedence_over_platform_key(self, monkeypatch):
@@ -286,7 +288,9 @@ class TestExtractProjects:
                 "portfolio page text", "https://me.example.com", "sk-user"
             )
 
-        openai_client.assert_called_once_with(api_key="sk-user")
+        openai_client.assert_called_once_with(
+            api_key="sk-user", base_url="https://api.openai.com/v1"
+        )
 
     def test_no_key_degrades_to_metadata(self, monkeypatch):
         monkeypatch.setattr(url_import.settings, "OPENAI_API_KEY", "")

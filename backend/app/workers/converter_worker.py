@@ -15,6 +15,7 @@ import openai
 from ..core.celery_app import celery_app, get_task_priority
 from ..core.config import settings
 from ..core.logging import get_logger
+from ..core.openai_origin import resolve_openai_base_url
 from ..services.document_converter_service import document_converter_service
 from ..workers.event_publisher import (
     get_worker_redis,
@@ -169,7 +170,7 @@ def convert_document_task(
         platform_key = not user_api_key
         # Explicit origins keep an OpenAI BYOK key away from a platform proxy,
         # including when OPENAI_BASE_URL is also set in the process environment.
-        base_url = (settings.OPENAI_BASE_URL or "https://api.openai.com/v1") if platform_key else "https://api.openai.com/v1"
+        base_url = resolve_openai_base_url(api_key, platform_key=platform_key)
         model = settings.OPENAI_MODEL if platform_key else "gpt-4o-mini"
         client = openai.OpenAI(api_key=api_key, base_url=base_url, timeout=60.0, max_retries=0)
         response = client.chat.completions.create(

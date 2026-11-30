@@ -21,7 +21,9 @@ from typing import Any, Literal
 from billiard.exceptions import SoftTimeLimitExceeded
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
+from ...core import compile_spans
 from ...core.engine_observability import engine_span
+from ...core.finalization_options import finalize_stage_a_enabled
 from ...utils.bounded_io import (
     MAX_COMPILED_PDF_BYTES,
     MAX_SYNCTEX_COMPRESSED_BYTES,
@@ -154,7 +156,9 @@ def download_object(reference: ObjectRef, max_bytes: int) -> bytes:
 def _put(scope: str, kind: str, data: bytes, media_type: str) -> ObjectRef:
     digest = sha256(data)
     key = binary_key(scope, digest, kind)
-    storage_service.upload_immutable_bytes(key, data, media_type)
+    with compile_spans.span("r2_put", object_kind=kind, bytes=len(data)) as span:
+        storage_service.upload_immutable_bytes(key, data, media_type)
+        span.set("status", "ok")
     return ObjectRef(key=key, sha256=digest, size=len(data), media_type=media_type)
 
 
@@ -168,9 +172,48 @@ def _put_render_binaries(scope: str, pdf_bytes: bytes, synctex_bytes: bytes | No
     if synctex_bytes is None:
         return _put(scope, "pdf", pdf_bytes, "application/pdf"), None
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix="render-upload") as pool:
-        pdf = pool.submit(_put, scope, "pdf", pdf_bytes, "application/pdf")
-        synctex = pool.submit(_put, scope, "synctex", synctex_bytes, "application/gzip")
+        pdf = pool.submit(compile_spans.with_active(_put), scope, "pdf", pdf_bytes, "application/pdf")
+        synctex = pool.submit(compile_spans.with_active(_put), scope, "synctex", synctex_bytes, "application/gzip")
         return pdf.result(), synctex.result()
+
+
+def _geometry_payload(
+    job_dir: Path,
+    request: dict[str, Any],
+    pdf_sha256: str,
+) -> bytes | None:
+    """Project semantic geometry without failing an otherwise safe render."""
+    document = request.get("source_document")
+    if not (
+        isinstance(document, dict)
+        and document.get("source_sha256") == sha256(request["source"])
+        and document.get("document_id") == request.get("document_id")
+        and document.get("content_revision") == request.get("content_revision")
+    ):
+        return None
+    try:
+        from .geometry import extract_geometry
+
+        with compile_spans.span("geometry") as span:
+            projected = extract_geometry(
+                job_dir / "resume.pdf",
+                document,
+                pdf_sha256=pdf_sha256,
+                branch=request.get("branch", "draft"),
+            )
+            span.set("projected", projected is not None)
+        if projected is None:
+            return None
+        data = canonical_json(projected)
+        if len(data) > MAX_GEOMETRY_BYTES:
+            return None
+        return data
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:
+        # Unsupported/ambiguous mapping is read-only; it never replaces the
+        # exact PDF with a guessed overlay or fails an otherwise safe render.
+        return None
 
 
 def bind_manifest(
@@ -216,7 +259,9 @@ def bind_manifest(
     if not write_owned_artifacts(redis_client, job_id, {}, MANIFEST_TTL):
         return None
     with engine_span("artifact_storage"):
-        storage_service.upload_immutable_bytes(manifest_key(scope_hash, manifest.artifact_id), encoded, "application/json")
+        with compile_spans.span("r2_put", object_kind="manifest", bytes=len(encoded)) as span:
+            storage_service.upload_immutable_bytes(manifest_key(scope_hash, manifest.artifact_id), encoded, "application/json")
+            span.set("status", "ok")
     from .retention import register_manifest
 
     with engine_span("artifact_storage"):
@@ -258,29 +303,35 @@ def persist_render(
         synctex_bytes = gzip.compress(data, mtime=0)
         if len(synctex_bytes) > MAX_SYNCTEX_COMPRESSED_BYTES:
             raise BoundedReadError("SyncTeX compressed artifact exceeds limit")
-    with engine_span("artifact_storage"):
-        pdf, synctex = _put_render_binaries(scope, pdf_bytes, synctex_bytes)
+    pdf_digest = sha256(pdf_bytes)
+    if finalize_stage_a_enabled():
+        # Geometry projection is local CPU/Poppler work and is independent of
+        # the two object uploads. Join both branches before the manifest is
+        # bound, so artifact-before-terminal and exactly-once are unchanged.
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="render-finalize") as pool:
+            puts = pool.submit(
+                compile_spans.with_active(_put_render_binaries),
+                scope,
+                pdf_bytes,
+                synctex_bytes,
+            )
+            geometry_future = pool.submit(
+                compile_spans.with_active(_geometry_payload),
+                job_dir,
+                request,
+                pdf_digest,
+            )
+            with engine_span("artifact_storage"):
+                pdf, synctex = puts.result()
+            geometry_data = geometry_future.result()
+    else:
+        with engine_span("artifact_storage"):
+            pdf, synctex = _put_render_binaries(scope, pdf_bytes, synctex_bytes)
+        geometry_data = _geometry_payload(job_dir, request, pdf_digest)
     geometry = None
-    document = request.get("source_document")
-    if (isinstance(document, dict) and document.get("source_sha256") == sha256(request["source"])
-            and document.get("document_id") == request.get("document_id")
-            and document.get("content_revision") == request.get("content_revision")):
-        try:
-            from .geometry import extract_geometry
-
-            with engine_span("geometry_inspection"):
-                projected = extract_geometry(job_dir / "resume.pdf", document, pdf_sha256=pdf.sha256, branch=request.get("branch", "draft"))
-            if projected is not None:
-                data = canonical_json(projected)
-                if len(data) <= MAX_GEOMETRY_BYTES:
-                    with engine_span("artifact_storage"):
-                        geometry = _put(scope, "geometry", data, "application/json")
-        except SoftTimeLimitExceeded:
-            raise
-        except Exception:
-            # Unsupported/ambiguous mapping is read-only; it never replaces the
-            # exact PDF with a guessed overlay or fails an otherwise safe render.
-            geometry = None
+    if geometry_data is not None:
+        with engine_span("artifact_storage"):
+            geometry = _put(scope, "geometry", geometry_data, "application/json")
     return bind_manifest(redis_client, job_id, request, pdf, synctex, geometry, page_count=page_count)
 
 
@@ -318,8 +369,10 @@ def restore_render(redis_client: Any, job_id: str, request: dict[str, Any], raw:
                 pdf_file = Path(directory) / "resume.pdf"
                 pdf_file.write_bytes(data)
                 with engine_span("geometry_inspection"):
-                    projected = extract_geometry(pdf_file, document, pdf_sha256=old.pdf.sha256,
-                        branch=request.get("branch", "draft"))
+                    with compile_spans.span("geometry", origin="cache") as span:
+                        projected = extract_geometry(pdf_file, document, pdf_sha256=old.pdf.sha256,
+                            branch=request.get("branch", "draft"))
+                        span.set("projected", projected is not None)
                 if projected is not None:
                     encoded = canonical_json(projected)
                     if len(encoded) <= MAX_GEOMETRY_BYTES:

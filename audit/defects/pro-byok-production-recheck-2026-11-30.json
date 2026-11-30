@@ -1,0 +1,61 @@
+{
+  "ok": true,
+  "suffix": "20261130133754",
+  "api": "https://sanskarpandey2004--latexy-backend-fastapi-app.modal.run",
+  "deployed_sha": "5ed445fd24458db833fdfa21e7e74a29fcd2028c",
+  "user_email": "audit+byok-recheck-20261130133754@example.test",
+  "invalid_key": "sk-proj-au...6e56",
+  "checks": {
+    "validate_invalid_key": {
+      "status": 200,
+      "request_id": "b3ddebad-510f-4ee3-b743-88404242e86e",
+      "body": {
+        "valid": false,
+        "provider": "openai",
+        "capabilities": null,
+        "available_models": null,
+        "validated_at": null,
+        "error": "The provider rejected this API key.",
+        "error_kind": "rejected"
+      }
+    },
+    "store_invalid_key": {
+      "status": 200,
+      "request_id": "b16037a5-7b8a-4f01-a910-e4bd40f0deb9",
+      "body": {
+        "success": true,
+        "message": "API key added successfully",
+        "key_id": "43f0cec7-6ab6-45b2-904f-91003adcb543",
+        "provider": "openai",
+        "validated": false,
+        "error": null,
+        "validation_details": null
+      }
+    },
+    "test_stored_invalid_key": {
+      "status": 200,
+      "request_id": "ed059cce-6690-464d-a4a3-699f832cb61e",
+      "body": {
+        "success": false,
+        "provider": "openai",
+        "validation_details": {
+          "valid": false,
+          "error": "The provider rejected this API key.",
+          "error_kind": "rejected"
+        },
+        "tested_at": "2026-11-30T13:38:11.581570+00:00",
+        "error": null
+      }
+    }
+  },
+  "cleanup": {
+    "user_api_keys": "DELETE 1",
+    "sessions": "DELETE 1",
+    "subscriptions": "DELETE 1",
+    "usage_analytics": "DELETE 0",
+    "compilations": "DELETE 0",
+    "optimizations": "DELETE 0",
+    "users": "DELETE 1"
+  },
+  "stored_key_id": "43f0cec7-6ab6-45b2-904f-91003adcb543"
+}

@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ...core import compile_spans
 from ...utils.bounded_io import BoundedTranscript, iter_bounded_lines, read_file_bounded
 from ...utils.process_watchdog import ProcessWatchdog
 from ..latex_service import (
@@ -40,15 +41,22 @@ def converge(*, job_id: str, job_dir: Path, command: list[str], cwd: str | None,
     silent-process watchdog and recorder validation. Three TeX passes maximum;
     classic bibliography permits one explicitly constrained BibTeX invocation.
     """
-    def run(cmd: list[str], *, tex: bool) -> tuple[str, int | None]:
+    def run(cmd: list[str], *, tex: bool, pass_number: int | None = None) -> tuple[str, int | None]:
         remaining = timeout - (time.time() - started_at)
         if remaining <= 0:
             raise RenderPassError("compile_timeout")
+        span = compile_spans.start(
+            "pdflatex_pass" if tex else "bibtex_pass",
+            pass_number=pass_number,
+        )
+        if tex:
+            compile_spans.bump("pdflatex_passes")
         from .backend import resolve_backend, start_engine_process
         from .modal_sandbox import ModalEngineUnavailable
 
         chosen = engine_backend or resolve_backend(compiler)
         if chosen.kind == "modal_vm" and engine_session is None:
+            span.finish("error")
             raise RenderPassError("Isolated renderer session unavailable for convergence")
         try:
             proc = start_engine_process(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -56,6 +64,7 @@ def converge(*, job_id: str, job_dir: Path, command: list[str], cwd: str | None,
                 compiler=compiler, actual_engine=compiler if tex else "bibtex", timeout=remaining,
                 backend=chosen, engine_session=engine_session, popen_factory=subprocess.Popen)
         except ModalEngineUnavailable as exc:
+            span.finish("error")
             raise RenderPassError(str(exc)) from exc
         from .process_timing import ProcessTiming
 
@@ -87,8 +96,11 @@ def converge(*, job_id: str, job_dir: Path, command: list[str], cwd: str | None,
                 publish_verified_log(job_id, output, compiler, publisher)
             if proc.returncode:
                 raise RenderPassError("Auxiliary compiler pass failed")
+            span.set("returncode", proc.returncode)
+            span.finish("success")
             return output.text(), pages
         finally:
+            span.finish("error")
             watchdog.stop()
             if proc.poll() is None:
                 proc.kill()
@@ -137,7 +149,7 @@ def converge(*, job_id: str, job_dir: Path, command: list[str], cwd: str | None,
     for pass_number in (2, 3):
         if not rerun:
             break
-        log, pages = run(command, tex=True)
+        log, pages = run(command, tex=True, pass_number=pass_number)
         rerun = bool(_RERUN.search(log)) or (bibliography and pass_number == 2)
     if rerun:
         raise RenderPassError("Cross-references did not converge within three TeX passes")

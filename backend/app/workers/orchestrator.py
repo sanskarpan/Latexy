@@ -42,6 +42,7 @@ from ..core.config import get_compile_timeout, resolve_plan_family, settings
 from ..core.engine_observability import PhaseTimer, engine_span
 from ..core.logging import get_logger
 from ..core.observability import record_compile
+from ..core.openai_origin import is_platform_openai_key, resolve_openai_base_url
 from ..core.tracing import traced
 from ..services.ats_scoring_service import ats_scoring_service
 from ..services.cover_letter_signature_service import materialize_embedded_signature
@@ -855,7 +856,7 @@ def _run_llm_stage(
 
         snapshot = project_literal_bullets(latex_content, target_sections)
         if snapshot.nodes and len(snapshot.nodes) <= 24:
-            platform_base = bool(settings.OPENAI_BASE_URL) and api_key == settings.OPENAI_API_KEY
+            platform_base = bool(settings.OPENAI_BASE_URL) and is_platform_openai_key(api_key)
             effective_model = model or (
                 settings.OPENAI_MODEL if platform_base or not settings.OPENAI_BASE_URL else "gpt-4o-mini"
             )
@@ -865,7 +866,7 @@ def _run_llm_stage(
             try:
                 compact = optimize_snapshot(
                     snapshot, client_factory=openai.OpenAI, api_key=api_key, model=effective_model,
-                    base_url=settings.OPENAI_BASE_URL if platform_base else None,
+                    base_url=resolve_openai_base_url(api_key),
                     count_tokens=llm_service.count_tokens, cancelled=lambda: is_cancelled(job_id),
                     job_description=job_description, instructions=custom_instructions,
                     direction={"style": optimization_level, "persona": persona, "industry": industry,
@@ -917,12 +918,13 @@ def _run_llm_stage(
     # Route the PLATFORM key through an OpenAI-compatible base URL when configured
     # (e.g. Gemini). BYOK keys always use native OpenAI and never inherit the
     # platform model override.
-    _use_platform_base = bool(settings.OPENAI_BASE_URL) and api_key == settings.OPENAI_API_KEY
+    _use_platform_base = bool(settings.OPENAI_BASE_URL) and is_platform_openai_key(api_key)
+    # Explicit origin: BYOK keys can never inherit the platform proxy through
+    # the SDK's OPENAI_BASE_URL environment fallback.
+    client = openai.OpenAI(api_key=api_key, base_url=resolve_openai_base_url(api_key))
     if _use_platform_base:
-        client = openai.OpenAI(api_key=api_key, base_url=settings.OPENAI_BASE_URL)
         effective_model = model or settings.OPENAI_MODEL
     else:
-        client = openai.OpenAI(api_key=api_key)
         effective_model = model or ("gpt-4o-mini" if settings.OPENAI_BASE_URL else settings.OPENAI_MODEL)
     start_time = time.time()
     accumulated = ""

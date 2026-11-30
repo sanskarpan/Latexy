@@ -13,6 +13,7 @@ from openai import AsyncOpenAI
 from ..core.config import settings
 from ..core.logging import get_logger
 from ..core.observability import record_llm_call
+from ..core.openai_origin import resolve_openai_base_url
 from ..core.tracing import traced
 from ..models.llm_schemas import (
     ATSScore,
@@ -62,7 +63,10 @@ class LLMService:
         """Initialize the LLM service."""
         self.client = None
         if settings.OPENAI_API_KEY:
-            self.client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+            self.client = AsyncOpenAI(
+                api_key=settings.OPENAI_API_KEY,
+                base_url=resolve_openai_base_url(settings.OPENAI_API_KEY, platform_key=True),
+            )
         self.encoding = self._load_tokenizer()
 
     def _load_tokenizer(self):

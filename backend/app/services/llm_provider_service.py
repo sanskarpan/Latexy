@@ -13,6 +13,7 @@ from typing import Dict, List, Optional
 import httpx
 from openai import (
     APIConnectionError,
+    APIStatusError,
     APITimeoutError,
     AsyncOpenAI,
     AuthenticationError,
@@ -24,6 +25,7 @@ from ..core.config import settings
 from ..core.log_sanitize import sanitize_for_log
 from ..core.logging import get_logger
 from ..core.observability import record_llm_call
+from ..core.openai_origin import resolve_openai_base_url
 from ..core.tracing import traced
 
 logger = get_logger(__name__)
@@ -192,7 +194,12 @@ class OpenAIProvider(BaseLLMProvider):
 
     def __init__(self, api_key: str, provider_config: Optional[Dict] = None):
         super().__init__(api_key, provider_config)
-        self.client = AsyncOpenAI(api_key=api_key)
+        # A BYOK key must never inherit the platform OPENAI_BASE_URL. Only the
+        # configured platform key may use that proxy.
+        self.client = AsyncOpenAI(
+            api_key=api_key,
+            base_url=resolve_openai_base_url(api_key),
+        )
 
     async def generate(self, request: LLMRequest) -> LLMResponse:
         start_time = time.time()
@@ -284,6 +291,20 @@ class OpenAIProvider(BaseLLMProvider):
                 "network",
                 "Could not reach OpenAI to validate this key — check your network connection and try again.",
             )
+            return False
+        except APIStatusError as e:
+            # The auth-only /models endpoint can answer a malformed/revoked
+            # credential with any 4xx (401 is the usual case). Classify client
+            # errors as a provider rejection so BYOK validation returns a typed
+            # "rejected" result instead of "unknown".
+            logger.error("OpenAI API key validation failed (status %s)", e.status_code)
+            if 400 <= e.status_code < 500:
+                self._set_validation_error(
+                    "rejected",
+                    "OpenAI rejected this key as invalid, revoked, or lacking API access.",
+                )
+            else:
+                self._set_validation_error("unknown", "OpenAI validation failed unexpectedly.")
             return False
         except Exception as e:
             logger.error("OpenAI API key validation failed (%s)", type(e).__name__)
