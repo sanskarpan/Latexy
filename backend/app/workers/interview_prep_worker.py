@@ -18,6 +18,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from ..core.celery_app import celery_app, get_task_priority
 from ..core.config import settings
 from ..core.logging import get_logger
+from ..core.openai_origin import resolve_openai_base_url
 from ..workers.event_publisher import is_cancelled, publish_event, publish_job_result
 
 logger = get_logger(__name__)
@@ -230,7 +231,10 @@ def generate_interview_prep_task(
             },
         )
 
-        client = openai.OpenAI(api_key=api_key)
+        client = openai.OpenAI(
+            api_key=api_key,
+            base_url=resolve_openai_base_url(api_key, platform_key=not user_api_key),
+        )
         start_time = time.time()
 
         if is_cancelled(job_id):

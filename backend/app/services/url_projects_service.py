@@ -36,6 +36,7 @@ from ..core.egress_guard import (
     assert_public_url as _assert_public_url,
 )
 from ..core.logging import get_logger
+from ..core.openai_origin import resolve_openai_base_url
 
 # Reuse the GitHub import's tolerant LLM-JSON parsing helpers so both import
 # paths share the exact same normalization semantics.
@@ -269,7 +270,10 @@ def extract_projects(
         if client is None:
             import openai  # noqa: PLC0415 — lazy so import stays cheap/offline-safe
 
-            client = openai.OpenAI(api_key=effective_api_key)
+            client = openai.OpenAI(
+                api_key=effective_api_key,
+                base_url=resolve_openai_base_url(effective_api_key, platform_key=not api_key),
+            )
         response = client.chat.completions.create(
             model=model or settings.OPENAI_MODEL,
             messages=[

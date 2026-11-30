@@ -47,7 +47,7 @@ def latex_work(monkeypatch):
         cache_get.return_value = None
         cache_set.side_effect = None
         resolve_key.side_effect = None
-        resolve_key.return_value = SimpleNamespace(key="test-only-key")
+        resolve_key.return_value = ai_routes.ResolvedAIKey("test-only-key", byok=True)
         charge.side_effect = None
         charge.return_value = object()
         create.side_effect = None

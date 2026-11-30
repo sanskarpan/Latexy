@@ -223,7 +223,7 @@ def test_openrouter_reuses_bounded_openai_transport_without_platform_endpoint(pr
         adapter.close()
 
 
-@pytest.mark.parametrize("selected,endpoint", [("openai", None), ("anthropic", "https://api.anthropic.com/v1/messages"), ("openrouter", "https://openrouter.ai/api/v1")])
+@pytest.mark.parametrize("selected,endpoint", [("openai", "https://api.openai.com/v1"), ("anthropic", "https://api.anthropic.com/v1/messages"), ("openrouter", "https://openrouter.ai/api/v1")])
 def test_explicit_provider_never_inherits_platform_url_or_price(priced, monkeypatch, selected, endpoint):
     monkeypatch.setattr(settings, "OPENAI_BASE_URL", "https://example.invalid/v1")
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "synthetic-key")

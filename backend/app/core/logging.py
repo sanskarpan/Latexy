@@ -115,6 +115,10 @@ class JsonFormatter(logging.Formatter):
             "worker_import_to_first_task_seconds",
             "compile_subprocess_seconds", "reporting_seconds", "total_task_seconds",
             "optimization_seconds", "ats_scoring_seconds",
+            # Compile stage spans (#2337). The list/dict is bounded by
+            # compile_spans before it reaches the logger.
+            "spans", "span_count", "submit_to_terminal_seconds", "pdflatex_passes",
+            "cache_hit",
         ):
             value = getattr(record, key, None)
             if value is not None:
