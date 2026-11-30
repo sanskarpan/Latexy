@@ -73,6 +73,10 @@ from ..services.latex_service import (
 from ..services.render_engine.cancellation import CancellationPoll
 from ..services.render_engine.modal_sandbox import ModalEngineUnavailable
 from ..services.render_engine.passes import RenderPassError
+from ..services.render_engine.terminal_links import (
+    attach_terminal_pdf_url,
+    terminal_pdf_link_fields,
+)
 from ..utils.bounded_io import (
     MAX_COMPILED_PDF_BYTES,
     MAX_SYNCTEX_COMPRESSED_BYTES,
@@ -2221,6 +2225,11 @@ def compile_latex_task(
                     return _terminal_failure(failure, accepted=terminal_accepted)
                 replayed = finalization.replayed
                 cached_result = finalization.canonical_result or cached_result
+                # Only after the durable commit above may a short-lived
+                # presigned URL accompany the terminal result/event.
+                attach_terminal_pdf_url(
+                    get_worker_redis(), job_id, cached_result, owner_scope=cache_owner,
+                )
             else:
                 persistence = reconcile_compilation_record(
                     job_id,
@@ -2231,7 +2240,13 @@ def compile_latex_task(
                 )
                 if persistence == CompilationPersistenceOutcome.STORAGE_FAILURE:
                     return {"success": False, "job_id": job_id, "error": "Compiled PDF could not be durably stored"}
-            publish_job_result(job_id, cached_result)
+            if not publish_job_result(job_id, cached_result):
+                # The result reservation is the one-shot terminal capability.
+                # A duplicate/replayed cache delivery must not append a second
+                # progress or terminal event (or a fresh URL) to the stream.
+                task_outcome = "terminal_publish_failed"
+                _log_task_timing("cache_hit_already_terminal", 0.0, _cache_reporting_start)
+                return cached_result
             publish_event(
                 job_id,
                 "job.progress",
@@ -2268,6 +2283,7 @@ def compile_latex_task(
                     "is_beamer": bool(cached_result.get("is_beamer")),
                     "compiler": cached_result.get("compiler", compiler),
                     "cached": cached_result.get("cached", True),
+                    **terminal_pdf_link_fields(cached_result),
                     **({} if replayed else {key: value for key, value in fit_payload.items() if key != "fitted_latex"}),
                 },
             )
@@ -2790,6 +2806,11 @@ def compile_latex_task(
                     return _terminal_failure(failure, accepted=terminal_accepted)
                 replayed = finalization.replayed
                 result = finalization.canonical_result or result
+                # The durable commit is the only authority that may point a
+                # terminal event at a short-lived object URL.
+                attach_terminal_pdf_url(
+                    get_worker_redis(), job_id, result, owner_scope=cache_owner,
+                )
             else:
                 persistence_outcome = reconcile_compilation_record(
                     job_id,
@@ -2837,6 +2858,7 @@ def compile_latex_task(
                     "slide_count": result.get("slide_count", slide_count),
                     "is_beamer": result.get("is_beamer", is_beamer),
                     "compiler": result.get("compiler", compiler),
+                    **terminal_pdf_link_fields(result),
                     **({} if replayed else {key: value for key, value in fit_payload.items() if key != "fitted_latex"}),
                 },
             )

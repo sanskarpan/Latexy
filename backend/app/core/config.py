@@ -215,6 +215,14 @@ class Settings(BaseSettings):
 
     # File Management
     PDF_RETENTION_TIME: int = 3600  # Keep PDFs for 1 hour (3600 seconds)
+    # Short-lived presigned GET URL attached to a completed job's result/event.
+    # Only generated after the durable finalization commit; never a share key.
+    TERMINAL_PDF_URL_TTL_SECONDS: int = Field(
+        default=300,
+        ge=30,
+        le=3600,
+        description="Lifetime of the terminal presigned PDF URL in seconds",
+    )
 
     # Database Configuration
     DATABASE_URL: str = Field(default="", description="PostgreSQL database URL")

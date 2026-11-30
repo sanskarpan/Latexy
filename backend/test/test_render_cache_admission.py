@@ -1,4 +1,5 @@
 """Cache-only admission retains normal authorization/quota/durable dispatch."""
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -10,6 +11,11 @@ from app.database.models import JobFinalization
 from app.services.render_engine import admission_cache
 
 SOURCE = r"\documentclass{article}\begin{document}Resume\end{document}"
+
+
+def _cache_hit(public: dict | None = None):
+    public = public or {"artifact_id": "a" * 64, "preview_url": "/download/prior/preview/cached"}
+    return SimpleNamespace(manifest=SimpleNamespace(public=MagicMock(return_value=public)))
 
 
 @pytest.mark.parametrize("primitive", [r"\today", r"\directlua{tex.print(os.time())}"])
@@ -24,7 +30,10 @@ async def test_volatile_source_bypasses_lookup_without_invalid_redis_key(monkeyp
 
 @pytest.mark.parametrize("hit", [False, True])
 async def test_exact_cache_avoids_broker_but_retains_durable_admission(client, db_session, auth_headers, monkeypatch, hit):
-    monkeypatch.setattr(admission_cache, "has_exact_render_cache", AsyncMock(return_value=hit))
+    monkeypatch.setattr(
+        admission_cache, "find_exact_render_cache",
+        AsyncMock(return_value=_cache_hit() if hit else None),
+    )
     broker = MagicMock(return_value="queued")
     cache = MagicMock(return_value={"success": True})
     monkeypatch.setattr(job_routes, "submit_latex_compilation", broker)
@@ -33,7 +42,10 @@ async def test_exact_cache_avoids_broker_but_retains_durable_admission(client, d
         "job_type": "latex_compilation", "latex_content": SOURCE,
     })
     assert response.status_code == 200
-    job_id = response.json()["job_id"]
+    body = response.json()
+    assert body["cached"] is (True if hit else None)
+    assert body.get("cached_artifact") == (_cache_hit().manifest.public() if hit else None)
+    job_id = body["job_id"]
     row = (await db_session.execute(select(JobFinalization).where(JobFinalization.job_id == job_id))).scalar_one()
     assert row.user_id and row.job_type == "latex_compilation"
     redis = await get_redis_client()
@@ -51,7 +63,7 @@ async def test_exact_cache_avoids_broker_but_retains_durable_admission(client, d
 async def test_lookup_failure_is_not_ambiguous_dispatch(client, db_session, auth_headers, monkeypatch):
     lookup = AsyncMock(side_effect=RuntimeError("lookup unavailable"))
     broker = MagicMock()
-    monkeypatch.setattr(admission_cache, "has_exact_render_cache", lookup)
+    monkeypatch.setattr(admission_cache, "find_exact_render_cache", lookup)
     monkeypatch.setattr(job_routes, "submit_latex_compilation", broker)
     response = await client.post("/jobs/submit", headers=auth_headers, json={
         "job_type": "latex_compilation", "latex_content": SOURCE,
@@ -64,7 +76,7 @@ async def test_lookup_failure_is_not_ambiguous_dispatch(client, db_session, auth
 
 async def test_accepted_cache_failure_never_falls_back_to_tex(client, auth_headers, monkeypatch):
     broker = MagicMock()
-    monkeypatch.setattr(admission_cache, "has_exact_render_cache", AsyncMock(return_value=True))
+    monkeypatch.setattr(admission_cache, "find_exact_render_cache", AsyncMock(return_value=_cache_hit()))
     monkeypatch.setattr(admission_cache, "execute_exact_render_cache", MagicMock(side_effect=RuntimeError("cache disappeared")))
     monkeypatch.setattr(job_routes, "submit_latex_compilation", broker)
     response = await client.post("/jobs/submit", headers=auth_headers, json={

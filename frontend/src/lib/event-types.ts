@@ -113,6 +113,10 @@ export interface JobCompletedEvent extends BaseEvent {
   optimization_time: number
   tokens_used: number
   page_count?: number | null
+  /** Short-lived owner-scoped PDF link; absent on failure/duplicate paths. */
+  pdf_url?: string | null
+  /** Unix seconds at which the additive pdf_url expires. */
+  pdf_url_expires_at?: number | null
 }
 
 export interface JobFailedEvent extends BaseEvent {

@@ -63,6 +63,10 @@ class JobCompletedEvent(BaseEvent):
     optimization_time: float
     tokens_used: int
     page_count: Optional[int] = None
+    # Additive convenience for clients that can fetch the immutable PDF
+    # directly. Absent on failure/duplicate paths and never a stable share key.
+    pdf_url: Optional[str] = None
+    pdf_url_expires_at: Optional[int] = None
 
 
 class JobFailedEvent(BaseEvent):

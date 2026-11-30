@@ -67,6 +67,10 @@ from ..services.latex_service import (
 from ..services.llm_service import llm_service
 from ..services.optimization_personas import PERSONAS
 from ..services.render_engine.cancellation import CancellationPoll
+from ..services.render_engine.terminal_links import (
+    attach_terminal_pdf_url,
+    terminal_pdf_link_fields,
+)
 from ..utils.bounded_io import (
     MAX_COMPILED_PDF_BYTES,
     BoundedReadError,
@@ -418,6 +422,10 @@ def optimize_and_compile_task(
         )
 
         render_cache_context: Dict[str, Any] = {}
+        render_owner_scope = (
+            f"user:{user_id}" if user_id
+            else (f"device:{device_fingerprint}" if device_fingerprint else None)
+        )
         compilation_ok, compilation_time, compile_error, page_count, pdf_bytes = _run_latex_stage(
             job_id=job_id,
             latex_content=optimized_latex,
@@ -429,7 +437,7 @@ def optimize_and_compile_task(
             main_file=(compile_settings or {}).get("main_file"),
             extra_packages=(compile_settings or {}).get("extra_packages"),
             latexmk_flags=(compile_settings or {}).get("latexmk_flags"),
-            owner_scope=f"user:{user_id}" if user_id else (f"device:{device_fingerprint}" if device_fingerprint else None),
+            owner_scope=render_owner_scope,
             compile_settings=compile_settings,
             cache_context=render_cache_context,
             render_request={"source_document": semantic_candidate_document,
@@ -609,6 +617,11 @@ def optimize_and_compile_task(
                 return failure_result
             replayed = finalization.replayed
             result = finalization.canonical_result or result
+            # The durable commit above is the only authority that may attach a
+            # short-lived object URL to the terminal result and event.
+            attach_terminal_pdf_url(
+                get_worker_redis(), job_id, result, owner_scope=render_owner_scope,
+            )
         else:
             # Ownerless legacy jobs keep the historical generated-resume CAS
             # contract. Lifecycle-owned jobs pass this content to the typed
@@ -697,6 +710,7 @@ def optimize_and_compile_task(
                 "slide_count": result.get("slide_count", slide_count),
                 "is_beamer": result.get("is_beamer", is_beamer),
                 "compiler": result.get("compiler", compiler),
+                **terminal_pdf_link_fields(result),
             },
         )
         logger.info(

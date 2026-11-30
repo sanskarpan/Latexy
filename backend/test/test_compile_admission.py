@@ -267,7 +267,7 @@ async def test_over_capacity_submit_returns_typed_429_with_retry_after(
         patch("app.api.job_routes.entitlement_service.refund_quota", refund),
         patch("app.api.job_routes.reserve_compile_admission_async", AsyncMock(return_value=rejected)),
         patch("app.api.job_routes.submit_async", dispatch),
-        patch("app.services.render_engine.admission_cache.has_exact_render_cache", AsyncMock(return_value=False)),
+        patch("app.services.render_engine.admission_cache.find_exact_render_cache", AsyncMock(return_value=None)),
     ):
         response = await client.post(
             "/jobs/submit",
@@ -301,7 +301,7 @@ async def test_accepted_submit_returns_visible_queue_position(
         patch("app.api.job_routes._consume_job_quota", AsyncMock(return_value=ticket)),
         patch("app.api.job_routes.reserve_compile_admission_async", AsyncMock(return_value=accepted)),
         patch("app.api.job_routes.submit_async", dispatch),
-        patch("app.services.render_engine.admission_cache.has_exact_render_cache", AsyncMock(return_value=False)),
+        patch("app.services.render_engine.admission_cache.find_exact_render_cache", AsyncMock(return_value=None)),
     ):
         response = await client.post(
             "/jobs/submit",
@@ -329,12 +329,14 @@ async def test_cache_hit_does_not_consume_admission_or_dispatch_a_container(
     ticket.refund_payload.return_value = {}
     reserve = AsyncMock()
     dispatch = AsyncMock()
+    cached_public = {"artifact_id": "a" * 64, "preview_url": "/download/prior/preview/cached"}
+    hit = SimpleNamespace(manifest=SimpleNamespace(public=Mock(return_value=cached_public)))
 
     with (
         patch("app.api.job_routes._consume_job_quota", AsyncMock(return_value=ticket)),
         patch("app.api.job_routes.reserve_compile_admission_async", reserve),
         patch("app.api.job_routes.submit_async", dispatch),
-        patch("app.services.render_engine.admission_cache.has_exact_render_cache", AsyncMock(return_value=True)),
+        patch("app.services.render_engine.admission_cache.find_exact_render_cache", AsyncMock(return_value=hit)),
     ):
         response = await client.post(
             "/jobs/submit",
@@ -346,6 +348,8 @@ async def test_cache_hit_does_not_consume_admission_or_dispatch_a_container(
         )
 
     assert response.status_code == 200
+    assert response.json()["cached"] is True
+    assert response.json()["cached_artifact"] == cached_public
     reserve.assert_not_awaited()
     dispatch.assert_awaited_once()
 
@@ -370,7 +374,7 @@ async def test_idempotency_key_replay_does_not_recharge_or_redispatch(
         patch("app.api.job_routes._consume_job_quota", quota),
         patch("app.api.job_routes.reserve_compile_admission_async", reserve),
         patch("app.api.job_routes.submit_async", dispatch),
-        patch("app.services.render_engine.admission_cache.has_exact_render_cache", AsyncMock(return_value=False)),
+        patch("app.services.render_engine.admission_cache.find_exact_render_cache", AsyncMock(return_value=None)),
     ):
         first = await client.post("/jobs/submit", json=body, headers=headers)
         second = await client.post("/jobs/submit", json=body, headers=headers)
@@ -398,7 +402,7 @@ async def test_idempotency_key_rejects_a_different_body_without_charging(
         patch("app.api.job_routes._consume_job_quota", quota),
         patch("app.api.job_routes.reserve_compile_admission_async", AsyncMock(return_value=_decision())),
         patch("app.api.job_routes.submit_async", dispatch),
-        patch("app.services.render_engine.admission_cache.has_exact_render_cache", AsyncMock(return_value=False)),
+        patch("app.services.render_engine.admission_cache.find_exact_render_cache", AsyncMock(return_value=None)),
     ):
         first = await client.post(
             "/jobs/submit",

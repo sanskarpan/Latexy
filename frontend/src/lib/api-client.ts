@@ -150,6 +150,10 @@ export interface JobSubmitResponse {
   job_id: string
   message: string
   estimated_time?: number
+  /** True when an exact render cache hit avoided a compile-container spawn. */
+  cached?: boolean | null
+  /** Stable public manifest metadata for the cached artifact, when applicable. */
+  cached_artifact?: RenderArtifact | null
 }
 
 export interface WebSocketTicketResponse {
@@ -167,6 +171,10 @@ export interface JobStateResponse {
   last_updated: number
   created_at?: number
   user_id?: string
+  /** Short-lived owner-scoped PDF link, only while the terminal result is fresh. */
+  pdf_url?: string | null
+  /** Unix seconds at which the additive pdf_url expires. */
+  pdf_url_expires_at?: number | null
 }
 
 export interface JobResultResponse {
@@ -197,6 +205,10 @@ export interface JobResultResponse {
   page_count?: number | null
   /** Plain text recovered from the compiled PDF by the backend extractor. */
   extracted_text?: string | null
+  /** Short-lived owner-scoped PDF link emitted with the terminal result. */
+  pdf_url?: string | null
+  /** Unix seconds at which the additive pdf_url expires. */
+  pdf_url_expires_at?: number | null
   /** Durable deep-ATS payload used when the event stream was missed. */
   deep_analysis?: ATSDeepAnalysis
   /** Durable generated cover-letter output used when the event stream was missed. */
