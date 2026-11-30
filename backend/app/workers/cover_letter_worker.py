@@ -18,6 +18,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from ..core.celery_app import celery_app, get_task_priority
 from ..core.config import settings
 from ..core.logging import get_logger
+from ..core.openai_origin import resolve_openai_base_url
 from ..services.document_converter_service import document_converter_service
 from ..services.llm_attempt_recording import record_llm_attempt_best_effort
 from ..workers.event_publisher import (
@@ -225,21 +226,18 @@ def generate_cover_letter_task(
             "message": "Streaming LLM response",
         })
 
-        # Route the platform key through an OpenAI-compatible base URL when
-        # configured (e.g. Gemini); BYOK keys keep native OpenAI unchanged.
-        # This worker previously constructed the client with no base_url at
-        # all — it only reached Gemini because the openai SDK falls back to
-        # reading OPENAI_BASE_URL from the process environment when the
-        # constructor arg is omitted, which happened to work but meant the
-        # Gemini "thinking"-token workaround below was never applied here.
-        _use_platform_base = bool(settings.OPENAI_BASE_URL) and api_key == settings.OPENAI_API_KEY
+        # Route only the platform credential through the configured
+        # OpenAI-compatible base URL (e.g. Gemini). A BYOK key is always pinned
+        # to the official OpenAI endpoint, so the SDK can never inherit the
+        # platform proxy from the process environment.
+        _use_platform_base = bool(settings.OPENAI_BASE_URL) and not user_api_key
         provider = "openai"
         model_name = model or settings.OPENAI_MODEL
         attempt_started = time.perf_counter()
-        if _use_platform_base:
-            client = openai.OpenAI(api_key=api_key, base_url=settings.OPENAI_BASE_URL)
-        else:
-            client = openai.OpenAI(api_key=api_key)
+        client = openai.OpenAI(
+            api_key=api_key,
+            base_url=resolve_openai_base_url(api_key, platform_key=not user_api_key),
+        )
         start_time = time.time()
         accumulated = ""
         token_count = 0

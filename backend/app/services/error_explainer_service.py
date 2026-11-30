@@ -222,12 +222,19 @@ class ErrorExplainerService:
         surrounding_latex: str,
         error_line: int,
         api_key: str,
+        *,
+        platform_key: Optional[bool] = None,
     ) -> dict:
         """Use LLM to explain an error. Returns {explanation, suggested_fix, corrected_code}."""
         try:
             from openai import AsyncOpenAI
 
-            client = AsyncOpenAI(api_key=api_key)
+            from ..core.openai_origin import resolve_openai_base_url
+
+            client = AsyncOpenAI(
+                api_key=api_key,
+                base_url=resolve_openai_base_url(api_key, platform_key=platform_key),
+            )
 
             system_prompt = (
                 "You are a LaTeX expert. The user has a LaTeX compilation error. "
@@ -275,6 +282,7 @@ class ErrorExplainerService:
         error_line: int = 0,
         api_key: str | None = None,
         on_llm_call: Optional[Callable[[], Awaitable[None]]] = None,
+        platform_key: Optional[bool] = None,
     ) -> dict:
         """
         Full explanation flow: pattern → cache → LLM → fallback.
@@ -319,7 +327,11 @@ class ErrorExplainerService:
 
         try:
             llm_result = await self.explain_with_llm(
-                error_message, surrounding_latex, error_line, api_key
+                error_message,
+                surrounding_latex,
+                error_line,
+                api_key,
+                platform_key=platform_key,
             )
             result = {
                 "explanation": llm_result["explanation"],

@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.config import settings
 from ..core.logging import get_logger
 from ..core.modal_dispatch import submit_async
+from ..core.openai_origin import resolve_openai_base_url
 from ..database.connection import get_db
 from ..database.models import InterviewPrep, Resume
 from ..middleware.auth_middleware import get_current_user_required
@@ -31,6 +32,14 @@ from .ai_routes import _charge_ai_assist, _meter_identity, _resolve_ai_api_key
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/interview-prep", tags=["interview-prep"])
+
+
+def _openai_client(resolved):
+    """Pin the credential-aware origin for a resolved OpenAI key."""
+    return openai.AsyncOpenAI(
+        api_key=resolved.key,
+        base_url=resolve_openai_base_url(resolved.key, platform_key=not resolved.byok),
+    )
 
 
 # ------------------------------------------------------------------ #
@@ -286,7 +295,7 @@ async def evaluate_interview_simulation(
         )
     quota_ticket = await _charge_ai_assist(db, user_id, resolved)
     try:
-        client = openai.AsyncOpenAI(api_key=resolved.key)
+        client = _openai_client(resolved)
         response = await client.chat.completions.create(
             model=settings.OPENAI_MODEL,
             messages=[
