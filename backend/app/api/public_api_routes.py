@@ -5,9 +5,9 @@ from __future__ import annotations
 import inspect
 import json
 import uuid
-from typing import Dict, Optional
+from typing import Annotated, Dict, Optional
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, Header, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -23,21 +23,47 @@ from ..middleware.auth_middleware import get_developer_api_key_required
 from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..middleware.capability_router import enforce_capabilities
 from ..services.ats_scoring_service import ats_scoring_service
+from ..services.compile_admission import (
+    CompileAdmissionDecision,
+    reserve_compile_admission_async,
+)
 from ..services.compile_complexity import count_sections
 from ..services.developer_key_service import developer_key_service
 from ..services.entitlement_service import QuotaTicket, entitlement_service
+from ..services.job_idempotency import (
+    IDEMPOTENCY_HEADER,
+    caller_scope,
+    claim_job_idempotency_async,
+    complete_job_idempotency_async,
+    normalize_idempotency_key,
+    release_job_idempotency_async,
+    request_fingerprint,
+)
 from ..utils.bounded_io import MAX_COMPILED_PDF_BYTES, BoundedReadError, decode_base64_bounded
 from ..utils.file_utils import get_job_files, validate_job_id
 from ..workers.latex_worker import submit_latex_compilation
 from ..workers.llm_worker import submit_resume_optimization
 from .job_routes import (
+    _compile_capacity_exception,
     _mark_dispatch_accepted,
     _mark_dispatch_started,
     _new_finalization_row,
+    _release_unstarted_compile_admission,
     _write_initial_redis_state,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["public-api"])
+
+
+async def _release_public_idempotency(job_id: str, scope: str | None, key: str | None) -> None:
+    if key is None or scope is None:
+        return
+    try:
+        await release_job_idempotency_async(
+            await get_redis_client(), scope=scope, key=key, job_id=job_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - claim TTL bounds a lost release
+        logger.warning("Public API idempotency rollback failed (%s)", type(exc).__name__)
 logger = get_logger(__name__)
 
 
@@ -211,6 +237,7 @@ async def compile_v1(
     body: V1CompileRequest,
     api_key: DeveloperAPIKey = Depends(get_developer_api_key_required),
     db: AsyncSession = Depends(get_db),
+    idempotency_key_header: Annotated[str | None, Header(alias=IDEMPOTENCY_HEADER)] = None,
 ):
     # Validated before _authorize charges the allowance: a rejected compiler must
     # not cost the caller a compilation.
@@ -219,6 +246,43 @@ async def compile_v1(
         raise HTTPException(status_code=400, detail="Unsupported compiler")
 
     job_id = str(uuid.uuid4())
+    compile_admission: CompileAdmissionDecision | None = None
+    try:
+        idempotency_key = normalize_idempotency_key(idempotency_key_header)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    idempotency_scope = caller_scope(user_id=api_key.user_id, device_fingerprint=None, ip_address=None)
+    idempotency_fingerprint = None
+    if idempotency_key is not None:
+        idempotency_fingerprint = request_fingerprint(body.model_dump(mode="json"))
+        claim = await claim_job_idempotency_async(
+            await get_redis_client(),
+            scope=idempotency_scope,
+            key=idempotency_key,
+            fingerprint=idempotency_fingerprint,
+            job_id=job_id,
+        )
+        if claim.outcome == "conflict":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "idempotency_key_reused",
+                    "message": "This Idempotency-Key was already used for a different job body.",
+                },
+            )
+        if claim.outcome == "replay":
+            return V1QueuedResponse(
+                job_id=claim.job_id,
+                status="queued",
+                poll_url=f"/api/v1/jobs/{claim.job_id}",
+                estimated_seconds=claim.estimated_time or 30,
+            )
+
+    compile_admission = await reserve_compile_admission_async(await get_redis_client(), job_id)
+    if not compile_admission.allowed:
+        await _release_public_idempotency(job_id, idempotency_scope, idempotency_key)
+        raise _compile_capacity_exception(compile_admission)
+
     compilation_record = Compilation(
         user_id=api_key.user_id,
         job_id=job_id,
@@ -239,6 +303,8 @@ async def compile_v1(
     try:
         plan_id, quota_ticket = await _authorize("compile", api_key, db, job_id=job_id)
     except Exception:
+        await _release_public_idempotency(job_id, idempotency_scope, idempotency_key)
+        await _release_unstarted_compile_admission(job_id, compile_admission)
         await db.delete(compilation_record)
         await db.delete(finalization_record)
         await _commit_db_changes(db)
@@ -267,6 +333,9 @@ async def compile_v1(
         )
         await _mark_dispatch_accepted(job_id)
     except BoundedReadError:
+        if not dispatch_attempted:
+            await _release_public_idempotency(job_id, idempotency_scope, idempotency_key)
+            await _release_unstarted_compile_admission(job_id, compile_admission)
         raise HTTPException(status_code=413, detail="Compiled PDF is too large")
     except Exception:
         if dispatch_attempted:
@@ -279,12 +348,25 @@ async def compile_v1(
                 estimated_seconds=estimated_seconds,
             )
         # The job never reached the dispatch intent — give the plan allowance back.
+        await _release_public_idempotency(job_id, idempotency_scope, idempotency_key)
+        await _release_unstarted_compile_admission(job_id, compile_admission)
         if quota_ticket is not None:
             await entitlement_service.refund_quota(quota_ticket)
         await db.delete(compilation_record)
         await db.delete(finalization_record)
         await _commit_db_changes(db)
         raise
+
+    if idempotency_key is not None and idempotency_scope is not None:
+        await complete_job_idempotency_async(
+            await get_redis_client(),
+            scope=idempotency_scope,
+            key=idempotency_key,
+            job_id=job_id,
+            fingerprint=idempotency_fingerprint,
+            estimated_time=estimated_seconds,
+            message="Job queued: latex_compilation",
+        )
 
     return V1QueuedResponse(
         job_id=job_id,

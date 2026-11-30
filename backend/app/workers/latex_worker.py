@@ -41,6 +41,11 @@ from ..services.auto_fit_service import (
     profile_for_intensity,
     remove_auto_fit,
 )
+from ..services.compile_admission import (
+    mark_compile_started_sync,
+    record_compile_acquisition_sync,
+    release_compile_admission_sync,
+)
 from ..services.compile_complexity import normalize_page_count
 from ..services.compile_error_taxonomy import (
     classify_compile_error,
@@ -1866,9 +1871,20 @@ def compile_latex_task(
     # epoch after a lease can be taken over by a duplicate delivery.
     lifecycle_epoch = current_owner_epoch(job_id) if lifecycle_owned else None
     if lifecycle_owned and lifecycle_epoch is None:
+        # The durable owner capability is missing, so no worker owns this job.
+        # Release the advisory reservation instead of leaving a slot occupied.
+        release_compile_admission_sync(queue_redis, job_id)
         _emit_compile_spans("admission_failed")
         compile_spans.unbind()
         return {"success": False, "job_id": job_id, "error": "Job ownership unavailable"}
+
+    # Only the worker that won the lifecycle claim may move a reservation to
+    # in-flight. A duplicate delivery must leave the real owner's slot intact.
+    # Cache-only execution runs inside the API process and must not pollute
+    # container acquisition counts or occupy a compile pool slot.
+    if not cache_only:
+        record_compile_acquisition_sync(queue_redis, cold=_cold_start_seconds is not None)
+        mark_compile_started_sync(queue_redis, job_id)
 
     def _log_task_timing(
         outcome: str,
@@ -3031,6 +3047,12 @@ def compile_latex_task(
         _log_task_timing("exception")
         return _terminal_failure(result, accepted=terminal_accepted)
     finally:
+        # Advisory backpressure only. Releasing before/after terminal work
+        # cannot change finalization, refund or duplicate-terminal semantics.
+        try:
+            release_compile_admission_sync(queue_redis, job_id)
+        except Exception:
+            pass
         source_prepare.finish("error")
         source_span.finish("error")
         if first_pass_span is not None:

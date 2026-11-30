@@ -43,6 +43,12 @@ from ..middleware.auth_middleware import (
 from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..middleware.entitlements import require_feature
 from ..services.api_key_service import api_key_service
+from ..services.compile_admission import QUEUE_KEY as COMPILE_ADMISSION_QUEUE_KEY
+from ..services.compile_admission import (
+    CompileAdmissionDecision,
+    release_compile_admission_async,
+    reserve_compile_admission_async,
+)
 from ..services.compile_complexity import count_sections
 from ..services.cover_letter_signature_service import (
     InvalidSignatureImage,
@@ -50,6 +56,15 @@ from ..services.cover_letter_signature_service import (
 )
 from ..services.entitlement_service import QuotaTicket, entitlement_service
 from ..services.job_admission_state import initialize_job_state
+from ..services.job_idempotency import (
+    IDEMPOTENCY_HEADER,
+    caller_scope,
+    claim_job_idempotency_async,
+    complete_job_idempotency_async,
+    normalize_idempotency_key,
+    release_job_idempotency_async,
+    request_fingerprint,
+)
 from ..services.optimization_personas import VALID_PERSONA_KEYS
 from ..services.posthog_service import posthog_service
 from ..services.render_engine.artifacts import get_public_job_artifact
@@ -391,6 +406,11 @@ class JobSubmissionResponse(BaseModel):
     job_id: str
     message: str
     estimated_time: Optional[int] = None
+    # Visible placement for accepted compile work. Cache hits and non-compile
+    # jobs leave these unset; no source/user/document data is ever returned.
+    queue_position: Optional[int] = None
+    queue_depth: Optional[int] = None
+    in_flight: Optional[int] = None
 
 
 class JobStateResponse(BaseModel):
@@ -549,6 +569,84 @@ async def _mark_dispatch_accepted(job_id: str) -> bool:
     return True
 
 
+def _compile_capacity_exception(decision: CompileAdmissionDecision) -> HTTPException:
+    """Typed 429 carrying only aggregate capacity evidence."""
+    retry_after = decision.retry_after_seconds or settings.COMPILE_ADMISSION_RETRY_AFTER_SECONDS
+    return HTTPException(
+        status_code=429,
+        detail={
+            "code": "compile_capacity_exceeded",
+            "message": "Compile capacity is temporarily full. Retry after the queue drains.",
+            "queue_depth": decision.queue_depth,
+            "max_queue_depth": decision.max_queue_depth,
+            "max_pending": decision.max_pending,
+            "retry_after_seconds": retry_after,
+        },
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
+async def _release_unstarted_compile_admission(
+    job_id: Optional[str],
+    decision: Optional[CompileAdmissionDecision],
+) -> None:
+    """Give back a reservation only when no dispatch intent was recorded."""
+    if job_id is None or decision is None or not decision.allowed:
+        return
+    try:
+        await release_compile_admission_async(await get_redis_client(), job_id)
+    except Exception as exc:  # noqa: BLE001 - TTL prunes a lost release
+        logger.warning(
+            "Compile admission rollback failed (%s)", type(exc).__name__,
+        )
+
+
+async def _release_unstarted_job_idempotency(
+    job_id: Optional[str],
+    scope: Optional[str],
+    key: Optional[str],
+) -> None:
+    """Let a genuine retry follow a request that never reached dispatch."""
+    if job_id is None or key is None or scope is None:
+        return
+    try:
+        await release_job_idempotency_async(
+            await get_redis_client(), scope=scope, key=key, job_id=job_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - claim TTL bounds a lost release
+        logger.warning(
+            "Job idempotency rollback failed (%s)", type(exc).__name__,
+        )
+
+
+async def _complete_job_idempotency(
+    job_id: Optional[str],
+    scope: Optional[str],
+    key: Optional[str],
+    fingerprint: Optional[str],
+    *,
+    estimated_time: int,
+    message: str,
+) -> None:
+    """Retain the accepted response for retries, including ambiguous dispatch."""
+    if job_id is None or key is None or scope is None or fingerprint is None:
+        return
+    try:
+        await complete_job_idempotency_async(
+            await get_redis_client(),
+            scope=scope,
+            key=key,
+            job_id=job_id,
+            fingerprint=fingerprint,
+            estimated_time=estimated_time,
+            message=message,
+        )
+    except Exception as exc:  # noqa: BLE001 - claim TTL bounds a lost completion
+        logger.warning(
+            "Job idempotency completion failed (%s)", type(exc).__name__,
+        )
+
+
 # ------------------------------------------------------------------ #
 #  Job submission                                                      #
 # ------------------------------------------------------------------ #
@@ -571,10 +669,55 @@ async def submit_job(
     dispatched = False
     cache_executed = False
     dispatch_attempted = False
+    compile_admission: Optional[CompileAdmissionDecision] = None
+    idempotency_key: Optional[str] = None
+    idempotency_scope: Optional[str] = None
+    idempotency_fingerprint: Optional[str] = None
+    idempotent_replay = False
     admission_started = time.perf_counter()
     try:
         ip_address = http_request.client.host if http_request.client else None
         job_id = str(uuid.uuid4())
+
+        # A repeated logical submit must return the original job without a
+        # second charge or dispatch. The claim is scoped to this caller and
+        # compared against a hash of the submitted request body.
+        try:
+            idempotency_key = normalize_idempotency_key(
+                http_request.headers.get(IDEMPOTENCY_HEADER)
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        idempotency_scope = caller_scope(
+            user_id=user_id,
+            device_fingerprint=request.device_fingerprint,
+            ip_address=ip_address,
+        )
+        if idempotency_key is not None and idempotency_scope is not None:
+            idempotency_fingerprint = request_fingerprint(request.model_dump(mode="json"))
+            claim = await claim_job_idempotency_async(
+                await get_redis_client(),
+                scope=idempotency_scope,
+                key=idempotency_key,
+                fingerprint=idempotency_fingerprint,
+                job_id=job_id,
+            )
+            if claim.outcome == "conflict":
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "idempotency_key_reused",
+                        "message": "This Idempotency-Key was already used for a different job body.",
+                    },
+                )
+            if claim.outcome == "replay":
+                idempotent_replay = True
+                return JobSubmissionResponse(
+                    success=True,
+                    job_id=claim.job_id,
+                    message=claim.message or "Job already accepted",
+                    estimated_time=claim.estimated_time,
+                )
 
         # Plan is server-derived (never trust request.user_plan — it governs paid
         # queue priority + compile timeout).
@@ -941,6 +1084,12 @@ async def submit_job(
 
             redis = await get_redis_client()
             cache_hit = await has_exact_render_cache(redis, task_kwargs)
+            if not cache_hit:
+                # A cache hit neither consumes a pool slot nor spawns a
+                # container, so only real compile dispatch is admitted here.
+                compile_admission = await reserve_compile_admission_async(redis, job_id)
+                if not compile_admission.allowed:
+                    raise _compile_capacity_exception(compile_admission)
             await _mark_dispatch_started(job_id)
             dispatch_attempted = True
             if cache_hit:
@@ -1040,14 +1189,34 @@ async def submit_job(
              "surface": "jobs", "cached": bool(cache_executed)},
         )
 
+        await _complete_job_idempotency(
+            job_id, idempotency_scope, idempotency_key, idempotency_fingerprint,
+            estimated_time=estimated_time,
+            message=f"Job queued: {request.job_type}",
+        )
+
         return JobSubmissionResponse(
             success=True,
             job_id=job_id,
             message=f"Job queued: {request.job_type}",
             estimated_time=estimated_time,
+            queue_position=(
+                compile_admission.queue_position if compile_admission is not None else None
+            ),
+            queue_depth=(
+                compile_admission.queue_depth if compile_admission is not None else None
+            ),
+            in_flight=(
+                compile_admission.in_flight if compile_admission is not None else None
+            ),
         )
 
     except HTTPException:
+        if not dispatch_attempted:
+            await _release_unstarted_job_idempotency(
+                job_id, idempotency_scope, idempotency_key,
+            )
+            await _release_unstarted_compile_admission(job_id, compile_admission)
         if quota_ticket is not None and not dispatched and not dispatch_attempted:
             await entitlement_service.refund_quota(quota_ticket)
         if compilation_record is not None and not dispatched and not dispatch_attempted:
@@ -1076,6 +1245,11 @@ async def submit_job(
             # charge for work that is running, or make the caller retry into a
             # duplicate merely because post-dispatch bookkeeping failed.
             logger.error("Post-dispatch bookkeeping failed for job %s", job_id, exc_info=True)
+            await _complete_job_idempotency(
+                job_id, idempotency_scope, idempotency_key, idempotency_fingerprint,
+                estimated_time=estimated_time,
+                message=f"Job queued: {request.job_type}",
+            )
             return JobSubmissionResponse(
                 success=True,
                 job_id=job_id,
@@ -1088,12 +1262,21 @@ async def submit_job(
             # the response was lost. Preserve the lifecycle/receipt and let
             # cleanup fence an unclaimed job; never refund an ambiguous call.
             logger.error("Ambiguous dispatch for job %s; preserving lifecycle", job_id, exc_info=True)
+            await _complete_job_idempotency(
+                job_id, idempotency_scope, idempotency_key, idempotency_fingerprint,
+                estimated_time=estimated_time,
+                message=f"Job queued: {request.job_type}",
+            )
             return JobSubmissionResponse(
                 success=True,
                 job_id=job_id,
                 message=f"Job queued: {request.job_type}",
                 estimated_time=estimated_time,
             )
+        await _release_unstarted_job_idempotency(
+            job_id, idempotency_scope, idempotency_key,
+        )
+        await _release_unstarted_compile_admission(job_id, compile_admission)
         if quota_ticket is not None:
             await entitlement_service.refund_quota(quota_ticket)
         if compilation_record is not None:
@@ -1124,7 +1307,7 @@ async def submit_job(
     finally:
         record_phase(
             "admission", time.perf_counter() - admission_started,
-            "success" if dispatched else "error",
+            "success" if dispatched or idempotent_replay else "error",
         )
 
 
@@ -1183,6 +1366,7 @@ async def compile_watermarked(
     job_id: Optional[str] = None
     dispatched = False
     dispatch_attempted = False
+    compile_admission: Optional[CompileAdmissionDecision] = None
     try:
         job_id = str(uuid.uuid4())
         ip_address = http_request.client.host if http_request.client else None
@@ -1202,6 +1386,13 @@ async def compile_watermarked(
         )
         db.add(finalization_record)
         await db.commit()
+        # Reject before charging: a full pool must not take a compile
+        # allowance and refund it moments later.
+        compile_admission = await reserve_compile_admission_async(
+            await get_redis_client(), job_id,
+        )
+        if not compile_admission.allowed:
+            raise _compile_capacity_exception(compile_admission)
         quota_ticket = await _consume_job_quota(
             "latex_compilation", user_id, resolved_plan, job_id=job_id
         )
@@ -1229,9 +1420,20 @@ async def compile_watermarked(
             job_id=job_id,
             message=f"Watermarked compile queued ({watermark!r})",
             estimated_time=estimated_time,
+            queue_position=(
+                compile_admission.queue_position if compile_admission is not None else None
+            ),
+            queue_depth=(
+                compile_admission.queue_depth if compile_admission is not None else None
+            ),
+            in_flight=(
+                compile_admission.in_flight if compile_admission is not None else None
+            ),
         )
 
     except HTTPException:
+        if not dispatch_attempted:
+            await _release_unstarted_compile_admission(job_id, compile_admission)
         if not dispatch_attempted and finalization_record is not None and job_id is not None:
             try:
                 await db.execute(delete(JobFinalization).where(JobFinalization.job_id == job_id))
@@ -1261,6 +1463,7 @@ async def compile_watermarked(
                 estimated_time=estimated_time,
             )
         # The compile never made it onto the queue — give the allowance back.
+        await _release_unstarted_compile_admission(job_id, compile_admission)
         if quota_ticket is not None:
             await entitlement_service.refund_quota(quota_ticket)
         if finalization_record is not None and job_id is not None:
@@ -1913,6 +2116,14 @@ async def cancel_job(
         # the receipt until it publishes its terminal result; queued work is
         # fenced immediately and cleanup can refund it safely.
         await request_cancel_async(r, job_id)
+        # A compile that is still waiting for a pool slot may never start after
+        # cancellation. Releasing only the waiting entry keeps an already
+        # running worker's slot until its own terminal cleanup.
+        try:
+            if await r.zscore(COMPILE_ADMISSION_QUEUE_KEY, job_id) is not None:
+                await release_compile_admission_async(r, job_id)
+        except Exception:  # noqa: BLE001 - TTL prunes a missed release
+            pass
 
         # A queued/unmetered worker may never start after the durable
         # cancellation decision.  Materialize the terminal Redis snapshots
@@ -2081,6 +2292,20 @@ async def jobs_health(db: AsyncSession = Depends(get_db)):
     except Exception as exc:  # noqa: BLE001 — enrichment only
         logger.warning("Job health queue-depths read failed (%s)", type(exc).__name__)
         payload["queue_depths"] = {}
+
+    try:
+        from ..services.compile_admission import compile_admission_snapshot_async
+
+        payload["compile_capacity"] = await compile_admission_snapshot_async(
+            await get_redis_client()
+        )
+    except Exception as exc:  # noqa: BLE001 — enrichment only
+        logger.warning("Job health compile-capacity read failed (%s)", type(exc).__name__)
+        payload["compile_capacity"] = {
+            "available": False,
+            "enabled": bool(settings.COMPILE_ADMISSION_ENABLED),
+            "error": "snapshot_unavailable",
+        }
 
     worker_count = await _count_workers()
     if worker_count is not None:

@@ -1,8 +1,10 @@
 """Deployment-time capacity controls, calibrated against measured workloads.
 
 Importing this module never loads app secrets or changes running infrastructure.
-Defaults retain current provisioned capacity. Operators can independently tune
-warm/burst pools and placement for render, combined and model workers.
+The compile worker has its own explicit warm-pool contract: a minimum, a
+buffer, and a hard maximum. Other engines retain the older independent
+min/buffer/scaledown knobs. The FastAPI service keeps its own decorator values,
+so compile-worker tuning can never warm extra API containers.
 """
 from __future__ import annotations
 
@@ -11,46 +13,149 @@ import os
 import re
 from collections.abc import Mapping
 
+# Applies to every Modal function class; a value outside this range is a
+# configuration error rather than a request for unbounded capacity.
+MAX_CONTAINERS_CEILING = 50
+MIN_CONTAINERS_CEILING = 20
+BUFFER_CONTAINERS_CEILING = 20
+
+# Opus decision 4 (#2337): min=2, buffer=2 and an explicit ceiling. These are
+# deploy-time defaults only; a deployment may override every value below.
+COMPILE_POOL_DEFAULTS = {
+    "min_containers": 2,
+    "buffer_containers": 2,
+    "max_containers": 10,
+    "scaledown_window": 120,
+}
+
+
+def _integer(
+    values: Mapping[str, str],
+    name: str,
+    default: int,
+    minimum: int,
+    maximum: int,
+) -> int:
+    raw = values.get(name)
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        parsed = default
+    else:
+        try:
+            parsed = int(raw)
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"Invalid {name}") from exc
+    if not minimum <= parsed <= maximum:
+        raise ValueError(f"Invalid {name}")
+    return parsed
+
+
+def _optional_float(values: Mapping[str, str], name: str, minimum: float, maximum: float) -> float:
+    raw = values.get(name)
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        raise ValueError(f"Invalid {name}")
+    try:
+        parsed = float(raw)
+    except (ValueError, TypeError) as exc:
+        raise ValueError(f"Invalid {name}") from exc
+    if not math.isfinite(parsed) or not minimum <= parsed <= maximum:
+        raise ValueError(f"Invalid {name}")
+    return parsed
+
+
+def _engine_region(values: Mapping[str, str]) -> str | None:
+    region = values.get("MODAL_ENGINE_REGION", "").strip()
+    if not region:
+        return None
+    if not re.fullmatch(r"[a-z]{2}(?:-[a-z]+){0,2}", region) or len(region) > 32:
+        raise ValueError("Invalid MODAL_ENGINE_REGION")
+    return region
+
+
+def compile_pool_options(environment: Mapping[str, str] | None = None) -> dict:
+    """Return the explicit warm-pool contract for ``run_latex_task``.
+
+    ``min_containers`` is always warm, ``buffer_containers`` keeps burst
+    containers alive briefly, and ``max_containers`` is a hard ceiling. The
+    three values must be internally consistent: an operator cannot ask for
+    more warm-plus-buffer containers than the ceiling permits.
+
+    Every key is read at decorator evaluation time, so changing one requires
+    redeploying the Modal app. The same snapshot is baked into the API image so
+    admission control reads the exact ceiling the compile workers received.
+    """
+    values = os.environ if environment is None else environment
+    prefix = "MODAL_LATEX_"
+    options = {
+        "min_containers": _integer(
+            values,
+            prefix + "MIN_CONTAINERS",
+            COMPILE_POOL_DEFAULTS["min_containers"],
+            0,
+            MIN_CONTAINERS_CEILING,
+        ),
+        "buffer_containers": _integer(
+            values,
+            prefix + "BUFFER_CONTAINERS",
+            COMPILE_POOL_DEFAULTS["buffer_containers"],
+            0,
+            BUFFER_CONTAINERS_CEILING,
+        ),
+        "max_containers": _integer(
+            values,
+            prefix + "MAX_CONTAINERS",
+            COMPILE_POOL_DEFAULTS["max_containers"],
+            1,
+            MAX_CONTAINERS_CEILING,
+        ),
+        "scaledown_window": _integer(
+            values,
+            prefix + "SCALEDOWN_SECONDS",
+            COMPILE_POOL_DEFAULTS["scaledown_window"],
+            2,
+            1200,
+        ),
+    }
+    if options["min_containers"] + options["buffer_containers"] > options["max_containers"]:
+        raise ValueError("Compile warm minimum plus buffer exceeds the maximum")
+    if (values.get(prefix + "CPU") or "").strip():
+        options["cpu"] = _optional_float(values, prefix + "CPU", .25, 16)
+    region = _engine_region(values)
+    if region:
+        options["region"] = region
+    return options
+
 
 def capacity_options(kind: str, environment: Mapping[str, str] | None = None) -> dict:
-    defaults = {"LATEX": (1, 120), "ORCHESTRATOR": (1, 180), "LLM": (0, 60)}
+    """Return decorator options for a non-compile engine class.
+
+    ``LATEX`` delegates to :func:`compile_pool_options` so there is one
+    compile-worker contract. ORCHESTRATOR and LLM keep their independent
+    min/buffer/scaledown knobs and only include ``max_containers`` when it is
+    explicitly configured.
+    """
+    if kind == "LATEX":
+        return compile_pool_options(environment)
+
+    defaults = {"ORCHESTRATOR": (1, 180), "LLM": (0, 60)}
     if kind not in defaults:
         raise ValueError("Unknown engine capacity class")
     values = os.environ if environment is None else environment
     prefix = f"MODAL_{kind}_"
 
-    def integer(name: str, default: int, minimum: int, maximum: int) -> int:
-        raw = values.get(prefix + name, str(default))
-        try:
-            parsed = int(raw)
-        except (ValueError, TypeError) as exc:
-            raise ValueError(f"Invalid {prefix}{name}") from exc
-        if not minimum <= parsed <= maximum:
-            raise ValueError(f"Invalid {prefix}{name}")
-        return parsed
-
     minimum, idle = defaults[kind]
     options = {
-        "min_containers": integer("MIN_CONTAINERS", minimum, 0, 20),
-        "buffer_containers": integer("BUFFER_CONTAINERS", 0, 0, 20),
-        "scaledown_window": integer("SCALEDOWN_SECONDS", idle, 2, 1200),
+        "min_containers": _integer(values, prefix + "MIN_CONTAINERS", minimum, 0, MIN_CONTAINERS_CEILING),
+        "buffer_containers": _integer(values, prefix + "BUFFER_CONTAINERS", 0, 0, BUFFER_CONTAINERS_CEILING),
+        "scaledown_window": _integer(values, prefix + "SCALEDOWN_SECONDS", idle, 2, 1200),
     }
     if prefix + "MAX_CONTAINERS" in values:
-        maximum = integer("MAX_CONTAINERS", 20, 1, 100)
+        maximum = _integer(values, prefix + "MAX_CONTAINERS", 20, 1, 100)
         if maximum < options["min_containers"]:
             raise ValueError("Engine max capacity is below its warm minimum")
         options["max_containers"] = maximum
-    if prefix + "CPU" in values:
-        try:
-            cpu = float(values[prefix + "CPU"])
-        except (ValueError, TypeError) as exc:
-            raise ValueError(f"Invalid {prefix}CPU") from exc
-        if not math.isfinite(cpu) or not .25 <= cpu <= 16:
-            raise ValueError(f"Invalid {prefix}CPU")
-        options["cpu"] = cpu
-    region = values.get("MODAL_ENGINE_REGION", "").strip()
+    if (values.get(prefix + "CPU") or "").strip():
+        options["cpu"] = _optional_float(values, prefix + "CPU", .25, 16)
+    region = _engine_region(values)
     if region:
-        if not re.fullmatch(r"[a-z]{2}(?:-[a-z]+){0,2}", region) or len(region) > 32:
-            raise ValueError("Invalid MODAL_ENGINE_REGION")
         options["region"] = region
     return options

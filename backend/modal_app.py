@@ -22,7 +22,7 @@ from pathlib import Path
 import modal
 
 from app.core.deployment_hold import deployment_traffic_held, modal_redis_secret_name
-from app.core.engine_capacity import capacity_options
+from app.core.engine_capacity import capacity_options, compile_pool_options
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -54,6 +54,21 @@ _billing_secret_binding_env = {
 }
 _redis_secret_name = modal_redis_secret_name(os.environ.get("MODAL_REDIS_SECRET_NAME"))
 _redis_secret_binding_env = {"MODAL_REDIS_SECRET_NAME": _redis_secret_name}
+
+# The compile-worker pool is configured at decorator evaluation time. Snapshot
+# the non-secret values into the API and LaTeX images so admission control reads
+# the exact ceiling the workers received; an empty value means "use the default".
+_COMPILE_POOL_ENV_KEYS = (
+    "MODAL_LATEX_MIN_CONTAINERS",
+    "MODAL_LATEX_BUFFER_CONTAINERS",
+    "MODAL_LATEX_MAX_CONTAINERS",
+    "MODAL_LATEX_SCALEDOWN_SECONDS",
+    "MODAL_LATEX_CPU",
+    "MODAL_ENGINE_REGION",
+)
+_compile_pool_binding_env = {
+    key: os.environ[key] for key in _COMPILE_POOL_ENV_KEYS if os.environ.get(key, "").strip()
+}
 
 app = modal.App(_APP_NAME)
 # Operator-only tasks run under a separate Modal App so ephemeral preflight and
@@ -323,6 +338,7 @@ api_image = (
           **_serve_identity_env,
           **_billing_secret_binding_env,
           **_redis_secret_binding_env,
+          **_compile_pool_binding_env,
           "MODAL_DEPLOYMENT_TRAFFIC_HOLD": _DEPLOYMENT_TRAFFIC_HOLD_VALUE})
 )
 
@@ -334,6 +350,7 @@ latex_image = (
           **_serve_identity_env,
           **_billing_secret_binding_env,
           **_redis_secret_binding_env,
+          **_compile_pool_binding_env,
           "MODAL_DEPLOYMENT_TRAFFIC_HOLD": _DEPLOYMENT_TRAFFIC_HOLD_VALUE})
 )
 
@@ -399,6 +416,10 @@ _deployment_hold_secret = modal.Secret.from_dict(
         "MODAL_DEPLOYMENT_TRAFFIC_HOLD": _DEPLOYMENT_TRAFFIC_HOLD_VALUE,
         "MODAL_REDIS_SECRET_NAME": _redis_secret_name,
         "MODAL_TRAFFIC_RELEASE_APPROVED_SHA": _MODAL_TRAFFIC_RELEASE_APPROVED_SHA,
+        # Bind the exact decorator-time compile pool so admission reads the
+        # ceiling the worker received, even if an opaque secret defines a
+        # stale MODAL_LATEX_* value.
+        **_compile_pool_binding_env,
     }
 )
 _secrets.append(_deployment_hold_secret)
@@ -446,11 +467,12 @@ def _init_worker_redis() -> None:
     image=latex_image,
     secrets=_secrets,
     timeout=300,
-    # Keep one worker warm at all times. The texlive image cold-starts in ~40-45s,
-    # which dominated compile latency (warm compile work is only ~3.5s). min_containers=1
-    # eliminates the cold start for the common single-compile path. scaledown_window keeps
-    # extra burst containers around briefly so bursts stay warm too.
-    **capacity_options("LATEX"),
+    # Explicit compile-worker warm pool (#2337 decision 4): min=2, buffer=2 and
+    # a bounded max=10 by default. The texlive image cold-starts in ~40-45s, so
+    # the warm minimum covers the common path and buffer keeps a burst warm.
+    # The API service configures its own decorator values below; compile-pool
+    # settings never leak into it.
+    **compile_pool_options(),
 )
 @_require_worker_dispatch
 def run_latex_task(payload: dict) -> None:
