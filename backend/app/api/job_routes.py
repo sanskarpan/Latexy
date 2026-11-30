@@ -411,6 +411,10 @@ class JobSubmissionResponse(BaseModel):
     queue_position: Optional[int] = None
     queue_depth: Optional[int] = None
     in_flight: Optional[int] = None
+    # Additive exact-cache visibility. ``cached_artifact`` is stable public
+    # manifest metadata; the terminal job still owns its own result/event.
+    cached: Optional[bool] = None
+    cached_artifact: Optional[Dict[str, Any]] = None
 
 
 class JobStateResponse(BaseModel):
@@ -419,6 +423,10 @@ class JobStateResponse(BaseModel):
     percent: int
     last_updated: float
     artifact: Optional[Dict[str, Any]] = None
+    # Additive short-lived download link copied from the terminal result. It is
+    # absent on failure/cancellation, recovery without Redis, and expired rows.
+    pdf_url: Optional[str] = None
+    pdf_url_expires_at: Optional[int] = None
 
 
 class JobResultResponse(BaseModel):
@@ -441,6 +449,40 @@ def _job_result_response_from_recovery(job_id: str, recovered: Dict[str, Any]) -
         result=result_data if recovered_success or delivery_error else None,
         error=recovered.get("error"),
     )
+
+
+async def _with_terminal_pdf_url(
+    redis_client: Any,
+    job_id: str,
+    response: JobResultResponse,
+) -> JobResultResponse:
+    """Copy a still-fresh additive URL from the owner-scoped Redis result.
+
+    Durable recovery is the canonical payload and intentionally never stores a
+    presigned URL. When the fast transport still has the terminal result, its
+    short-lived link can accompany the recovered payload without re-presigning
+    or weakening the ownership check already performed by the caller.
+    """
+    if not response.success or not isinstance(response.result, dict):
+        return response
+    try:
+        raw = await redis_client.get(f"latexy:job:{job_id}:result")
+        if not raw:
+            return response
+        result_data = json.loads(raw)
+        if not isinstance(result_data, dict) or result_data.get("success") is not True:
+            return response
+        pdf_url = result_data.get("pdf_url")
+        if isinstance(pdf_url, str) and pdf_url:
+            response.result["pdf_url"] = pdf_url
+        pdf_url_expires_at = result_data.get("pdf_url_expires_at")
+        if (isinstance(pdf_url_expires_at, int)
+                and not isinstance(pdf_url_expires_at, bool)
+                and pdf_url_expires_at > 0):
+            response.result["pdf_url_expires_at"] = pdf_url_expires_at
+    except (TypeError, ValueError):
+        pass
+    return response
 
 
 class JobListResponse(BaseModel):
@@ -668,6 +710,7 @@ async def submit_job(
     job_id: Optional[str] = None
     dispatched = False
     cache_executed = False
+    cached_artifact: Optional[Dict[str, Any]] = None
     dispatch_attempted = False
     compile_admission: Optional[CompileAdmissionDecision] = None
     idempotency_key: Optional[str] = None
@@ -1082,11 +1125,14 @@ async def submit_job(
             }
             if render_request:
                 task_kwargs["render_request"] = render_request
-            from ..services.render_engine.admission_cache import execute_exact_render_cache, has_exact_render_cache
+            from ..services.render_engine.admission_cache import (
+                execute_exact_render_cache,
+                find_exact_render_cache,
+            )
 
             redis = await get_redis_client()
-            cache_hit = await has_exact_render_cache(redis, task_kwargs)
-            if not cache_hit:
+            exact_hit = await find_exact_render_cache(redis, task_kwargs)
+            if exact_hit is None:
                 # A cache hit neither consumes a pool slot nor spawns a
                 # container, so only real compile dispatch is admitted here.
                 compile_admission = await reserve_compile_admission_async(redis, job_id)
@@ -1094,13 +1140,17 @@ async def submit_job(
                     raise _compile_capacity_exception(compile_admission)
             await _mark_dispatch_started(job_id)
             dispatch_attempted = True
-            if cache_hit:
+            if exact_hit is not None:
                 # The executor accepts this cache-only operation locally. Mark
                 # acceptance before it can finish; no broker/TeX fallback is
-                # allowed if a pointer disappears after this decision.
+                # allowed if a pointer disappears after this decision. The
+                # additive response metadata lets the client paint immediately
+                # while the cache-only finalization publishes the canonical
+                # terminal event and its own short-lived URL.
                 await _mark_dispatch_accepted(job_id)
                 cache_executed = True
                 dispatched = True
+                cached_artifact = exact_hit.manifest.public()
                 await submit_async(execute_exact_render_cache, task_kwargs)
             else:
                 await submit_async(submit_latex_compilation, **task_kwargs)
@@ -1211,6 +1261,8 @@ async def submit_job(
             in_flight=(
                 compile_admission.in_flight if compile_admission is not None else None
             ),
+            cached=True if cache_executed else None,
+            cached_artifact=cached_artifact,
         )
 
     except HTTPException:
@@ -1922,6 +1974,25 @@ async def get_job_state(
                 )
         if snapshot.get("status") not in {"failed", "cancelled"}:
             snapshot["artifact"] = await get_public_job_artifact(r, job_id)
+        if snapshot.get("status") == "completed":
+            # The terminal worker writes this additive short-lived link into the
+            # owner-scoped result before publishing job.completed. Read only that
+            # existing value; never mint a URL on an unowned polling path.
+            try:
+                raw_result = await r.get(f"latexy:job:{job_id}:result")
+                if raw_result:
+                    result_data = json.loads(raw_result)
+                    if isinstance(result_data, dict):
+                        pdf_url = result_data.get("pdf_url")
+                        if isinstance(pdf_url, str) and pdf_url:
+                            snapshot["pdf_url"] = pdf_url
+                        pdf_url_expires_at = result_data.get("pdf_url_expires_at")
+                        if (isinstance(pdf_url_expires_at, int)
+                                and not isinstance(pdf_url_expires_at, bool)
+                                and pdf_url_expires_at > 0):
+                            snapshot["pdf_url_expires_at"] = pdf_url_expires_at
+            except (TypeError, ValueError):
+                pass
         return snapshot
     except HTTPException:
         raise
@@ -1968,7 +2039,9 @@ async def get_job_result(
 
             recovered = await recover_terminal_job(db, job_id=job_id, user_id=user_id)
         if recovered is not None:
-            return _job_result_response_from_recovery(job_id, recovered)
+            return await _with_terminal_pdf_url(
+                r, job_id, _job_result_response_from_recovery(job_id, recovered),
+            )
 
         raw = await r.get(f"latexy:job:{job_id}:result")
         if not raw:
@@ -1979,7 +2052,9 @@ async def get_job_result(
             recovered = await recover_terminal_job(db, job_id=job_id, user_id=user_id)
             if recovered is None:
                 raise HTTPException(status_code=404, detail="Job result not available yet or job not found")
-            return _job_result_response_from_recovery(job_id, recovered)
+            return await _with_terminal_pdf_url(
+                r, job_id, _job_result_response_from_recovery(job_id, recovered),
+            )
         result_data = json.loads(raw)
 
         return JobResultResponse(

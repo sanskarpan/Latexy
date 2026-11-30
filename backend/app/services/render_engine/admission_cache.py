@@ -3,12 +3,21 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import dataclass
 from typing import Any
 
 from ...core.config import settings
-from .artifacts import RENDERER_EPOCH, canonical_json, parse_manifest, sha256
+from .artifacts import RENDERER_EPOCH, RenderManifest, canonical_json, parse_manifest, sha256
 from .backend import resolve_backend
 from .modal_sandbox import ModalEngineUnavailable
+
+
+@dataclass(frozen=True)
+class ExactRenderCacheHit:
+    """A verified exact manifest plus its tenant-scoped cache key."""
+
+    key: str
+    manifest: RenderManifest
 
 
 def prepare_direct_request(kwargs: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
@@ -71,27 +80,37 @@ def prepare_direct_request(kwargs: dict[str, Any]) -> tuple[str, dict[str, Any]]
                  "engine_fingerprint": backend.engine_fingerprint}
 
 
-async def has_exact_render_cache(redis_client: Any, kwargs: dict[str, Any]) -> bool:
-    # Preparation/JSON hashing can be proportional to source length; keep it
-    # off the API event loop along with all worker and storage operations.
+async def find_exact_render_cache(redis_client: Any, kwargs: dict[str, Any]) -> ExactRenderCacheHit | None:
+    """Return the verified exact manifest, or None on any stale/mismatched entry.
+
+    Preparation/JSON hashing can be proportional to source length; keep it off
+    the API event loop along with all worker and storage operations.
+    """
     prepared = await asyncio.to_thread(prepare_direct_request, kwargs)
     if prepared is None:
-        return False
+        return None
     key, request = prepared
     raw = await redis_client.get(key)
     if not raw:
-        return False
+        return None
     try:
         manifest = parse_manifest(raw)
-        return (manifest.expires_at > int(time.time())
+        if (manifest.expires_at > int(time.time())
                 and manifest.owner_scope_sha256 == sha256(request["owner_scope"])
                 and manifest.render_source_sha256 == sha256(request["render_source"])
                 and manifest.settings_sha256 == sha256(canonical_json(request["settings"]))
                 and manifest.compiler == request["compiler"]
                 and manifest.engine_fingerprint == request["engine_fingerprint"]
-                and manifest.renderer_epoch == RENDERER_EPOCH)
+                and manifest.renderer_epoch == RENDERER_EPOCH):
+            return ExactRenderCacheHit(key=key, manifest=manifest)
     except (ValueError, TypeError):
-        return False
+        return None
+    return None
+
+
+async def has_exact_render_cache(redis_client: Any, kwargs: dict[str, Any]) -> bool:
+    """Compatibility boolean for callers that only need hit/miss."""
+    return await find_exact_render_cache(redis_client, kwargs) is not None
 
 
 def execute_exact_render_cache(kwargs: dict[str, Any]) -> dict[str, Any]:
