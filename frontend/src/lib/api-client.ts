@@ -184,6 +184,7 @@ export interface JobResultResponse {
   recovery_complete?: boolean
   omitted_output_fields?: string[]
   error_code?: string
+  error_class?: string
   /** Null is meaningful for jobs that complete without a PDF artifact. */
   pdf_job_id?: string | null
   ats_score?: number
@@ -8389,6 +8390,8 @@ class ApiClient {
       job_id: string
       result?: Record<string, unknown>
       error?: string
+      error_code?: string
+      error_class?: string
     }>(`/jobs/${encodeURIComponent(jobId)}/result`)
     if (raw.job_id !== jobId) {
       throw new Error('Job result identity mismatch')
@@ -8405,6 +8408,8 @@ class ApiClient {
       success: raw.success,
       job_id: raw.job_id,
       error: raw.error,
+      error_code: raw.error_code,
+      error_class: raw.error_class,
     } as JobResultResponse
   }
 

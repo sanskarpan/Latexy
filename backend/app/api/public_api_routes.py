@@ -128,6 +128,8 @@ class V1JobResponse(BaseModel):
     poll_url: str
     result: Optional[Dict] = None
     error: Optional[str] = None
+    # Additive typed failure contract; never carries a raw provider body.
+    error_code: Optional[str] = None
     pdf_url: Optional[str] = None
 
 
@@ -522,16 +524,27 @@ async def get_job_v1(
                 raise HTTPException(status_code=503, detail="Job status temporarily unavailable") from exc
     pdf_url = f"/api/v1/jobs/{job_id}/pdf" if pdf_available and result and result.get("success") else None
 
+    succeeded = bool(result and result.get("success"))
+    error_code = None
+    if not succeeded:
+        if recovery is not None:
+            error_code = recovery.get("error_code") or (
+                recovery.get("payload") or {}
+            ).get("error_code")
+        elif result is not None:
+            error_code = result.get("error_code")
+
     return V1JobResponse(
         job_id=job_id,
         status=state.get("status", "queued"),
         stage=state.get("stage"),
         poll_url=f"/api/v1/jobs/{job_id}",
-        result=result if result and result.get("success") else None,
+        result=result if succeeded else None,
         error=(
-            None if not result or result.get("success")
+            None if not result or succeeded
             else recovery["error"] if recovery else "Job failed"
         ),
+        error_code=error_code,
         pdf_url=pdf_url,
     )
 

@@ -65,6 +65,11 @@ export interface OptimizationResponse {
   tokens_used?: number
   model_used?: string
   error_message?: string
+  /** Stable typed failure contract (for example ``llm_rate_limit``). */
+  error_code?: string
+  /** Bounded telemetry/provider class (for example ``timeout``). */
+  error_class?: string
+  retryable?: boolean
   warnings: string[]
 }
 
