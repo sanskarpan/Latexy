@@ -27,6 +27,7 @@ import PDFPreview from '@/components/PDFPreview'
 import LoadingSpinner from '@/components/LoadingSpinner'
 import CoverLetterSignaturePanel from '@/components/CoverLetterSignaturePanel'
 import { downloadBlob } from '@/lib/download'
+import { loadTerminalPdfBlob } from '@/lib/terminal-pdf-link'
 
 const TONE_OPTIONS: { value: CoverLetterTone; label: string; desc: string }[] = [
   { value: 'formal', label: 'Formal', desc: 'Professional and polished' },
@@ -280,7 +281,9 @@ export default function CoverLetterPage() {
       const pdfJobId = stream.pdfJobId
       const fetchPdf = async () => {
         try {
-          const blob = await apiClient.downloadPdf(pdfJobId)
+          const blob = await loadTerminalPdfBlob(pdfJobId, [
+            { pdf_url: stream.pdfUrl, pdf_url_expires_at: stream.pdfUrlExpiresAt },
+          ])
           if (!isCurrentRoute() || activeJobIdRef.current !== completedJobId) return
           const nextUrl = URL.createObjectURL(blob)
           if (pdfUrlRef.current) URL.revokeObjectURL(pdfUrlRef.current)
@@ -330,7 +333,7 @@ export default function CoverLetterPage() {
       apiClient.trackCompilation(activeJobId, 'completed')
       apiClient.trackFeatureUsage('cover_letter_generation')
     }
-  }, [stream.status, stream.pdfJobId, stream.streamingLatex, activeJobId, activeCoverLetterId, resumeId, sessionUserId, requestedCoverLetterId, ownerContextVersion])
+  }, [stream.status, stream.pdfJobId, stream.pdfUrl, stream.pdfUrlExpiresAt, stream.streamingLatex, activeJobId, activeCoverLetterId, resumeId, sessionUserId, requestedCoverLetterId, ownerContextVersion])
 
   // Track failed jobs
   useEffect(() => {
@@ -1001,7 +1004,9 @@ export default function CoverLetterPage() {
                       onClick={async () => {
                         if (!stream.pdfJobId) return
                         try {
-                          const blob = await apiClient.downloadPdf(stream.pdfJobId)
+                          const blob = await loadTerminalPdfBlob(stream.pdfJobId, [
+                            { pdf_url: stream.pdfUrl, pdf_url_expires_at: stream.pdfUrlExpiresAt },
+                          ])
                           downloadBlob(blob, 'cover_letter.pdf')
                         } catch {
                           toast.error('Failed to download PDF')
