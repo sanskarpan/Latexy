@@ -48,25 +48,38 @@ PDF import content (checksum + metadata only).
 
 ## Deletion
 
-1. `POST /account/gdpr/deletion` requires:
+1. `POST /account/gdpr/deletion/preview` is a read-only dry run. It requires the
+   same verified email and fresh session as deletion, returns per-table counts
+   for the erase and retain classes, and creates no `gdpr_requests`,
+   `admin_approvals` or erasure job. An existing open request is reported but
+   never modified. The settings UI calls this before showing the typed
+   confirmation.
+2. `POST /account/gdpr/deletion` requires:
    - a verified email,
    - the exact confirmation phrase (`DELETE MY ACCOUNT`),
    - a session created within `GDPR_REAUTH_MAX_AGE_MINUTES` (default 15). A stale
      session receives an error and the user must sign in again.
-2. The request enters `legal_review`. Nothing is deleted until an admin approves.
-3. `POST /admin/gdpr/requests/{id}/review` is admin-only, forbids self-review
+3. The request enters `legal_review`. Nothing is deleted until an admin approves.
+4. `POST /admin/gdpr/requests/{id}/review` is admin-only, forbids self-review
    and records an append-only admin audit row with actor, target user and
    request id.
-4. `POST /admin/gdpr/requests/{id}/execute` runs the per-table job. It refuses
+5. `POST /admin/gdpr/requests/{id}/execute` runs the per-table job. It refuses
    to run while an active `gdpr_legal_holds` row exists (`blocked`).
-5. Each table step runs in its own savepoint. A failed step is reported with a
+6. Each table step runs in its own savepoint. A failed step is reported with a
    SQLSTATE/error class (never row data or document content), successful steps
    stay committed, the request becomes `failed`, and retrying clears only the
    remaining rows. Steps are idempotent (`DELETE`/`UPDATE` by subject id).
-6. The job also removes Better Auth sessions, linked accounts/password hashes,
-   TOTP secrets, backup codes, passkeys and email-keyed verification tokens. A
-   completed job anonymizes the `users` row in place instead of deleting it, so
-   statutory financial rows keep a stable, non-identifying link.
+7. The job also removes Better Auth sessions, linked accounts/password hashes,
+   TOTP secrets, backup codes, passkeys and all subject-keyed `verification`
+   rows: `2fa-*`, `2fa-attempts-*`, `trust-device-*`, `reset-password:*`,
+   passkey challenge payloads and legacy email-keyed tokens. A post-erasure
+   scan records `auth_verification_scan` and fails the job if any subject UUID
+   or pre-anonymization email remains.
+8. Retained entries report the real per-table row count in `rows_affected` and
+   `retained_rows`, with `count_status: "counted"`. A count that cannot run is
+   reported as `count_failed` rather than silently shown as zero. A completed
+   job anonymizes the `users` row in place instead of deleting it so statutory
+   financial rows keep a stable, non-identifying link.
 
 The user sees `status`, `legal_review_status`, review note, failure summary,
 failed table names and the retention exceptions through
@@ -99,6 +112,10 @@ An active legal hold blocks the entire job, not just the held table.
 
 `backend/test/test_gdpr_workflow.py` covers signed/expired exports, tampering,
 cross-account access, missing verification, stale-session re-authentication,
-legal review, audit rows, legal-hold blocking, partial failure + retry,
-idempotent replay, append-only triggers and secret exclusion. The migration test
-asserts this revision's own parent only, never a repository-wide head.
+the non-mutating deletion preview (no request or approval rows), 2FA/reset/
+passkey challenge cleanup with a zero-residual post-erasure scan, real retained
+row counts, legal review, audit rows, legal-hold blocking, partial failure +
+retry, idempotent replay, append-only triggers and secret exclusion.
+`backend/test/test_onboarding_analytics.py` covers five-account suppression,
+including the nested `available_flow_versions[].events` selector. The migration
+test asserts this revision's own parent only, never a repository-wide head.

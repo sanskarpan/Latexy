@@ -129,6 +129,22 @@ async def download_gdpr_export(
     )
 
 
+@router.post("/deletion/preview")
+async def preview_account_deletion(
+    request: Request,
+    response: Response,
+    user_id: str = Depends(get_current_user_required),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        preview = await gdpr_service.preview_deletion(db, user_id=user_id, request=request)
+    except gdpr_service.GdprError as exc:
+        raise _http_error(exc) from None
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return preview
+
+
 @router.post("/deletion", status_code=202)
 async def request_account_deletion(
     body: DeletionRequest,
