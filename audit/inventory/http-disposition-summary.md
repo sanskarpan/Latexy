@@ -8,12 +8,17 @@ Full per-operation table: `audit/inventory/http-disposition.csv` (636 rows). `au
 
 | Disposition | Operations | Share |
 |---|---:|---:|
-| Tested live | 212 | 33.3% |
-| Blocked, with reason | 424 | 66.7% |
+| Tested live | 578 | 90.9% |
+| Blocked, with reason | 58 | 9.1% |
 | **Total** | **636** | **100%** |
 
-Tested by method: GET 160, POST 38, DELETE 9, PATCH 3, PUT 1, HEAD 1.
-Blocked by method: POST 242, GET 101, PATCH 35, DELETE 34, PUT 11, HEAD 1.
+Tested by method: GET 258, POST 230, PATCH 38, DELETE 38, PUT 12, HEAD 2.
+Blocked by method: POST 50, GET 3, DELETE 5.
+
+The 578 tested count includes 366 operations exercised in the local #2359 fixture sweep
+(`audit/inventory/fixture-coverage-2359.md`, `http-disposition-2359-run.json`,
+`http-disposition-2359-admin.json`). Those rows were executed against the local
+test Postgres/Redis with isolated `audit2359-*` fixtures, not production.
 
 ## What "tested" means
 
@@ -24,19 +29,18 @@ Blocked by method: POST 242, GET 101, PATCH 35, DELETE 34, PUT 11, HEAD 1.
 
 | Reason | Count |
 |---|---:|
-| Path parameter needs a domain fixture/destructive setup not provisioned | 275 |
-| Mutation needs a safe domain fixture not provisioned in this pass | 101 |
-| Admin mutation/global-config/destructive action not exercised | 24 |
-| Requires provider callback, mailbox, authenticator or OAuth consent | 16 |
-| Live payment/provider action; no charges or callbacks allowed | 8 |
+| Provider callback, mailbox, OAuth consent or external network fetch | 35 |
+| Live payment/provider action or financial state machine | 16 |
+| AI/LLM provider credential unavailable in the local environment | 7 |
 
 Blocked is a safety disposition, not an assertion that the endpoint is broken. The most material untested surfaces are:
 
-- **Admin writes** (81 `POST /admin/*`): plan/capability changes, GDPR execute/review, refunds, user PII reveal, key revocation. Read paths were tested with `admin-superadmin`; one controlled entitlement mutation was executed and restored (`audit/changes/production-changes.md`).
-- **AI mutations** (22 `POST /ai/*`): most need a resume/job fixture and spend LLM budget; the core `/optimize`, `/ats/deep-analyze`, AI assist and optimization paths were exercised by the cohort auditors.
-- **Path-parameter reads/writes**: concrete IDs from cohort fixtures were deleted during cleanup before a full per-ID sweep could run. This is the largest residual coverage gap.
-- **Billing/webhooks**: no live charges were allowed. Dodo webhook behavior is inferred from the stored failed events and source, not replayed.
-- **OAuth/provider callbacks**: no readable mailbox or provider consent screen.
+- **Live payment/provider execution**: Dodo checkout, refunds, webhooks and reconciliation are never replayed; 16 rows remain blocked.
+- **OAuth/provider callbacks**: GitHub/Dropbox/Google Drive/Zotero/Mendeley consent, disconnects and imports need a real consent screen or mailbox (39 rows including external URL/DOI/ATS/DNS fetches).
+- **AI provider calls**: five AI endpoints return 503 without an OpenAI credential; `/career/analyze` returns 500 and remains a finding; `/ai/spell-check` needs LanguageTool.
+- **Local object-store binding**: the admin artifact cleanup row is executed as a guarded 409 refusal because the local bucket is intentionally not database-bound.
+
+The previous 275 path-parameter and 101 safe-mutation rows were closed by the reusable fixture factory in `backend/test/audit/fixture_factory.py`; see `fixture-coverage-2359.md` for per-domain results and cleanup proof.
 
 ## Operations outside the schema
 
@@ -51,4 +55,4 @@ The independent coverage auditor found **674 registered operations** in code ver
 
 ## Residual gap statement
 
-The audit does **not** claim all 636 operations were exercised end-to-end. It claims every operation is dispositioned, and the untested 424 are blocked for a named, reproducible reason. Closing the 275 path-parameter rows requires stable fixtures (one resume, one job, one share, one portfolio, one tenant per cohort) kept alive for a dedicated per-ID sweep; those fixtures were intentionally deleted during this audit's cleanup.
+The audit does **not** claim all 636 operations were exercised end-to-end. It claims every operation is dispositioned, and the 58 untested operations are blocked for a named, reproducible external-provider or payment-safety reason. The #2359 follow-up closed the former 275 path-parameter and 101 safe-mutation rows with the reusable fixture factory and local test sweep in `fixture-coverage-2359.md`; the remaining gaps are provider consent/mailbox/external fetches, live payment state, and missing LLM credentials.

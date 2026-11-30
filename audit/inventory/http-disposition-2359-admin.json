@@ -1,0 +1,271 @@
+{
+  "generated_at": "2026-11-30T10:36:38.518787+00:00",
+  "run_id": "2026113010354819c14f",
+  "admin_mutation_rows": 24,
+  "results": [
+    {
+      "method": "POST",
+      "path": "/admin/abuse/queue/scan",
+      "status": 200,
+      "request_id": "b2c62edc-a1cf-4cc5-8e0e-d415f8844f8d",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3763,
+      "started_at": "2026-11-30T10:35:49.999897+00:00",
+      "reason": "",
+      "evidence": "{\"created\":11,\"updated\":0,\"candidates\":11,\"window_days\":30,\"bucket\":\"2026-W49\",\"generated_at\":\"2026-11-30T10:35:50.108084+00:00\",\"truncated\":{\"blocked_device\":false,\"trial_limit_reached\":false,\"repeat_ip_cluster\":false,\"trial_velocity\":false,\"payment_failure\":false,\"referral_rejection\":false,\"coupon"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/access-review/attest",
+      "status": 200,
+      "request_id": "6eb403aa-3a15-4f88-b33a-41a1e7b51dd8",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3763,
+      "started_at": "2026-11-30T10:35:52.723562+00:00",
+      "reason": "",
+      "evidence": "{\"quarter\":\"2026-Q4\",\"duplicate\":false,\"automatic_demotion\":false,\"attestation\":{\"audit_id\":\"3efd7396-4644-4353-aa3b-8f3314addb63\",\"quarter\":\"2026-Q4\",\"decision\":\"attested\",\"note\":\"Audit2359 quarterly local access review attestation\",\"attested_at\":\"2026-11-30T10:35:52.728224+00:00\",\"attested_by_user"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/alerts/dry-run",
+      "status": 200,
+      "request_id": "d71ac8f8-45dc-4fb5-8a52-25b3c9285d2e",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3762,
+      "started_at": "2026-11-30T10:35:54.859443+00:00",
+      "reason": "",
+      "evidence": "{\"dry_run\":true,\"signals\":[{\"kind\":\"billing.webhook_failures\",\"severity\":\"critical\",\"owner\":\"Billing\",\"title\":\"Unacknowledged billing webhook failures\",\"dedupe_key\":\"billing.webhook_failures\",\"payload\":{\"count\":11,\"oldest_age_seconds\":27557155,\"first_event_at\":\"2026-01-15T11:50:00+00:00\",\"last_event"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/analytics/errors/evaluate",
+      "status": 200,
+      "request_id": "d0d684a3-c9ac-4689-a0ad-3eb1f5503c06",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3762,
+      "started_at": "2026-11-30T10:35:57.564188+00:00",
+      "reason": "",
+      "evidence": "{\"dry_run\":true,\"threshold\":{\"occurrences\":10,\"window_minutes\":15,\"cooldown_minutes\":60},\"candidate_count\":0,\"selected_count\":0,\"skipped_cooldown\":0,\"delivery_configured\":false,\"runbook_url\":\"https://github.com/sanskarpan/Latexy/blob/main/docs/observability/error-alert-runbook.md\",\"alerts\":[],\"deliv"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/approvals",
+      "status": 201,
+      "request_id": "5294e151-584c-450c-a611-347682ad4169",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3763,
+      "started_at": "2026-11-30T10:35:59.993582+00:00",
+      "reason": "",
+      "evidence": "{\"id\":\"c636c7a5-8aef-4698-8f1c-5573ce6d9303\",\"request_type\":\"role_escalation\",\"resource_type\":\"user\",\"resource_id\":\"babffec3-f465-49ee-bc80-1a1de0696056\",\"payload_hash\":\"8b78c7534bcbce5ee5093e160c19af66f1e4fad28bd18691e3adb450329ad2d3\",\"payload\":{\"new_role\":\"admin\",\"previous_role\":\"user\",\"target_use"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/billing/refunds",
+      "status": 200,
+      "request_id": "da9f0ad5-0e28-4173-a383-f0c7bda7353d",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3764,
+      "started_at": "2026-11-30T10:36:02.081135+00:00",
+      "reason": "",
+      "evidence": "{\"id\":\"5470bc63-7a69-482d-b34e-dd771fb5d3b2\",\"payment_id\":\"7360ef59-dc46-4c91-adc3-a3c05d44e0f9\",\"status\":\"pending\",\"request_kind\":\"refund\",\"amount\":null,\"currency\":\"INR\",\"provider_item_id\":null,\"tax_inclusive\":true,\"reason\":\"Audit2359 local mutation sweep\",\"evidence\":\"audit2359 local fixture eviden"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/career-graph/seed",
+      "status": 200,
+      "request_id": "a2b089aa-197d-466f-bf0b-aff91e00e691",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3762,
+      "started_at": "2026-11-30T10:36:03.778463+00:00",
+      "reason": "",
+      "evidence": "{\"roles_created\":69,\"transitions_created\":71,\"message\":\"Seeded 69 new role(s) (updated 0 existing) and 71 new transition(s). Existing rows were upserted.\"}"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/cohorts",
+      "status": 201,
+      "request_id": "0cc2f6d0-3f84-431e-98a9-5281d1b3d6c6",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3763,
+      "started_at": "2026-11-30T10:36:06.641514+00:00",
+      "reason": "",
+      "evidence": "{\"id\":\"cd719add-4375-4c79-a4a8-ed90890de8d2\",\"key\":\"audit2359_cohort_2026113010354819c14f\",\"name\":\"audit2359-2026113010354819c14f Cohort\",\"description\":\"Audit2359 local cohort fixture\",\"tenant_id\":null,\"posthog_cohort_id\":null,\"minimum_size\":5,\"stale_after_seconds\":86400,\"status\":\"never_synced\",\"is_"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/entitlements/bulk",
+      "status": 200,
+      "request_id": "cd370b23-773a-4680-8825-bc6577f4e329",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3767,
+      "started_at": "2026-11-30T10:36:08.571634+00:00",
+      "reason": "",
+      "evidence": "{\"approval\":{\"id\":\"5c411968-34c8-4992-88a0-e5c743305676\",\"request_type\":\"bulk_entitlement_change\",\"resource_type\":\"entitlement_bulk\",\"resource_id\":null,\"payload_hash\":\"0007f45e5a71f779585ac22f7a154ad578cfc0ff3e67ef3609380ec34470cc1d\",\"payload\":{\"changes\":[{\"scope\":\"plan\",\"enabled\":false,\"feature_key"
+    },
+    {
+      "method": "PATCH",
+      "path": "/admin/entitlements/matrix",
+      "status": 200,
+      "request_id": "bb90ba9d-4f11-497b-b36c-34caf731e8e3",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3763,
+      "started_at": "2026-11-30T10:36:10.202697+00:00",
+      "reason": "",
+      "evidence": "{\"registry\":[{\"key\":\"compile\",\"label\":\"LaTeX Compilation\",\"category\":\"core\",\"description\":\"Admission switch for new LaTeX compilation jobs. Existing jobs, PDFs, errors and recovery remain available.\",\"gateable\":true,\"parent_key\":null,\"inventory_id\":null,\"control_kind\":\"parent\",\"product_inventory_id\""
+    },
+    {
+      "method": "PATCH",
+      "path": "/admin/entitlements/roles",
+      "status": 200,
+      "request_id": "e22d141e-7feb-4950-9398-59c73ea9e783",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3763,
+      "started_at": "2026-11-30T10:36:12.413078+00:00",
+      "reason": "",
+      "evidence": "{\"registry\":[{\"key\":\"compile\",\"label\":\"LaTeX Compilation\",\"category\":\"core\",\"description\":\"Admission switch for new LaTeX compilation jobs. Existing jobs, PDFs, errors and recovery remain available.\",\"gateable\":true,\"parent_key\":null,\"inventory_id\":null,\"control_kind\":\"parent\",\"product_inventory_id\""
+    },
+    {
+      "method": "POST",
+      "path": "/admin/experiments",
+      "status": 201,
+      "request_id": "937f8e6d-a07d-4b16-b90c-cf4fc835d86e",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3763,
+      "started_at": "2026-11-30T10:36:15.000635+00:00",
+      "reason": "",
+      "evidence": "{\"id\":\"089097f2-a209-42b6-821d-6874dcb791e0\",\"key\":\"audit2359_row_2026113010354819c14f\",\"name\":\"audit2359-2026113010354819c14f Experiment\",\"hypothesis\":\"Audit2359 local fixture hypothesis for experiment route coverage\",\"primary_metric\":\"activation\",\"guardrail_metrics\":[\"compile_error_rate\"],\"variant"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/exports",
+      "status": 200,
+      "request_id": "8d706dbc-151c-4018-bb42-1923e9ffdce0",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3763,
+      "started_at": "2026-11-30T10:36:16.622645+00:00",
+      "reason": "",
+      "evidence": "{\"export_id\":\"f00ade8d-0192-4e15-a01b-13cf96087e15\",\"report\":\"overview\",\"format\":\"csv\",\"delivery\":\"signed_url\",\"large_job\":false,\"download_url\":\"/admin/exports/download?token=[redacted]\",\"download_token\":\"[redacted-jwt]"
+    },
+    {
+      "method": "PUT",
+      "path": "/admin/exports/digest",
+      "status": 200,
+      "request_id": "a7e78c06-aca9-4d9a-85ae-676c6c4746ca",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3763,
+      "started_at": "2026-11-30T10:36:18.458604+00:00",
+      "reason": "",
+      "evidence": "{\"enabled\":false,\"frequency\":\"weekly\",\"recipient_user_ids\":[\"9e38ad87-f565-4540-8e79-c9276f99c7bf\"],\"recipient_count\":1,\"report\":\"overview\",\"format\":\"summary\",\"days\":7,\"start_date\":null,\"end_date\":null,\"filters\":{},\"configured_at\":\"2026-11-30T10:36:18.485359+00:00\",\"updated\":true,\"schema_version\":\"1"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/exports/digest/dry-run",
+      "status": 200,
+      "request_id": "ae56131d-635a-4644-801c-5f58393e20d0",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3763,
+      "started_at": "2026-11-30T10:36:19.951556+00:00",
+      "reason": "",
+      "evidence": "{\"sent\":false,\"dry_run\":true,\"subject\":\"Latexy admin digest: Platform overview\",\"text_body\":\"Latexy admin digest \u2014 Platform overview\\nRange: 2026-11-24 to 2026-11-30 (7 days)\\nFilters: {}\\nGenerated at: 2026-11-30T10:36:19.961887+00:00\\nSchema version: 1\\nRows: 5 (cap 2000)\\nSuppressed: no\\n\\nsectio"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/gdpr/legal-holds",
+      "status": 201,
+      "request_id": "22a88fa3-ed57-44fd-9754-2ffa75a8cca4",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3763,
+      "started_at": "2026-11-30T10:36:21.409104+00:00",
+      "reason": "",
+      "evidence": "{\"id\":\"344a7dd4-7d4e-47c9-b744-3e28e0412dd2\",\"user_id\":\"babffec3-f465-49ee-bc80-1a1de0696056\",\"user_email_masked\":\"au***********************************@audit2359.example.test\",\"active\":true,\"reason\":\"Audit2359 local legal hold reason\",\"placed_by\":\"9e38ad87-f565-4540-8e79-c9276f99c7bf\",\"placed_at\":\""
+    },
+    {
+      "method": "POST",
+      "path": "/admin/operations/artifacts/cleanup",
+      "status": 409,
+      "request_id": "7a2bfbfc-ea04-438c-bef1-1b469a667f5a",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3762,
+      "started_at": "2026-11-30T10:36:23.571418+00:00",
+      "reason": "",
+      "evidence": "{\"error\":{\"code\":\"http_error\",\"message\":\"Request failed.\",\"request_id\":\"7a2bfbfc-ea04-438c-bef1-1b469a667f5a\"},\"detail\":{\"code\":\"storage_database_binding_unavailable\",\"message\":\"Cleanup refused: the storage bucket is not bound to this database.\"}}"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/operations/incidents",
+      "status": 201,
+      "request_id": "29ac99aa-dded-4a88-882e-e95c566dc59d",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3763,
+      "started_at": "2026-11-30T10:36:25.285875+00:00",
+      "reason": "",
+      "evidence": "{\"id\":\"fd3ab3f7-6c04-495c-85e6-206b95981e8e\",\"status\":\"open\",\"severity\":\"medium\",\"title\":\"audit2359-2026113010354819c14f Incident\",\"summary\":\"Audit2359 local fixture incident summary\",\"services\":[\"audit\"],\"owner\":\"audit\",\"links\":[],\"related_alert_keys\":[],\"related_alerts\":[],\"deploy_sha\":null,\"deplo"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/saved-views",
+      "status": 201,
+      "request_id": "7349da9a-7589-47dd-9d7e-4491640dadc9",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3763,
+      "started_at": "2026-11-30T10:36:27.114553+00:00",
+      "reason": "",
+      "evidence": "{\"id\":\"27d9a550-6d42-42e7-9887-7f9c20097bc7\",\"name\":\"audit2359 View 252a0caf\",\"scope\":\"analytics\",\"filters\":{\"plan\":\"pro\"},\"columns\":[\"kpis\"],\"sort\":{\"field\":\"days\",\"direction\":\"desc\"},\"range_days\":null,\"shared\":false,\"is_default\":false,\"is_owner\":true,\"version\":1,\"created_at\":\"2026-11-30T10:36:27.1"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/segments",
+      "status": 201,
+      "request_id": "7258fd77-e699-4f8f-b6aa-eec3f569e241",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3763,
+      "started_at": "2026-11-30T10:36:29.334812+00:00",
+      "reason": "",
+      "evidence": "{\"id\":\"8c794676-edaa-431c-86ea-eb4856f31abe\",\"name\":\"audit2359 Segment 063f9b42\",\"description\":\"Audit2359 local segment\",\"definition\":{\"match\":\"all\",\"conditions\":[]},\"condition_count\":0,\"match\":\"all\",\"shared\":false,\"is_owner\":true,\"version\":1,\"created_at\":\"2026-11-30T10:36:29.343591+00:00\",\"updated_"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/segments/preview",
+      "status": 200,
+      "request_id": "9fb186a5-3ed4-4466-ac51-6731caef087c",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3762,
+      "started_at": "2026-11-30T10:36:31.260330+00:00",
+      "reason": "",
+      "evidence": "{\"count\":13316,\"suppressed\":false,\"minimum_cohort\":5,\"match\":\"all\",\"condition_count\":0,\"group_by\":\"plan\",\"groups\":[{\"value\":\"free\",\"count\":8507},{\"value\":\"pro\",\"count\":4351},{\"value\":\"team\",\"count\":151},{\"value\":\"byok\",\"count\":49},{\"value\":\"basic\",\"count\":9},{\"value\":\"suppress_0a97fc655b\",\"count\":9}"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/snippets/seed",
+      "status": 200,
+      "request_id": "3579b544-793e-436a-8694-4d28d97788c0",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3762,
+      "started_at": "2026-11-30T10:36:32.915139+00:00",
+      "reason": "",
+      "evidence": "{\"seeded\":13,\"total\":13}"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/view-as/requests",
+      "status": 201,
+      "request_id": "ab7e9666-f972-4f36-a87b-1648a4c70244",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3764,
+      "started_at": "2026-11-30T10:36:34.601241+00:00",
+      "reason": "",
+      "evidence": "{\"approval\":{\"id\":\"e6b3d3a3-2edf-4353-8b48-481e1d6326e4\",\"request_type\":\"impersonation\",\"resource_type\":\"user\",\"resource_id\":\"babffec3-f465-49ee-bc80-1a1de0696056\",\"payload_hash\":\"56fb3f16ca115f781c67d91a135986522cda4e7a3c5fa6182b298855f3b21527\",\"payload\":{\"mode\":\"view_as\",\"target_user_id\":\"babffec3"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/view-as/sessions",
+      "status": 201,
+      "request_id": "24e4e16a-5b20-442e-b417-4d52f72681cf",
+      "audit_rows_before": 3762,
+      "audit_rows_after": 3767,
+      "started_at": "2026-11-30T10:36:36.855657+00:00",
+      "reason": "",
+      "evidence": "{\"session\":{\"id\":\"3b1d3f66-50d5-4db3-a595-0a7521890240\",\"approval_id\":\"a6bc1b10-7d8e-419a-b550-7cbe40d45c09\",\"target\":{\"id\":\"babffec3-f465-49ee-bc80-1a1de0696056\",\"email\":\"au***********************************@audit2359.example.test\",\"name\":\"A**** 2*** t*****\",\"pii_masked\":true,\"role\":\"user\",\"subscr"
+    }
+  ]
+}
