@@ -5,14 +5,14 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.redis import get_sync_redis_client
 from ..database.connection import get_db
 from ..middleware.auth_middleware import require_admin_actor
 from ..services import admin_operations_service, dlq_service, queue_snapshot_service
-from ..services.admin_audit_service import AdminActor
+from ..services.admin_audit_service import AdminActor, record_admin_audit
 from ..services.dlq_service import DlqError
 
 router = APIRouter()
@@ -62,13 +62,15 @@ async def get_admin_dlq(
 
 @router.post("/admin/operations/dlq/{task_name}/{task_id}/retry")
 async def retry_admin_dlq_entry(
+    request: Request,
     task_name: str = TaskName,
     task_id: str = TaskId,
-    _: AdminActor = Depends(require_admin_actor),
+    db: AsyncSession = Depends(get_db),
+    actor: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
     """Re-dispatch an allowlisted entry and remove it on success."""
     try:
-        return await asyncio.to_thread(
+        result = await asyncio.to_thread(
             dlq_service.retry_entry,
             get_sync_redis_client(),
             task_name=task_name,
@@ -77,16 +79,30 @@ async def retry_admin_dlq_entry(
     except DlqError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
 
+    await record_admin_audit(
+        db,
+        actor=actor,
+        action="dlq.retry",
+        target_type="dead_letter",
+        target_id=f"{task_name}:{task_id}"[:255],
+        metadata={"task_name": task_name, "task_id": task_id},
+        request=request,
+        commit=True,
+    )
+    return result
+
 
 @router.post("/admin/operations/dlq/{task_name}/{task_id}/resolve")
 async def resolve_admin_dlq_entry(
+    request: Request,
     task_name: str = TaskName,
     task_id: str = TaskId,
-    _: AdminActor = Depends(require_admin_actor),
+    db: AsyncSession = Depends(get_db),
+    actor: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
     """Mark a dead-letter entry resolved by removing it from the list."""
     try:
-        return await asyncio.to_thread(
+        result = await asyncio.to_thread(
             dlq_service.resolve_entry,
             get_sync_redis_client(),
             task_name=task_name,
@@ -94,3 +110,15 @@ async def resolve_admin_dlq_entry(
         )
     except DlqError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+
+    await record_admin_audit(
+        db,
+        actor=actor,
+        action="dlq.resolve",
+        target_type="dead_letter",
+        target_id=f"{task_name}:{task_id}"[:255],
+        metadata={"task_name": task_name, "task_id": task_id},
+        request=request,
+        commit=True,
+    )
+    return result
