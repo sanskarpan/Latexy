@@ -56,6 +56,35 @@ Purpose: fix #2344, where `/r/{token}` could not render the compiled PDF because
 - Restore: not restored - this is the intended production fix for #2344. It only adds cross-origin read access for the listed first-party origins; it does not broaden write access or expose other buckets.
 - Test objects under `audit-cors-check/` were deleted immediately after verification.
 
+## P0 BYOK production release (2026-11-30)
+
+Purpose: release `5ed445fd24458db833fdfa21e7e74a29fcd2028c` (PR #2362, issue #2295) and re-test the live BYOK validation path.
+
+Release sequence:
+
+- Old production app `latexy-backend` (`ap-IB2XwK8MjL2xmeI7wOUyEZ`) was stopped after confirming no active compilations or job finalizations. The product had no active users during the window.
+- SHA-scoped deployment variables were moved from `ee1a405d` to `5ed445f`:
+  - `MODAL_DRAIN_PROCEDURE_APPROVED_FOR_SHA`
+  - `MODAL_SCHEMA_CUTOVER_APPROVED_SHA`
+  - `MODAL_RECOVERY_VERIFIED_FOR_SHA`
+  - `MODAL_TRAFFIC_RELEASE_APPROVED_SHA`
+- `MODAL_FORWARD_ROLLBACK_SHA` remains `b44f0035806a20e436480ccc451773e5c8c3b529`.
+- Held deploy: https://github.com/sanskarpan/Latexy/actions/runs/46428889761 (success, 5m20s).
+- Release deploy: https://github.com/sanskarpan/Latexy/actions/runs/46429888836 (success, 2m6s).
+- Post-release `/health`: `status:"healthy"`, `commit_sha:"5ed445fd24458db833fdfa21e7e74a29fcd2028c"`, database/Redis/storage all `ok`.
+
+Production re-test (synthetic user `audit+byok-recheck-20261130133754@example.test`, plan `byok/active`):
+
+| Check | Result | Request ID |
+|---|---|---|
+| `POST /byok/validate` with invalid `sk-proj-…` | 200, `valid:false`, `error_kind:"rejected"` | `b3ddebad-510f-4ee3-b743-88404242e86e` |
+| `POST /byok/api-keys` (`validate_key:false`) | 200, key stored for test | `b16037a5-7b8a-4f01-a910-e4bd40f0deb9` |
+| `POST /byok/test/openai` with stored invalid key | 200, `success:false`, `validation_details.error_kind:"rejected"` | `ed059cce-6690-464d-a4a3-699f832cb61e` |
+
+The previous `error_kind:"unknown"` behavior is gone on the live release. The invalid key was never accepted and no platform fallback occurred.
+
+Cleanup: 1 user, 1 session, 1 subscription, and 1 `user_api_keys` row deleted; zero leftovers. Evidence: `audit/defects/pro-byok-production-recheck-2026-11-30.json`.
+
 ## Cleanup
 
 - No plan catalog, pricing, role grant or deployment was changed.
