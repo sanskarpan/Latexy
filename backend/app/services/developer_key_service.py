@@ -67,6 +67,7 @@ def rate_limit_headers(limit: int, count: int) -> dict[str, str]:
         "X-RateLimit-Limit": str(int(limit)),
         "X-RateLimit-Remaining": str(remaining),
         "X-RateLimit-Reset": str(reset_seconds),
+        "X-RateLimit-Window": "86400",
         "RateLimit-Limit": str(int(limit)),
         "RateLimit-Remaining": str(remaining),
         "RateLimit-Reset": str(reset_seconds),

@@ -4,6 +4,7 @@ from collections import defaultdict
 
 import pytest
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
 
 from app.middleware import rate_limiting
@@ -256,3 +257,28 @@ async def test_byok_429_uses_standard_envelope_and_rate_headers(monkeypatch):
         assert rejected.headers["X-RateLimit-Limit"] == "10"
         assert rejected.headers["X-RateLimit-Remaining"] == "0"
         assert rejected.headers["X-RateLimit-Window"] == "300"
+
+
+async def test_endpoint_specific_rate_headers_survive_generic_middleware(counter_redis):
+    """The generic request limiter must not overwrite a handler's daily budget."""
+    app = FastAPI()
+    app.add_middleware(rate_limiting.RateLimitMiddleware)
+
+    @app.get("/developer/usage")
+    async def developer_usage():
+        return JSONResponse(
+            {"plan_id": "pro"},
+            headers={
+                "X-RateLimit-Limit": "1000",
+                "X-RateLimit-Remaining": "999",
+                "X-RateLimit-Reset": "42",
+                "X-RateLimit-Window": "86400",
+            },
+        )
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/developer/usage")
+        assert response.status_code == 200
+        assert response.headers["X-RateLimit-Limit"] == "1000"
+        assert response.headers["X-RateLimit-Remaining"] == "999"
+        assert response.headers["X-RateLimit-Window"] == "86400"
