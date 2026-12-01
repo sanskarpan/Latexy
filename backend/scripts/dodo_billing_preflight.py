@@ -21,7 +21,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_HEAD = "0109_error_alerts"
+EXPECTED_HEAD = "0110_analytics_cohort"
 # Oldest first. Column checks use the current-head snapshot, so a revision that
 # predates a later billing-column addition must subtract that addition below.
 DODO_MAINLINE_REVISIONS_ORDERED = (
@@ -38,7 +38,7 @@ DODO_MAINLINE_REVISIONS_ORDERED = (
     "0096_retention_controls", "0097_two_person_approvals", "0099_tenant_domain_health",
     "0100_daily_metrics", "0101_view_as_user", "0102_admin_user_notes",
     "0103_abuse_review", "0104_refund_requests", "0106_admin_experiments",
-    "0108_cohort_sync", "0109_error_alerts",
+    "0108_cohort_sync", "0109_error_alerts", "0110_analytics_cohort",
 )
 DODO_MAINLINE_REVISIONS = set(DODO_MAINLINE_REVISIONS_ORDERED)
 BILLING_COLUMNS_ADDED_BY_REVISION = {

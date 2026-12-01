@@ -119,7 +119,8 @@ def test_environment_precedence_is_allowlisted_without_startup(tmp_path):
     ("0091_dunning_history", current_columns(), "known_mainline_dodo_upgrade_required"),
     ("0092_document_complexity", current_columns(), "known_mainline_dodo_upgrade_required"),
     ("0100_daily_metrics", current_columns(), "known_mainline_dodo_upgrade_required"),
-    ("0109_error_alerts", current_columns(), "current_dodo_head"),
+    ("0109_error_alerts", current_columns(), "known_mainline_dodo_upgrade_required"),
+    ("0110_analytics_cohort", current_columns(), "current_dodo_head"),
     ("0068", {}, "schema_revision_mismatch_requires_review"),
     ("secret", current_columns(), "unknown_requires_review"),
 ])
@@ -186,7 +187,7 @@ def test_stamped_capability_revision_rejects_partial_columns(revision, table, co
 
 
 def test_d14_insert_only_revision_reuses_previous_schema_without_new_tables():
-    assert preflight.EXPECTED_HEAD == "0109_error_alerts"
+    assert preflight.EXPECTED_HEAD == "0110_analytics_cohort"
     assert preflight.CAPABILITY_SCHEMA_COLUMNS["0073_d14_subfeatures"] == {}
     previous_columns = {
         **{table: set(names) for table, names in preflight.CURRENT_BILLING_COLUMNS.items()},
@@ -754,7 +755,8 @@ def test_rollout_allows_explicitly_safe_disabled_sales(sales_mode, mode, api, ho
     ("0090_ats_score_baseline", "known_mainline_dodo_upgrade_required"),
     ("0092_document_complexity", "known_mainline_dodo_upgrade_required"),
     ("0100_daily_metrics", "known_mainline_dodo_upgrade_required"),
-    ("0109_error_alerts", "current_dodo_head"),
+    ("0109_error_alerts", "known_mainline_dodo_upgrade_required"),
+    ("0110_analytics_cohort", "current_dodo_head"),
 ])
 def test_rollout_allows_recognized_ordinary_mainline_migration_paths(revision, schema):
     assert preflight.rollout_assessment(rollout_report(revision=revision, schema=schema))["safe_to_rollout"]
@@ -764,7 +766,7 @@ def test_rollout_allows_recognized_ordinary_mainline_migration_paths(revision, s
     ("0072_capability_roles", "current_dodo_head"),
     ("0080_queue_snapshots", "current_dodo_head"),
     ("0092_document_complexity", "current_dodo_head"),
-    ("0109_error_alerts", "known_mainline_dodo_upgrade_required"),
+    ("0110_analytics_cohort", "known_mainline_dodo_upgrade_required"),
     ("0073_d14_subfeatures", "current_dodo_head"),
 ])
 def test_rollout_rejects_head_revision_classification_mismatch(revision, schema):
