@@ -181,3 +181,10 @@ the merged model with `docker compose ... config --quiet` before deployment.
 Never expose the backend directly while `TRUST_PROXY_HEADERS=true`; that flag is
 safe only behind the bundled nginx (or a proxy that overwrites client-IP
 headers).
+
+The frontend auth rate limiter uses the same convention. On Vercel it trusts
+Vercel's overwritten `X-Vercel-Forwarded-For` header automatically, so leave
+`TRUST_PROXY_HEADERS` unset there. A self-hosted frontend behind the bundled
+nginx must set `TRUST_PROXY_HEADERS=true` so sign-in, password-reset and
+verification-email buckets are per client; without it every caller shares one
+bucket and the process logs a boot-time configuration error.
