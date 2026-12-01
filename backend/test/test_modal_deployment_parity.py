@@ -1192,7 +1192,6 @@ def test_modal_scheduled_fanouts_attempt_both_children_and_signal_spawn_failures
             "run_scheduled_daily_metrics_refresh",
             "scheduled_tracker_notifications",
             "run_scheduled_admin_alert_evaluation",
-            "run_scheduled_daily_metrics_refresh",
         ),
         "scheduled_minute_recovery": (
             "run_scheduled_job_reaper",
@@ -1232,7 +1231,6 @@ def test_modal_scheduled_fanouts_isolate_each_child_spawn():
             "run_scheduled_daily_metrics_refresh",
             "scheduled_tracker_notifications",
             "run_scheduled_admin_alert_evaluation",
-            "run_scheduled_daily_metrics_refresh",
         ),
         "scheduled_minute_recovery": (
             "run_scheduled_job_reaper",
