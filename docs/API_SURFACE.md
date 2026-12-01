@@ -11,9 +11,9 @@ source-generated schema in non-production (`ENVIRONMENT=development`) or
 
 ## Counts
 
-- Registered operations (including hidden): **673**
+- Registered operations (including hidden): **677**
 - Operations excluded from OpenAPI: **38**
-- Schema-visible operations: **635**
+- Schema-visible operations: **639**
 - Handlers registered at more than one path: **35**
 - Operations contributed by alias groups: **84**
 - Duplicate schema-visible operationIds: **0**
