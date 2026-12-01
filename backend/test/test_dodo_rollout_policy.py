@@ -5,7 +5,6 @@ import pytest
 
 from app.core.config import Settings
 
-
 _OAUTH_ENV = (
     "GOOGLE_DRIVE_CLIENT_ID",
     "GOOGLE_DRIVE_CLIENT_SECRET",
