@@ -11,11 +11,11 @@ source-generated schema in non-production (`ENVIRONMENT=development`) or
 
 ## Counts
 
-- Registered operations (including hidden): **677**
+- Registered operations (including hidden): **680**
 - Operations excluded from OpenAPI: **38**
-- Schema-visible operations: **639**
-- Handlers registered at more than one path: **35**
-- Operations contributed by alias groups: **84**
+- Schema-visible operations: **642**
+- Handlers registered at more than one path: **36**
+- Operations contributed by alias groups: **86**
 - Duplicate schema-visible operationIds: **0**
 
 Hidden operations are either admin-only exports/maintenance actions or
@@ -85,6 +85,7 @@ client generator is not surprised by the additional paths.
 | `admin_incident_routes.resolve_admin_incident` | `POST /admin/operations/incidents/{incident_id}/resolve` | `POST /admin/incidents/{incident_id}/resolve` *(hidden)* |
 | `admin_incident_routes.update_admin_incident` | `PATCH /admin/operations/incidents/{incident_id}` | `PATCH /admin/incidents/{incident_id}` *(hidden)*<br>`PUT /admin/incidents/{incident_id}` *(hidden)*<br>`PUT /admin/operations/incidents/{incident_id}` *(hidden)* |
 | `admin_revenue_lifecycle_routes.get_coupon_student_performance` | `GET /admin/revenue/coupon-student-performance` | `GET /admin/billing/coupon-student-performance` *(hidden)* |
+| `admin_routes.update_kill_switch` | `PATCH /admin/entitlements/global/{key}` | *(none)* |
 | `admin_saved_views_routes.create_segment` | `POST /admin/segments` | `POST /admin/saved-segments` *(hidden)* |
 | `admin_saved_views_routes.delete_segment` | `DELETE /admin/segments/{segment_id}` | `DELETE /admin/saved-segments/{segment_id}` *(hidden)* |
 | `admin_saved_views_routes.get_segment` | `GET /admin/segments/{segment_id}` | `GET /admin/saved-segments/{segment_id}` *(hidden)* |

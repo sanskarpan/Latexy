@@ -634,10 +634,11 @@ class EntitlementService:
                 else:
                     # No account row: there is no authenticated subject to
                     # resolve. Preserve the caller-supplied server plan for
-                    # quota/worker compatibility only when its status is not a
-                    # suspended/cancelled state; capability lookups never take
-                    # this path because they require an existing owner.
-                    unverified_status = str(subscription_status or "inactive").strip().lower() or "inactive"
+                    # quota/worker compatibility when the caller supplied no
+                    # status; an explicit suspended/cancelled state still fails
+                    # closed. Capability lookups never take this path because
+                    # they require an existing owner.
+                    unverified_status = str(subscription_status or "").strip().lower()
                     if unverified_status in suspended_statuses:
                         return _effective_state(
                             stored_plan=stored_plan, effective_plan="free",
@@ -645,7 +646,7 @@ class EntitlementService:
                         )
                     return _effective_state(
                         stored_plan=stored_plan, effective_plan=stored_plan,
-                        status=unverified_status, reason="unverified_plan",
+                        status=unverified_status or "inactive", reason="unverified_plan",
                     )
                 status = str(subscription_status or "inactive").strip().lower() or "inactive"
 
