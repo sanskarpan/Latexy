@@ -284,14 +284,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         response = await call_next(request)
         if budget["limit"] > 0:
-            response.headers.update(
-                _rate_limit_headers(
-                    budget["limit"],
-                    budget["remaining"],
-                    budget["reset"],
-                    budget["window"],
-                )
-            )
+            # Endpoint-specific budgets (for example the developer daily
+            # allowance) are more precise than this generic request limiter.
+            # Preserve them instead of overwriting them after the handler runs.
+            for header, value in _rate_limit_headers(
+                budget["limit"],
+                budget["remaining"],
+                budget["reset"],
+                budget["window"],
+            ).items():
+                response.headers.setdefault(header, value)
         return response
 
     def get_client_id(self, request: Request) -> str:
