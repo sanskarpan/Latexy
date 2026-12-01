@@ -29,7 +29,10 @@
       "source-map-js@>=1.0.0 <1.2.2": "1.2.2",
       "tar@<7.5.21": "7.5.21",
       "zod@4.6.5": "4.6.6",
-      "body-parser@2.3.0": "2.4.0"
+      "body-parser@2.3.0": "2.4.0",
+      "minimatch@>=7.4.0 <=11.0.7": "11.0.8",
+      "terser@>=5.0.0 <5.51.3": "5.51.3",
+      "ws@>=8.0.0 <8.23.0": "8.23.0"
     },
     "patchedDependencies": {
       "monaco-emacs@0.3.0": "patches/monaco-emacs@0.3.0.patch",
@@ -37,7 +40,6 @@
       "next@15.5.29": "patches/next@15.5.29.patch",
       "monaco-editor@0.55.1": "patches/monaco-editor@0.55.1.patch",
       "deepmerge@4.3.1": "patches/deepmerge@4.3.1.patch",
-      "minimatch@10.2.6": "patches/minimatch@10.2.6.patch",
       "picomatch@2.3.2": "patches/picomatch@2.3.2.patch",
       "picomatch@4.0.7": "patches/picomatch@4.0.7.patch"
     }

@@ -38,25 +38,26 @@ function packageOf(entry) {
 // and exhaust memory. Each segment below is identical on purpose.
 const ADVERSARIAL = Array(30).fill('**/../a/b').join('/')
 
-// --- minimatch 10.2.6: the installed copy must carry the backported cap ---
-const mm10Entry = resolveThrough([
+// --- minimatch 10.2.6 / 11.0.8: the @typescript-eslint consumer chain ---
+const mmModernEntry = resolveThrough([
   '@typescript-eslint/parser',
   '@typescript-eslint/typescript-estree',
   'minimatch',
 ])
-assert.equal(packageOf(mm10Entry).name, 'minimatch')
-assert.equal(packageOf(mm10Entry).version, '10.2.6')
-const { Minimatch } = require(mm10Entry)
+assert.equal(packageOf(mmModernEntry).name, 'minimatch')
+const mmModernPkg = packageOf(mmModernEntry)
+const mmModern = require(mmModernEntry)
 
-// Splits stop at the configured cap instead of doubling without bound.
-assert.equal(
-  new Minimatch(ADVERSARIAL, { optimizationLevel: 2, braceExpandMax: 64 }).set.length,
-  64,
-)
-// Default options complete and stop at the default cap (pre-patch: OOM).
-assert.equal(new Minimatch(ADVERSARIAL, { optimizationLevel: 2 }).set.length, 100000)
-// Matching behavior is preserved, including the dedupe-skip path (>1000 sets).
-{
+if (mmModernPkg.version === '10.2.6') {
+  const { Minimatch } = mmModern
+  // Splits stop at the configured cap instead of doubling without bound.
+  assert.equal(
+    new Minimatch(ADVERSARIAL, { optimizationLevel: 2, braceExpandMax: 64 }).set.length,
+    64,
+  )
+  // Default options complete and stop at the default cap (pre-patch: OOM).
+  assert.equal(new Minimatch(ADVERSARIAL, { optimizationLevel: 2 }).set.length, 100000)
+  // Matching behavior is preserved, including the dedupe-skip path (>1000 sets).
   const small = new Minimatch('**/../a/b/**/../c/d', { optimizationLevel: 2 })
   assert.equal(small.set.length, 4)
   assert.equal(small.match('../a/b/../c/d'), true)
@@ -66,6 +67,18 @@ assert.equal(new Minimatch(ADVERSARIAL, { optimizationLevel: 2 }).set.length, 10
   assert.equal(large.match('x/5'), true)
   assert.equal(large.match('y/999'), true)
   assert.equal(large.match('.y/5'), false)
+} else if (mmModernPkg.version === '11.0.8') {
+  // GHSA-c859-jr93-m5j4: escape() must match the literal input, no more and
+  // no less. The older quadratic optimizer is absent from this release.
+  assert.equal(typeof mmModern.escape, 'function')
+  assert.equal(typeof mmModern.minimatch, 'function')
+  const escaped = mmModern.escape('a*b')
+  assert.equal(mmModern.minimatch('a*b', escaped), true)
+  assert.equal(mmModern.minimatch('axxb', escaped), false)
+  assert.equal(mmModern.minimatch('foo/bar', 'foo/*'), true)
+  assert.equal(mmModern.minimatch('foo/bar', 'foo/*.js'), false)
+} else {
+  assert.fail(`unexpected minimatch version ${mmModernPkg.version}`)
 }
 
 // --- minimatch 5.1.9: the vulnerable optimizer does not exist here ---
