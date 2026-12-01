@@ -15,7 +15,11 @@ from ..database.models import DeveloperAPIKey, User
 from ..middleware.auth_middleware import get_current_user_required
 from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..middleware.entitlements import require_feature
-from ..services.developer_key_service import developer_key_service, rate_limit_headers
+from ..services.developer_key_service import (
+    USAGE_HISTORY_CACHE_SECONDS,
+    developer_key_service,
+    rate_limit_headers,
+)
 
 router = APIRouter(prefix="/developer", tags=["developer"])
 
@@ -107,15 +111,21 @@ async def _get_user_plan(db: AsyncSession, user_id: str) -> str:
     return result.scalar_one_or_none() or "free"
 
 
+async def _usage_headers(db: AsyncSession, user_id: str) -> dict[str, str]:
+    """Return the current developer daily-budget headers for a user."""
+    plan_id = await _get_user_plan(db, user_id)
+    snapshot = await developer_key_service.get_usage_snapshot(user_id, plan_id)
+    return rate_limit_headers(snapshot["limit"], snapshot["count"])
+
+
 @router.get("/keys", response_model=List[DeveloperKeyResponse])
 async def list_developer_keys(
     response: Response,
     user_id: str = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ):
-    plan_id = await _get_user_plan(db, user_id)
-    snapshot = await developer_key_service.get_usage_snapshot(user_id, plan_id)
-    response.headers.update(rate_limit_headers(snapshot["limit"], snapshot["count"]))
+    headers = await _usage_headers(db, user_id)
+    response.headers.update(headers)
     result = await db.execute(
         select(DeveloperAPIKey)
         .where(DeveloperAPIKey.user_id == user_id)
@@ -132,7 +142,10 @@ async def get_developer_usage(
 ):
     plan_id = await _get_user_plan(db, user_id)
     limit = get_developer_api_daily_limit(plan_id)
-    history = await developer_key_service.get_usage_history(user_id)
+    history = await developer_key_service.get_usage_history(
+        user_id,
+        ttl_seconds=USAGE_HISTORY_CACHE_SECONDS,
+    )
     used_today = history[-1]["count"] if history else 0
     response.headers.update(rate_limit_headers(limit, used_today))
     return DeveloperUsageResponse(
@@ -150,6 +163,7 @@ async def get_developer_usage(
 )
 async def create_developer_key(
     body: DeveloperKeyCreateRequest,
+    response: Response,
     user_id: str = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ):
@@ -185,6 +199,8 @@ async def create_developer_key(
     await db.commit()
     await db.refresh(key)
 
+    headers = await _usage_headers(db, user_id)
+    response.headers.update(headers)
     payload = _key_to_response(key).model_dump()
     return DeveloperKeyCreateResponse(**payload, full_key=full_key)
 
@@ -193,6 +209,7 @@ async def create_developer_key(
 async def rename_developer_key(
     key_id: str,
     body: DeveloperKeyRenameRequest,
+    response: Response,
     user_id: str = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ):
@@ -209,6 +226,8 @@ async def rename_developer_key(
     key.name = body.name
     await db.commit()
     await db.refresh(key)
+    headers = await _usage_headers(db, user_id)
+    response.headers.update(headers)
     return _key_to_response(key)
 
 
@@ -230,4 +249,5 @@ async def revoke_developer_key(
 
     key.is_active = False
     await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    headers = await _usage_headers(db, user_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT, headers=headers)

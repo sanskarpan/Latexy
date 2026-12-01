@@ -438,3 +438,46 @@ class TestBYOKAddKeyRejection:
         )
         assert response.success is False
         assert response.message
+
+    async def test_rejected_key_returns_typed_422_over_http(
+        self,
+        client: AsyncClient,
+        auth_headers: dict,
+        db_session,
+    ):
+        """The real route must not turn a provider rejection into a 500."""
+        from sqlalchemy import text
+
+        from app.api import byok_routes
+
+        await db_session.execute(
+            text(
+                "UPDATE users SET subscription_plan='byok', subscription_status='active' "
+                "WHERE id = (SELECT \"userId\"::uuid FROM session WHERE token = :token)"
+            ),
+            {"token": auth_headers["Authorization"].removeprefix("Bearer ")},
+        )
+        await db_session.commit()
+
+        rejection = AsyncMock(
+            return_value={
+                "success": False,
+                "message": "The provider rejected this API key.",
+                "error": "The provider rejected this API key.",
+                "error_kind": "rejected",
+                "validation_details": {"valid": False, "error_kind": "rejected"},
+            }
+        )
+        with patch.object(byok_routes.api_key_service, "add_api_key", new=rejection):
+            response = await client.post(
+                "/byok/api-keys",
+                headers=auth_headers,
+                json={"provider": "openai", "api_key": "sk-invalid", "validate_key": True},
+            )
+
+        assert response.status_code == 422
+        body = response.json()
+        assert body["error"]["code"] == "byok_key_rejected"
+        assert "rejected" in body["error"]["message"].lower()
+        assert body["error"]["details"]["error_kind"] == "rejected"
+        rejection.assert_awaited_once()

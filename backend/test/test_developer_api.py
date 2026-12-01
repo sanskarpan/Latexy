@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
@@ -803,6 +805,186 @@ class TestDeveloperAPI:
         fake_redis.mget.assert_awaited_once()
         keys = fake_redis.mget.await_args.args[0]
         assert len(keys) == 7
+
+    async def test_usage_history_cache_reuses_snapshot_until_invalidated(self):
+        from app.services import developer_key_service as service_module
+
+        service = service_module.developer_key_service
+        user_id = f"cache-{uuid.uuid4()}"
+        fake_redis = AsyncMock()
+        fake_redis.mget = AsyncMock(return_value=[b"1", b"0", b"2", None, b"4", b"0", b"3"])
+        try:
+            with patch.object(
+                service_module,
+                "get_redis_cache_client",
+                new=AsyncMock(return_value=fake_redis),
+            ):
+                first = await service.get_usage_history(user_id, ttl_seconds=5)
+                second = await service.get_usage_history(user_id, ttl_seconds=5)
+                assert second[0]["count"] == first[0]["count"] == 1
+
+                # Callers cannot mutate the cached snapshot through a returned list.
+                first[0]["count"] = 99
+                third = await service.get_usage_history(user_id, ttl_seconds=5)
+                assert third[0]["count"] == 1
+                fake_redis.mget.assert_awaited_once()
+
+                service.invalidate_usage_history(user_id)
+                fourth = await service.get_usage_history(user_id, ttl_seconds=5)
+                assert fourth[0]["count"] == 1
+                assert fake_redis.mget.await_count == 2
+        finally:
+            service.invalidate_usage_history(user_id)
+
+    async def test_usage_history_cache_expires_after_its_short_ttl(self):
+        from app.services import developer_key_service as service_module
+
+        service = service_module.developer_key_service
+        user_id = f"ttl-{uuid.uuid4()}"
+        fake_redis = AsyncMock()
+        fake_redis.mget = AsyncMock(return_value=[b"1"] * 7)
+        try:
+            with patch.object(
+                service_module,
+                "get_redis_cache_client",
+                new=AsyncMock(return_value=fake_redis),
+            ):
+                await service.get_usage_history(user_id, ttl_seconds=0.005)
+                await asyncio.sleep(0.02)
+                await service.get_usage_history(user_id, ttl_seconds=0.005)
+            assert fake_redis.mget.await_count == 2
+        finally:
+            service.invalidate_usage_history(user_id)
+
+    async def test_metered_request_invalidates_the_cached_usage_snapshot(self):
+        from app.services import developer_key_service as service_module
+
+        service = service_module.developer_key_service
+        user_id = f"meter-{uuid.uuid4()}"
+        fake_redis = AsyncMock()
+        fake_redis.mget = AsyncMock(return_value=[b"1"] * 7)
+        fake_redis.eval = AsyncMock(return_value=2)
+        try:
+            with patch.object(
+                service_module,
+                "get_redis_cache_client",
+                new=AsyncMock(return_value=fake_redis),
+            ):
+                first = await service.get_usage_history(user_id, ttl_seconds=5)
+                assert first[-1]["count"] == 1
+
+                meter = await service.consume_rate_limit(user_id, "free")
+                assert meter["count"] == 2
+
+                fake_redis.mget.return_value = [b"2"] * 7
+                second = await service.get_usage_history(user_id, ttl_seconds=5)
+                assert second[-1]["count"] == 2
+            assert fake_redis.mget.await_count == 2
+        finally:
+            service.invalidate_usage_history(user_id)
+
+    async def test_usage_history_stays_within_one_round_trip_latency_budget(self):
+        """Seven sequential 120 ms reads would be 840 ms; one MGET is ~120 ms."""
+        from app.services import developer_key_service as service_module
+
+        service = service_module.developer_key_service
+        user_id = f"latency-{uuid.uuid4()}"
+
+        async def _slow_mget(_keys):
+            await asyncio.sleep(0.12)
+            return [b"1"] * 7
+
+        fake_redis = AsyncMock()
+        fake_redis.mget = AsyncMock(side_effect=_slow_mget)
+        try:
+            with patch.object(
+                service_module,
+                "get_redis_cache_client",
+                new=AsyncMock(return_value=fake_redis),
+            ):
+                started = time.perf_counter()
+                history = await service.get_usage_history(user_id)
+                elapsed = time.perf_counter() - started
+            assert len(history) == 7
+            assert fake_redis.mget.await_count == 1
+            assert elapsed < 0.5, f"usage history exceeded the 500 ms budget: {elapsed:.3f}s"
+        finally:
+            service.invalidate_usage_history(user_id)
+
+    async def test_usage_endpoint_reuses_cached_history_and_has_headers(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+    ):
+        from app.services import developer_key_service as service_module
+
+        await _ensure_developer_api_schema(db_session)
+        user_id, _ = await _create_user(db_session, plan="pro")
+        session_token = await _create_session(db_session, user_id)
+        service = service_module.developer_key_service
+        service.invalidate_usage_history(user_id)
+        fake_redis = AsyncMock()
+        fake_redis.mget = AsyncMock(return_value=[b"1", b"0", b"2", None, b"4", b"0", b"3"])
+        try:
+            with patch.object(
+                service_module,
+                "get_redis_cache_client",
+                new=AsyncMock(return_value=fake_redis),
+            ):
+                first = await client.get(
+                    "/developer/usage",
+                    headers={"Authorization": f"Bearer {session_token}"},
+                )
+                second = await client.get(
+                    "/developer/usage",
+                    headers={"Authorization": f"Bearer {session_token}"},
+                )
+            assert first.status_code == second.status_code == 200
+            assert [point["count"] for point in first.json()["history"]] == [1, 0, 2, 0, 4, 0, 3]
+            assert second.json()["history"] == first.json()["history"]
+            assert fake_redis.mget.await_count == 1
+            expected_limit = str(get_developer_api_daily_limit("pro"))
+            assert first.headers["x-ratelimit-limit"] == expected_limit
+            assert first.headers["x-ratelimit-remaining"] == "997"
+        finally:
+            service.invalidate_usage_history(user_id)
+
+    async def test_all_key_management_routes_expose_rate_limit_headers(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+    ):
+        await _ensure_developer_api_schema(db_session)
+        user_id, _ = await _create_user(db_session, plan="pro")
+        session_token = await _create_session(db_session, user_id)
+        headers = {"Authorization": f"Bearer {session_token}"}
+        expected_limit = str(get_developer_api_daily_limit("pro"))
+
+        created = await client.post(
+            "/developer/keys",
+            json={"name": "Header coverage", "scopes": ["ats"]},
+            headers=headers,
+        )
+        assert created.status_code == 201
+        assert created.headers["x-ratelimit-limit"] == expected_limit
+        assert "x-ratelimit-remaining" in created.headers
+        assert "ratelimit-limit" in created.headers
+
+        renamed = await client.patch(
+            f"/developer/keys/{created.json()['id']}",
+            json={"name": "Header coverage renamed"},
+            headers=headers,
+        )
+        assert renamed.status_code == 200
+        assert renamed.headers["x-ratelimit-limit"] == expected_limit
+
+        revoked = await client.delete(
+            f"/developer/keys/{created.json()['id']}",
+            headers=headers,
+        )
+        assert revoked.status_code == 204
+        assert revoked.headers["x-ratelimit-limit"] == expected_limit
+        assert "x-ratelimit-reset" in revoked.headers
 
     async def test_pdf_download_reads_usage_snapshot_once(
         self,
