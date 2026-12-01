@@ -344,7 +344,7 @@ jobs:
           -W error::ResourceWarning
           -W error::RuntimeWarning
           -W error::pytest.PytestUnraisableExceptionWarning
-          -W "ignore:.*attached to a different loop.*:pytest.PytestUnraisableExceptionWarning"
+          -W "ignore:Task <Task pending name=:pytest.PytestUnraisableExceptionWarning"
 
       - name: Retain feature-control integration evidence
         if: ${{ always() }}
