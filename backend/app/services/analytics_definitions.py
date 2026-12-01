@@ -140,7 +140,7 @@ def monthly_amount(plan_id: str | None, quoted_amount: int | None) -> int:
 # --------------------------------------------------------------------------- #
 
 # Synthetic domains used by the audit cohort and e2e provisioning. These are
-# backfilled by migration 0110; the column remains the authoritative flag so a
+# backfilled by Migration 0112; the column remains the authoritative flag so a
 # product can mark any account without matching an email pattern.
 INTERNAL_EMAIL_PATTERNS: tuple[str, ...] = (
     "audit+%",

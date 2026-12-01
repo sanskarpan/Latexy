@@ -31,6 +31,57 @@ COMMENT_MENTION_CLAIM_TTL = timedelta(minutes=5)
 COMMENT_MENTION_MAX_AGE = timedelta(days=7)
 
 
+async def _record_email_result(
+    db: Any,
+    *,
+    category: str,
+    recipient_email: str,
+    receipt: Any,
+    idempotency_key: str | None = None,
+    stream: str = "transactional",
+) -> None:
+    """Best-effort ledger mirror; never turns an accepted send into a failure."""
+    from ..services.email_ledger_service import record_send_attempt
+
+    try:
+        await record_send_attempt(
+            db,
+            category=category,
+            stream=stream,
+            recipient_email=recipient_email,
+            accepted=bool(getattr(receipt, "accepted", False)),
+            transient=bool(getattr(receipt, "transient", False)),
+            provider_message_id=getattr(receipt, "provider_message_id", None),
+            provider_status_code=getattr(receipt, "status_code", None),
+            idempotency_key=idempotency_key,
+        )
+    except Exception as exc:
+        logger.warning("Email ledger write failed (%s)", type(exc).__name__)
+
+
+async def _record_email_result_new_session(
+    session_factory: Any,
+    *,
+    category: str,
+    recipient_email: str,
+    receipt: Any,
+    idempotency_key: str | None = None,
+    stream: str = "transactional",
+) -> None:
+    try:
+        async with session_factory() as session:
+            await _record_email_result(
+                session,
+                category=category,
+                recipient_email=recipient_email,
+                receipt=receipt,
+                idempotency_key=idempotency_key,
+                stream=stream,
+            )
+    except Exception as exc:
+        logger.warning("Email ledger session failed (%s)", type(exc).__name__)
+
+
 # ── send_document_email_delivery (B50d) ─────────────────────────────────────
 
 @celery_app.task(
@@ -58,6 +109,7 @@ async def _async_send_document_email_delivery(delivery_id: str) -> None:
         mark_permanent_failure,
     )
     from ..services.email_health_service import is_recipient_suppressed
+    from ..services.email_ledger_service import record_send_attempt
     from ..services.email_service import EmailAttachment, email_service, render_document_delivery_email
     from ..utils.db_url import normalize_database_url
 
@@ -124,12 +176,37 @@ async def _async_send_document_email_delivery(delivery_id: str) -> None:
                     claim_token=claim_token,
                     provider_message_id=receipt.provider_message_id,
                 )
-            elif receipt.transient:
-                await mark_failed(session, delivery, "provider_transient", claim_token=claim_token)
+                try:
+                    await record_send_attempt(
+                        session,
+                        category="document_delivery",
+                        recipient_email=delivery.recipient_email,
+                        accepted=True,
+                        provider_message_id=receipt.provider_message_id,
+                        provider_status_code=receipt.status_code,
+                        idempotency_key=delivery.idempotency_key,
+                    )
+                except Exception as exc:  # never fail an accepted provider send
+                    logger.warning("Email ledger write failed (%s)", type(exc).__name__)
             else:
-                await mark_permanent_failure(
-                    session, delivery, "provider_rejected", claim_token=claim_token
-                )
+                if receipt.transient:
+                    await mark_failed(session, delivery, "provider_transient", claim_token=claim_token)
+                else:
+                    await mark_permanent_failure(
+                        session, delivery, "provider_rejected", claim_token=claim_token
+                    )
+                try:
+                    await record_send_attempt(
+                        session,
+                        category="document_delivery",
+                        recipient_email=delivery.recipient_email,
+                        accepted=False,
+                        transient=receipt.transient,
+                        provider_status_code=receipt.status_code,
+                        idempotency_key=delivery.idempotency_key,
+                    )
+                except Exception as exc:
+                    logger.warning("Email ledger write failed (%s)", type(exc).__name__)
     finally:
         await engine.dispose()
 
@@ -464,20 +541,29 @@ async def _async_send_comment_mention(mention_id: str) -> None:
                     else f"{settings.FRONTEND_URL}/workspace/{resume_id}/edit?comment_id={comment_id}"
                 ),
             )
+            mention_key = f"latexy-comment-mention:{mention_id}"
             try:
-                sent = await email_service.send_email(
+                receipt = await email_service.send_email_with_receipt(
                     to=recipient_email,
                     subject="You were mentioned in a resume comment",
                     html_body=html,
                     text_body=text,
-                    idempotency_key=f"latexy-comment-mention:{mention_id}",
+                    idempotency_key=mention_key,
+                    category="collaboration_mention",
                 )
             except Exception:
                 await _finalize_comment_mention(
                     session, mention_id, token, sent=False, error="send_failed"
                 )
                 raise
-            if not sent:
+            await _record_email_result(
+                session,
+                category="collaboration_mention",
+                recipient_email=recipient_email,
+                receipt=receipt,
+                idempotency_key=mention_key,
+            )
+            if not receipt.accepted:
                 await _finalize_comment_mention(session, mention_id, token, sent=False, error="send_failed")
                 raise RuntimeError("email provider did not accept comment mention")
             await _finalize_comment_mention(session, mention_id, token, sent=True)
@@ -661,13 +747,22 @@ async def _async_send_job_completion(
 
         html, text = render_job_completed_email(user_name, job_type, ats_score, resume_url)
         job_label = "optimization" if job_type == "llm_optimization" else "compilation"
-        sent = await email_service.send_email(
+        receipt = await email_service.send_email_with_receipt(
             to=user.email,
             subject=f"Your resume {job_label} is complete",
             html_body=html,
             text_body=text,
+            idempotency_key=f"latexy-job-completed:{job_id}",
+            category="job_completion",
         )
-        if not sent:
+        await _record_email_result_new_session(
+            session_factory,
+            category="job_completion",
+            recipient_email=user.email,
+            receipt=receipt,
+            idempotency_key=f"latexy-job-completed:{job_id}",
+        )
+        if not receipt.accepted:
             raise RuntimeError("email provider did not accept completion email")
     except Exception as exc:
         logger.error("EMAIL: completion email failed for user %s (%s)", user_id, type(exc).__name__)
@@ -731,13 +826,23 @@ async def _async_send_job_failure(user_id: str, job_type: str, job_id: str) -> N
         user_name = user.name or user.email.split("@")[0]
         workspace_url = f"{settings.FRONTEND_URL}/workspace"
         html, text = render_job_failed_email(user_name, job_type, workspace_url)
-        sent = await email_service.send_email(
+        failure_key = f"latexy-job-failed:{job_id}"
+        receipt = await email_service.send_email_with_receipt(
             to=user.email,
             subject="A Latexy job could not finish",
             html_body=html,
             text_body=text,
+            idempotency_key=failure_key,
+            category="job_failure",
         )
-        if not sent:
+        await _record_email_result_new_session(
+            session_factory,
+            category="job_failure",
+            recipient_email=user.email,
+            receipt=receipt,
+            idempotency_key=failure_key,
+        )
+        if not receipt.accepted:
             raise RuntimeError("email provider did not accept failure email")
     except Exception as exc:
         logger.error(
@@ -837,13 +942,20 @@ async def _async_send_share_viewed(
             country_code,
             referrer,
         )
-        sent = await email_service.send_email(
+        receipt = await email_service.send_email_with_receipt(
             to=user.email,
             subject="Your shared resume was viewed",
             html_body=html,
             text_body=text,
+            category="share_viewed",
         )
-        if not sent:
+        await _record_email_result_new_session(
+            session_factory,
+            category="share_viewed",
+            recipient_email=user.email,
+            receipt=receipt,
+        )
+        if not receipt.accepted:
             raise RuntimeError("email provider did not accept share-view email")
     except Exception as exc:
         logger.error(
@@ -963,13 +1075,22 @@ async def _async_send_weekly_digest(user_id: str) -> None:
         html, text = render_weekly_digest_email(
             user_name, resume_count, compilation_count, avg_ats, stale_resumes or None
         )
-        sent = await email_service.send_email(
+        receipt = await email_service.send_email_with_receipt(
             to=user.email,
             subject="Your weekly Latexy summary",
             html_body=html,
             text_body=text,
+            category="weekly_digest",
+            stream="marketing",
         )
-        if not sent:
+        await _record_email_result_new_session(
+            session_factory,
+            category="weekly_digest",
+            recipient_email=user.email,
+            receipt=receipt,
+            stream="marketing",
+        )
+        if not receipt.accepted:
             raise RuntimeError("email provider did not accept weekly digest")
     except Exception as exc:
         logger.error("EMAIL: weekly digest failed for user %s (%s)", user_id, type(exc).__name__)

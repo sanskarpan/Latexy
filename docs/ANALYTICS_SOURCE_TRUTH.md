@@ -45,7 +45,7 @@ all three surfaces.
 from the current `subscriptions` + `payments` state. Movement and churn remain
 history-derived; when the ledger has no rows the payload labels
 `history_available=false` instead of reporting a live subscription set as zero.
-Migration `0110_analytics_cohort` backfills one `backfill` history snapshot for
+Migration `0112_analytics_cohort` backfills one `backfill` history snapshot for
 subscriptions that predate the ledger.
 
 ## Trial conversion
@@ -65,7 +65,7 @@ subscriptions that predate the ledger.
 ## Internal/test cohort
 
 `users.is_test_account` is the authoritative flag; first-party events carry
-`usage_analytics.is_test_event`. Migration 0110 backfills the synthetic domains
+`usage_analytics.is_test_event`. Migration 0112 backfills the synthetic domains
 used by the audit (`audit+*`, `@example.test`, `@example.invalid`,
 `@latexy.test`, `@test.latexy.xyz`); ordinary `@example.com` fixtures are not
 reclassified.

@@ -18,8 +18,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "0110_analytics_cohort"
-down_revision = "0109_error_alerts"
+revision = "0112_analytics_cohort"
+down_revision = "0111_email_outbound_ledger"
 branch_labels = None
 depends_on = None
 

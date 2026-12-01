@@ -163,6 +163,19 @@ describe('sendEmail with RESEND_API_KEY', () => {
     })
   })
 
+  test('tags auth mail for backend ledger reconciliation', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await sendEmail({ ...RESET_EMAIL, category: 'auth_verification' })
+
+    const [, init] = fetchMock.mock.calls[0]
+    expect(JSON.parse(init.body).tags).toEqual([
+      { name: 'category', value: 'auth_verification' },
+      { name: 'stream', value: 'transactional' },
+    ])
+  })
+
   test('throws when Resend rejects the message', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 422 }))
 
