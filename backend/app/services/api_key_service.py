@@ -91,6 +91,7 @@ class APIKeyService:
                     "success": False,
                     "message": "Unsupported provider.",
                     "error": f"Unsupported provider: {provider}",
+                    "error_kind": "unsupported_provider",
                     "supported_providers": list(self.provider_classes.keys())
                 }
 
@@ -103,6 +104,10 @@ class APIKeyService:
                         "success": False,
                         "message": message,
                         "error": message,
+                        # Promote the provider-independent kind so the route can
+                        # distinguish a rejected key from a transient provider
+                        # outage without inspecting provider diagnostics.
+                        "error_kind": validation_result.get("error_kind", "unknown"),
                         "validation_details": validation_result
                     }
 
@@ -169,7 +174,10 @@ class APIKeyService:
             return {
                 "success": False,
                 "message": "Failed to add API key. Please try again.",
-                "error": "Failed to add API key. Please try again."
+                "error": "Failed to add API key. Please try again.",
+                # Storage/encryption failures are server errors. They must not
+                # be reported as a rejected provider key (PB-D02).
+                "error_kind": "storage"
             }
 
     async def get_user_api_keys(self, db: AsyncSession, user_id: str) -> List[Dict[str, any]]:

@@ -586,9 +586,12 @@ async def download_job_pdf_v1(
 
     validate_job_id(job_id)
     plan_id = await _get_plan_id(db, api_key.user_id)
-    await _apply_usage_headers(response, api_key.user_id, plan_id)
+    # One snapshot read supplies both the response headers and the headers on
+    # the PDF/HTTPException paths; reading it twice doubled the Redis cost of
+    # every download.
     usage = await developer_key_service.get_usage_snapshot(api_key.user_id, plan_id)
     usage_headers = rate_limit_headers(usage["limit"], usage["count"])
+    response.headers.update(usage_headers)
     disposition = {"Content-Disposition": f'attachment; filename="latexy-{job_id[:8]}.pdf"'}
     await _assert_job_owner(job_id, api_key, db)
 

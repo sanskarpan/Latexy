@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
@@ -16,6 +17,44 @@ from ..core.redis import get_redis_cache_client
 from ..database.models import DeveloperAPIKey
 
 logger = get_logger(__name__)
+
+# The daily counter is also the source for the 7-day usage history. A plain
+# 24-hour TTL expires a day's counter 24 hours after its first request, so the
+# history silently lost the previous day at the same time of day. Keep counters
+# for the whole history window plus one day of clock skew.
+USAGE_RETENTION_DAYS = 8
+USAGE_KEY_TTL_SECONDS = USAGE_RETENTION_DAYS * 86400
+
+# INCR and EXPIRE must apply together: a process that dies between them leaves a
+# counter with no expiry, which then resets the developer's daily budget at a
+# random time. Expire on every increment so a counter repaired from the legacy
+# 24-hour TTL also gains the full retention window.
+_CONSUME_DAILY_USAGE = """
+local count = redis.call('INCR', KEYS[1])
+redis.call('EXPIRE', KEYS[1], ARGV[1])
+return count
+"""
+
+# The developer dashboard polls the usage endpoint on page load. Seven daily
+# counters are already fetched in one MGET, but a short process-local snapshot
+# removes even that round trip for repeat/refreshed loads. Five seconds keeps
+# the displayed budget honest while an API call in another worker still has to
+# wait at most one TTL for the dashboard to catch up.
+USAGE_HISTORY_CACHE_SECONDS = 5.0
+_USAGE_HISTORY_CACHE_MAX_ENTRIES = 512
+_usage_history_cache: dict[tuple[str, int], tuple[float, tuple[Dict[str, Any], ...]]] = {}
+
+
+def _prune_usage_history_cache(now: float) -> None:
+    """Keep the small process-local usage cache bounded under many users."""
+    if len(_usage_history_cache) < _USAGE_HISTORY_CACHE_MAX_ENTRIES:
+        return
+    for key, (expires_at, _) in list(_usage_history_cache.items()):
+        if expires_at <= now:
+            _usage_history_cache.pop(key, None)
+    while len(_usage_history_cache) >= _USAGE_HISTORY_CACHE_MAX_ENTRIES:
+        oldest = min(_usage_history_cache, key=lambda key: _usage_history_cache[key][0])
+        _usage_history_cache.pop(oldest, None)
 
 
 def rate_limit_headers(limit: int, count: int) -> dict[str, str]:
@@ -80,10 +119,13 @@ class DeveloperKeyService:
             redis = await get_redis_cache_client()
             today = datetime.now(timezone.utc).strftime("%Y%m%d")
             key = f"developer_api:usage:{user_id}:{today}"
-            count = await redis.incr(key)
-            if count == 1:
-                await redis.expire(key, 86400)
-            return {"allowed": count <= limit, "count": int(count), "limit": limit}
+            count = int(
+                await redis.eval(_CONSUME_DAILY_USAGE, 1, key, USAGE_KEY_TTL_SECONDS)
+            )
+            # A metered request changed today's total; drop the cached
+            # dashboard snapshot so the next `/developer/usage` reflects it.
+            self.invalidate_usage_history(user_id)
+            return {"allowed": count <= limit, "count": count, "limit": limit}
         except Exception as exc:
             # Fail CLOSED: if we cannot account for usage (Redis down), deny the
             # request rather than granting unmetered access to metered endpoints.
@@ -93,8 +135,32 @@ class DeveloperKeyService:
             )
             return {"allowed": False, "count": limit, "limit": limit, "unavailable": True}
 
-    async def get_usage_history(self, user_id: str, days: int = 7) -> list[Dict[str, Any]]:
-        """Return daily public API request counts for the most recent N days."""
+    def invalidate_usage_history(self, user_id: str) -> None:
+        """Drop a user's cached usage snapshot after a metered request."""
+        for key in [key for key in _usage_history_cache if key[0] == user_id]:
+            _usage_history_cache.pop(key, None)
+
+    async def get_usage_history(
+        self,
+        user_id: str,
+        days: int = 7,
+        *,
+        ttl_seconds: float = 0.0,
+    ) -> list[Dict[str, Any]]:
+        """Return daily public API request counts for the most recent N days.
+
+        ``ttl_seconds`` opts into a short process-local snapshot. The default
+        stays uncached so internal callers and tests always observe Redis.
+        """
+        now = time.monotonic()
+        cache_key = (user_id, days)
+        if ttl_seconds > 0:
+            cached = _usage_history_cache.get(cache_key)
+            if cached and cached[0] > now:
+                return [dict(point) for point in cached[1]]
+            if cached:
+                _usage_history_cache.pop(cache_key, None)
+
         history: list[Dict[str, Any]] = []
 
         try:
@@ -125,6 +191,12 @@ class DeveloperKeyService:
         for day, count in zip(day_values, counts, strict=False):
             history.append({"date": day.isoformat(), "count": count})
 
+        if ttl_seconds > 0:
+            _prune_usage_history_cache(now)
+            _usage_history_cache[cache_key] = (
+                now + ttl_seconds,
+                tuple(dict(point) for point in history),
+            )
         return history
 
     async def get_usage_snapshot(self, user_id: str, plan_id: str) -> Dict[str, Any]:

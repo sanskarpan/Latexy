@@ -158,6 +158,53 @@ class GenerateWithProviderResponse(BaseModel):
     error: Optional[str] = None
 
 
+# A rejected key is a client-input failure, never a 500. Transient provider
+# outages and storage failures are server-side failures and keep their own
+# typed status so the UI does not tell the user their key is invalid.
+_KEY_REJECTION_KINDS = frozenset({"rejected", "format"})
+_TRANSIENT_VALIDATION_KINDS = frozenset({"network", "timeout", "rate_limited"})
+
+
+def _add_api_key_failure(request: AddAPIKeyRequest, result: Dict[str, Any]) -> HTTPException:
+    validation_details = result.get("validation_details") or {}
+    error_kind = result.get("error_kind") or validation_details.get("error_kind") or "storage"
+    message = result.get("message") or result.get("error") or "Could not add the API key."
+    details = {"provider": request.provider, "error_kind": error_kind}
+
+    if error_kind in _KEY_REJECTION_KINDS:
+        return HTTPException(
+            status_code=422,
+            detail=error_body("byok_key_rejected", message, None, details=details),
+        )
+    if error_kind == "unsupported_provider":
+        return HTTPException(
+            status_code=400,
+            detail=error_body("byok_provider_unsupported", message, None, details=details),
+        )
+    if error_kind in _TRANSIENT_VALIDATION_KINDS:
+        return HTTPException(
+            status_code=503,
+            detail=error_body("byok_validation_unavailable", message, None, details=details),
+            headers={"Retry-After": "5"},
+        )
+    if validation_details:
+        # The provider answered with an error we cannot classify. The key is not
+        # proven invalid, so do not return a 4xx key-rejection.
+        return HTTPException(
+            status_code=502,
+            detail=error_body("byok_validation_failed", message, None, details=details),
+        )
+    return HTTPException(
+        status_code=500,
+        detail=error_body(
+            "byok_key_store_failed",
+            "Failed to store the API key. Please try again.",
+            None,
+            details=details,
+        ),
+    )
+
+
 # API Key Management Endpoints
 @router.post(
     "/api-keys",
@@ -181,23 +228,7 @@ async def add_api_key(
         )
 
         if not result.get("success"):
-            # A rejected key is a client-input failure, never a 500. Keep the
-            # provider-independent message and typed error code so the UI can
-            # show an actionable validation state without retrying blindly.
-            message = result.get("message") or result.get("error") or "The provider rejected this API key."
-            validation_details = result.get("validation_details") or {}
-            raise HTTPException(
-                status_code=422,
-                detail=error_body(
-                    "byok_key_rejected",
-                    message,
-                    None,
-                    details={
-                        "provider": request.provider,
-                        "error_kind": validation_details.get("error_kind"),
-                    },
-                ),
-            )
+            raise _add_api_key_failure(request, result)
 
         return AddAPIKeyResponse(**result)
 
