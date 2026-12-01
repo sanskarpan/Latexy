@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.logging import get_logger
 from ..database import models
+from .posthog_service import posthog_service
 
 logger = get_logger(__name__)
 
@@ -340,6 +341,14 @@ async def record_signup_milestones(db: AsyncSession, *, user_id: str) -> dict[st
         recorded.append("email_verified")
 
     await db.commit()
+    if "signup_completed" in recorded:
+        # First-party activation milestone and the PostHog mirror share this
+        # writer. The provider is already server-resolved and allowlisted.
+        posthog_service.capture_event(
+            user_id=str(row.id),
+            event_type="signup",
+            metadata={"provider": resolved, "surface": "auth"},
+        )
     return {
         "provider": resolved,
         "email_verified": bool(row.email_verified),

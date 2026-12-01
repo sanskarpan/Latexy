@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SavedInsightLinkConfig } from '@/lib/analytics/saved-insights'
+import { ACTIVATION_FUNNEL, ACTIVATION_FUNNEL_EVENTS } from '@/lib/analytics/activation-funnel'
 import {
   boundedInsightDays,
   buildDraftSavedInsightUrl,
@@ -67,10 +68,7 @@ describe('saved insight descriptor catalog', () => {
     expect(funnel.source.dateRange).toEqual({ date_from: '-30d', date_to: null })
     expect(funnel.source.filterTestAccounts).toBe(true)
     expect(funnel.source.series.map((step) => step.event)).toEqual([
-      '$pageview',
-      'product_event',
-      'compilation_tracked',
-      'checkout_started',
+      ...ACTIVATION_FUNNEL_EVENTS,
     ])
     expect(funnel.source.funnelsFilter.funnelVizType).toBe('steps')
 
@@ -203,6 +201,24 @@ describe('saved insight descriptor catalog', () => {
     expect(boundedInsightDays(7.6)).toBe(8)
     expect(boundedInsightDays(999)).toBe(365)
     expect(buildSavedInsightQuery(descriptor('funnel'), 90).source.dateRange.date_from).toBe('-90d')
+  })
+})
+
+describe('activation funnel contract', () => {
+  it('uses the same six milestones as the first-party activation report', () => {
+    expect(ACTIVATION_FUNNEL.map((milestone) => milestone.key)).toEqual([
+      'signup',
+      'first_resume',
+      'first_compile',
+      'first_export',
+      'first_optimize',
+      'first_paid',
+    ])
+    expect(descriptor('funnel').events).toEqual(ACTIVATION_FUNNEL_EVENTS)
+    for (const milestone of ACTIVATION_FUNNEL) {
+      expect(milestone.event).toMatch(/^backend_/)
+      expect(milestone.writer).toMatch(/^app\//)
+    }
   })
 })
 
