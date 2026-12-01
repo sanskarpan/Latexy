@@ -15,6 +15,7 @@ import { createAuthMiddleware } from 'better-auth/api'
 import { deleteSessionCookie } from 'better-auth/cookies'
 import { passkey } from '@better-auth/passkey'
 import { Pool } from 'pg'
+import { assertAuthRateLimitConfiguration } from './auth-rate-limit'
 import { assertEmailTransportConfigured, sendEmail } from './email'
 import { handlePasskeyTwoFactorAfterHook } from './passkey-two-factor'
 import { oidcConfiguration, readAdditionalTrustedOrigins } from './oidc-config'
@@ -138,6 +139,12 @@ export function withVerifyEmailCallback(url: string): string {
 // misconfiguration is otherwise invisible until a customer reports it. Fail at
 // boot instead, the same way a missing BETTER_AUTH_SECRET does.
 assertEmailTransportConfigured()
+
+// A production deploy that cannot identify its clients still serves auth, but
+// every caller shares one rate-limit bucket (the exact failure this module was
+// shipped to prevent). This check is intentionally a warning, not a throw:
+// availability must not depend on a deployment knob.
+assertAuthRateLimitConfiguration()
 
 export const auth = betterAuth({
   database: pool,
