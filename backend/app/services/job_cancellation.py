@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Optional
 
+from ..core.log_sanitize import sanitize_for_log
 from ..core.logging import get_logger
 from ..core.terminal_events import publish_cancel_terminal_async
 from ..workers.finalization_arbiter import FinalizationOutcome
@@ -127,7 +128,7 @@ async def request_job_cancellation(
         reason=reason,
         ttl=ttl,
     )
-    logger.info("Cancellation requested for job %s", job_id)
+    logger.info("Cancellation requested for job %s", sanitize_for_log(job_id))
     return JobCancellation(
         accepted=True,
         state="cancelled",
