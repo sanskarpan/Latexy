@@ -1,4 +1,4 @@
-﻿"""Read-only, redacted Dodo deployment diagnostics; never contacts Dodo.
+"""Read-only, redacted Dodo deployment diagnostics; never contacts Dodo.
 
 Run from the backend image: python scripts/dodo_billing_preflight.py
 Exit 0: local readiness checks pass. Exit 1: readable deployment blockers.
@@ -21,7 +21,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_HEAD = "0109_error_alerts"
+EXPECTED_HEAD = "0111_email_outbound_ledger"
 # Oldest first. Column checks use the current-head snapshot, so a revision that
 # predates a later billing-column addition must subtract that addition below.
 DODO_MAINLINE_REVISIONS_ORDERED = (
@@ -38,7 +38,7 @@ DODO_MAINLINE_REVISIONS_ORDERED = (
     "0096_retention_controls", "0097_two_person_approvals", "0099_tenant_domain_health",
     "0100_daily_metrics", "0101_view_as_user", "0102_admin_user_notes",
     "0103_abuse_review", "0104_refund_requests", "0106_admin_experiments",
-    "0108_cohort_sync", "0109_error_alerts",
+    "0108_cohort_sync", "0109_error_alerts", "0111_email_outbound_ledger",
 )
 DODO_MAINLINE_REVISIONS = set(DODO_MAINLINE_REVISIONS_ORDERED)
 BILLING_COLUMNS_ADDED_BY_REVISION = {
@@ -112,7 +112,7 @@ TABLES = ("users", "subscriptions", "team_seats", "alembic_version", "resume_opt
           "admin_user_notes", "admin_user_tags", "abuse_review_items",
           "admin_experiments", "admin_experiment_assignments",
           "admin_experiment_exposures", "feature_cohorts", "feature_cohort_members",
-          "feature_cohort_flag_mappings", "admin_error_groups")
+          "feature_cohort_flag_mappings", "admin_error_groups", "email_outbound_messages")
 CURRENT_BILLING_COLUMNS = {
     "users": {"id", "subscription_plan", "subscription_status", "subscription_id"},
     "subscriptions": {"id", "user_id", "plan_id", "status", "provider", "razorpay_subscription_id", "provider_subscription_id",
@@ -430,6 +430,15 @@ CAPABILITY_SCHEMA_COLUMNS = {
             "id", "source", "route", "release", "error_class", "occurrence_count",
             "window_events", "window_started_at", "first_seen_at", "last_seen_at",
             "last_alerted_at", "alert_count", "created_at", "updated_at",
+        },
+    },
+    "0111_email_outbound_ledger": {
+        "email_outbound_messages": {
+            "id", "provider", "provider_message_id", "idempotency_key", "stream",
+            "category", "source", "recipient_hash", "status", "retryable",
+            "provider_status_code", "failure_code", "attempts", "accepted_at",
+            "delivered_at", "delayed_at", "bounced_at", "complained_at",
+            "failed_at", "last_event_at", "created_at", "updated_at",
         },
     },
 }
