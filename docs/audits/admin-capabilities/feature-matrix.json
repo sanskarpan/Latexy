@@ -1113,6 +1113,7 @@
       ],
       "dynamicOrServiceGates": [],
       "clientControls": [
+        "frontend/src/app/workspace/[resumeId]/edit/page.tsx",
         "frontend/src/app/workspace/builder/[resumeId]/page.tsx",
         "frontend/src/app/workspace/builder/new/page.tsx",
         "frontend/src/app/workspace/new/page.tsx",
