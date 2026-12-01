@@ -1189,6 +1189,7 @@ def test_modal_scheduled_fanouts_attempt_both_children_and_signal_spawn_failures
     expected = {
         "scheduled_five_minute_maintenance": (
             "run_scheduled_health_check",
+            "run_scheduled_daily_metrics_refresh",
             "scheduled_tracker_notifications",
             "run_scheduled_admin_alert_evaluation",
             "run_scheduled_daily_metrics_refresh",
@@ -1228,6 +1229,7 @@ def test_modal_scheduled_fanouts_isolate_each_child_spawn():
     expected = {
         "scheduled_five_minute_maintenance": (
             "run_scheduled_health_check",
+            "run_scheduled_daily_metrics_refresh",
             "scheduled_tracker_notifications",
             "run_scheduled_admin_alert_evaluation",
             "run_scheduled_daily_metrics_refresh",

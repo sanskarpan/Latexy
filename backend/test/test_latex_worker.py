@@ -1261,6 +1261,13 @@ class TestUpdateCompilationRecord:
     redaction compile) must not upload at all.
     """
 
+    @pytest.fixture(autouse=True)
+    def _skip_usage_event(self, monkeypatch):
+        """Keep the exact terminal-UPDATE call counts in these unit doubles."""
+        from unittest.mock import AsyncMock
+
+        monkeypatch.setattr(lw, "_record_compile_usage_event", AsyncMock())
+
     @staticmethod
     def _session_factory(rowcounts: list, *, status: str = "processing", pdf_path: str | None = None):
         from unittest.mock import AsyncMock

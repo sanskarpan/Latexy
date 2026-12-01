@@ -99,8 +99,15 @@ def _resolve_period(
     if type(days) is not int or days < 1 or days > MAX_RANGE_DAYS:
         raise ValueError(f"The period must be between 1 and {MAX_RANGE_DAYS} days")
     generated_at = _as_utc(now) or datetime.now(timezone.utc)
-    period_end = _as_utc(end) or generated_at
-    period_start = _as_utc(start) or (period_end - timedelta(days=days))
+    if start is None and end is None:
+        from .analytics_definitions import utc_day_window
+
+        _start_day, _end_day, period_start, period_end, days = utc_day_window(
+            days, now=generated_at
+        )
+    else:
+        period_end = _as_utc(end) or generated_at
+        period_start = _as_utc(start) or (period_end - timedelta(days=days))
     if period_start > period_end:
         raise ValueError("The period start must not be after the end")
     effective_days = max(1, int((period_end - period_start).total_seconds() // 86_400))

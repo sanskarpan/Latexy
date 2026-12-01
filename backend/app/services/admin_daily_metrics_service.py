@@ -37,7 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.logging import get_logger
 from ..database import models
 from .admin_revenue_service import chargeback_totals
-from .analytics_definitions import cohort_context
+from .analytics_definitions import cohort_context, utc_day_window
 
 logger = get_logger(__name__)
 
@@ -97,6 +97,8 @@ optimizations_daily AS (
            COUNT(*)::bigint AS optimizations
     FROM optimizations o
     WHERE created_at >= :start_at AND created_at < :end_at
+      AND NOT COALESCE(o.is_auto_save, false)
+      AND NOT COALESCE(o.is_checkpoint, false)
       AND (
           :include_internal
           OR o.user_id IS NULL
@@ -235,17 +237,8 @@ def _as_utc(value: datetime) -> datetime:
 
 
 def _window(days: int, now: datetime | None = None) -> tuple[date, date, datetime, datetime, int]:
-    """Return inclusive start/end dates and the exclusive UTC timestamp range."""
-    if now is None:
-        now = datetime.now(timezone.utc)
-    else:
-        now = _as_utc(now)
-    period_days = max(1, min(int(days), MAX_REPORT_DAYS))
-    end_day = now.date()
-    start_day = end_day - timedelta(days=period_days - 1)
-    start_at = datetime.combine(start_day, time.min, tzinfo=timezone.utc)
-    end_at = datetime.combine(end_day + timedelta(days=1), time.min, tzinfo=timezone.utc)
-    return start_day, end_day, start_at, end_at, period_days
+    """Return the shared inclusive UTC calendar-day window for ``days``."""
+    return utc_day_window(days, now=now)
 
 
 def _revenue_inr(minor: int | None) -> float:

@@ -4,11 +4,11 @@ Analytics Service for tracking user behavior and system metrics.
 
 import asyncio
 import inspect
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import resolve_plan_family
@@ -39,7 +39,9 @@ from .analytics_definitions import (
     exclude_internal_trial,
     exclude_internal_user,
     payment_status_summary,
+    previous_utc_day_window,
     refund_filters,
+    utc_day_window,
 )
 from .client_environment import normalize_country_code
 from .landing_conversion_service import (
@@ -228,7 +230,9 @@ class AnalyticsService:
             except Exception:
                 pass  # Redis unavailable — fall through to DB
 
-            start_date = datetime.now(timezone.utc) - timedelta(days=days)
+            _start_day, _end_day, start_date, end_date, period_days = utc_day_window(
+                days
+            )
 
             # PERF-001: SQL aggregations instead of fetching all rows into Python
             # Compilation counts and timing via a single SQL query
@@ -292,7 +296,7 @@ class AnalyticsService:
 
             result = {
                 "user_id": str(user_id),
-                "period_days": days,
+                "period_days": period_days,
                 "total_compilations": total_compilations,
                 "successful_compilations": successful_compilations,
                 "success_rate": (successful_compilations / total_compilations * 100) if total_compilations > 0 else 0,
@@ -667,16 +671,22 @@ class AnalyticsService:
         days: int = 7,
         *,
         include_internal: bool = False,
+        now: datetime | None = None,
     ) -> Dict[str, Any]:
         """Get system-wide analytics.
 
         Every KPI excludes the explicit internal/test cohort by default. The
         response carries the cohort descriptor and a single paid/MRR definition
         block so the Analytics tab and the Revenue tab cannot disagree.
+
+        ``days=N`` is ``N`` inclusive UTC calendar days ending today, the same
+        window the daily rollup writes. ``now`` is an explicit test/operator
+        seam; production callers omit it.
         """
         try:
-            start_date = datetime.now(timezone.utc) - timedelta(days=days)
-            now = datetime.now(timezone.utc)
+            start_day, end_day, start_date, end_date, period_days = utc_day_window(
+                days, now=now
+            )
             cohort = await cohort_context(db, include_internal=include_internal)
             user_filter = exclude_internal_user(
                 User.id, include_internal=include_internal
@@ -708,7 +718,10 @@ class AnalyticsService:
                 (
                     await db.execute(
                         select(func.count(User.id)).where(
-                            *_with([User.created_at >= start_date], user_filter)
+                            *_with(
+                                [User.created_at >= start_date, User.created_at < end_date],
+                                user_filter,
+                            )
                         )
                     )
                 ).scalar()
@@ -721,7 +734,10 @@ class AnalyticsService:
                     await db.execute(
                         select(func.count(Compilation.id)).where(
                             *_with(
-                                [Compilation.created_at >= start_date],
+                                [
+                                    Compilation.created_at >= start_date,
+                                    Compilation.created_at < end_date,
+                                ],
                                 compilation_filter,
                             )
                         )
@@ -738,6 +754,7 @@ class AnalyticsService:
                             *_with(
                                 [
                                     Compilation.created_at >= start_date,
+                                    Compilation.created_at < end_date,
                                     Compilation.status == "completed",
                                 ],
                                 compilation_filter,
@@ -754,7 +771,12 @@ class AnalyticsService:
                     await db.execute(
                         select(func.count(Optimization.id)).where(
                             *_with(
-                                [Optimization.created_at >= start_date],
+                                [
+                                    Optimization.created_at >= start_date,
+                                    Optimization.created_at < end_date,
+                                    Optimization.is_auto_save.is_not(True),
+                                    Optimization.is_checkpoint.is_not(True),
+                                ],
                                 optimization_filter,
                             )
                         )
@@ -770,7 +792,7 @@ class AnalyticsService:
             paid_summary = await self._paid_conversion_summary(
                 db,
                 start=start_date,
-                end=now,
+                end=end_date,
                 include_internal=include_internal,
             )
             active_subscriptions = max(
@@ -783,6 +805,7 @@ class AnalyticsService:
             revenue_query = select(func.sum(Payment.amount)).where(
                 and_(
                     Payment.created_at >= start_date,
+                    Payment.created_at < end_date,
                     Payment.currency == "INR",
                     Payment.status.in_(REVENUE_PAYMENT_STATUSES),
                 )
@@ -803,7 +826,7 @@ class AnalyticsService:
                 .where(
                     *refund_filters(
                         start=start_date,
-                        end=now,
+                        end=end_date,
                         currency="INR",
                     )
                 )
@@ -830,7 +853,8 @@ class AnalyticsService:
 
             # Trial conversions
             trial_users_query = select(func.count(DeviceTrial.id)).where(
-                DeviceTrial.created_at >= start_date
+                DeviceTrial.created_at >= start_date,
+                DeviceTrial.created_at < end_date,
             )
             trial_filter = exclude_internal_trial(
                 include_internal=include_internal
@@ -842,18 +866,28 @@ class AnalyticsService:
             converted_trials, eligible_trials = await self._trial_conversion_counts(
                 db,
                 start=start_date,
-                end=now,
+                end=end_date,
                 include_internal=include_internal,
             )
             trial_conversion_rate = self._trial_conversion_rate(
                 converted_trials, eligible_trials
             )
 
-            # Get real-time metrics from Redis
-            real_time_metrics = await self._get_real_time_metrics()
+            # Get real-time metrics from first-party tables
+            real_time_metrics = await self._get_real_time_metrics(
+                db, include_internal=include_internal
+            )
 
             return {
-                "period_days": days,
+                "period_days": period_days,
+                "window": {
+                    "start": start_date.isoformat(),
+                    "end": end_date.isoformat(),
+                    "start_date": start_day.isoformat(),
+                    "end_date": end_day.isoformat(),
+                    "timezone": "UTC",
+                    "definition": "inclusive UTC calendar days",
+                },
                 "total_users": total_users,
                 "new_users": new_users,
                 "total_compilations": total_compilations,
@@ -909,54 +943,109 @@ class AnalyticsService:
             logger.error("Error getting system analytics (%s)", type(e).__name__)
             raise
 
-    async def _get_real_time_metrics(self) -> Dict[str, Any]:
-        """Get real-time metrics from Redis."""
+    async def _get_real_time_metrics(
+        self, db: AsyncSession, *, include_internal: bool = False
+    ) -> Dict[str, Any]:
+        """Return today/this-hour counters computed from first-party tables.
+
+        Redis counters were never written on the production path, so the old
+        implementation reported zeros while the database had activity. These
+        are authoritative SQL counts; the response shape is unchanged.
+        """
         try:
-            if not redis_manager.redis_client:
-                return {}
+            now = datetime.now(timezone.utc)
+            day_start = datetime.combine(now.date(), time.min, tzinfo=timezone.utc)
+            hour_start = now.replace(minute=0, second=0, microsecond=0)
+            next_day = day_start + timedelta(days=1)
 
-            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-            hour = datetime.now(timezone.utc).strftime("%Y-%m-%d:%H")
+            compilation_filter = exclude_internal_user(
+                Compilation.user_id, include_internal=include_internal
+            )
+            optimization_filter = exclude_internal_user(
+                Optimization.user_id, include_internal=include_internal
+            )
+            user_filter = exclude_internal_user(
+                User.id, include_internal=include_internal
+            )
+            event_filter = exclude_internal_event(
+                include_internal=include_internal
+            )
 
-            # Get today's events
-            daily_keys = [
-                f"{self.redis_key_prefix}daily:{today}:compile",
-                f"{self.redis_key_prefix}daily:{today}:optimize",
-                f"{self.redis_key_prefix}daily:{today}:register",
-                f"{self.redis_key_prefix}daily:{today}:login"
-            ]
+            def _where(*conditions):
+                return [condition for condition in conditions if condition is not None]
 
-            daily_values = []
-            for key in daily_keys:
-                value = await redis_manager.redis_client.get(key)
-                daily_values.append(int(value) if value else 0)
-
-            # Get this hour's events
-            hourly_keys = [
-                f"{self.redis_key_prefix}hourly:{hour}:compile",
-                f"{self.redis_key_prefix}hourly:{hour}:optimize",
-                f"{self.redis_key_prefix}hourly:{hour}:register",
-                f"{self.redis_key_prefix}hourly:{hour}:login"
-            ]
-
-            hourly_values = []
-            for key in hourly_keys:
-                value = await redis_manager.redis_client.get(key)
-                hourly_values.append(int(value) if value else 0)
+            async def _counts(start: datetime, end: datetime) -> dict[str, int]:
+                compilations = int(
+                    (
+                        await db.execute(
+                            select(func.count(Compilation.id)).where(
+                                *_where(
+                                    Compilation.created_at >= start,
+                                    Compilation.created_at < end,
+                                    compilation_filter,
+                                )
+                            )
+                        )
+                    ).scalar()
+                    or 0
+                )
+                optimizations = int(
+                    (
+                        await db.execute(
+                            select(func.count(Optimization.id)).where(
+                                *_where(
+                                    Optimization.created_at >= start,
+                                    Optimization.created_at < end,
+                                    Optimization.is_auto_save.is_not(True),
+                                    Optimization.is_checkpoint.is_not(True),
+                                    optimization_filter,
+                                )
+                            )
+                        )
+                    ).scalar()
+                    or 0
+                )
+                registrations = int(
+                    (
+                        await db.execute(
+                            select(func.count(User.id)).where(
+                                *_where(
+                                    User.created_at >= start,
+                                    User.created_at < end,
+                                    user_filter,
+                                )
+                            )
+                        )
+                    ).scalar()
+                    or 0
+                )
+                logins = int(
+                    (
+                        await db.execute(
+                            select(func.count(UsageAnalytics.id)).where(
+                                *_where(
+                                    UsageAnalytics.created_at >= start,
+                                    UsageAnalytics.created_at < end,
+                                    UsageAnalytics.action.in_(
+                                        ("login", "user_login")
+                                    ),
+                                    event_filter,
+                                )
+                            )
+                        )
+                    ).scalar()
+                    or 0
+                )
+                return {
+                    "compilations": compilations,
+                    "optimizations": optimizations,
+                    "registrations": registrations,
+                    "logins": logins,
+                }
 
             return {
-                "today": {
-                    "compilations": daily_values[0],
-                    "optimizations": daily_values[1],
-                    "registrations": daily_values[2],
-                    "logins": daily_values[3]
-                },
-                "this_hour": {
-                    "compilations": hourly_values[0],
-                    "optimizations": hourly_values[1],
-                    "registrations": hourly_values[2],
-                    "logins": hourly_values[3]
-                }
+                "today": await _counts(day_start, next_day),
+                "this_hour": await _counts(hour_start, now),
             }
 
         except Exception as e:
@@ -969,16 +1058,21 @@ class AnalyticsService:
         days: int = 30,
         *,
         include_internal: bool = False,
+        now: datetime | None = None,
     ) -> Dict[str, Any]:
         """Get conversion funnel analytics.
 
         The final step is paid conversions on the shared settled-payment
         definition, not a subscription status. The internal/test cohort is
         excluded by default and the same predicate is used for every step.
+        ``days=N`` is the shared inclusive UTC calendar-day window.
         """
         try:
             # PERF-003: cache-aside
-            cache_key = f"analytics:funnel:{days}:{int(bool(include_internal))}"
+            window_day = (now or datetime.now(timezone.utc)).date().isoformat()
+            cache_key = (
+                f"analytics:funnel:{days}:{int(bool(include_internal))}:{window_day}"
+            )
             try:
                 cached = await cache_manager.get(cache_key)
                 if cached is not None:
@@ -986,8 +1080,9 @@ class AnalyticsService:
             except Exception:
                 pass  # Redis unavailable — fall through to DB
 
-            start_date = datetime.now(timezone.utc) - timedelta(days=days)
-            now = datetime.now(timezone.utc)
+            start_day, end_day, start_date, end_date, period_days = utc_day_window(
+                days, now=now
+            )
             cohort = await cohort_context(db, include_internal=include_internal)
 
             # PERF-002: replace Python-side JSON filter with SQL JSON path operator
@@ -995,6 +1090,7 @@ class AnalyticsService:
             landing_conditions = [
                 UsageAnalytics.action == "page_view",
                 UsageAnalytics.created_at >= start_date,
+                UsageAnalytics.created_at < end_date,
                 UsageAnalytics.event_metadata["page"].as_string() == "landing",
             ]
             event_filter = exclude_internal_event(include_internal=include_internal)
@@ -1010,7 +1106,10 @@ class AnalyticsService:
             )
 
             # Trial starts
-            trial_conditions = [DeviceTrial.created_at >= start_date]
+            trial_conditions = [
+                DeviceTrial.created_at >= start_date,
+                DeviceTrial.created_at < end_date,
+            ]
             trial_filter = exclude_internal_trial(
                 include_internal=include_internal
             )
@@ -1029,7 +1128,10 @@ class AnalyticsService:
             user_filter = exclude_internal_user(
                 User.id, include_internal=include_internal
             )
-            registration_conditions = [User.created_at >= start_date]
+            registration_conditions = [
+                User.created_at >= start_date,
+                User.created_at < end_date,
+            ]
             if user_filter is not None:
                 registration_conditions.append(user_filter)
             registrations = int(
@@ -1044,6 +1146,7 @@ class AnalyticsService:
             # Paid conversions: distinct users with a settled payment in period.
             paid_conditions = [
                 Payment.created_at >= start_date,
+                Payment.created_at < end_date,
                 Payment.status.in_(PAID_CONVERSION_PAYMENT_STATUSES),
             ]
             paid_filter = exclude_internal_user(
@@ -1064,14 +1167,16 @@ class AnalyticsService:
             paid_summary = await self._paid_conversion_summary(
                 db,
                 start=start_date,
-                end=now,
+                end=end_date,
                 include_internal=include_internal,
             )
 
             # Provider-segmented signup start -> complete -> verified funnel.
             # Always server-derived; anonymous attempt counters never assign an
             # account's provider.
-            signup_funnel = await signup_funnel_service.signup_funnel(db, days=days)
+            signup_funnel = await signup_funnel_service.signup_funnel(
+                db, days=period_days, now=now
+            )
 
             # Calculate conversion rates
             # These are bounded period-count ratios, not cohort conversions.
@@ -1083,7 +1188,15 @@ class AnalyticsService:
             overall_conversion = min((subscriptions / landing_visits * 100), 100.0) if landing_visits > 0 else 0
 
             funnel_result = {
-                "period_days": days,
+                "period_days": period_days,
+                "window": {
+                    "start": start_date.isoformat(),
+                    "end": end_date.isoformat(),
+                    "start_date": start_day.isoformat(),
+                    "end_date": end_day.isoformat(),
+                    "timezone": "UTC",
+                    "definition": "inclusive UTC calendar days",
+                },
                 "funnel_steps": {
                     "landing_visits": landing_visits,
                     "trial_starts": trial_starts,
@@ -1306,20 +1419,30 @@ class AnalyticsService:
         system: Mapping[str, Any],
         timeseries: Sequence[Mapping[str, Any]],
         include_internal: bool = False,
+        now: datetime | None = None,
     ) -> List[Dict[str, Any]]:
         """Return prior-period deltas and daily sparklines for the KPI cards.
 
         Snapshot KPIs (total users, active subscriptions) compare the current
         total with the count that existed at the start of the period. Period
-        KPIs compare equal-length current and previous windows. A zero prior
+        KPIs compare equal-length UTC calendar-day windows. A zero prior
         baseline returns ``percent_delta=None`` instead of infinity. Every
         window uses the same cohort filter and the same paid/MRR definitions as
         the KPI cards they decorate.
         """
         period_days = max(1, min(days, 365))
-        now = datetime.now(timezone.utc)
-        start = now - timedelta(days=period_days)
-        previous_start = start - timedelta(days=period_days)
+        _start_day, _end_day, start, current_end, period_days = utc_day_window(
+            days, now=now
+        )
+        (
+            _previous_start_day,
+            _previous_end_day,
+            previous_start,
+            previous_end,
+            _period_days,
+        ) = previous_utc_day_window(days, now=now)
+        # ``previous_end`` is the current window's midnight start.
+        assert previous_end == start
 
         user_filter = exclude_internal_user(
             User.id, include_internal=include_internal
@@ -1368,19 +1491,21 @@ class AnalyticsService:
         previous_optimizations = await _count(
             Optimization,
             Optimization.created_at >= previous_start,
-            Optimization.created_at < start,
+            Optimization.created_at < previous_end,
+            Optimization.is_auto_save.is_not(True),
+            Optimization.is_checkpoint.is_not(True),
             *([optimization_filter] if optimization_filter is not None else []),
         )
         previous_trials = await _count(
             DeviceTrial,
             DeviceTrial.created_at >= previous_start,
-            DeviceTrial.created_at < start,
+            DeviceTrial.created_at < previous_end,
             *([trial_filter] if trial_filter is not None else []),
         )
         previous_converted, previous_eligible = await self._trial_conversion_counts(
             db,
             start=previous_start,
-            end=start,
+            end=previous_end,
             include_internal=include_internal,
         )
         previous_conversion = self._trial_conversion_rate(
@@ -1485,6 +1610,7 @@ class AnalyticsService:
                 select(trial_day, func.count(DeviceTrial.id).label("cnt"))
                 .where(
                     DeviceTrial.created_at >= start,
+                    DeviceTrial.created_at < current_end,
                     *([trial_filter] if trial_filter is not None else []),
                 )
                 .group_by(trial_day)
@@ -1501,6 +1627,7 @@ class AnalyticsService:
                 )
                 .where(
                     DeviceTrial.created_at >= start,
+                    DeviceTrial.created_at < current_end,
                     TrialAttribution.paid_at.is_not(None),
                     *([trial_filter] if trial_filter is not None else []),
                 )
@@ -1655,14 +1782,20 @@ class AnalyticsService:
         limit: int = 10,
         *,
         include_internal: bool = False,
+        now: datetime | None = None,
     ) -> List[Dict[str, Any]]:
         """Rank feature labels, falling back to the event action when unlabelled."""
-        start_date = datetime.now(timezone.utc) - timedelta(days=max(1, min(days, 365)))
+        _start_day, _end_day, start_date, end_date, _period_days = utc_day_window(
+            days, now=now
+        )
         feature_expr = func.coalesce(
             UsageAnalytics.event_metadata["feature"].as_string(),
             UsageAnalytics.action,
         )
-        conditions = [UsageAnalytics.created_at >= start_date]
+        conditions = [
+            UsageAnalytics.created_at >= start_date,
+            UsageAnalytics.created_at < end_date,
+        ]
         event_filter = exclude_internal_event(include_internal=include_internal)
         if event_filter is not None:
             conditions.append(event_filter)
@@ -1773,12 +1906,14 @@ class AnalyticsService:
         compilation_time: Optional[float] = None,
         ip_address: Optional[str] = None
     ) -> bool:
-        """Track compilation-specific events. Returns True on success.
+        """Track one compile event per durable job.
 
         Template id and plan are resolved from the durable ``Compilation`` row
-        (or the account's server-owned plan) rather than from the browser. A
-        terminal result for the same job is recorded once so a retried client
-        callback cannot inflate template compile counts.
+        (or the account's server-owned plan) rather than from the browser. The
+        event id is ``compile:<job_id>`` for every status: admission, a worker
+        terminal commit and a client callback all update the same row, so
+        retries and multi-surface reporting cannot inflate compile counts. The
+        event still matches exactly one ``Compilation`` row.
         """
         normalized_status = (status or "").strip().lower()[:32] or "unknown"
         template_id: Optional[str] = None
@@ -1804,35 +1939,51 @@ class AnalyticsService:
         if not plan:
             plan = "anonymous" if not user_id else "free"
 
-        idempotency_key = (
-            f"compile:{compilation_id}:{normalized_status}"
-            if normalized_status in {"completed", "failed"}
-            else None
-        )
-        if idempotency_key:
-            existing = (
-                await db.execute(
-                    select(UsageAnalytics.id)
-                    .where(
-                        UsageAnalytics.action == "compile",
-                        UsageAnalytics.event_metadata["event_id"].as_string()
-                        == idempotency_key,
-                    )
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            if existing is not None:
-                return True
-
+        event_id = f"compile:{compilation_id}"
         metadata = {
             "compilation_id": compilation_id,
             "status": normalized_status,
             "compilation_time": compilation_time,
             "template_id": template_id,
             "plan": plan,
+            "event_id": event_id,
         }
-        if idempotency_key:
-            metadata["event_id"] = idempotency_key
+        try:
+            # Serialize concurrent admission/terminal/client callbacks for the
+            # same job so the SELECT-then-INSERT path cannot create a duplicate.
+            await db.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                {"key": f"compile-event:{compilation_id}"},
+            )
+            existing = (
+                await db.execute(
+                    select(UsageAnalytics)
+                    .where(
+                        UsageAnalytics.action == "compile",
+                        UsageAnalytics.event_metadata["event_id"].as_string()
+                        == event_id,
+                    )
+                    .order_by(UsageAnalytics.created_at.asc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if existing is not None:
+                existing.event_metadata = {
+                    **(existing.event_metadata or {}),
+                    **metadata,
+                }
+                existing.user_id = existing.user_id or user_id
+                existing.device_fingerprint = (
+                    existing.device_fingerprint or device_fingerprint
+                )
+                await db.commit()
+                return True
+        except Exception as exc:
+            await db.rollback()
+            logger.warning(
+                "Compile event upsert failed (%s)", type(exc).__name__
+            )
+            return False
 
         return await self.track_event(
             db=db,

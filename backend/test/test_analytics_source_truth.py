@@ -29,6 +29,21 @@ from app.services.trial_attribution_service import snapshot as trial_attribution
 PREFIX = "srctruth"
 
 
+@pytest.fixture(autouse=True)
+async def _force_base_table_reconciliation(db_session):
+    """Keep these live-delta assertions off another suite's cached rollup.
+
+    The daily-metrics suite refreshes ``admin_daily_metrics`` for the current
+    window. A fresh rollup is authoritative for the admin dashboard, but these
+    tests assert that a newly inserted payment/refund immediately moves every
+    source-of-truth view, so they must exercise the base-table path.
+    """
+    await db_session.execute(text("DELETE FROM admin_daily_metrics"))
+    await db_session.commit()
+    yield
+
+
+
 def _email() -> str:
     return f"{PREFIX}_{uuid.uuid4().hex}@customer-domain.com"
 
@@ -292,7 +307,9 @@ class TestDirectCompileTruth:
             ).all()
             assert len(events) == 1
             assert events[0].event_metadata["status"] == "completed"
-            assert events[0].event_metadata["event_id"] == f"compile:{job_id}:completed"
+            # One event per job: admission, worker and client callbacks all use
+            # the same id, so a retry cannot inflate the compile count.
+            assert events[0].event_metadata["event_id"] == f"compile:{job_id}"
 
             # Replaying the same terminal result must not duplicate either row.
             await api_routes._record_direct_compile(
@@ -380,7 +397,7 @@ class TestDirectCompileTruth:
                 )
             ).scalar_one()
             assert event["status"] == "failed"
-            assert event["event_id"] == f"compile:{job_id}:failed"
+            assert event["event_id"] == f"compile:{job_id}"
         finally:
             await _cleanup(db_session, [user_id])
 

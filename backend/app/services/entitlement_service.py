@@ -845,7 +845,11 @@ class EntitlementService:
         inverted by this projection so an operator can never read a live feature
         as "on" while intending a kill.
         """
-        blob = await self._get_blob()
+        blob = (
+            _blob_from_rows((await db.execute(_snapshot_query())).all())
+            if db is not None
+            else await self._get_blob()
+        )
         registry = [
             {"key": f.key, "label": f.label, "category": f.category,
              "description": f.description, "gateable": f.gateable,

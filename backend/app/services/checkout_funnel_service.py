@@ -26,7 +26,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Iterable, Sequence
 
 from sqlalchemy import or_, select
@@ -38,6 +38,7 @@ from .analytics_definitions import (
     PAID_CONVERSION_PAYMENT_STATUSES,
     cohort_context,
     exclude_internal_user,
+    utc_day_window,
 )
 
 Subscription = models.Subscription
@@ -264,8 +265,9 @@ class CheckoutFunnelService:
             raise ValueError("The checkout funnel range must be between 1 and 365 days")
 
         generated_at = datetime.now(timezone.utc)
-        period_end = _as_utc(now) or generated_at
-        period_start = period_end - timedelta(days=days)
+        _start_day, _end_day, period_start, period_end, days = utc_day_window(
+            days, now=_as_utc(now) or generated_at
+        )
         cohort = await cohort_context(db, include_internal=include_internal)
 
         attempt_conditions = [

@@ -1035,12 +1035,12 @@ def run_scheduled_admin_alert_evaluation() -> None:
 )
 @_require_worker_dispatch
 def run_scheduled_daily_metrics_refresh() -> None:
-    """Refresh the bounded admin daily rollup (cadence: five-minute maintenance).
+    """Refresh the bounded admin daily-metrics rollup (cadence: five-minute maintenance).
 
     Celery Beat is not launched in production, so the beat entry alone never
-    ran in production. Five minutes stays inside the service's freshness window
-    and the refresh owns an advisory lock, so a slow/overlapping invocation
-    cannot corrupt the snapshot.
+    ran in production. Every tick recomputes the same trailing window under an
+    advisory lock, so a missed tick self-heals and the five-minute cadence
+    stays inside the 5-15 minute freshness target.
     """
     _init_worker_redis()
     from app.workers.cleanup_worker import refresh_daily_metrics_task
@@ -1067,6 +1067,12 @@ def scheduled_five_minute_maintenance() -> None:
         spawn_failures.append("run_scheduled_health_check")
 
     try:
+        run_scheduled_daily_metrics_refresh.spawn()
+    except Exception as exc:
+        print(f"scheduled daily-metrics spawn failed: {type(exc).__name__}")
+        spawn_failures.append("run_scheduled_daily_metrics_refresh")
+
+    try:
         scheduled_tracker_notifications.spawn()
     except Exception as exc:
         print(f"scheduled tracker-notification spawn failed: {type(exc).__name__}")
@@ -1077,12 +1083,6 @@ def scheduled_five_minute_maintenance() -> None:
     except Exception as exc:
         print(f"scheduled admin-alert evaluation spawn failed: {type(exc).__name__}")
         spawn_failures.append("run_scheduled_admin_alert_evaluation")
-
-    try:
-        run_scheduled_daily_metrics_refresh.spawn()
-    except Exception as exc:
-        print(f"scheduled daily-metrics refresh spawn failed: {type(exc).__name__}")
-        spawn_failures.append("run_scheduled_daily_metrics_refresh")
 
     if spawn_failures:
         raise RuntimeError(
