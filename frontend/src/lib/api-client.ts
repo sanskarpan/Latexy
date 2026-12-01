@@ -5020,16 +5020,57 @@ export interface GdprRetentionException {
   legal_basis: string
 }
 
+export type GdprCountStatus = 'counted' | 'not_counted' | 'count_failed'
+
 export interface GdprTableResult {
   table: string
   step: string
-  action: 'delete' | 'update' | 'anonymize' | 'retain'
+  action: 'delete' | 'update' | 'anonymize' | 'retain' | 'scan'
   status: 'completed' | 'failed' | 'retained'
-  rows_affected: number
+  rows_affected: number | null
+  retained_rows?: number | null
+  residual_rows?: number | null
+  count_status?: GdprCountStatus
   description?: string
   error_code?: string
   reason?: string
   category?: string
+}
+
+export interface GdprDeletionPreviewRow {
+  table: string
+  step: string
+  action: 'delete' | 'update' | 'anonymize' | 'retain'
+  rows: number | null
+  count_status: GdprCountStatus
+  description?: string
+  reason?: string
+  category?: string
+}
+
+export interface GdprDeletionPreview {
+  dry_run: boolean
+  generated_at: string | null
+  confirmation: string
+  reauth_max_age_minutes: number
+  session_created_at: string | null
+  erase: GdprDeletionPreviewRow[]
+  retain: GdprDeletionPreviewRow[]
+  totals: {
+    erase_rows: number
+    erase_tables: number
+    erase_counted_tables: number
+    retain_rows: number
+    retain_tables: number
+    retain_counted_tables: number
+  }
+  existing_request: {
+    id: string
+    status: GdprRequestStatus
+    created_at: string | null
+  } | null
+  retention_exceptions: GdprRetentionException[]
+  notes: string[]
 }
 
 export interface GdprRequestSummary {
@@ -5303,7 +5344,12 @@ export interface AdminOnboardingAnalyticsResponse {
   period: { start: string; end: string; timezone: string }
   minimum_cohort_size: number
   flow_version: string | null
-  available_flow_versions: Array<{ flow_version: string; events: number }>
+  available_flow_versions: Array<{
+    flow_version: string
+    events: number | null
+    suppressed: boolean
+    suppressed_cells: string[]
+  }>
   summary: AdminOnboardingSummary
   steps: AdminOnboardingStepRow[]
   completion_reconciliation: AdminOnboardingReconciliation
@@ -12795,6 +12841,12 @@ class ApiClient {
     return this.request<GdprDeletionResponse>('/account/gdpr/deletion', {
       method: 'POST',
       body: JSON.stringify(body),
+    })
+  }
+
+  async previewGdprDeletion(): Promise<GdprDeletionPreview> {
+    return this.request<GdprDeletionPreview>('/account/gdpr/deletion/preview', {
+      method: 'POST',
     })
   }
 

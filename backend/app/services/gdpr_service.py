@@ -24,6 +24,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -193,13 +194,20 @@ class GdprLegalHoldBlocked(GdprError):
 
 @dataclass(frozen=True)
 class DeletionStep:
-    """One per-table erasure action with a human-readable report label."""
+    """One per-table erasure action with a human-readable report label.
+
+    ``count_sql`` is optional: preview queries are derived mechanically from
+    the erase statement when it is omitted. A step only needs an explicit count
+    query when the delete/update statement is not a simple single-table
+    predicate (for example, a correlated self-referencing cleanup).
+    """
 
     key: str
     table: str
     action: str
     sql: str
     description: str
+    count_sql: str | None = None
 
 
 @dataclass(frozen=True)
@@ -207,6 +215,7 @@ class RetentionStep:
     table: str
     reason: str
     category: str
+    count_sql: str | None = None
 
 
 # Order matters: leaf rows first, then resume/application parents, credentials,
@@ -581,8 +590,27 @@ DELETION_STEPS: tuple[DeletionStep, ...] = (
         "auth_verification",
         "verification",
         "delete",
-        "DELETE FROM verification WHERE identifier = (SELECT email FROM users WHERE id = CAST(:uid AS uuid))",
-        "Password-reset and email-verification tokens keyed by the account email",
+        """
+        DELETE FROM verification
+        WHERE value = :uid
+           OR value LIKE '%' || :uid || '%'
+           OR identifier = (SELECT email FROM users WHERE id = CAST(:uid AS uuid))
+           OR (
+               identifier LIKE '2fa-attempts-%'
+               AND EXISTS (
+                   SELECT 1
+                   FROM verification AS challenge
+                   WHERE challenge.value = :uid
+                     AND challenge.identifier LIKE '2fa-%'
+                     AND challenge.identifier NOT LIKE '2fa-attempts-%'
+                     AND verification.identifier = '2fa-attempts-' || challenge.identifier
+               )
+           )
+        """,
+        (
+            "Password-reset, 2FA challenge/attempt, trust-device, passkey-challenge and "
+            "email-verification rows keyed by the subject UUID or email"
+        ),
     ),
     DeletionStep(
         "user_profile",
@@ -616,25 +644,96 @@ DELETION_STEPS: tuple[DeletionStep, ...] = (
 )
 
 RETENTION_STEPS: tuple[RetentionStep, ...] = (
-    RetentionStep("payments", "Invoices and payment history retained by tax law", "invoices_and_payments"),
-    RetentionStep("subscriptions", "Billing relationship evidence retained by tax law", "invoices_and_payments"),
-    RetentionStep("payment_refunds", "Refund ledger retained by tax law", "invoices_and_payments"),
-    RetentionStep("admin_refund_requests", "Refund approvals retained for financial audit", "invoices_and_payments"),
-    RetentionStep("admin_approvals", "Two-person approvals retained for security audit", "security_audit"),
+    RetentionStep(
+        "payments",
+        "Invoices and payment history retained by tax law",
+        "invoices_and_payments",
+        "SELECT count(*) FROM payments WHERE user_id = CAST(:uid AS uuid)",
+    ),
+    RetentionStep(
+        "subscriptions",
+        "Billing relationship evidence retained by tax law",
+        "invoices_and_payments",
+        "SELECT count(*) FROM subscriptions WHERE user_id = CAST(:uid AS uuid)",
+    ),
+    RetentionStep(
+        "payment_refunds",
+        "Refund ledger retained by tax law",
+        "invoices_and_payments",
+        "SELECT count(*) FROM payment_refunds r JOIN payments p ON p.id = r.payment_id "
+        "WHERE p.user_id = CAST(:uid AS uuid)",
+    ),
+    RetentionStep(
+        "admin_refund_requests",
+        "Refund approvals retained for financial audit",
+        "invoices_and_payments",
+        "SELECT count(*) FROM admin_refund_requests r JOIN payments p ON p.id = r.payment_id "
+        "WHERE p.user_id = CAST(:uid AS uuid)",
+    ),
+    RetentionStep(
+        "admin_approvals",
+        "Two-person approvals retained for security audit",
+        "security_audit",
+        "SELECT count(*) FROM admin_approvals "
+        "WHERE payload->>'user_id' = :uid OR requested_by = :uid",
+    ),
     RetentionStep(
         "billing_webhook_events",
         "Signed provider event evidence retained for fraud/chargeback review",
         "invoices_and_payments",
+        "SELECT count(*) FROM billing_webhook_events WHERE event_resource_id IN ("
+        "SELECT provider_subscription_id FROM subscriptions WHERE user_id = CAST(:uid AS uuid) "
+        "UNION SELECT provider_checkout_session_id FROM subscriptions WHERE user_id = CAST(:uid AS uuid) "
+        "UNION SELECT provider_customer_id FROM subscriptions WHERE user_id = CAST(:uid AS uuid) "
+        "UNION SELECT provider_payment_id FROM payments WHERE user_id = CAST(:uid AS uuid)"
+        ")",
     ),
-    RetentionStep("quota_ledger_accounts", "Billing/quota integrity ledger", "fraud_and_billing_integrity"),
     RetentionStep(
-        "quota_ledger_reservations", "Immutable usage reconciliation evidence", "fraud_and_billing_integrity"
+        "quota_ledger_accounts",
+        "Billing/quota integrity ledger",
+        "fraud_and_billing_integrity",
+        "SELECT count(*) FROM quota_ledger_accounts WHERE user_id = :uid",
     ),
-    RetentionStep("referral_rewards", "Issued referral credit ledger", "referral_credit_ledger"),
-    RetentionStep("admin_audit_log", "Append-only operator audit required for accountability", "security_audit"),
-    RetentionStep("gdpr_requests", "Data-subject request history", "security_audit"),
-    RetentionStep("gdpr_request_events", "Append-only GDPR transition history", "security_audit"),
-    RetentionStep("gdpr_legal_holds", "Legal hold evidence", "security_audit"),
+    RetentionStep(
+        "quota_ledger_reservations",
+        "Immutable usage reconciliation evidence",
+        "fraud_and_billing_integrity",
+        "SELECT count(*) FROM quota_ledger_reservations WHERE user_id = :uid",
+    ),
+    RetentionStep(
+        "referral_rewards",
+        "Issued referral credit ledger",
+        "referral_credit_ledger",
+        "SELECT count(*) FROM referral_rewards WHERE referrer_user_id = CAST(:uid AS uuid)",
+    ),
+    RetentionStep(
+        "admin_audit_log",
+        "Append-only operator audit required for accountability",
+        "security_audit",
+        "SELECT count(*) FROM admin_audit_log "
+        "WHERE target_id = :uid OR actor_user_id = :uid "
+        "OR event_metadata->>'target_user_id' = :uid",
+    ),
+    RetentionStep(
+        "gdpr_requests",
+        "Data-subject request history",
+        "security_audit",
+        "SELECT count(*) FROM gdpr_requests WHERE user_id = CAST(:uid AS uuid)",
+    ),
+    RetentionStep(
+        "gdpr_request_events",
+        "Append-only GDPR transition history",
+        "security_audit",
+        "SELECT count(*) FROM gdpr_request_events e "
+        "JOIN gdpr_requests r ON r.id = e.request_id "
+        "WHERE r.user_id = CAST(:uid AS uuid)",
+    ),
+    RetentionStep(
+        "gdpr_legal_holds",
+        "Legal hold evidence",
+        "security_audit",
+        "SELECT count(*) FROM gdpr_legal_holds WHERE user_id = CAST(:uid AS uuid)",
+    ),
 )
 
 
@@ -840,6 +939,75 @@ def _safe_failure_code(exc: BaseException) -> str:
 async def _fetch_rows(db: AsyncSession, sql: str, params: Mapping[str, Any] | None = None) -> List[Dict[str, Any]]:
     result = await db.execute(text(sql), dict(params or {}))
     return [dict(row) for row in result.mappings()]
+
+
+_COUNT_SQL_PATTERNS = (
+    re.compile(r"^\s*DELETE\s+FROM\s+(?P<table>[A-Za-z0-9_\".]+)\s+WHERE\s+(?P<where>.+)$", re.IGNORECASE | re.DOTALL),
+    re.compile(
+        r"^\s*UPDATE\s+(?P<table>[A-Za-z0-9_\".]+)\s+SET\s+.+?\bWHERE\b\s+(?P<where>.+)$",
+        re.IGNORECASE | re.DOTALL,
+    ),
+)
+
+
+def _count_sql_for_step(step: DeletionStep) -> str | None:
+    """Build a read-only count query that mirrors an erasure predicate.
+
+    Preview must never run the erase statement itself, so only the table and
+    WHERE clause are copied. Statements that do not match either known shape
+    must declare ``count_sql`` explicitly instead of being guessed.
+    """
+
+    if step.count_sql:
+        return step.count_sql
+    for pattern in _COUNT_SQL_PATTERNS:
+        match = pattern.match(step.sql)
+        if match:
+            return f"SELECT count(*) FROM {match.group('table')} WHERE {match.group('where')}"
+    return None
+
+
+async def _run_count(db: AsyncSession, sql: str, user_id: str) -> int:
+    result = await db.execute(text(sql), {"uid": str(user_id)})
+    return max(0, int(result.scalar_one() or 0))
+
+
+async def _safe_count(db: AsyncSession, sql: str, user_id: str) -> tuple[int | None, str]:
+    """Run one count without letting a single broken table abort the preview."""
+
+    try:
+        async with db.begin_nested():
+            rows = await _run_count(db, sql, user_id)
+        return rows, "counted"
+    except Exception as exc:  # noqa: BLE001 - a preview must report, not fail, a bad count
+        logger.warning("GDPR preview count failed error_type=%s", type(exc).__name__)
+        return None, "count_failed"
+
+
+async def _count_retained_rows(db: AsyncSession, retained: RetentionStep, user_id: str) -> int | None:
+    if not retained.count_sql:
+        return None
+    return await _run_count(db, retained.count_sql, user_id)
+
+
+async def _count_subject_verification_rows(
+    db: AsyncSession,
+    *,
+    user_id: str,
+    subject_email: str | None,
+) -> int:
+    """Count every verification row that still references the erased subject."""
+
+    conditions = ["value = :uid", "value LIKE '%' || :uid || '%'"]
+    params: Dict[str, Any] = {"uid": str(user_id)}
+    if subject_email:
+        conditions.append("identifier = :email")
+        params["email"] = subject_email
+    result = await db.execute(
+        text("SELECT count(*) FROM verification WHERE " + " OR ".join(conditions)),
+        params,
+    )
+    return max(0, int(result.scalar_one() or 0))
 
 
 async def _append_event(
@@ -1447,6 +1615,129 @@ async def request_deletion(
     }
 
 
+async def preview_deletion(
+    db: AsyncSession,
+    *,
+    user_id: str,
+    request: Request | None = None,
+) -> Dict[str, Any]:
+    """Show what an erasure would remove and retain without creating a request.
+
+    This is deliberately read-only: it runs COUNT statements derived from the
+    same predicates as ``DELETION_STEPS`` and never inserts a ``gdpr_requests``
+    or ``admin_approvals`` row. The same verified-email and fresh-session
+    preconditions as the mutating request apply.
+    """
+
+    user = await _require_user(db, user_id)
+    if not user.email_verified:
+        raise GdprForbidden(
+            "Verify your email address before previewing account deletion",
+            code="identity_verification_required",
+        )
+    session_created_at = await _session_created_at(db, request, user_id)
+    now = _now()
+    max_age = _minutes(int(settings.GDPR_REAUTH_MAX_AGE_MINUTES))
+    if session_created_at is None or session_created_at < now - max_age:
+        raise GdprForbidden(
+            "Sign in again before previewing account deletion",
+            code="reauth_required",
+        )
+
+    erase: List[Dict[str, Any]] = []
+    erase_rows = 0
+    erase_counted_tables = 0
+    for step in DELETION_STEPS:
+        count_sql = _count_sql_for_step(step)
+        if count_sql is None:
+            rows, count_status = None, "not_counted"
+        else:
+            rows, count_status = await _safe_count(db, count_sql, user_id)
+            if rows is not None:
+                erase_rows += rows
+                erase_counted_tables += 1
+        erase.append(
+            {
+                "table": step.table,
+                "step": step.key,
+                "action": step.action,
+                "rows": rows,
+                "count_status": count_status,
+                "description": step.description,
+            }
+        )
+
+    retain: List[Dict[str, Any]] = []
+    retain_rows = 0
+    retain_counted_tables = 0
+    for retained in RETENTION_STEPS:
+        if retained.count_sql is None:
+            rows, count_status = None, "not_counted"
+        else:
+            rows, count_status = await _safe_count(db, retained.count_sql, user_id)
+            if rows is not None:
+                retain_rows += rows
+                retain_counted_tables += 1
+        retain.append(
+            {
+                "table": retained.table,
+                "step": f"retain_{retained.table}",
+                "action": "retain",
+                "rows": rows,
+                "count_status": count_status,
+                "reason": retained.reason,
+                "category": retained.category,
+            }
+        )
+
+    existing = (
+        await db.execute(
+            select(GdprRequest)
+            .where(
+                GdprRequest.user_id == str(user_id),
+                GdprRequest.request_type == DELETION,
+                GdprRequest.status.in_(ACTIVE_DELETION_STATUSES),
+            )
+            .order_by(GdprRequest.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    return {
+        "dry_run": True,
+        "generated_at": _iso(now),
+        "confirmation": DELETION_CONFIRMATION,
+        "reauth_max_age_minutes": int(settings.GDPR_REAUTH_MAX_AGE_MINUTES),
+        "session_created_at": _iso(session_created_at),
+        "erase": erase,
+        "retain": retain,
+        "totals": {
+            "erase_rows": erase_rows,
+            "erase_tables": len(erase),
+            "erase_counted_tables": erase_counted_tables,
+            "retain_rows": retain_rows,
+            "retain_tables": len(retain),
+            "retain_counted_tables": retain_counted_tables,
+        },
+        "existing_request": (
+            {
+                "id": str(existing.id),
+                "status": existing.status,
+                "created_at": _iso(existing.created_at),
+            }
+            if existing is not None
+            else None
+        ),
+        "retention_exceptions": _retention_exceptions(),
+        "notes": [
+            "This preview is read-only. It creates no GDPR request, approval or erasure job.",
+            "Erase counts mirror the per-table predicates used by the deletion job.",
+            "Retain counts are rows still linked to this account in each retained table.",
+            "A typed confirmation and administrator legal review are still required to erase.",
+        ],
+    }
+
+
 async def _user_request(db: AsyncSession, *, user_id: str, request_id: str) -> GdprRequest:
     row = (
         await db.execute(
@@ -1784,6 +2075,10 @@ async def execute_deletion(
         row.attempts,
     )
 
+    subject_email = await db.scalar(
+        text("SELECT email FROM users WHERE id = CAST(:uid AS uuid)"),
+        {"uid": str(row.user_id)},
+    )
     results: List[Dict[str, Any]] = []
     for step in DELETION_STEPS:
         try:
@@ -1818,14 +2113,69 @@ async def execute_deletion(
                 type(exc).__name__,
             )
 
+    # The scan needs both the UUID and the pre-anonymization email, so it uses
+    # its own helper rather than the generic single-parameter count runner.
+    try:
+        async with db.begin_nested():
+            residual_verification_rows = await _count_subject_verification_rows(
+                db,
+                user_id=str(row.user_id),
+                subject_email=subject_email,
+            )
+        residual_count_status = "counted"
+    except Exception as exc:  # noqa: BLE001 - report, then mark the job failed
+        residual_verification_rows = None
+        residual_count_status = "count_failed"
+        logger.error(
+            "GDPR post-erasure verification scan failed request_id=%s error_type=%s",
+            str(row.id),
+            type(exc).__name__,
+        )
+
+    results.append(
+        {
+            "table": "verification",
+            "step": "auth_verification_scan",
+            "action": "scan",
+            "status": (
+                "failed"
+                if residual_count_status == "count_failed" or (residual_verification_rows or 0) > 0
+                else "completed"
+            ),
+            "rows_affected": residual_verification_rows or 0,
+            "residual_rows": residual_verification_rows,
+            "count_status": residual_count_status,
+            "description": "Post-erasure scan for subject-keyed authentication challenge rows",
+        }
+    )
+
     for retained in RETENTION_STEPS:
+        if retained.count_sql:
+            try:
+                async with db.begin_nested():
+                    retained_rows = await _count_retained_rows(db, retained, str(row.user_id))
+                count_status = "counted"
+            except Exception as exc:  # noqa: BLE001 - retention evidence is best-effort
+                retained_rows = None
+                count_status = "count_failed"
+                logger.warning(
+                    "GDPR retained-row count failed request_id=%s table=%s error_type=%s",
+                    str(row.id),
+                    retained.table,
+                    type(exc).__name__,
+                )
+        else:
+            retained_rows = None
+            count_status = "not_counted"
         results.append(
             {
                 "table": retained.table,
                 "step": f"retain_{retained.table}",
                 "action": "retain",
                 "status": "retained",
-                "rows_affected": 0,
+                "rows_affected": retained_rows,
+                "retained_rows": retained_rows,
+                "count_status": count_status,
                 "reason": retained.reason,
                 "category": retained.category,
             }
