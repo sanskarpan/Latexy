@@ -10,6 +10,7 @@ export type EventType =
   | 'job.completed'
   | 'job.failed'
   | 'job.cancelled'
+  | 'job.retrying'
   | 'job.pdf_extracted'
   | 'artifact.ready'
   | 'context.ready'
@@ -21,7 +22,6 @@ export type EventType =
   | 'log.line'
   | 'ats.deep_complete'
   | 'sys.heartbeat'
-  | 'sys.error'
   | 'document.convert_complete'
 
 export interface BaseEvent {
@@ -138,6 +138,23 @@ export interface JobCancelledEvent extends BaseEvent {
   type: 'job.cancelled'
 }
 
+/**
+ * Transient event emitted before a worker retries. The core reducer does not
+ * model a state transition for it (the following job.started/job.progress does),
+ * but it belongs in the wire contract so the UI can show the retry attempt.
+ */
+export interface JobRetryingEvent {
+  type: 'job.retrying'
+  job_id: string
+  worker_id?: string | null
+  stage: string
+  attempt: number
+  error_message?: string | null
+  event_id?: string
+  timestamp?: number
+  sequence?: number
+}
+
 // ------------------------------------------------------------------ //
 //  Streaming Events                                                   //
 // ------------------------------------------------------------------ //
@@ -231,11 +248,6 @@ export interface HeartbeatEvent extends BaseEvent {
   server_time: number
 }
 
-export interface SystemErrorEvent extends BaseEvent {
-  type: 'sys.error'
-  message: string
-}
-
 export interface DocumentConvertCompleteEvent extends BaseEvent {
   type: 'document.convert_complete'
   source_format: string
@@ -257,13 +269,13 @@ export type AnyEvent =
   | JobCompletedEvent
   | JobFailedEvent
   | JobCancelledEvent
+  | JobRetryingEvent
   | LLMTokenEvent
   | LLMStreamCompleteEvent
   | LogLineEvent
   | ATSDeepCompleteEvent
   | PDFTextExtractedEvent
   | HeartbeatEvent
-  | SystemErrorEvent
   | DocumentConvertCompleteEvent
 
 // ------------------------------------------------------------------ //

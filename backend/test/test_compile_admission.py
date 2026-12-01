@@ -498,7 +498,7 @@ async def test_jobs_health_reports_compile_capacity_without_source_or_user_data(
 ):
     _set_pool(monkeypatch, 2)
     monkeypatch.setattr(settings, "COMPILE_ADMISSION_ENABLED", True)
-    monkeypatch.setattr(job_routes, "_count_workers", AsyncMock(return_value=None))
+    monkeypatch.setattr(job_routes, "_count_workers", AsyncMock(return_value=0))
     redis_client = await get_redis_client()
     now = time.time()
     await redis_client.zadd(

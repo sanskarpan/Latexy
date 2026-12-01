@@ -23,8 +23,12 @@ _owner_context = threading.local()
 _heartbeat_context = threading.local()
 
 LIFECYCLE_TTL = 40 * 86400
-WORKER_LEASE_SECONDS = 15 * 60
-LEASE_RENEW_SECONDS = 45
+# The lease is renewed every 30s by a live worker. A crashed worker therefore
+# becomes fenceable after three minutes, and the one-minute reaper terminalizes
+# it well inside the five-minute recovery SLO (#2299). The previous 15-minute
+# lease made the hourly cleanup sweep the only practical recovery path.
+WORKER_LEASE_SECONDS = 3 * 60
+LEASE_RENEW_SECONDS = 30
 DISPATCH_DEADLINE_SECONDS = 15 * 60
 
 

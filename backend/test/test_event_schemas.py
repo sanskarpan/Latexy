@@ -12,6 +12,7 @@ import uuid
 import pytest
 
 from app.models.event_schemas import (
+    AnyEvent,
     BaseEvent,
     HeartbeatEvent,
     JobCancelledEvent,
@@ -19,6 +20,7 @@ from app.models.event_schemas import (
     JobFailedEvent,
     JobProgressEvent,
     JobQueuedEvent,
+    JobRetryingEvent,
     JobStartedEvent,
     LLMStreamCompleteEvent,
     LLMTokenEvent,
@@ -41,6 +43,7 @@ class TestStatusFromEventType:
         ("job.completed", "completed"),
         ("job.failed", "failed"),
         ("job.cancelled", "cancelled"),
+        ("job.retrying", "processing"),
     ])
     def test_known_event_types(self, event_type, expected):
         assert status_from_event_type(event_type) == expected
@@ -339,6 +342,31 @@ class TestLogLineEvent:
     def test_line_stored(self):
         e = LogLineEvent(job_id=JOB_ID, sequence=9, source="pdflatex", line="This is a log line", is_error=False)
         assert e.line == "This is a log line"
+
+
+# ── JobRetryingEvent / union contract ─────────────────────────────────────────
+
+class TestJobRetryingEvent:
+
+    def test_retrying_is_in_the_wire_union(self):
+        event_types = {
+            model.model_fields["type"].default
+            for model in AnyEvent.__args__
+            if "type" in model.model_fields
+        }
+        assert "job.retrying" in event_types
+        assert "sys.error" not in event_types
+
+    def test_type_and_attempt(self):
+        e = JobRetryingEvent(
+            job_id=JOB_ID,
+            sequence=4,
+            worker_id="latex-1",
+            stage="latex_compilation",
+            attempt=2,
+        )
+        assert e.type == "job.retrying"
+        assert e.attempt == 2
 
 
 # ── HeartbeatEvent ────────────────────────────────────────────────────────────
