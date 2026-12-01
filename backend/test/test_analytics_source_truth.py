@@ -29,6 +29,21 @@ from app.services.trial_attribution_service import snapshot as trial_attribution
 PREFIX = "srctruth"
 
 
+@pytest.fixture(autouse=True)
+async def _force_base_table_reconciliation(db_session):
+    """Keep these live-delta assertions off another suite's cached rollup.
+
+    The daily-metrics suite refreshes ``admin_daily_metrics`` for the current
+    window. A fresh rollup is authoritative for the admin dashboard, but these
+    tests assert that a newly inserted payment/refund immediately moves every
+    source-of-truth view, so they must exercise the base-table path.
+    """
+    await db_session.execute(text("DELETE FROM admin_daily_metrics"))
+    await db_session.commit()
+    yield
+
+
+
 def _email() -> str:
     return f"{PREFIX}_{uuid.uuid4().hex}@customer-domain.com"
 
