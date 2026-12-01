@@ -31,6 +31,31 @@ pending refund attempts remain visible in the ledger but never move revenue.
 A refund that arrives in a later period therefore reduces that later period in
 all three surfaces.
 
+## Chargebacks and disputes
+
+**Policy: Revenue aggregate, latest event per provider resource.** A dispute is
+a `billing_webhook_events.event_type` containing `dispute` or `chargeback`.
+Events are grouped by `event_resource_id`; the latest status wins, so a
+`dispute.opened` followed by `dispute.lost` deducts the linked payment once.
+The disputed amount is the linked local `payments.amount` (nothing is deducted
+when the payment cannot be matched). Test-mode providers, identifiers and
+plans are ignored.
+
+`admin_revenue_service.chargeback_totals` is the shared aggregate. It is
+applied in:
+
+- `analytics_service.get_system_analytics` (`chargebacks_inr`,
+  `chargebacks_count`, net `total_revenue_inr`)
+- `analytics_service.get_admin_timeseries` (`chargebacks_inr` per day)
+- `admin_daily_metrics_service.daily_series` and `daily_metrics_report`
+  (overlaid on both rollup and base-table sources)
+- `admin_revenue_service.revenue_analytics` (`net_revenue_after_chargebacks_minor`)
+
+The Analytics Revenue KPI therefore deducts the same chargeback aggregate as
+the Revenue tab; for the same live ledger rows it equals
+`net_revenue_after_chargebacks_minor`, while still exposing refunds and
+chargebacks separately for audit.
+
 ## Subscriptions and MRR
 
 | State | MRR | Reporting |

@@ -31,4 +31,11 @@ describe('admin daily metrics rollup surface', () => {
         expect(apiClient).toContain('aggregate_only')
         expect(apiClient).toContain('per_user_rows')
     })
+
+    it('keeps chargebacks in the revenue KPI and labels the parity limit', () => {
+        expect(apiClient).toContain('chargebacks_inr')
+        expect(analytics).toContain('chargebacks/disputes')
+        expect(analytics).toContain('PostHog counts are not')
+        expect(analytics).toContain('compare aggregates manually')
+    })
 })

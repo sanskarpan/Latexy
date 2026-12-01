@@ -791,6 +791,7 @@ export interface AdminAnalyticsTimeseriesPoint {
   failed_compilations: number
   optimizations: number
   events: number
+  chargebacks_inr?: number
   revenue_inr: number
 }
 
@@ -1563,6 +1564,7 @@ export interface AdminDailyMetricsPoint {
   events: number
   gross_revenue_inr: number
   refunds_inr: number
+  chargebacks_inr?: number
   revenue_inr: number
   payments_count: number
   refunds_count: number
@@ -1582,6 +1584,7 @@ export interface AdminDailyMetricsTotals {
   refunds_count: number
   gross_revenue_inr: number
   refunds_inr: number
+  chargebacks_inr?: number
   revenue_inr: number
   sparse_days: number
 }
@@ -1635,6 +1638,8 @@ export interface AdminAnalyticsOverviewResponse {
     total_optimizations: number
     active_subscriptions: number
     total_revenue_inr: number
+    chargebacks_inr?: number
+    chargebacks_count?: number
     trial_users: number
     conversion_rate: number
     paid_conversions?: number

@@ -126,6 +126,8 @@ class SystemAnalyticsResponse(BaseModel):
     total_optimizations: int
     active_subscriptions: int
     total_revenue_inr: float
+    chargebacks_inr: float = 0
+    chargebacks_count: int = 0
     trial_users: int
     conversion_rate: float
     paid_conversions: int = 0
@@ -193,6 +195,7 @@ class AdminAnalyticsTimeseriesPoint(BaseModel):
     failed_compilations: int
     optimizations: int
     events: int
+    chargebacks_inr: float = 0
     revenue_inr: float
 
 class AdminFeatureUsage(BaseModel):

@@ -354,7 +354,9 @@ export default function AdminAnalytics({
           <h2 className="text-lg font-semibold text-fg">Product analytics</h2>
           <p className="mt-1 max-w-2xl text-xs leading-relaxed text-fg-3">
             First-party usage, billing and operational health. Session replays and deeper exploration open in PostHog;
-            replay is consent-based, fully text-masked, and blocked on résumé surfaces.
+            replay is consent-based, fully text-masked, and blocked on résumé surfaces. PostHog counts are not
+            reconciled automatically with this page: consent, ad blockers and ingestion lag can make the two differ,
+            so compare aggregates manually.
           </p>
           {data.metrics_freshness && (
             <p className="mt-2 text-[11px] text-fg-3">
@@ -451,7 +453,13 @@ export default function AdminAnalytics({
           trend={trendMap.get('active_subscriptions')}
           hint="Paid means at least one settled payment (paid/captured/succeeded/partially refunded). Active subscriptions exclude past-due, cancelled and comped rows; comped rows are labelled separately."
         />
-        <KpiCard label="Revenue" value={formatCurrency(system.total_revenue_inr)} detail="Net of succeeded refunds (refund-date attribution)" trend={trendMap.get('total_revenue_inr')} />
+        <KpiCard
+          label="Revenue"
+          value={formatCurrency(system.total_revenue_inr)}
+          detail={`Net of succeeded refunds and ${formatCurrency(system.chargebacks_inr ?? 0)} in chargebacks/disputes`}
+          trend={trendMap.get('total_revenue_inr')}
+          hint="Refunds use refund-date attribution. Chargebacks/disputes are deduplicated by provider resource and matched to the local payment, matching the Revenue tab."
+        />
         <KpiCard label="Compilations" value={formatNumber(system.total_compilations)} detail={`${formatPercent(system.success_rate)} success`} trend={trendMap.get('total_compilations')} />
         <KpiCard label="Optimizations" value={formatNumber(system.total_optimizations)} detail="AI rewrite runs" trend={trendMap.get('total_optimizations')} />
         <KpiCard label="Trial users" value={formatNumber(system.trial_users)} detail="Anonymous trial starts" trend={trendMap.get('trial_users')} />
