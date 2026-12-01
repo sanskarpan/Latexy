@@ -67,6 +67,7 @@ function harness() {
     canRef: { current: (key: string) => !deniedFeatures.has(key) },
     queuePreview: { submitManual: (source: string, submit: () => Promise<string | null>) => scheduler.submitManual(source, submit) },
     previewRequestIdentityRef, previewAccountRef, previewAccountIdentity: identity,
+    isAccountAdmissionCurrent: () => true,
     isProcessing: false, isSubmitting: busy,
     setIsSubmitting: (value: boolean) => { busy = value },
     setActiveJobId: (value: string | null) => { activeJob = value },

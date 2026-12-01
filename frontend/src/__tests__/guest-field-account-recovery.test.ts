@@ -101,6 +101,7 @@ async function harness() {
           declaration('saveGuestField').initializer!.getText(source), {
             Error, performance, engineSupported, engineDocument: document, sourceHash: document.source_sha256,
             sourceAtRenderRef: { current: content }, latexContent: content, previewRequestIdentityRef: identityRef,
+            isAccountAdmissionCurrent: () => true,
             canRef: { current: (key: string) => features.has(key) },
             resolvedSession: owner === 'anonymous' ? null : { user: { id: owner } },
             apiClient: { patchGuestEngineDocument: patch }, setLatexContent, setEngineDocument, queuePreview,
