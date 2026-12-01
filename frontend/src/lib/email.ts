@@ -38,6 +38,18 @@ export interface SendEmailOptions {
   text?: string
   /** The single action link contained in the message. */
   link?: string
+  /**
+   * Bounded Resend tag used to reconcile this message into the backend
+   * outbound ledger. Never include a user id, address or token.
+   */
+  category?: string
+}
+
+const CATEGORY_RE = /^[a-z][a-z0-9_]{0,47}$/
+
+function safeCategory(value: string | undefined): string {
+  const text = (value ?? '').trim().toLowerCase().replace(/-/g, '_')
+  return CATEGORY_RE.test(text) ? text : 'transactional'
 }
 
 export interface DevEmailPreview {
@@ -99,7 +111,14 @@ export function clearDevEmailPreview(): void {
   devEmailPreview = null
 }
 
-export async function sendEmail({ to, subject, html, text, link }: SendEmailOptions): Promise<void> {
+export async function sendEmail({
+  to,
+  subject,
+  html,
+  text,
+  link,
+  category,
+}: SendEmailOptions): Promise<void> {
   const apiKey = process.env.RESEND_API_KEY
   const from = process.env.EMAIL_FROM || DEFAULT_FROM
 
@@ -145,6 +164,10 @@ export async function sendEmail({ to, subject, html, text, link }: SendEmailOpti
         subject,
         html,
         ...(text ? { text } : {}),
+        tags: [
+          { name: 'category', value: safeCategory(category) },
+          { name: 'stream', value: 'transactional' },
+        ],
       }),
     })
   } catch (err) {

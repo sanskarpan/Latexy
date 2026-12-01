@@ -38,6 +38,7 @@ from ..services.document_delivery_service import (
     public_status,
 )
 from ..services.email_health_service import is_recipient_suppressed
+from ..services.email_ledger_service import record_send_attempt
 from ..services.email_service import (
     MAX_EMAIL_ATTACHMENT_BYTES,
     EmailAttachment,
@@ -262,6 +263,18 @@ async def email_compiled_document(
             await mark_permanent_failure(
                 db, delivery, "provider_rejected", claim_token=claim_token
             )
+        try:
+            await record_send_attempt(
+                db,
+                category="document_delivery",
+                recipient_email=delivery.recipient_email,
+                accepted=False,
+                transient=receipt.transient,
+                provider_status_code=receipt.status_code,
+                idempotency_key=delivery.idempotency_key,
+            )
+        except Exception as exc:  # the send outcome is already durable
+            logger.warning("Email ledger write failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Email provider did not accept the document; please retry")
     await mark_accepted(
         db,
@@ -269,6 +282,18 @@ async def email_compiled_document(
         claim_token=claim_token,
         provider_message_id=receipt.provider_message_id,
     )
+    try:
+        await record_send_attempt(
+            db,
+            category="document_delivery",
+            recipient_email=delivery.recipient_email,
+            accepted=True,
+            provider_message_id=receipt.provider_message_id,
+            provider_status_code=receipt.status_code,
+            idempotency_key=delivery.idempotency_key,
+        )
+    except Exception as exc:  # never fail a send that the provider accepted
+        logger.warning("Email ledger write failed (%s)", type(exc).__name__)
 
     retry_behavior: Literal["provider_idempotent", "smtp_best_effort"] = (
         "provider_idempotent" if settings.EMAIL_PROVIDER == "resend" else "smtp_best_effort"
