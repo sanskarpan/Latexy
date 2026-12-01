@@ -99,3 +99,35 @@ def test_development_environment_does_not_enforce_production_callbacks(monkeypat
 
     assert settings.provider_oauth_configuration_errors() == []
     assert settings.provider_oauth_configuration()["github"]["status"] == "configured"
+
+
+def _configured_zotero(monkeypatch):
+    _clear_provider_env(monkeypatch)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "ZOTERO_CLIENT_KEY", "consumer-key")
+    monkeypatch.setattr(settings, "ZOTERO_CLIENT_SECRET", "consumer-secret")
+    monkeypatch.setattr(settings, "ZOTERO_REDIRECT_URI", "https://api.latexy.xyz/zotero/callback")
+
+
+def test_configured_provider_with_empty_frontend_url_fails_boot(monkeypatch):
+    _configured_zotero(monkeypatch)
+    monkeypatch.setattr(settings, "FRONTEND_URL", "")
+
+    errors = settings.provider_oauth_configuration_errors()
+    assert any("FRONTEND_URL" in error and "absolute" in error for error in errors)
+
+
+def test_configured_provider_with_relative_frontend_url_fails_boot(monkeypatch):
+    _configured_zotero(monkeypatch)
+    monkeypatch.setattr(settings, "FRONTEND_URL", "/settings")
+
+    errors = settings.provider_oauth_configuration_errors()
+    assert any("FRONTEND_URL" in error and "absolute" in error for error in errors)
+
+
+def test_configured_provider_with_localhost_frontend_url_fails_boot(monkeypatch):
+    _configured_zotero(monkeypatch)
+    monkeypatch.setattr(settings, "FRONTEND_URL", "http://localhost:5180")
+
+    errors = settings.provider_oauth_configuration_errors()
+    assert any("FRONTEND_URL" in error and "localhost" in error for error in errors)
