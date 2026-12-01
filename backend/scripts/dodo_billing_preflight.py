@@ -112,7 +112,7 @@ TABLES = ("users", "subscriptions", "team_seats", "alembic_version", "resume_opt
           "admin_user_notes", "admin_user_tags", "abuse_review_items",
           "admin_experiments", "admin_experiment_assignments",
           "admin_experiment_exposures", "feature_cohorts", "feature_cohort_members",
-          "feature_cohort_flag_mappings", "admin_error_groups")
+          "feature_cohort_flag_mappings", "admin_error_groups", "usage_analytics")
 CURRENT_BILLING_COLUMNS = {
     "users": {"id", "subscription_plan", "subscription_status", "subscription_id"},
     "subscriptions": {"id", "user_id", "plan_id", "status", "provider", "razorpay_subscription_id", "provider_subscription_id",
