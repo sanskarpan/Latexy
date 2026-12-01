@@ -123,6 +123,10 @@ export interface JobFailedEvent extends BaseEvent {
   type: 'job.failed'
   stage: string
   error_code: string
+  /** Bounded provider/telemetry class; absent on older payloads. */
+  error_class?: string
+  /** Safe provider HTTP status; absent when no response was received. */
+  provider_status?: number
   error_message: string
   retryable: boolean
   /** Present when compilation failed after LLM succeeded — allows "apply anyway" UX */

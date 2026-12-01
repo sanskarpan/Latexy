@@ -184,6 +184,7 @@ export interface JobResultResponse {
   recovery_complete?: boolean
   omitted_output_fields?: string[]
   error_code?: string
+  error_class?: string
   /** Null is meaningful for jobs that complete without a PDF artifact. */
   pdf_job_id?: string | null
   ats_score?: number
@@ -8482,6 +8483,8 @@ class ApiClient {
       job_id: string
       result?: Record<string, unknown>
       error?: string
+      error_code?: string
+      error_class?: string
     }>(`/jobs/${encodeURIComponent(jobId)}/result`)
     if (raw.job_id !== jobId) {
       throw new Error('Job result identity mismatch')
@@ -8493,11 +8496,15 @@ class ApiClient {
     // The envelope is the owner-scoped identity boundary. A stale/corrupt
     // nested payload must not be relabeled as the requested job before
     // useJobStream validates the recovered result.
+    const nestedErrorCode = typeof raw.result?.error_code === 'string' ? raw.result.error_code : undefined
+    const nestedErrorClass = typeof raw.result?.error_class === 'string' ? raw.result.error_class : undefined
     return {
       ...(raw.result || {}),
       success: raw.success,
       job_id: raw.job_id,
       error: raw.error,
+      error_code: raw.error_code ?? nestedErrorCode,
+      error_class: raw.error_class ?? nestedErrorClass,
     } as JobResultResponse
   }
 

@@ -434,6 +434,11 @@ class JobResultResponse(BaseModel):
     job_id: str
     result: Optional[Dict] = None
     error: Optional[str] = None
+    # Additive typed failure contract. Older clients can keep reading
+    # ``error``; newer ones can distinguish provider classes without parsing
+    # human-readable text.
+    error_code: Optional[str] = None
+    error_class: Optional[str] = None
 
 
 def _job_result_response_from_recovery(job_id: str, recovered: Dict[str, Any]) -> JobResultResponse:
@@ -448,6 +453,12 @@ def _job_result_response_from_recovery(job_id: str, recovered: Dict[str, Any]) -
         job_id=job_id,
         result=result_data if recovered_success or delivery_error else None,
         error=recovered.get("error"),
+        error_code=(
+            recovered.get("error_code") or result_data.get("error_code")
+            if not recovered_success
+            else None
+        ),
+        error_class=result_data.get("error_class") if not recovered_success else None,
     )
 
 
@@ -2056,12 +2067,15 @@ async def get_job_result(
                 r, job_id, _job_result_response_from_recovery(job_id, recovered),
             )
         result_data = json.loads(raw)
+        succeeded = result_data.get("success") is True
 
         return JobResultResponse(
-            success=result_data.get("success", False),
+            success=succeeded,
             job_id=job_id,
-            result=result_data if result_data.get("success") else None,
-            error=result_data.get("error") if not result_data.get("success") else None,
+            result=result_data if succeeded else None,
+            error=None if succeeded else result_data.get("error"),
+            error_code=None if succeeded else result_data.get("error_code"),
+            error_class=None if succeeded else result_data.get("error_class"),
         )
     except HTTPException:
         raise

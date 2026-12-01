@@ -60,8 +60,13 @@ class OptimizationResponse(BaseModel):
     tokens_used: Optional[int] = None
     model_used: Optional[str] = None
 
-    # Error handling
+    # Error handling. ``error_code`` is a stable typed client contract;
+    # ``error_class`` is the bounded telemetry class and is never a raw
+    # provider message.
     error_message: Optional[str] = None
+    error_code: Optional[str] = None
+    error_class: Optional[str] = None
+    retryable: Optional[bool] = None
     warnings: List[str] = Field(default_factory=list)
 
 

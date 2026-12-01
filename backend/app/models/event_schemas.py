@@ -75,6 +75,10 @@ class JobFailedEvent(BaseEvent):
     error_code: str
     error_message: str
     retryable: bool
+    # Bounded telemetry class (for example ``rate_limit`` or ``timeout``).
+    # Additive: older payloads remain valid.
+    error_class: Optional[str] = None
+    provider_status: Optional[int] = None
 
 
 class JobCancelledEvent(BaseEvent):
