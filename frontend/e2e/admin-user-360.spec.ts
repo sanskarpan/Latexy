@@ -185,7 +185,7 @@ async function mockAdmin(page: Page) {
     route.fulfill({ json: { features: {} } })
   )
   await page.route('**/admin/entitlements', (route) =>
-    route.fulfill({ json: { registry: [], kill_switches: {}, matrix: {}, plan_families: [] } })
+    route.fulfill({ json: { registry: [], global_disabled: {}, matrix: {}, plan_families: [] } })
   )
   await page.route((url) => url.pathname === '/config/feature-flags', (route) =>
     route.fulfill({ json: {} })

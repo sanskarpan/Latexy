@@ -24,6 +24,20 @@ from .test_resume_durable_ledger import database
 from .test_resume_semantic_engine import FakeLedger
 
 
+@pytest.fixture(autouse=True)
+def byok_plan(admitted):
+    """These admission tests exercise BYOK, which is a paid capability."""
+    user_id = admitted[2]
+
+    async def activate(db):
+        user = await db.get(User, user_id)
+        user.subscription_plan = "byok"
+        user.subscription_status = "active"
+
+    database(activate)
+    yield
+
+
 def native_events(text='{"patches": [], "missing_evidence": []}', stop="end_turn"):
     return [
         {"type": "message_start", "message": {"type": "message", "role": "assistant", "usage": {"input_tokens": 30, "output_tokens": 1}}},

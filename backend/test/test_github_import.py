@@ -403,6 +403,11 @@ class TestImportEndpoints:
 
     async def test_post_returns_job_id(self, client, auth_headers, db_session, monkeypatch):
         user_id = await _connect_github(db_session, auth_headers)
+        await db_session.execute(
+            text("UPDATE users SET subscription_plan='byok', subscription_status='active' WHERE id=:id"),
+            {"id": user_id},
+        )
+        await db_session.commit()
         budget = AsyncMock()
         monkeypatch.setattr(
             "app.api.github_routes.enforce_external_budget", budget

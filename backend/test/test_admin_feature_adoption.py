@@ -396,7 +396,7 @@ class TestFeatureAdoptionMatrix:
 
             cohort_body = (
                 await client.get(
-                    f"/admin/analytics/feature-adoption?days=90&cohort={previous_label}",
+                    f"/admin/analytics/feature-adoption?days=90&cohort={previous_label}&plan={plan_b}",
                     headers=headers,
                 )
             ).json()

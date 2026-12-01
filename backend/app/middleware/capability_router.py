@@ -257,6 +257,7 @@ PASSTHROUGH_ENDPOINTS: dict[str, frozenset[str]] = {
         "get_public_feature_flags", "get_admin_feature_flags", "update_feature_flag",
         "get_entitlements", "update_kill_switch", "update_matrix_cell",
         "update_role_matrix_cell", "list_users", "update_user_role",
+        "export_entitlements", "restore_entitlements",
     }),
     "admin_feature_adoption_routes": frozenset({
         "get_admin_feature_adoption",
@@ -592,7 +593,7 @@ async def enforce_capabilities(keys: tuple[str, ...], user: Any) -> None:
 def _route_gate(module: str, name: str):
     async def gate(request: Request, user=Depends(get_current_user_optional)) -> None:
         keys = ROUTE_CAPABILITIES.get(module, {}).get(name, ())
-        if user is None and (
+        anonymous_route = (
             module in {"ai_routes", "ats_routes", "reference_routes", "format_routes"}
             or (module, name) in {
                 ("routes", "compile_latex_anonymous"), ("job_routes", "submit_job"),
@@ -601,7 +602,13 @@ def _route_gate(module: str, name: str):
                 ("resume_engine_routes", "patch_guest"),
             }
             or ((module, name) == ("export_routes", "export_content") and request.path_params.get("fmt") != "tex")
-        ):
+        )
+        if user is None:
+            if not anonymous_route:
+                # Preserve the route's own authentication contract (401 for an
+                # authenticated-only operation). Anonymous Studio/import entry
+                # points above are the only ones evaluated as the Free context.
+                return
             keys += ("a09",)
         if (module, name) in DYNAMIC_ENDPOINTS:
             body = {}

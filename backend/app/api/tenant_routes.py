@@ -409,17 +409,29 @@ def _tenant_response(t: Tenant) -> TenantResponse:
     )
 
 
+def _tenant_access_denied() -> HTTPException:
+    """Non-disclosing authorization failure for tenant and object probes.
+
+    Existing and missing tenant IDs return the same status and body so a caller
+    without membership cannot use 404-vs-403 as an existence oracle.
+    """
+    return HTTPException(status_code=403, detail="Access denied: owner or admin required")
+
+
 async def _require_tenant_owner_or_admin(
     tenant_id: str, user_id: str, db: AsyncSession, *, lock: bool = True
 ) -> Tenant:
-    ensure_uuid(tenant_id, "Tenant not found")
+    try:
+        ensure_uuid(tenant_id, "Tenant not found")
+    except HTTPException:
+        raise _tenant_access_denied()
     tenant_query = select(Tenant).where(Tenant.id == tenant_id)
     if lock:
         tenant_query = tenant_query.with_for_update()
     result = await db.execute(tenant_query)
     tenant = result.scalar_one_or_none()
     if not tenant:
-        raise HTTPException(status_code=404, detail="Tenant not found")
+        raise _tenant_access_denied()
     if tenant.owner_id == user_id:
         return tenant
     # Check admin member
@@ -431,7 +443,7 @@ async def _require_tenant_owner_or_admin(
         )
     )
     if not member_result.scalar_one_or_none():
-        raise HTTPException(status_code=403, detail="Access denied: owner or admin required")
+        raise _tenant_access_denied()
     return tenant
 
 
@@ -795,12 +807,15 @@ async def list_members(
     user_id: str = Depends(get_current_user_required),
 ) -> List[MemberResponse]:
     """List all members of a tenant. Requires membership."""
-    ensure_uuid(tenant_id, "Tenant not found")
+    try:
+        ensure_uuid(tenant_id, "Tenant not found")
+    except HTTPException:
+        raise _tenant_access_denied()
     # Verify caller is a member or owner
     tenant_result = await db.execute(select(Tenant).where(Tenant.id == tenant_id))
     tenant = tenant_result.scalar_one_or_none()
     if not tenant:
-        raise HTTPException(status_code=404, detail="Tenant not found")
+        raise _tenant_access_denied()
 
     # Check membership (includes owner who is also a member)
     membership = await db.execute(
@@ -809,7 +824,7 @@ async def list_members(
         )
     )
     if not membership.scalar_one_or_none() and tenant.owner_id != user_id:
-        raise HTTPException(status_code=403, detail="Access denied")
+        raise _tenant_access_denied()
 
     # Single JOIN query — avoids N+1 (one SELECT per member)
     join_result = await db.execute(
@@ -1098,11 +1113,14 @@ async def leave_tenant(
     user_id: str = Depends(get_current_user_required),
 ) -> None:
     """Let a non-owner member remove their own tenant membership."""
-    ensure_uuid(tenant_id, "Tenant not found")
+    try:
+        ensure_uuid(tenant_id, "Tenant not found")
+    except HTTPException:
+        raise _tenant_access_denied()
     tenant_result = await db.execute(select(Tenant).where(Tenant.id == tenant_id))
     tenant = tenant_result.scalar_one_or_none()
     if not tenant:
-        raise HTTPException(status_code=404, detail="Tenant not found")
+        raise _tenant_access_denied()
     if tenant.owner_id == user_id:
         raise HTTPException(status_code=403, detail="The tenant owner cannot leave")
     member_result = await db.execute(
@@ -1112,7 +1130,7 @@ async def leave_tenant(
     )
     member = member_result.scalar_one_or_none()
     if not member:
-        raise HTTPException(status_code=404, detail="Membership not found")
+        raise _tenant_access_denied()
     cohort_memberships_result = await db.execute(
         select(WorkspaceMember)
         .join(Workspace, Workspace.id == WorkspaceMember.workspace_id)

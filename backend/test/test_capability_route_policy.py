@@ -456,7 +456,7 @@ def test_safe_downgrade_routes_do_not_gain_product_dependencies():
         "github_routes": {"github_disconnect", "disable_github_sync", "get_github_import_result"},
         "dropbox_routes": {"dropbox_disconnect", "disable_dropbox_sync"},
         "developer_routes": {"list_developer_keys", "revoke_developer_key"},
-        "byok_routes": {"get_user_api_keys", "delete_api_key"},
+        "byok_routes": {"delete_api_key"},
         "job_routes": {"get_job_state", "get_job_result", "cancel_job"},
         "public_api_routes": {"get_job_v1", "download_job_pdf_v1"},
         "routes": {"get_me", "get_entitlements_for_user", "download_pdf", "cancel_subscription"},

@@ -11,7 +11,7 @@ from datetime import timedelta
 from typing import Annotated, Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -69,7 +69,19 @@ class BulkEntitlementChange(BaseModel):
     plan_family: Optional[str] = Field(default=None, max_length=50)
     role: Optional[str] = Field(default=None, max_length=32)
     feature_key: str = Field(min_length=1, max_length=120)
-    enabled: bool
+    enabled: Optional[bool] = None
+    # Kill-switch changes use canonical disabled semantics. ``enabled`` remains
+    # for plan/role cells so an operator cannot submit the wrong polarity.
+    disabled: Optional[bool] = None
+
+    @model_validator(mode="after")
+    def validate_polarity(self):
+        if self.scope == "kill_switch":
+            if self.disabled is None or self.enabled is not None:
+                raise ValueError("kill_switch changes require 'disabled' and must not send 'enabled'")
+        elif self.enabled is None or self.disabled is not None:
+            raise ValueError("plan/role changes require 'enabled' and must not send 'disabled'")
+        return self
 
 
 class BulkEntitlementRequest(BaseModel):

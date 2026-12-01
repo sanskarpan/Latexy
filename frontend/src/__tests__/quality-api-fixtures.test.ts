@@ -38,7 +38,7 @@ describe('quality browser API fixtures', () => {
     expect(qualityOrigins().backendOrigin).toBe('http://localhost:8030')
   })
   it('explicitly enables public templates and import while leaving background generation and unknown features closed', () => {
-    expect(QUALITY_FEATURES).toMatchObject({ compile: true, a09: true, b04: true, b06: true, c06: false, d01: false, d18: false })
+    expect(QUALITY_FEATURES).toMatchObject({ compile: true, a09: true, b04: true, b06: true, c06: true, d01: false, d18: false })
     expect(QUALITY_FEATURES.unknown_feature).toBeUndefined()
     expect(Object.keys(QUALITY_FEATURES).length).toBeGreaterThanOrEqual(129)
   })

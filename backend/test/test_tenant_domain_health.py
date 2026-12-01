@@ -289,6 +289,11 @@ class TestDomainHealthRoutes:
         auth_headers: dict,
     ):
         owner_id = await _user_id(db_session, auth_headers)
+        await db_session.execute(
+            text("UPDATE users SET subscription_plan='team', subscription_status='active' WHERE id=:id"),
+            {"id": owner_id},
+        )
+        await db_session.commit()
         domain = _domain()
         tenant_id = await _insert_tenant(db_session, owner_id=owner_id, domain=domain)
 

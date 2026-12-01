@@ -85,7 +85,11 @@ class PlanCatalogService:
         state = await entitlement_service.get_state(db) if db is not None else None
         quota_overrides = await quota_policy_service.catalog_overrides(db) if db is not None else {}
         role = "anonymous"
-        blob = {"kill": state["kill_switches"], "matrix": state["matrix"], "roles": state["role_matrix"]} if state else None
+        blob = {
+            "kill": {key: not disabled for key, disabled in state["global_disabled"].items()},
+            "matrix": state["matrix"],
+            "roles": state["role_matrix"],
+        } if state else None
         if user_id and state is not None:
             subjects, blob = await entitlement_service._subject_snapshot((user_id,))
             role, _plan, _overrides = _subject_parts(subjects[user_id])

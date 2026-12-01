@@ -20,7 +20,7 @@ def test_registry_has_complete_inventory_and_parent_controls():
 
 
 def test_registry_has_parent_and_granular_switches():
-    assert len(gateable_keys()) == 149
+    assert len(gateable_keys()) == 136
 
 
 def test_compile_and_new_admissions_are_gateable_without_gating_recovery():
@@ -107,7 +107,7 @@ def test_five_child_controls_preserve_product_ids_and_immutable_baselines():
     assert sum(feature.control_kind == "parent" for feature in FEATURE_REGISTRY) == 31
     assert sum(feature.control_kind == "product" for feature in FEATURE_REGISTRY) == 129
     assert sum(feature.control_kind == "subfeature" for feature in FEATURE_REGISTRY) == 5
-    assert sum(not feature.gateable for feature in FEATURE_REGISTRY) == 16
+    assert sum(not feature.gateable for feature in FEATURE_REGISTRY) == 29
     for key in expected:
         feature = get_feature(key)
         assert feature.control_kind == "subfeature"

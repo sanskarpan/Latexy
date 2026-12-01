@@ -171,7 +171,6 @@ def _normalize_change(raw: Any, index: int) -> dict[str, Any]:
         raise ApprovalValidationError(f"changes[{index}] must be an object")
     scope = raw.get("scope")
     feature_key = raw.get("feature_key")
-    enabled = _bool(raw.get("enabled"), f"changes[{index}].enabled")
     if scope not in {"plan", "role", "kill_switch"}:
         raise ApprovalValidationError(
             f"changes[{index}].scope must be plan, role or kill_switch"
@@ -183,8 +182,12 @@ def _normalize_change(raw: Any, index: int) -> dict[str, Any]:
     change: dict[str, Any] = {
         "scope": scope,
         "feature_key": feature.key,
-        "enabled": enabled,
     }
+    if scope == "kill_switch":
+        _reject_extra_keys(raw, {"scope", "feature_key", "disabled"}, "kill-switch change")
+        change["disabled"] = _bool(raw.get("disabled"), f"changes[{index}].disabled")
+        return change
+    change["enabled"] = _bool(raw.get("enabled"), f"changes[{index}].enabled")
     if scope == "plan":
         _reject_extra_keys(raw, {"scope", "plan_family", "feature_key", "enabled"}, "plan change")
         plan_family = raw.get("plan_family")
@@ -193,14 +196,12 @@ def _normalize_change(raw: Any, index: int) -> dict[str, Any]:
                 f"changes[{index}].plan_family is unknown"
             )
         change["plan_family"] = str(plan_family)
-    elif scope == "role":
+    else:
         _reject_extra_keys(raw, {"scope", "role", "feature_key", "enabled"}, "role change")
         role = raw.get("role")
         if role not in CAPABILITY_ROLES:
             raise ApprovalValidationError(f"changes[{index}].role is unknown")
         change["role"] = str(role)
-    else:
-        _reject_extra_keys(raw, {"scope", "feature_key", "enabled"}, "kill-switch change")
     return change
 
 
@@ -1021,31 +1022,36 @@ async def _apply_bulk_entitlements(
     before_state = await entitlement_service.get_state(db)
     for change in changes:
         scope = change["scope"]
-        enabled = bool(change["enabled"])
         feature_key = change["feature_key"]
         if scope == "kill_switch":
-            await entitlement_service.set_kill_switch(
-                feature_key, enabled, db, commit=False
+            disabled = bool(change["disabled"])
+            await entitlement_service.set_global_disabled(
+                feature_key, disabled, db, commit=False
             )
         elif scope == "plan":
+            enabled = bool(change["enabled"])
             await entitlement_service.set_matrix_cell(
                 change["plan_family"], feature_key, enabled, db, commit=False
             )
         else:
+            enabled = bool(change["enabled"])
             await entitlement_service.set_role_cell(
                 change["role"], feature_key, enabled, db, commit=False
             )
 
         if scope == "kill_switch":
-            before = before_state["kill_switches"].get(feature_key)
+            before = before_state["global_disabled"].get(feature_key)
+            after = disabled
             target_type = "feature_key"
             target_id = feature_key
         elif scope == "plan":
             before = before_state["matrix"].get(change["plan_family"], {}).get(feature_key)
+            after = enabled
             target_type = "plan_feature"
             target_id = f"{change['plan_family']}:{feature_key}"
         else:
             before = (before_state.get("role_matrix") or {}).get(change["role"], {}).get(feature_key)
+            after = enabled
             target_type = "role_feature"
             target_id = f"{change['role']}:{feature_key}"
         await record_admin_audit(
@@ -1055,8 +1061,8 @@ async def _apply_bulk_entitlements(
             target_type=target_type,
             target_id=target_id,
             reason=reason,
-            before={"enabled": before},
-            after={"enabled": enabled},
+            before={"disabled" if scope == "kill_switch" else "enabled": before},
+            after={"disabled" if scope == "kill_switch" else "enabled": after},
             metadata={"approval_id": approval_id, "scope": scope, "feature_key": feature_key},
             request=request,
         )

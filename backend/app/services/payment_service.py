@@ -644,22 +644,102 @@ class PaymentService:
             return None
         sub = await db.scalar(select(Subscription).where(Subscription.user_id == user_id)
                               .order_by(Subscription.created_at.desc()).limit(1))
-        plan_id = user.subscription_plan or "free"
-        plan = get_plan_config(plan_id)
-        plan_name = plan.get("name", plan_id.title())
+        from .entitlement_service import entitlement_service
+
+        state = await entitlement_service.resolve_effective_plan_state(
+            user_id,
+            user.subscription_plan,
+            subscription_status=user.subscription_status,
+            subscription_id=user.subscription_id,
+        )
+        stored_plan_id = (user.subscription_plan or "free").strip().lower() or "free"
+        effective_plan_id = state.effective_plan or "free"
+        plan = get_plan_config(effective_plan_id)
+        plan_name = plan.get("name", effective_plan_id.title())
         features = plan.get("features", {})
         try:
             from .plan_catalog_service import plan_catalog_service
 
-            display = await plan_catalog_service.current_subscription_display(plan_id, user_id=user_id)
+            display = await plan_catalog_service.current_subscription_display(
+                effective_plan_id, user_id=user_id
+            )
             plan_name = display.get("name") or plan_name
             features = display.get("features", features)
         except Exception:
             logger.warning("Subscription display metadata unavailable", exc_info=True)
-        return {"user_id": user_id, "plan_id": plan_id, "plan_name": plan_name,
-                "status": user.subscription_status or "inactive", "features": features,
-                "subscription_id": sub.provider_subscription_id if sub else None,
-                "current_period_end": sub.current_period_end.isoformat() if sub and sub.current_period_end else None}
+
+        trial_active = state.is_trialing
+        trial_expired = (
+            not trial_active
+            and state.trial_ends_at is not None
+            and state.trial_ends_at <= datetime.now(timezone.utc)
+        )
+        trial_plan_id = state.trial_plan or (stored_plan_id if stored_plan_id != "free" else None)
+        conversion_visible = trial_active or trial_expired
+        if trial_active:
+            trial_message = "Your trial is active. Choose a plan before it ends to keep paid features."
+        elif trial_expired:
+            trial_message = "Your trial has ended. Choose a plan to restore paid features."
+        else:
+            trial_message = "Start a trial to explore paid features."
+        trial = {
+            "active": trial_active,
+            "used": state.trial_used,
+            "eligible": state.trial_eligible,
+            "planId": trial_plan_id,
+            "startedAt": state.trial_started_at.isoformat() if state.trial_started_at else None,
+            "endsAt": state.trial_ends_at.isoformat() if state.trial_ends_at else None,
+            "daysRemaining": state.trial_days_remaining,
+            "conversionPrompt": {
+                "visible": conversion_visible,
+                "reason": "trial_active" if trial_active else "trial_expired" if trial_expired else None,
+                "message": trial_message,
+                "cta": "Choose a plan",
+            },
+        }
+
+        paid_stored = stored_plan_id != "free" or state.provider_status is not None
+        dunning_visible = paid_stored and (
+            state.effective_plan == "free" or state.in_grace
+        )
+        if state.in_grace and state.grace_ends_at is not None:
+            dunning_message = (
+                "Your payment needs attention. Paid access continues until "
+                f"{state.grace_ends_at.date().isoformat()}."
+            )
+        elif state.subscription_status == "cancel_scheduled":
+            dunning_message = "Your subscription is scheduled to end. Choose a plan to keep paid features."
+        elif state.effective_plan == "free":
+            dunning_message = "Your paid access has ended. Choose a plan to restore it."
+        else:
+            dunning_message = "Billing needs attention. Review your subscription details."
+        dunning = {
+            "visible": dunning_visible,
+            "reason": state.reason,
+            "inGrace": state.in_grace,
+            "graceEndsAt": state.grace_ends_at.isoformat() if state.grace_ends_at else None,
+            "message": dunning_message,
+            "cta": "Choose a plan",
+        }
+
+        return {
+            "user_id": user_id,
+            "plan_id": effective_plan_id,
+            "plan_name": plan_name,
+            "status": state.display_status,
+            "features": features,
+            "subscription_id": sub.provider_subscription_id if sub else None,
+            "current_period_end": (
+                state.current_period_end.isoformat()
+                if state.current_period_end
+                else sub.current_period_end.isoformat() if sub and sub.current_period_end else None
+            ),
+            "stored_plan_id": stored_plan_id,
+            "effective_plan_id": effective_plan_id,
+            "trial": trial,
+            "dunning": dunning,
+        }
+
 
     async def cancel_subscription(self, db: AsyncSession, user_id: str) -> dict[str, Any]:
         user = await db.get(User, user_id)

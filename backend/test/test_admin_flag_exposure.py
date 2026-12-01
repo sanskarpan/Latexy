@@ -648,21 +648,21 @@ class TestFlagExposureReport:
         baseline = await client.patch(
             "/admin/entitlements/kill-switch/cover_letters",
             headers=admin_headers,
-            json={"enabled": True, "reason": f"{reason}-baseline"},
+            json={"disabled": False, "reason": f"{reason}-baseline"},
         )
         assert baseline.status_code == 200, baseline.text
         try:
             response = await client.patch(
                 "/admin/entitlements/kill-switch/cover_letters",
                 headers=admin_headers,
-                json={"enabled": False, "reason": reason},
+                json={"disabled": True, "reason": reason},
             )
             assert response.status_code == 200, response.text
         finally:
             await client.patch(
                 "/admin/entitlements/kill-switch/cover_letters",
                 headers=admin_headers,
-                json={"enabled": True, "reason": f"{reason}-restore"},
+                json={"disabled": False, "reason": f"{reason}-restore"},
             )
 
         row = (
@@ -675,5 +675,5 @@ class TestFlagExposureReport:
             )
         ).scalar_one_or_none()
         assert row is not None
-        assert row.before_state == {"enabled": True}
-        assert row.after_state == {"enabled": False}
+        assert row.before_state == {"disabled": False}
+        assert row.after_state == {"disabled": True}

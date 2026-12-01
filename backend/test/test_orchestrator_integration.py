@@ -684,23 +684,23 @@ class TestSectionSpecificPrompt:
 # ─── Feature 1: Optimization history endpoints ───────────────────────────────
 
 @pytest.fixture
-async def test_resume(client: AsyncClient, auth_headers: dict):
+async def test_resume(client: AsyncClient, pro_auth_headers: dict):
     """Create a test resume and clean it up after the test."""
     resp = await client.post(
         "/resumes/",
         json={"title": "Orch Test Resume", "latex_content": r"\documentclass{article}\begin{document}Test\end{document}"},
-        headers=auth_headers,
+        headers=pro_auth_headers,
     )
     assert resp.status_code == 201
     resume = resp.json()
     yield resume
     # Cleanup
-    await client.delete(f"/resumes/{resume['id']}", headers=auth_headers)
+    await client.delete(f"/resumes/{resume['id']}", headers=pro_auth_headers)
 
 
 @pytest.mark.asyncio
 class TestOptimizationHistoryEndpoints:
-    async def test_record_optimization(self, client: AsyncClient, auth_headers: dict, test_resume):
+    async def test_record_optimization(self, client: AsyncClient, pro_auth_headers: dict, test_resume):
         """POST record-optimization saves an optimization record."""
         resp = await client.post(
             f"/resumes/{test_resume['id']}/record-optimization",
@@ -711,14 +711,14 @@ class TestOptimizationHistoryEndpoints:
                 "ats_score": 78.5,
                 "tokens_used": 1200,
             },
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert resp.status_code == 201
         data = resp.json()
         assert data["success"] is True
         assert "id" in data
 
-    async def test_get_optimization_history(self, client: AsyncClient, auth_headers: dict, test_resume):
+    async def test_get_optimization_history(self, client: AsyncClient, pro_auth_headers: dict, test_resume):
         """GET optimization-history returns previously recorded optimizations."""
         # Record one first
         await client.post(
@@ -729,12 +729,12 @@ class TestOptimizationHistoryEndpoints:
                 "ats_score": 80.0,
                 "tokens_used": 500,
             },
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
 
         resp = await client.get(
             f"/resumes/{test_resume['id']}/optimization-history",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert resp.status_code == 200
         history = resp.json()
@@ -746,7 +746,7 @@ class TestOptimizationHistoryEndpoints:
         assert "ats_score" in entry
         assert "changes_count" in entry
 
-    async def test_restore_optimization(self, client: AsyncClient, auth_headers: dict, test_resume):
+    async def test_restore_optimization(self, client: AsyncClient, pro_auth_headers: dict, test_resume):
         """POST restore-optimization updates resume latex_content."""
         # Record
         rec_resp = await client.post(
@@ -756,14 +756,14 @@ class TestOptimizationHistoryEndpoints:
                 "optimized_latex": r"\section{restored content}",
                 "ats_score": 85.0,
             },
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         opt_id = rec_resp.json()["id"]
 
         # Restore
         restore_resp = await client.post(
             f"/resumes/{test_resume['id']}/restore-optimization/{opt_id}",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert restore_resp.status_code == 200
         data = restore_resp.json()
@@ -773,7 +773,7 @@ class TestOptimizationHistoryEndpoints:
         # Verify resume was updated
         resume_resp = await client.get(
             f"/resumes/{test_resume['id']}",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert "restored content" in resume_resp.json()["latex_content"]
 

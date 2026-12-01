@@ -272,6 +272,7 @@ celery_app = PrimaryAuthorityCelery(
         "app.workers.converter_worker",
         "app.workers.github_import_worker",
         "app.workers.retention_worker",
+        "app.workers.history_retention_worker",
         "app.workers.tracker_notification_worker",
     ],
 )
@@ -291,6 +292,7 @@ celery_app.conf.update(
         "app.workers.email_worker.*": {"queue": "email"},
         "app.workers.cleanup_worker.*": {"queue": "cleanup"},
         "app.workers.retention_worker.*": {"queue": "cleanup"},
+        "app.workers.history_retention_worker.*": {"queue": "cleanup"},
         "app.workers.ats_worker.*": {"queue": "ats"},
         "app.workers.orchestrator.*": {"queue": "combined"},
         "app.workers.auto_save_worker.*": {"queue": "cleanup"},
@@ -338,6 +340,14 @@ celery_app.conf.update(
         "retention-due-previews": {
             "task": "app.workers.retention_worker.run_due_retention_previews_task",
             "schedule": 900.0,  # Check every 15 minutes
+        },
+        # Plan history retention is customer-facing copy (None/30/365 days) and
+        # must have a meter. This purge is bounded per user and plan-aware.
+        "plan-history-retention": {
+            "task": "app.workers.history_retention_worker.purge_plan_history_task",
+            "schedule": 86400.0,  # Daily
+            "kwargs": {"limit": 200, "batch_limit": 500},
+            "options": {"queue": "cleanup"},
         },
         "health-check": {
             "task": "app.workers.cleanup_worker.health_check_task",

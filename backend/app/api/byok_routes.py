@@ -186,7 +186,11 @@ async def add_api_key(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.get("/api-keys", response_model=UserAPIKeysResponse)
+@router.get(
+    "/api-keys",
+    response_model=UserAPIKeysResponse,
+    dependencies=[Depends(require_feature("d25"))],
+)
 async def get_user_api_keys(
     db: AsyncSession = Depends(get_db),
     user_id: str = Depends(get_current_user_required)

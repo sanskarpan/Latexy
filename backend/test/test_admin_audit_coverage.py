@@ -210,7 +210,7 @@ async def _baseline(db: AsyncSession) -> None:
             "cover_letters",
             "PATCH",
             "/admin/entitlements/kill-switch/cover_letters",
-            {"enabled": False, "reason": REASON},
+            {"disabled": True, "reason": REASON},
         ),
         (
             "entitlement.matrix.update",
@@ -254,8 +254,12 @@ async def test_mutation_writes_exactly_one_history_row(
     row = after[0]
     assert row["action"] == action
     assert row["target_id"] == target_id
-    assert row["before"] == {"enabled": True}
-    assert row["after"] == {"enabled": False}
+    if action == "entitlement.kill_switch.update":
+        assert row["before"] == {"disabled": False}
+        assert row["after"] == {"disabled": True}
+    else:
+        assert row["before"] == {"enabled": True}
+        assert row["after"] == {"enabled": False}
     assert row["reason"] == REASON
     assert "authorization" not in str(row).lower()
     assert "password" not in str(row).lower()
@@ -265,7 +269,7 @@ async def test_mutation_writes_exactly_one_history_row(
     ("method", "path", "payload"),
     [
         ("PATCH", "/admin/feature-flags/upgrade_ctas", {"enabled": False}),
-        ("PATCH", "/admin/entitlements/kill-switch/cover_letters", {"enabled": False}),
+        ("PATCH", "/admin/entitlements/kill-switch/cover_letters", {"disabled": True}),
         (
             "PATCH",
             "/admin/entitlements/matrix",

@@ -4,9 +4,9 @@ Auth model: users now carry an RBAC ``role`` column. ``require_admin`` grants
 access when ``role == 'admin'``, so these tests create admin users directly with
 role='admin' (no ADMIN_EMAIL patching needed). Non-admin users get 403.
 
-GLOBAL STATE: mutations here toggle kill-switches / matrix cells in the shared
-test DB + Redis blob + cache. The autouse ``_reset`` fixture restores the
-all-enabled baseline AFTER every test.
+GLOBAL STATE: mutations here toggle global-disabled flags / matrix cells in the
+shared test DB + Redis blob + cache. The autouse ``_reset`` fixture restores the
+documented launch baseline AFTER every test.
 """
 
 from __future__ import annotations
@@ -173,7 +173,10 @@ class TestGetEntitlements:
         resp = await client.get("/admin/entitlements", headers=headers)
         assert resp.status_code == 200
         body = resp.json()
-        assert set(body.keys()) == {"registry", "kill_switches", "matrix", "plan_families", "plan_keys", "plan_family_by_key", "roles", "role_matrix"}
+        assert set(body.keys()) == {
+            "registry", "global_disabled", "matrix", "matrix_baseline",
+            "plan_families", "plan_keys", "plan_family_by_key", "roles", "role_matrix",
+        }
         assert body["plan_families"] == ["free", "basic", "pro", "byok", "team"]
         assert len(body["registry"]) == len(FEATURE_REGISTRY)
 
@@ -187,21 +190,21 @@ class TestKillSwitch:
 
         resp = await client.patch(
             "/admin/entitlements/kill-switch/cover_letters",
-            json={"enabled": False, "reason": "Control-plane integration test"},
+            json={"disabled": True, "reason": "Control-plane integration test"},
             headers=headers,
         )
         assert resp.status_code == 200
-        assert resp.json()["kill_switches"]["cover_letters"] is False
+        assert resp.json()["global_disabled"]["cover_letters"] is True
 
         # Confirmed via a subsequent GET.
         get_resp = await client.get("/admin/entitlements", headers=headers)
-        assert get_resp.json()["kill_switches"]["cover_letters"] is False
+        assert get_resp.json()["global_disabled"]["cover_letters"] is True
 
     async def test_security_invariant_key_404(self, client: AsyncClient, db_session: AsyncSession):
         headers = await _admin_headers(db_session)
         resp = await client.patch(
             "/admin/entitlements/kill-switch/a01",  # authentication is a security invariant
-            json={"enabled": False, "reason": "Control-plane integration test"},
+            json={"disabled": True, "reason": "Control-plane integration test"},
             headers=headers,
         )
         assert resp.status_code == 404
@@ -210,10 +213,72 @@ class TestKillSwitch:
         headers = await _admin_headers(db_session)
         resp = await client.patch(
             "/admin/entitlements/kill-switch/no_such_key",
-            json={"enabled": False, "reason": "Control-plane integration test"},
+            json={"disabled": True, "reason": "Control-plane integration test"},
             headers=headers,
         )
         assert resp.status_code == 404
+
+    async def test_kill_semantics_are_inverted_with_an_expected_state_guard(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        headers = await _admin_headers(db_session)
+        url = "/admin/entitlements/kill-switch/cover_letters"
+
+        # The legacy enabled field is no longer accepted: true must never mean on.
+        legacy = await client.patch(url, json={"enabled": True, "reason": "Legacy polarity probe"}, headers=headers)
+        assert legacy.status_code == 422
+
+        killed = await client.patch(
+            url, json={"disabled": True, "reason": "Kill semantics test"}, headers=headers,
+        )
+        assert killed.status_code == 200
+        assert killed.json()["global_disabled"]["cover_letters"] is True
+
+        stale = await client.patch(
+            url,
+            json={"disabled": False, "expected_disabled": False, "reason": "Stale guard test"},
+            headers=headers,
+        )
+        assert stale.status_code == 409
+        assert "capability_conflict" in stale.text
+
+        restored = await client.patch(
+            url,
+            json={"disabled": False, "expected_disabled": True, "reason": "Expected-state restore"},
+            headers=headers,
+        )
+        assert restored.status_code == 200
+        assert restored.json()["global_disabled"]["cover_letters"] is False
+
+    async def test_export_and_restore_recovers_global_changes(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        headers = await _admin_headers(db_session)
+        exported = await client.get("/admin/entitlements/export", headers=headers)
+        assert exported.status_code == 200, exported.text
+        snapshot = exported.json()
+        assert snapshot["global_disabled"]["d25"] is False
+
+        killed = await client.patch(
+            "/admin/entitlements/kill-switch/d25",
+            json={"disabled": True, "reason": "Rollback test mutation"},
+            headers=headers,
+        )
+        assert killed.status_code == 200
+        assert killed.json()["global_disabled"]["d25"] is True
+
+        restored = await client.post(
+            "/admin/entitlements/restore",
+            json={
+                "snapshot": snapshot,
+                "expected_hash": snapshot["sha256"],
+                "reason": "Rollback test restore",
+            },
+            headers=headers,
+        )
+        assert restored.status_code == 200, restored.text
+        assert restored.json()["state"]["global_disabled"]["d25"] is False
+        assert restored.json()["sha256"] == snapshot["sha256"]
 
 
 # ── PATCH /admin/entitlements/matrix ─────────────────────────────────────────

@@ -1249,8 +1249,22 @@ async def set_user_plan(
     if not cleaned_reason:
         raise ValueError("A reason is required for a plan change")
     before = {"subscription_plan": user.subscription_plan, "subscription_status": user.subscription_status}
+    now = datetime.now(timezone.utc)
+    was_trialing = (user.subscription_status or "").lower() == "trialing"
     user.subscription_plan = plan
     user.subscription_status = cleaned_status
+    if cleaned_status == "trialing":
+        # Explicit plan trial: the entitlement resolver grants the paid plan
+        # only through this stored end date. Mark eligibility used so a second
+        # trial cannot be started by replaying the same admin action.
+        user.trial_started_at = user.trial_started_at or now
+        trial_days = int(settings.PLAN_TRIAL_DAYS)
+        user.trial_ends_at = now + timedelta(days=trial_days) if trial_days > 0 else now
+        user.trial_plan = plan
+        user.trial_used = True
+        user.trial_converted_at = None
+    elif was_trialing and cleaned_status in {"active", "comped"}:
+        user.trial_converted_at = now
     await record_admin_audit(
         db,
         actor=actor,
@@ -1306,6 +1320,10 @@ async def reset_user_trial(
         )
         reset_count = int(result.rowcount or 0)
     user.trial_used = False
+    user.trial_started_at = None
+    user.trial_ends_at = None
+    user.trial_plan = None
+    user.trial_converted_at = None
     before["device_trials"] = reset_count
     await record_admin_audit(
         db,

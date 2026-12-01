@@ -2073,9 +2073,17 @@ async def get_optimization_history(
 ):
     """Return the 20 most recent optimization records for a resume."""
     try:
+        from ..services.history_retention_service import history_retention_cutoff
+        from .job_routes import _resolve_user_plan
+
+        cutoff = history_retention_cutoff(await _resolve_user_plan(db, user_id))
         result = await db.execute(
             select(Optimization)
-            .where(Optimization.resume_id == resume_id, Optimization.user_id == user_id)
+            .where(
+                Optimization.resume_id == resume_id,
+                Optimization.user_id == user_id,
+                Optimization.created_at >= cutoff,
+            )
             .order_by(Optimization.created_at.desc())
             .limit(20)
         )
@@ -2115,12 +2123,17 @@ async def get_score_history(
 ):
     """Return ATS score history for a resume, sorted oldest-first. Only entries with a score."""
     try:
+        from ..services.history_retention_service import history_retention_cutoff
+        from .job_routes import _resolve_user_plan
+
+        cutoff = history_retention_cutoff(await _resolve_user_plan(db, user_id))
         result = await db.execute(
             select(Optimization)
             .where(
                 Optimization.resume_id == resume_id,
                 Optimization.user_id == user_id,
                 Optimization.ats_score.is_not(None),
+                Optimization.created_at >= cutoff,
             )
             .order_by(Optimization.created_at.asc())
         )
@@ -2165,11 +2178,16 @@ async def restore_optimization(
         raise HTTPException(status_code=404, detail="Resume not found")
 
     # Fetch the optimization record
+    from ..services.history_retention_service import history_retention_cutoff
+    from .job_routes import _resolve_user_plan
+
+    cutoff = history_retention_cutoff(await _resolve_user_plan(db, user_id))
     opt_result = await db.execute(
         select(Optimization).where(
             Optimization.id == opt_id,
             Optimization.resume_id == resume_id,
             Optimization.user_id == user_id,
+            Optimization.created_at >= cutoff,
         )
     )
     opt = opt_result.scalar_one_or_none()
@@ -2274,9 +2292,17 @@ async def list_checkpoints(
     """List all checkpoints + auto-saves + optimizations for a resume (newest first)."""
     await _verify_resume_ownership(db, resume_id, user_id)
 
+    from ..services.history_retention_service import history_retention_cutoff
+    from .job_routes import _resolve_user_plan
+
+    cutoff = history_retention_cutoff(await _resolve_user_plan(db, user_id))
     result = await db.execute(
         select(Optimization)
-        .where(Optimization.resume_id == resume_id, Optimization.user_id == user_id)
+        .where(
+            Optimization.resume_id == resume_id,
+            Optimization.user_id == user_id,
+            Optimization.created_at >= cutoff,
+        )
         .order_by(Optimization.created_at.desc())
         .offset(offset)
         .limit(limit)
@@ -2309,11 +2335,16 @@ async def get_checkpoint_content(
     """Fetch the full LaTeX content of a specific checkpoint/optimization."""
     await _verify_resume_ownership(db, resume_id, user_id)
 
+    from ..services.history_retention_service import history_retention_cutoff
+    from .job_routes import _resolve_user_plan
+
+    cutoff = history_retention_cutoff(await _resolve_user_plan(db, user_id))
     result = await db.execute(
         select(Optimization).where(
             Optimization.id == checkpoint_id,
             Optimization.resume_id == resume_id,
             Optimization.user_id == user_id,
+            Optimization.created_at >= cutoff,
         )
     )
     cp = result.scalar_one_or_none()

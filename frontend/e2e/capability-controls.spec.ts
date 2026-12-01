@@ -22,7 +22,7 @@ async function fixture(page: Page) {
   const roles = ['anonymous', 'user', 'support', 'admin'] as const
   const state: AdminEntitlementsState = { roles: [...roles], role_matrix: Object.fromEntries(roles.map((role) => [role, Object.fromEntries(registry.map((item) => [item.key, true]))])), registry, plan_families: families, plan_keys: keys,
     plan_family_by_key: Object.fromEntries(keys.map((key) => [key, ['student', 'weekly', 'lifetime'].includes(key) ? 'pro' : key.split('_')[0]])),
-    kill_switches: Object.fromEntries(registry.map((item) => [item.key, true])),
+    global_disabled: Object.fromEntries(registry.map((item) => [item.key, false])),
     matrix: Object.fromEntries(keys.map((key) => [key, Object.fromEntries(registry.map((item) => [item.key, true]))])),
   }
   await page.addInitScript(() => { localStorage.setItem('latexy_auto_compile', 'false'); localStorage.setItem('latexy_onboarding_completed', 'true') })
@@ -38,11 +38,13 @@ async function fixture(page: Page) {
     if (path === '/admin/entitlements') return route.fulfill({ json: state })
     if (path.startsWith('/admin/entitlements/')) {
       const body = route.request().postDataJSON() as Record<string, unknown>
-      const feature = path.includes('/kill-switch/') ? path.split('/').pop()! : String(body.feature_key)
-      const cells = path.includes('/kill-switch/') ? state.kill_switches : path.endsWith('/roles') ? state.role_matrix![String(body.role)] : state.matrix[String(body.plan_family)]
-      if (cells[feature] !== body.expected_enabled) return route.fulfill({ status: 409, json: { detail: 'Synthetic stale expected state' } })
+      const isKill = path.includes('/kill-switch/')
+      const feature = isKill ? path.split('/').pop()! : String(body.feature_key)
+      const cells = isKill ? state.global_disabled : path.endsWith('/roles') ? state.role_matrix![String(body.role)] : state.matrix[String(body.plan_family)]
+      const expected = isKill ? body.expected_disabled : body.expected_enabled
+      if (cells[feature] !== expected) return route.fulfill({ status: 409, json: { detail: 'Synthetic stale expected state' } })
       writes.push({ path, ...body, feature_key: feature })
-      cells[feature] = body.enabled === true
+      cells[feature] = isKill ? body.disabled === true : body.enabled === true
       return route.fulfill({ json: state })
     }
     if (path === '/me') return route.fulfill({ json: { id: 'owner', role: 'admin', preferences: {} } })
@@ -89,7 +91,7 @@ test('admin child controls preserve inventory counts and use independent global,
   const structure = children[0]
   await page.getByRole('switch', { name: `${structure.label} global kill-switch`, exact: true }).click()
   await expect(page.getByRole('switch', { name: `${structure.label} global kill-switch`, exact: true })).toHaveAttribute('aria-checked', 'false')
-  expect(f.state.kill_switches[children[1].key]).toBe(true)
+  expect(f.state.global_disabled[children[1].key]).toBe(false)
   await page.getByRole('button', { name: 'Account roles', exact: true }).click()
   await page.getByRole('switch', { name: `${children[2].label} for role support`, exact: true }).click()
   await expect(page.getByRole('switch', { name: `${children[2].label} for role support`, exact: true })).toHaveAttribute('aria-checked', 'false')
@@ -102,7 +104,10 @@ test('admin child controls preserve inventory counts and use independent global,
   await expect(page.getByRole('switch', { name: `${children[4].label} for pro_annual`, exact: true })).toHaveAttribute('aria-checked', 'false')
   expect(f.state.matrix.pro[children[4].key]).toBe(true)
   expect(f.writes).toHaveLength(4)
-  expect(f.writes.every(write => write.expected_enabled === true && write.enabled === false)).toBe(true)
+  for (const write of f.writes) {
+    if (String(write.path).includes('/kill-switch/')) expect(write).toMatchObject({ disabled: true, expected_disabled: false })
+    else expect(write).toMatchObject({ enabled: false, expected_enabled: true })
+  }
   expect(f.writes.every(write => write.reason === 'Synthetic capability test change')).toBe(true)
   const row = page.getByRole('row').filter({ hasText: children[1].label })
   await expect(row).toContainText(`Requires: ${catalog.find(feature => feature.key === 'd14')!.label} → ai_writing`)

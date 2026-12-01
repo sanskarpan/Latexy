@@ -61,7 +61,7 @@ afterEach(() => {
 describe('identity-scoped feature availability', () => {
   it('fetches anonymous controls and closes optional capabilities until loaded', async () => {
     const h = await harness(); h.getEntitlements.mockResolvedValue({ features: { d01: false, c06: true } })
-    expect(h.render().can('c06')).toBe(false)
+    expect(h.render().can('d01')).toBe(false)
     h.fetch(); await flush()
     expect(h.getEntitlements).toHaveBeenCalledTimes(1)
     expect(h.render()).toMatchObject({ loading: false, loaded: true, error: null })

@@ -98,7 +98,7 @@ class FeatureFlagService:
             if not feature.gateable:
                 raise KeyError(f"Always-on capability: {key!r}")
             from .entitlement_service import entitlement_service
-            await entitlement_service.set_kill_switch(key, enabled, db, commit=commit)
+            await entitlement_service.set_global_disabled(key, not enabled, db, commit=commit)
             result = await db.execute(select(FeatureFlag).where(FeatureFlag.key == key))
             flag = result.scalar_one()
             if commit:

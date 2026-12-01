@@ -299,16 +299,17 @@ async def _enforce_anonymous_trial(
 
 
 async def _resolve_user_plan(db: AsyncSession, user_id: Optional[str]) -> str:
-    """Server-derived subscription plan. NEVER trust a client-supplied plan — it
-    governs paid queue priority and compile timeout. Anonymous callers are 'free';
-    authenticated callers get their real users.subscription_plan."""
+    """Server-derived effective plan. NEVER trust a client-supplied plan.
+
+    Uses the same billing resolver as capability enforcement, so a trialing
+    subscription keeps its paid queue priority only through its trial term and a
+    past-due/cancelled account is metered and prioritized as Free.
+    """
     if not user_id:
         return "free"
-    from sqlalchemy import select as sa_select
-
     try:
-        row = await db.execute(sa_select(User.subscription_plan).where(User.id == user_id))
-        return row.scalar_one_or_none() or "free"
+        state = await entitlement_service.resolve_effective_plan_state(user_id, None)
+        return state.effective_plan or "free"
     except Exception:
         return "free"
 

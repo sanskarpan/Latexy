@@ -30,7 +30,7 @@ describe('isolated engine browser fixtures', () => {
     await handle(r.route)
     const defaults = r.fulfill.mock.calls[0][0].json.features
     expect(defaults).toEqual(QUALITY_FEATURES)
-    expect(defaults).toMatchObject({ b08: false, b10: false, c06: false, d01: false, d18: false })
+    expect(defaults).toMatchObject({ b08: false, b10: false, c06: true, d01: false, d18: false })
     expect(defaults.unknown_feature).toBeUndefined()
 
     const overridden = mockedPage()
@@ -38,7 +38,7 @@ describe('isolated engine browser fixtures', () => {
     const deniedImport = mockedRoute('http://127.0.0.1:7182/config/entitlements')
     await overridden.register.mock.calls[0][1](deniedImport.route)
     expect(deniedImport.fulfill.mock.calls[0][0].json.features).toMatchObject({ b10: true, c06: true, b06: false, d01: false, d18: false })
-    expect(QUALITY_FEATURES).toMatchObject({ b10: false, c06: false, b06: true })
+    expect(QUALITY_FEATURES).toMatchObject({ b10: false, c06: true, b06: true })
   })
 
   it('rejects unknown feature overrides before registering a route', async () => {

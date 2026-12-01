@@ -40,7 +40,7 @@ async def test_me_timeseries_returns_series_data(client: AsyncClient, db_session
             email=f'test_{user_id[:8]}@example.com',
             name='Analytics User',
             email_verified=True,
-            subscription_plan='free',
+            subscription_plan='pro',
             subscription_status='active',
             trial_used=False,
         )
@@ -134,7 +134,7 @@ async def test_me_daily_analytics_groups_by_day(client: AsyncClient, db_session:
             email=f'test_{user_id[:8]}@example.com',
             name='Daily Analytics User',
             email_verified=True,
-            subscription_plan='free',
+            subscription_plan='pro',
             subscription_status='active',
             trial_used=False,
         )

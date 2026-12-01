@@ -63,8 +63,8 @@ def test_d14_nested_operations_preserve_129_products_and_parent_surface():
     assert matrix["inventoryCount"] == 129
     assert matrix["subfeatureCount"] == 5
     assert matrix["runtimeRegistryCount"] == 165
-    assert matrix["runtimeGateableCount"] == 149
-    assert matrix["alwaysOnCount"] == 16
+    assert matrix["runtimeGateableCount"] == 136
+    assert matrix["alwaysOnCount"] == 29
     parent = next(feature for feature in matrix["features"] if feature["key"] == "d14")
     assert {child["key"] for child in parent["subfeatures"]} == set(expected)
     assert set(parent["operationCapabilities"]) == {"d14", *expected}

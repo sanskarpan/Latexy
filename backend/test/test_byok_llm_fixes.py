@@ -195,7 +195,17 @@ class TestByokEndpointGuards:
         r = await client.get("/byok/system/health")
         assert r.status_code in (401, 403)
 
-    async def test_generate_rejects_stream(self, client: AsyncClient, auth_headers: dict):
+    async def test_generate_rejects_stream(self, client: AsyncClient, auth_headers: dict, db_session):
+        from sqlalchemy import text
+
+        await db_session.execute(
+            text(
+                "UPDATE users SET subscription_plan='byok', subscription_status='active' "
+                "WHERE id = (SELECT \"userId\"::uuid FROM session WHERE token = :token)"
+            ),
+            {"token": auth_headers["Authorization"].removeprefix("Bearer ")},
+        )
+        await db_session.commit()
         r = await client.post(
             "/byok/generate",
             headers=auth_headers,

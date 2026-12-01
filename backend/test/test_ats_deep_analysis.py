@@ -181,13 +181,13 @@ class TestDeepAnalyzeAuthenticated:
 
     @pytest.mark.asyncio
     async def test_authenticated_user_no_uses_remaining_field(
-        self, client: AsyncClient, mock_celery_task, mock_redis, auth_headers
+        self, client: AsyncClient, mock_celery_task, mock_redis, pro_auth_headers
     ):
         """Authenticated users get uses_remaining=null (unlimited)."""
         response = await _post_deep_analyze(
             client,
             {"latex_content": SAMPLE_LATEX},
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert response.status_code == 200
         data = response.json()
@@ -196,13 +196,13 @@ class TestDeepAnalyzeAuthenticated:
 
     @pytest.mark.asyncio
     async def test_authenticated_no_fingerprint_needed(
-        self, client: AsyncClient, mock_celery_task, mock_redis, auth_headers
+        self, client: AsyncClient, mock_celery_task, mock_redis, pro_auth_headers
     ):
         """Authenticated users don't need device_fingerprint."""
         response = await _post_deep_analyze(
             client,
             {"latex_content": SAMPLE_LATEX},
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert response.status_code == 200
 

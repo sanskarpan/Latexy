@@ -88,6 +88,19 @@ async def test_disabled_workspace_hides_shared_documents_but_retains_own_submiss
 ):
     owner = await _user_id(db_session, auth_headers)
     actor = await _user_id(db_session, auth_headers2)
+    original_plans = {
+        user_id: await db_session.scalar(
+            text("SELECT subscription_plan FROM users WHERE id = :id"), {"id": user_id}
+        )
+        for user_id in (owner, actor)
+    }
+    # Team workspaces are a Team entitlement; this test exercises the kill
+    # switch and recovery ACLs, not the Free-plan baseline.
+    await db_session.execute(
+        text("UPDATE users SET subscription_plan = 'team', subscription_status = 'active' WHERE id = ANY(:ids)"),
+        {"ids": [owner, actor]},
+    )
+    await db_session.commit()
     theirs = await _resume(client, auth_headers, "Workspace owner's document")
     own = await _resume(client, auth_headers2, "My submitted document")
     workspace_id = str(uuid4())
@@ -117,6 +130,12 @@ async def test_disabled_workspace_hides_shared_documents_but_retains_own_submiss
         assert removed.status_code == 204
     finally:
         await entitlement_service.set_kill_switch("f08", True, db_session)
+        for user_id, plan in original_plans.items():
+            await db_session.execute(
+                text("UPDATE users SET subscription_plan = :plan WHERE id = :id"),
+                {"plan": plan, "id": user_id},
+            )
+        await db_session.commit()
 
 
 async def test_public_review_off_blocks_existing_link_but_owner_can_revoke_review(
@@ -176,7 +195,7 @@ async def test_share_child_denials_compose_across_role_plan_sku_and_parent_with_
     )
     original_policy = await entitlement_service.get_state()
     controlled_keys = ("collaboration", "f01", "f03", "resume_builder", "b01", "c01")
-    original_globals = {key: original_policy["kill_switches"][key] for key in controlled_keys}
+    original_globals = {key: original_policy["global_disabled"][key] for key in controlled_keys}
     original_plans = {
         (plan, key): original_policy["matrix"][plan][key]
         for plan in ("pro", "pro_annual")
@@ -264,8 +283,8 @@ async def test_share_child_denials_compose_across_role_plan_sku_and_parent_with_
         # OFF. The public serving route and new link admission both fail closed.
         await entitlement_service.set_kill_switch("collaboration", False, db_session)
         state = await entitlement_service.get_state()
-        assert state["kill_switches"]["f01"] is True
-        assert state["kill_switches"]["collaboration"] is False
+        assert state["global_disabled"]["f01"] is False
+        assert state["global_disabled"]["collaboration"] is True
         effective = await client.get("/config/entitlements", headers=auth_headers)
         assert effective.status_code == 200
         assert effective.json()["features"]["f01"] is False
@@ -305,8 +324,8 @@ async def test_share_child_denials_compose_across_role_plan_sku_and_parent_with_
         assert (await client.delete(f"/resumes/{resume_id}/share", headers=auth_headers)).status_code == 204
         assert (await client.get(f"/share/{replacement_token}")).status_code == 404
     finally:
-        for key, enabled in original_globals.items():
-            await entitlement_service.set_kill_switch(key, enabled, db_session)
+        for key, disabled in original_globals.items():
+            await entitlement_service.set_global_disabled(key, disabled, db_session)
         for (plan, key), enabled in original_plans.items():
             await entitlement_service.set_matrix_cell(plan, key, enabled, db_session)
         for key, enabled in original_roles.items():

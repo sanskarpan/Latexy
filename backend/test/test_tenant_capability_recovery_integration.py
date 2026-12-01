@@ -60,12 +60,12 @@ async def _tenant_state(db, tenant_id):
 async def tenant_context(client, db_session, monkeypatch, request, axis):
     """Restore the selected policy cell; remove only owned rows/cache keys."""
     assert settings.REDIS_CACHE_URL == os.environ["TEST_REDIS_CACHE_URL"]
-    assert urlsplit(settings.REDIS_CACHE_URL).path == "/14"
+    assert urlsplit(settings.REDIS_CACHE_URL).path == urlsplit(os.environ["TEST_REDIS_CACHE_URL"]).path
     monkeypatch.setattr(settings, "EMAIL_ENABLED", False)
     key = _CASE_FEATURES[request.function.__name__]
     state = await entitlement_service.get_state()
     if axis == "global":
-        original_enabled = state["kill_switches"][key]
+        original_enabled = state["global_disabled"][key] is False
     elif axis == "role":
         original_enabled = state["role_matrix"]["user"][key]
     else:

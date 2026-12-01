@@ -97,10 +97,12 @@ class TestHasFeatureToggles:
         # Only the free family was disabled → a pro user is unaffected.
         assert await entitlement_service.has_feature("cover_letters", user=pro) is True
 
-    async def test_default_all_enabled_for_free_user(self):
+    async def test_default_free_plan_matches_documented_baseline(self):
+        from app.core.plan_capability_matrix import baseline_allows
+
         free = _user(plan="free")
         for key in gateable_keys():
-            assert await entitlement_service.has_feature(key, user=free) is True, key
+            assert await entitlement_service.has_feature(key, user=free) is baseline_allows("free", key), key
 
 
 # ── effective_features + get_state shapes ────────────────────────────────────
@@ -301,18 +303,30 @@ class TestEffectiveFeaturesAndState:
 
     async def test_get_state_shape(self, db_session: AsyncSession):
         state = await entitlement_service.get_state(db_session)
-        assert set(state.keys()) == {"registry", "kill_switches", "matrix", "plan_families", "plan_keys", "plan_family_by_key", "roles", "role_matrix"}
+        assert set(state.keys()) == {
+            "registry", "global_disabled", "matrix", "matrix_baseline",
+            "plan_families", "plan_keys", "plan_family_by_key", "roles", "role_matrix",
+        }
         assert state["plan_families"] == list(PLAN_FAMILIES)
 
         gateable = set(gateable_keys())
-        # kill_switches: one entry per gateable feature, all True at baseline.
-        assert set(state["kill_switches"].keys()) == gateable
-        assert all(v is True for v in state["kill_switches"].values())
+        # global_disabled: one entry per gateable feature, none killed at baseline.
+        assert set(state["global_disabled"].keys()) == gateable
+        assert all(v is False for v in state["global_disabled"].values())
 
-        # matrix: family → gateable-key → bool.
+        # matrix: family → gateable-key → bool, projected through the documented
+        # baseline so the admin response never claims an unenforceable grant.
         assert set(state["matrix"].keys()) == set(PLAN_MATRIX_KEYS)
         for family in PLAN_FAMILIES:
             assert set(state["matrix"][family].keys()) == gateable
+        assert state["matrix"]["free"]["d25"] is False
+        assert state["matrix"]["pro"]["d25"] is False
+        assert state["matrix"]["byok"]["d25"] is True
+        assert state["matrix"]["team"]["f08"] is True
+        assert state["matrix"]["pro"]["f08"] is False
+        assert state["matrix"]["free"]["analytics"] is False
+        assert state["matrix"]["pro"]["analytics"] is True
+
 
         # registry entries carry the expected fields.
         assert len(state["registry"]) == len(FEATURE_REGISTRY)

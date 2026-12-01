@@ -163,25 +163,25 @@ async def test_legacy_mutation_uses_authoritative_product_write(monkeypatch):
     from app.services.entitlement_service import entitlement_service
 
     write = AsyncMock()
-    monkeypatch.setattr(entitlement_service, "set_kill_switch", write)
+    monkeypatch.setattr(entitlement_service, "set_global_disabled", write)
     flag = SimpleNamespace(key="d01", enabled=False)
     db = AsyncMock()
     db.execute.return_value = Mock(scalar_one=Mock(return_value=flag))
     assert await FeatureFlagService().update_flag("d01", False, db) is flag
-    write.assert_awaited_once_with("d01", False, db, commit=True)
+    write.assert_awaited_once_with("d01", True, db, commit=True)
 
 
 async def test_legacy_api_can_toggle_compilation_parent(monkeypatch):
     from app.services.entitlement_service import entitlement_service
 
     write = AsyncMock()
-    monkeypatch.setattr(entitlement_service, "set_kill_switch", write)
+    monkeypatch.setattr(entitlement_service, "set_global_disabled", write)
     flag = SimpleNamespace(key="compile", enabled=False)
     db = AsyncMock()
     db.execute.return_value = Mock(scalar_one=Mock(return_value=flag))
     result = await FeatureFlagService().update_flag("compile", False, db)
     assert result.enabled is False
-    write.assert_awaited_once_with("compile", False, db, commit=True)
+    write.assert_awaited_once_with("compile", True, db, commit=True)
 
 
 def test_snapshot_parser_rejects_unknown_keys_and_plan_axes():

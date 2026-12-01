@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "description": "Intended launch capability baseline by plan family. This file is the reviewed source of truth seeded into plan_features by migration 0110 and enforced as a lower bound by the entitlement resolver. A database cell may further restrict a capability but cannot widen this baseline. Coarse parent controls are explicitly listed because child grants also require every ancestor.",
+  "families": {
+    "free": {
+      "denied": [
+        "byok",
+        "d25",
+        "team_workspaces",
+        "f08",
+        "f09",
+        "f10",
+        "f11",
+        "analytics",
+        "h06",
+        "h07"
+      ]
+    },
+    "basic": {
+      "denied": [
+        "byok",
+        "d25",
+        "team_workspaces",
+        "f08",
+        "f09",
+        "f10",
+        "f11"
+      ]
+    },
+    "pro": {
+      "denied": [
+        "byok",
+        "d25",
+        "team_workspaces",
+        "f08",
+        "f09",
+        "f10",
+        "f11"
+      ]
+    },
+    "byok": {
+      "denied": [
+        "team_workspaces",
+        "f08",
+        "f09",
+        "f10",
+        "f11"
+      ]
+    },
+    "team": {
+      "denied": [
+        "byok",
+        "d25"
+      ]
+    }
+  },
+  "sku_families": {
+    "free": "free",
+    "basic": "basic",
+    "basic_annual": "basic",
+    "pro": "pro",
+    "pro_annual": "pro",
+    "student": "pro",
+    "weekly": "pro",
+    "lifetime": "pro",
+    "byok": "byok",
+    "byok_annual": "byok",
+    "team": "team"
+  },
+  "documented_rationale": {
+    "anonymous": "Anonymous callers resolve to the Free family; no paid-only capability is granted without an account plan.",
+    "free": "Core editor, compilation, collaboration, developer API and the metered deep ATS trial are intentionally available. BYOK, team workspaces and personal analytics are paid.",
+    "basic": "Adds personal analytics. BYOK and team workspaces are paid upgrades.",
+    "pro": "Same capability baseline as Basic with the Pro quota, retention and support copy; BYOK and team workspaces remain separate offers.",
+    "byok": "Everything in Pro plus BYOK key management and custom models; team workspaces remain a Team offer.",
+    "team": "Everything in Pro plus team workspaces, tenant administration and five seats; BYOK is a separate offer."
+  }
+}

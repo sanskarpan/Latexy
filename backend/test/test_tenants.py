@@ -1335,6 +1335,11 @@ class TestCohortInvitationIntegration:
 
         owner_id, _ = await user_for(auth_headers)
         student_id, student_email = await user_for(auth_headers2)
+        await db_session.execute(
+            text("UPDATE users SET subscription_plan='team', subscription_status='active' WHERE id = ANY(:ids)"),
+            {'ids': [owner_id, student_id]},
+        )
+        await db_session.commit()
         tenant_id = str(uuid.uuid4())
         await db_session.execute(
             text(
@@ -1432,6 +1437,11 @@ class TestCohortInvitationIntegration:
 
         owner_id, _ = await user_for(auth_headers)
         admin_id, admin_email = await user_for(auth_headers2)
+        await db_session.execute(
+            text("UPDATE users SET subscription_plan='team', subscription_status='active' WHERE id = ANY(:ids)"),
+            {'ids': [owner_id, admin_id]},
+        )
+        await db_session.commit()
         tenant_id = str(uuid.uuid4())
         await db_session.execute(
             text(
