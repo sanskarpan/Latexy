@@ -28,6 +28,7 @@ from ..database.models import (
     UsageAnalytics,
     User,
 )
+from .admin_revenue_service import chargeback_totals
 from .analytics_definitions import (
     MRR_SUBSCRIPTION_STATUSES,
     PAID_CONVERSION_PAYMENT_STATUSES,
@@ -814,6 +815,19 @@ class AnalyticsService:
                 refund_query = refund_query.where(refund_payment_filter)
             total_revenue -= int((await db.execute(refund_query)).scalar() or 0)
 
+            # Chargebacks and disputes use the Revenue tab's aggregate: one
+            # latest event per provider resource linked to its local payment,
+            # so a retried webhook cannot deduct the same dispute twice.
+            chargebacks = await chargeback_totals(
+                db,
+                start=start_date,
+                end=now,
+                currency="INR",
+                include_internal=include_internal,
+            )
+            total_chargebacks = int(chargebacks["total_minor"])
+            total_revenue -= total_chargebacks
+
             # Trial conversions
             trial_users_query = select(func.count(DeviceTrial.id)).where(
                 DeviceTrial.created_at >= start_date
@@ -850,6 +864,8 @@ class AnalyticsService:
                 "paid_conversions": paid_summary["paid_conversions"],
                 "comped_subscriptions": paid_summary["comped_subscriptions"],
                 "total_revenue_inr": total_revenue / 100,  # Convert from paise to rupees
+                "chargebacks_inr": total_chargebacks / 100,
+                "chargebacks_count": int(chargebacks["count"]),
                 "trial_users": trial_users,
                 "trial_conversions": converted_trials,
                 "eligible_trials": eligible_trials,
@@ -877,6 +893,11 @@ class AnalyticsService:
                         "converted trials / eligible trials; a converted trial has "
                         "a paid attribution timestamp, and both sides use the same "
                         "period and cohort filter"
+                    ),
+                    "chargebacks": (
+                        "dispute/chargeback webhook events deduplicated by provider "
+                        "resource and linked to the local payment; the full linked "
+                        "payment amount is deducted from net revenue exactly once"
                     ),
                 },
                 "real_time_metrics": real_time_metrics,
@@ -1231,6 +1252,14 @@ class AnalyticsService:
             )
         ).all()
 
+        chargebacks = await chargeback_totals(
+            db,
+            start=start_date,
+            end=datetime.now(timezone.utc),
+            currency="INR",
+            include_internal=include_internal,
+        )
+
         users_map = {row.day.strftime("%Y-%m-%d"): int(row.cnt or 0) for row in users_rows if row.day}
         comp_map = {row.day.strftime("%Y-%m-%d"): int(row.total or 0) for row in comp_rows if row.day}
         comp_completed_map = {row.day.strftime("%Y-%m-%d"): int(row.completed or 0) for row in comp_rows if row.day}
@@ -1240,6 +1269,10 @@ class AnalyticsService:
         active_map = {row.day.strftime("%Y-%m-%d"): int(row.active_users or 0) for row in event_rows if row.day}
         payment_map = {row.day.strftime("%Y-%m-%d"): int(row.amount or 0) for row in payment_rows if row.day}
         refund_map = {row.day.strftime("%Y-%m-%d"): int(row.amount or 0) for row in refund_rows if row.day}
+        chargeback_map = {
+            str(day): int(amount or 0)
+            for day, amount in chargebacks["series_minor"].items()
+        }
 
         return [
             {
@@ -1251,7 +1284,16 @@ class AnalyticsService:
                 "failed_compilations": comp_failed_map.get(day, 0),
                 "optimizations": opt_map.get(day, 0),
                 "events": event_map.get(day, 0),
-                "revenue_inr": round((payment_map.get(day, 0) - refund_map.get(day, 0)) / 100, 2),
+                "chargebacks_inr": round(chargeback_map.get(day, 0) / 100, 2),
+                "revenue_inr": round(
+                    (
+                        payment_map.get(day, 0)
+                        - refund_map.get(day, 0)
+                        - chargeback_map.get(day, 0)
+                    )
+                    / 100,
+                    2,
+                ),
             }
             for day in days_list
         ]
@@ -1420,7 +1462,22 @@ class AnalyticsService:
             ).scalar()
             or 0
         )
-        previous_revenue = round((previous_gross - previous_refunds) / 100, 2)
+        previous_chargebacks = await chargeback_totals(
+            db,
+            start=previous_start,
+            end=start,
+            currency="INR",
+            include_internal=include_internal,
+        )
+        previous_revenue = round(
+            (
+                previous_gross
+                - previous_refunds
+                - int(previous_chargebacks["total_minor"])
+            )
+            / 100,
+            2,
+        )
 
         trial_day = func.date_trunc("day", DeviceTrial.created_at).label("day")
         trial_rows = (

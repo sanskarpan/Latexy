@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.logging import get_logger
 from ..database import models
+from .admin_revenue_service import chargeback_totals
 from .analytics_definitions import cohort_context
 
 logger = get_logger(__name__)
@@ -266,6 +267,7 @@ def _point(day: date, row: Any) -> dict[str, Any]:
         "events": int(row.usage_events or 0),
         "gross_revenue_inr": _revenue_inr(gross),
         "refunds_inr": _revenue_inr(refunds),
+        "chargebacks_inr": 0.0,
         "revenue_inr": _revenue_inr(gross - refunds),
         "payments_count": int(row.payments_count or 0),
         "refunds_count": int(row.refunds_count or 0),
@@ -285,6 +287,7 @@ def _empty_point(day: date) -> dict[str, Any]:
         "events": 0,
         "gross_revenue_inr": 0.0,
         "refunds_inr": 0.0,
+        "chargebacks_inr": 0.0,
         "revenue_inr": 0.0,
         "payments_count": 0,
         "refunds_count": 0,
@@ -572,6 +575,26 @@ async def daily_series(
         _point(day, row_map[day]) if day in row_map else _empty_point(day)
         for day in (start_day + timedelta(days=offset) for offset in range(period_days))
     ]
+    # Chargebacks are not stored in the rollup table (they are a sparse,
+    # dispute-status-driven stream). Overlay the same Revenue-tab aggregate so
+    # the daily series and the Analytics revenue KPI reconcile exactly.
+    chargebacks = await chargeback_totals(
+        db,
+        start=start_at,
+        end=end_at,
+        currency="INR",
+        include_internal=include_internal,
+    )
+    chargeback_series = {
+        str(day): int(amount or 0)
+        for day, amount in chargebacks["series_minor"].items()
+    }
+    for point in series:
+        chargeback_minor = chargeback_series.get(point["date"], 0)
+        point["chargebacks_inr"] = _revenue_inr(chargeback_minor)
+        point["revenue_inr"] = round(
+            point["revenue_inr"] - point["chargebacks_inr"], 2
+        )
     descriptor = {
         **freshness,
         "reason": reason,
@@ -598,6 +621,9 @@ def _totals(series: list[dict[str, Any]]) -> dict[str, Any]:
             sum(point["gross_revenue_inr"] for point in series), 2
         ),
         "refunds_inr": round(sum(point["refunds_inr"] for point in series), 2),
+        "chargebacks_inr": round(
+            sum(point["chargebacks_inr"] for point in series), 2
+        ),
         "revenue_inr": round(sum(point["revenue_inr"] for point in series), 2),
         "sparse_days": sum(1 for point in series if point["sparse"]),
     }
@@ -634,6 +660,11 @@ async def daily_metrics_report(
             "payment_status_policy": (
                 "gross = paid/captured/succeeded/partially_refunded/refunded; "
                 "refunds subtract only succeeded rows in their own period"
+            ),
+            "chargeback_policy": (
+                "dispute/chargeback webhook events deduplicated by provider "
+                "resource and linked to the local payment; the linked amount is "
+                "subtracted from net revenue in the Revenue and Analytics views"
             ),
         },
         "rollup": {

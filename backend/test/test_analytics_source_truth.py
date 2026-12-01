@@ -893,6 +893,142 @@ class TestRefundAttribution:
 
 
 # --------------------------------------------------------------------------- #
+# #2318 — chargebacks agree between Revenue and Analytics                     #
+# --------------------------------------------------------------------------- #
+
+
+class TestChargebackTruth:
+    async def test_chargebacks_deduct_once_in_analytics_revenue_and_daily(
+        self, db_session: AsyncSession
+    ):
+        now = datetime.now(timezone.utc)
+        anchor = now - timedelta(days=1)
+        window_start = now - timedelta(days=3)
+        user_id = await _user(db_session)
+        dispute_ids: list[str] = []
+        try:
+            payment_id = await _payment(
+                db_session, user_id=user_id, amount=50000, created_at=anchor
+            )
+            provider_payment_id = (
+                await db_session.execute(
+                    text("SELECT provider_payment_id FROM payments WHERE id = :id"),
+                    {"id": payment_id},
+                )
+            ).scalar_one()
+
+            baseline_system = await analytics_service.get_system_analytics(
+                db_session, days=3
+            )
+            baseline_timeseries = await analytics_service.get_admin_timeseries(
+                db_session, days=3
+            )
+            baseline_revenue = await revenue_analytics(
+                db_session,
+                period_start=window_start,
+                period_end=now,
+                now=now,
+            )
+            baseline_daily = await admin_daily_metrics_service.daily_metrics_report(
+                db_session, days=3, now=now
+            )
+
+            # A retried/superseded dispute lifecycle must deduct exactly once.
+            for index, event_type in enumerate(("dispute.opened", "dispute.lost")):
+                event_id = str(uuid.uuid4())
+                dispute_ids.append(event_id)
+                await db_session.execute(
+                    text(
+                        "INSERT INTO billing_webhook_events "
+                        "(id, provider, event_id, event_type, event_resource_id, "
+                        "payload_sha256, status, attempts, received_at) "
+                        "VALUES (:id, 'dodo', :event_id, :event_type, :resource, "
+                        ":digest, 'processed', 1, :received)"
+                    ),
+                    {
+                        "id": event_id,
+                        "event_id": f"evt_{uuid.uuid4().hex[:16]}",
+                        "event_type": event_type,
+                        "resource": provider_payment_id,
+                        "digest": "a" * 64,
+                        "received": anchor + timedelta(milliseconds=index),
+                    },
+                )
+            await db_session.commit()
+
+            system = await analytics_service.get_system_analytics(db_session, days=3)
+            timeseries = await analytics_service.get_admin_timeseries(
+                db_session, days=3
+            )
+            revenue = await revenue_analytics(
+                db_session,
+                period_start=window_start,
+                period_end=now,
+                now=now,
+            )
+            daily = await admin_daily_metrics_service.daily_metrics_report(
+                db_session, days=3, now=now
+            )
+
+            assert (
+                system["chargebacks_inr"] - baseline_system["chargebacks_inr"]
+                == pytest.approx(500.0)
+            )
+            assert system["chargebacks_count"] - baseline_system["chargebacks_count"] == 1
+            assert (
+                system["total_revenue_inr"] - baseline_system["total_revenue_inr"]
+                == pytest.approx(-500.0)
+            )
+
+            # Revenue keeps refunds and chargebacks separate: gross/refunded are
+            # unchanged, while the net-after-chargebacks view drops by 500.
+            assert revenue["chargebacks_minor"] - baseline_revenue["chargebacks_minor"] == 50000
+            assert revenue["net_revenue_minor"] - baseline_revenue["net_revenue_minor"] == 0
+            assert (
+                revenue["net_revenue_after_chargebacks_minor"]
+                - baseline_revenue["net_revenue_after_chargebacks_minor"]
+                == -50000
+            )
+
+            timeseries_chargebacks = sum(
+                point["chargebacks_inr"] for point in timeseries
+            ) - sum(point["chargebacks_inr"] for point in baseline_timeseries)
+            timeseries_net = sum(point["revenue_inr"] for point in timeseries) - sum(
+                point["revenue_inr"] for point in baseline_timeseries
+            )
+            assert timeseries_chargebacks == pytest.approx(500.0)
+            assert timeseries_net == pytest.approx(-500.0)
+
+            assert (
+                daily["totals"]["chargebacks_inr"]
+                - baseline_daily["totals"]["chargebacks_inr"]
+                == pytest.approx(500.0)
+            )
+            assert (
+                daily["totals"]["revenue_inr"]
+                - baseline_daily["totals"]["revenue_inr"]
+                == pytest.approx(-500.0)
+            )
+            # The cross-dashboard contract: Revenue's net-after-chargebacks
+            # movement equals the Analytics revenue KPI movement.
+            assert (
+                revenue["net_revenue_after_chargebacks_minor"]
+                - baseline_revenue["net_revenue_after_chargebacks_minor"]
+            ) / 100 == pytest.approx(
+                system["total_revenue_inr"] - baseline_system["total_revenue_inr"],
+                abs=0.01,
+            )
+        finally:
+            if dispute_ids:
+                await db_session.execute(
+                    text("DELETE FROM billing_webhook_events WHERE id = ANY(CAST(:ids AS uuid[]))"),
+                    {"ids": dispute_ids},
+                )
+                await db_session.commit()
+            await _cleanup(db_session, [user_id])
+
+
+# --------------------------------------------------------------------------- #
 # #2306 — trial conversion is converted / eligible, capped at 100%           #
 # --------------------------------------------------------------------------- #
 
