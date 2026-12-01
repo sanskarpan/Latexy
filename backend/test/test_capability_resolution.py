@@ -301,7 +301,13 @@ async def test_config_route_includes_quotas_by_default(monkeypatch):
 
     result = await routes.get_entitlements_for_user(db=AsyncMock(), user_id="user-1")
 
-    assert result == {"features": features, "quotas": quota_payload}
+    assert result == {
+        "features": features,
+        "plan": "free",
+        "plan_family": "free",
+        "plan_sku": None,
+        "quotas": quota_payload,
+    }
     resolve_plan.assert_awaited_once()
     quota.assert_awaited_once_with("user-1", "basic")
 
@@ -323,7 +329,12 @@ async def test_config_route_can_skip_quota_work_without_changing_features(monkey
         db=AsyncMock(), user_id="user-1", include_quotas=False,
     )
 
-    assert result == {"features": features}
+    assert result == {
+        "features": features,
+        "plan": "free",
+        "plan_family": "free",
+        "plan_sku": None,
+    }
     quota.assert_not_awaited()
     resolve_plan.assert_not_awaited()
 

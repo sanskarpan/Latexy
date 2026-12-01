@@ -482,11 +482,12 @@ class TestCountryCapture:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", True)
+        marker = f"privacy_country_{uuid.uuid4().hex[:12]}"
         response = await client.post(
             "/analytics/track",
             json={
-                "event_type": "privacy_test_country_capture",
-                "metadata": {"country": "ZZ", "screen": "desktop"},
+                "event_type": "share_viewed",
+                "metadata": {"country": "ZZ", "screen": marker},
             },
             headers={"CF-IPCountry": "in", "User-Agent": IPHONE_SAFARI},
         )
@@ -495,13 +496,16 @@ class TestCountryCapture:
         row = (
             (
                 await db_session.execute(
-                    select(UsageAnalytics).where(UsageAnalytics.action == "privacy_test_country_capture")
+                    select(UsageAnalytics).where(
+                        UsageAnalytics.action == "share_viewed",
+                        UsageAnalytics.event_metadata["screen"].as_string() == marker,
+                    )
                 )
             )
             .scalars()
             .one()
         )
-        assert row.event_metadata == {"screen": "desktop", "country": "IN"}
+        assert row.event_metadata == {"screen": marker, "country": "IN"}
 
     async def test_page_view_captures_country_and_bounded_device(
         self,
@@ -537,9 +541,13 @@ class TestCountryCapture:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", True)
+        marker = f"privacy_country_{uuid.uuid4().hex[:12]}"
         response = await client.post(
             "/analytics/track",
-            json={"event_type": "privacy_test_invalid_country"},
+            json={
+                "event_type": "upgrade_clicked",
+                "metadata": {"screen": marker},
+            },
             headers={"CF-IPCountry": "XX"},
         )
 
@@ -547,7 +555,10 @@ class TestCountryCapture:
         row = (
             (
                 await db_session.execute(
-                    select(UsageAnalytics).where(UsageAnalytics.action == "privacy_test_invalid_country")
+                    select(UsageAnalytics).where(
+                        UsageAnalytics.action == "upgrade_clicked",
+                        UsageAnalytics.event_metadata["screen"].as_string() == marker,
+                    )
                 )
             )
             .scalars()

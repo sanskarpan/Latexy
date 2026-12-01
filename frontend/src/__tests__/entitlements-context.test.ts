@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-type Value = { features: Record<string, boolean>; can: (key: string) => boolean; loading: boolean; loaded: boolean; error: string | null; refresh: () => void }
+type Value = { features: Record<string, boolean>; plan: string | null; can: (key: string) => boolean; loading: boolean; loaded: boolean; error: string | null; refresh: () => void }
 type Session = { data: { user: { id: string } } | null; isPending: boolean; error: unknown }
 
 async function harness() {
@@ -68,6 +68,28 @@ describe('identity-scoped feature availability', () => {
     expect(h.render().can('d01')).toBe(false)
     expect(h.render().can('c06')).toBe(true)
     expect(h.render().can('unregistered')).toBe(false)
+  })
+  it('exposes the effective plan family for analytics and clears it on failure', async () => {
+    const h = await harness()
+    h.getEntitlements.mockResolvedValue({ features: { d01: true }, plan_family: 'pro' })
+    h.render(); h.fetch(); await flush()
+    expect(h.render().plan).toBe('pro')
+
+    // A plan change is surfaced on the next refresh so the analytics provider
+    // can re-identify the person.
+    h.getEntitlements.mockResolvedValue({ features: { d01: true }, plan: 'team' })
+    h.background(); h.render(); h.fetch(); await flush()
+    expect(h.render().plan).toBe('team')
+
+    h.getEntitlements.mockRejectedValue(new Error('offline'))
+    h.background(); h.render(); h.fetch(); await flush()
+    expect(h.render().plan).toBeNull()
+  })
+  it('rejects a plan label outside the known families', async () => {
+    const h = await harness()
+    h.getEntitlements.mockResolvedValue({ features: {}, plan_family: 'enterprise-plus' })
+    h.render(); h.fetch(); await flush()
+    expect(h.render().plan).toBeNull()
   })
   it('invalidates old grants during render on account switch before effects run', async () => {
     const h = await harness(); h.getEntitlements.mockResolvedValue({ features: { d01: true } })

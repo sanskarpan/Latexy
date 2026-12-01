@@ -38,6 +38,7 @@ from ..services.latex_compiler import latex_compiler
 from ..services.latex_service import latex_service
 from ..services.llm_service import llm_service
 from ..services.payment_service import payment_service
+from ..services.posthog_service import posthog_service
 from ..services.redis_capacity_service import redis_capacity_service
 from ..services.trial_service import TRIAL_LIMIT as _TRIAL_LIMIT
 from ..services.trial_service import get_trial_limit_for_user, trial_service
@@ -593,7 +594,16 @@ async def get_entitlements_for_user(
     snapshot = await entitlement_service.effective_snapshot(user_id, db)
     if not snapshot["available"]:
         raise HTTPException(status_code=503, detail="Feature availability is temporarily unavailable. Your saved data remains accessible.")
-    payload: dict = {"features": snapshot["features"]}
+    payload: dict = {
+        "features": snapshot["features"],
+        # Effective identity properties for analytics person segmentation. The
+        # family is the stable free/basic/pro/byok/team bucket; the concrete SKU
+        # is included only when the caller is authenticated.
+        "plan": snapshot.get("plan_family") or "free",
+        "plan_family": snapshot.get("plan_family") or "free",
+    }
+    if user_id:
+        payload["plan_sku"] = snapshot.get("plan")
     if user_id and include_quotas:
         payload["quotas"] = await entitlement_service.quota_snapshot(user_id, await _resolve_user_plan(db, user_id))
     return payload
@@ -1981,6 +1991,19 @@ async def _record_resume_view(
         )
         db.add(view)
         await db.commit()
+
+        # Public share views are attributed to the document owner, so the
+        # person-scoped PostHog mirror carries no viewer identity.
+        posthog_service.capture_event(
+            user_id=owner_user_id,
+            event_type="share_viewed",
+            metadata={
+                "resume_id": resume_id,
+                "country": country_code,
+                "referrer_host": referrer,
+                "surface": "share",
+            },
+        )
 
         # The notification corresponds to a durable analytics row, never to a
         # mere request. Its worker checks the owner's opt-in before sending.
