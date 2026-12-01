@@ -183,7 +183,7 @@ async def test_accepted_derived_anonymous_share_returns_pdf_without_compilation(
 
             response = await public_share()
             assert response.is_anonymous is True
-            assert response.pdf_url == f"https://storage.example/{manifest.pdf.key}?ttl=3600"
+            assert response.pdf_url == f"https://storage.example/{manifest.pdf.key}?ttl=60"
             assert response.pdf_url is not None
 
             # Current source is rechecked on every public request.

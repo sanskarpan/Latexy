@@ -116,9 +116,14 @@ def _anonymous_share_is_fenced(routes: str, resume_routes: str) -> bool:
         'manifest.branch != "draft"',
         "await serve_artifact(", "artifact_id=manifest.artifact_id", "export=True",
         'response.body.startswith(b"%PDF-")',
-        "return generate_presigned_url(manifest.pdf.key, ttl=3600)",
+        "return generate_presigned_url(",
+        "manifest.pdf.key",
     )
     if not all(token in helper for token in required):
+        return False
+    # Recovery sources before the revocation fix presign for one hour; the
+    # fixed source uses the bounded setting. Reject any other/unbounded form.
+    if not ("ttl=3600" in helper or "ttl=settings.SHARE_PDF_URL_TTL_SECONDS" in helper):
         return False
     try:
         export_call = any(

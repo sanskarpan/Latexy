@@ -587,7 +587,7 @@ class TestJobCancellation:
         job_id = submit.json()["job_id"]
 
         denied = await client.delete(f"/jobs/{job_id}")
-        assert denied.status_code == 403
+        assert denied.status_code == 404
 
         allowed = await client.delete(f"/jobs/{job_id}", headers=auth_headers)
         assert allowed.status_code == 200

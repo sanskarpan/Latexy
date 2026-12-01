@@ -4,7 +4,7 @@ Tests for Feature 75 — Bulk Apply Package.
 Covers:
   - Batch of 3 jobs → 3 separate variant resumes created (mock LLM / infra)
   - jobs list with 11 entries → 422
-  - Non-owned resume_id → 403
+  - Non-owned resume_id → 404 (uniform not-found)
   - GET /jobs/batch/{batch_id} returns correct per-job status
 """
 
@@ -155,15 +155,15 @@ class TestBatchTailorEndpoint:
         )
         assert resp.status_code == 422
 
-    async def test_non_owned_resume_returns_403(self, client: AsyncClient, auth_headers: dict):
-        """Using a resume_id the authenticated user does not own should return 403."""
+    async def test_non_owned_resume_returns_404(self, client: AsyncClient, auth_headers: dict):
+        """A resume the user does not own is indistinguishable from a missing one."""
         with _patch_infra()[0], _patch_infra()[1]:
             resp = await client.post(
                 "/jobs/batch",
                 headers=auth_headers,
                 json={"resume_id": "00000000-0000-0000-0000-000000000000", "jobs": [_make_job()]},
             )
-        assert resp.status_code == 403
+        assert resp.status_code == 404
 
     async def test_get_batch_status_returns_job_list(
         self, client: AsyncClient, auth_headers: dict
