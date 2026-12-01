@@ -8403,13 +8403,15 @@ class ApiClient {
     // The envelope is the owner-scoped identity boundary. A stale/corrupt
     // nested payload must not be relabeled as the requested job before
     // useJobStream validates the recovered result.
+    const nestedErrorCode = typeof raw.result?.error_code === 'string' ? raw.result.error_code : undefined
+    const nestedErrorClass = typeof raw.result?.error_class === 'string' ? raw.result.error_class : undefined
     return {
       ...(raw.result || {}),
       success: raw.success,
       job_id: raw.job_id,
       error: raw.error,
-      error_code: raw.error_code,
-      error_class: raw.error_class,
+      error_code: raw.error_code ?? nestedErrorCode,
+      error_class: raw.error_class ?? nestedErrorClass,
     } as JobResultResponse
   }
 
