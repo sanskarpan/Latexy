@@ -432,6 +432,10 @@ CAPABILITY_SCHEMA_COLUMNS = {
             "last_alerted_at", "alert_count", "created_at", "updated_at",
         },
     },
+    "0110_analytics_cohort": {
+        "users": {"is_test_account"},
+        "usage_analytics": {"is_test_event"},
+    },
 }
 
 
