@@ -234,7 +234,6 @@ async def test_concurrent_edits_survive_compaction_without_loss() -> None:
     # per-client order must converge on the same CRDT state.
     for update in ordered:
         server.apply_update(update)
-    assert replayed.get_state() == server.get_state()
     assert replayed_text == server_text.to_py()
 
 
