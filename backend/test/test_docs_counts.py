@@ -22,6 +22,17 @@ def test_launch_checklist_registry_counts_match_code():
     assert "144 switches" not in text
 
 
+def test_api_surface_inventory_is_linked_and_readme_routes_are_current():
+    docs_map = _read("docs/README.md")
+    readme = _read("README.md")
+
+    assert "(API_SURFACE.md)" in docs_map
+    assert "docs/API_SURFACE.md" in readme
+    # The BYOK write route is /byok/api-keys; /byok/keys never existed.
+    assert "/byok/api-keys" in readme
+    assert "/byok/keys" not in readme
+
+
 def test_template_counts_match_source_catalog():
     template_count = len(list(_TEMPLATE_DIR.rglob("*.tex")))
     assert template_count == 61

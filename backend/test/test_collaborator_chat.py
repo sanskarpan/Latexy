@@ -361,15 +361,29 @@ async def test_chat_backpressure_fans_out_slow_peers_concurrently() -> None:
 
 
 class _ChatRateRedis:
-    def __init__(self) -> None:
-        self.counts: dict[str, int] = {}
+    """Minimal token bucket mirroring the Lua contract for an instant burst."""
 
-    async def eval(self, script: str, key_count: int, key: str, window: int) -> int:
+    def __init__(self) -> None:
+        self.tokens: dict[str, float] = {}
+
+    async def eval(
+        self,
+        script: str,
+        key_count: int,
+        key: str,
+        capacity: int,
+        refill: float,
+        ttl: int,
+    ) -> int:
         assert script == collab._CHAT_RATE_LUA
         assert key_count == 1
-        assert window == int(collab._CHAT_RATE_WINDOW_SECONDS)
-        self.counts[key] = self.counts.get(key, 0) + 1
-        return self.counts[key]
+        assert capacity == collab._CHAT_MESSAGES_PER_WINDOW
+        assert refill == pytest.approx(collab._CHAT_TOKEN_REFILL_PER_SECOND)
+        assert ttl == collab._CHAT_RATE_KEY_TTL_SECONDS
+        tokens = self.tokens.get(key, float(capacity))
+        allowed = tokens >= 1
+        self.tokens[key] = tokens - 1 if allowed else tokens
+        return 1 if allowed else 0
 
 
 @pytest.mark.asyncio
@@ -382,7 +396,7 @@ async def test_chat_rate_limit_is_shared_by_user_and_resume_across_connections()
         ]
 
     assert results == [True] * collab._CHAT_MESSAGES_PER_WINDOW + [False]
-    assert len(redis.counts) == 1
+    assert len(redis.tokens) == 1
 
 
 @pytest.mark.asyncio
@@ -417,22 +431,21 @@ class _Result:
     def __init__(self, value):
         self.value = value
 
-    def scalar_one_or_none(self):
+    def one_or_none(self):
         return self.value
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", ["owner", "collaborator", "removed", "missing", "db_error"])
 async def test_chat_access_rechecks_owner_and_collaborator_acl(case: str) -> None:
-    resume = MagicMock(user_id="owner") if case != "missing" else None
-    collaborator = MagicMock() if case == "collaborator" else None
     db = AsyncMock()
     if case == "db_error":
         db.execute.side_effect = RuntimeError("database unavailable")
     elif case == "missing":
         db.execute.return_value = _Result(None)
     else:
-        db.execute.side_effect = [_Result(resume), _Result(collaborator)]
+        collaborator_id = "member" if case == "collaborator" else None
+        db.execute.return_value = _Result(("owner", collaborator_id))
 
     @asynccontextmanager
     async def session():

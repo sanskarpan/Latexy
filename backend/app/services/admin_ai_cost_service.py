@@ -1120,7 +1120,11 @@ async def ai_cost_snapshot(
     plan = (plan or "").strip().lower() or None
     feature = (feature or "").strip().lower() or None
     persona = (persona or "").strip().lower() or None
-    display_start = now - timedelta(days=days)
+    from .analytics_definitions import utc_day_window
+
+    _start_day, _end_day, display_start, _display_end, days = utc_day_window(
+        days, now=now
+    )
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     baseline_days = max(1, int(settings.ADMIN_AI_ANOMALY_BASELINE_DAYS or 14))
     baseline_start = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=baseline_days)

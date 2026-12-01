@@ -29,14 +29,45 @@ async def test_missing_and_existing_tenant_return_the_same_non_disclosing_respon
     await db_session.commit()
     missing_id = str(uuid4())
 
-    for path in ("members", "billing"):
+    def assert_same_denial(existing, missing, probe: str, expected_message=None) -> None:
+        assert existing.status_code == missing.status_code == 403, (
+            probe, existing.text, missing.text
+        )
+        existing_error = existing.json()["error"]
+        missing_error = missing.json()["error"]
+        assert existing_error["message"] == missing_error["message"], (
+            probe, existing.text, missing.text
+        )
+        assert existing_error["code"] == missing_error["code"], (
+            probe, existing.text, missing.text
+        )
+        if expected_message is not None:
+            assert existing_error["message"] == expected_message
+
+    owner_denial = "Access denied: owner or admin required"
+    for path in ("members", "billing", "stats", "cohorts", "domain/health"):
         existing = await client.get(f"/tenants/{tenant_id}/{path}", headers=auth_headers)
         missing = await client.get(f"/tenants/{missing_id}/{path}", headers=auth_headers)
-        assert existing.status_code == missing.status_code == 403, (path, existing.text, missing.text)
-        assert existing.json()["error"]["message"] == missing.json()["error"]["message"] == (
-            "Access denied: owner or admin required"
-        )
-        assert existing.json()["error"]["code"] == missing.json()["error"]["code"] == "http_error"
+        assert_same_denial(existing, missing, path, owner_denial)
+
+    # Capability-gated writes deny a Free caller before the tenant lookup. The
+    # two responses must still be indistinguishable, whichever gate answers.
+    invite_body = {"email": "probe@example.com", "role": "member"}
+    invite_existing = await client.post(
+        f"/tenants/{tenant_id}/members/invite", headers=auth_headers, json=invite_body
+    )
+    invite_missing = await client.post(
+        f"/tenants/{missing_id}/members/invite", headers=auth_headers, json=invite_body
+    )
+    assert_same_denial(invite_existing, invite_missing, "members/invite")
+
+    leave_existing = await client.delete(f"/tenants/{tenant_id}/membership", headers=auth_headers)
+    leave_missing = await client.delete(f"/tenants/{missing_id}/membership", headers=auth_headers)
+    assert_same_denial(leave_existing, leave_missing, "membership", owner_denial)
+
+    verify_existing = await client.post(f"/tenants/{tenant_id}/domain/verify", headers=auth_headers)
+    verify_missing = await client.post(f"/tenants/{missing_id}/domain/verify", headers=auth_headers)
+    assert_same_denial(verify_existing, verify_missing, "domain/verify")
 
     invalid = await client.get("/tenants/not-a-uuid/members", headers=auth_headers)
     assert invalid.status_code == 403

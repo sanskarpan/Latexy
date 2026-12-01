@@ -832,7 +832,17 @@ class Settings(BaseSettings):
                 )
         if configured_any:
             frontend = urlsplit(self.FRONTEND_URL or "")
-            if frontend.hostname in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}:
+            frontend_host = (frontend.hostname or "").lower()
+            if (
+                frontend.scheme not in {"http", "https"}
+                or not frontend_host
+                or frontend.username is not None
+                or frontend.password is not None
+            ):
+                errors.append(
+                    "FRONTEND_URL must be an absolute http(s) URL when integrations are configured"
+                )
+            elif frontend_host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}:
                 errors.append("FRONTEND_URL must not point at localhost when integrations are configured")
         return errors
 

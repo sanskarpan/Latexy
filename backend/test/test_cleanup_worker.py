@@ -1155,6 +1155,31 @@ class TestPruneOrphanedCompilationObjects:
 
         assert result["minio_objects_scanned"] == 1
         assert result["minio_objects_pruned"] == 1
+        assert result["bytes_reclaimed"] == 1234
+
+
+def test_modal_admin_cleanup_spawns_the_initialized_worker_wrapper(monkeypatch):
+    """CLEAN-01: the admin path must route through Modal and report reclaim."""
+    from unittest.mock import MagicMock
+
+    from app.workers import cleanup_worker as cw
+
+    monkeypatch.setenv("DEPLOY_TARGET", "modal")
+    spawn = MagicMock()
+    monkeypatch.setattr("app.core.modal_dispatch.spawn", spawn)
+
+    job_id = cw.submit_expired_jobs_cleanup(max_age_hours=12, batch_size=25)
+
+    assert job_id.startswith("job_cleanup_")
+    spawn.assert_called_once_with(
+        "run_cleanup_task",
+        {
+            "task_type": "expired_jobs",
+            "max_age_hours": 12,
+            "batch_size": 25,
+            "metadata": None,
+        },
+    )
 
 
 # ── Orphan prune: same-database verification ─────────────────────────────────

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -279,6 +280,41 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
             },
         )
 
+    async def dead_letters() -> dict[str, Any] | None:
+        """Alert when tasks have exhausted retries and no operator has resolved them."""
+        from ..core.redis import get_sync_redis_client
+        from . import dlq_service
+
+        try:
+            summary = await asyncio.wait_for(
+                asyncio.to_thread(
+                    dlq_service.list_entries,
+                    get_sync_redis_client(),
+                    limit=1,
+                ),
+                timeout=2.0,
+            )
+        except Exception:  # noqa: BLE001 - the rule loop isolates/logs failures
+            return None
+        total = int(summary.get("total_entries") or 0)
+        if total <= 0:
+            return None
+        return _signal(
+            kind="queue.dead_letters",
+            severity="high",
+            owner="Platform",
+            title="Dead-letter queue has failed tasks",
+            dedupe_key="queue.dead_letters",
+            payload={
+                "count": total,
+                "tasks": int(summary.get("total_tasks") or 0),
+                "retryable_entries": sum(
+                    int(task.get("retryable_entries") or 0)
+                    for task in summary.get("tasks") or []
+                ),
+            },
+        )
+
     async def queue_backlog() -> list[dict[str, Any]]:
         # Aggregate-only: latest sampled depth/age per queue. No payloads and
         # no broker/Redis credentials cross this boundary.
@@ -345,6 +381,38 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
             },
         )
 
+    async def analytics_rollup_freshness() -> dict[str, Any] | None:
+        # The daily rollup is read-only optimisation, but a missing/stale
+        # snapshot silently forces every dashboard back to base tables. This
+        # signal makes that operational failure page-visible. Payload is
+        # aggregate-only: no user ids, content or query text.
+        from .admin_daily_metrics_service import daily_metrics_freshness
+
+        freshness = await daily_metrics_freshness(db, now=now)
+        if freshness["fresh"]:
+            return None
+        reason = str(freshness.get("reason") or "unknown")
+        return _signal(
+            kind="analytics.rollup_stale",
+            severity="high" if reason != "stale" else "medium",
+            owner="Analytics",
+            title=(
+                "Daily analytics rollup has never been populated"
+                if reason == "no_rollup"
+                else "Daily analytics rollup is stale"
+            ),
+            dedupe_key="analytics.rollup_stale",
+            payload={
+                "reason": reason,
+                "last_refreshed_at": freshness.get("last_refreshed_at"),
+                "age_seconds": freshness.get("age_seconds"),
+                "stale_after_seconds": freshness.get("stale_after_seconds"),
+                "rollup_rows": freshness.get("rollup_rows", 0),
+                "coverage_start": freshness.get("coverage_start"),
+                "coverage_end": freshness.get("coverage_end"),
+            },
+        )
+
     rules = (
         ("billing.webhook_failures", webhook_failures),
         ("billing.failed_payments", failed_payments),
@@ -353,10 +421,12 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
         ("billing.plan_health", plan_health),
         ("email.delivery", email_delivery),
         ("jobs.stuck", stuck_jobs),
+        ("queue.dead_letters", dead_letters),
         ("queue.backlog", queue_backlog),
         ("spend.caps", spend_signals),
         ("domains.unverified", unverified_domains),
         ("capacity.redis", redis_capacity),
+        ("analytics.rollup_stale", analytics_rollup_freshness),
     )
     for rule_name, rule in rules:
         try:

@@ -791,6 +791,7 @@ export interface AdminAnalyticsTimeseriesPoint {
   failed_compilations: number
   optimizations: number
   events: number
+  chargebacks_inr?: number
   revenue_inr: number
 }
 
@@ -1183,6 +1184,43 @@ export interface AdminQueueMetricsResponse {
   throughput: Record<string, AdminQueueThroughputPoint[]>
 }
 
+export interface AdminDlqEntry {
+  task_name: string
+  task_id: string | null
+  job_id: string | null
+  retries: number | null
+  max_retries: number | null
+  exception_type: string | null
+  error: string
+  timestamp: number | null
+  args: string | null
+  kwargs: string | null
+  retryable: boolean
+  retry_kwargs?: Record<string, string | number>
+}
+
+export interface AdminDlqTask {
+  task_name: string
+  depth: number
+  retryable_entries: number
+}
+
+export interface AdminDlqResponse {
+  sampled_at: string
+  entries: AdminDlqEntry[]
+  tasks: AdminDlqTask[]
+  total_tasks: number
+  total_entries: number
+}
+
+export interface AdminDlqMutationResponse {
+  success: boolean
+  retried?: boolean
+  resolved: boolean
+  task_name: string
+  task_id: string
+}
+
 export type AdminStuckJobAction = 'retry' | 'cancel' | 'fence'
 
 export interface AdminStuckJobItem {
@@ -1563,6 +1601,7 @@ export interface AdminDailyMetricsPoint {
   events: number
   gross_revenue_inr: number
   refunds_inr: number
+  chargebacks_inr?: number
   revenue_inr: number
   payments_count: number
   refunds_count: number
@@ -1582,6 +1621,7 @@ export interface AdminDailyMetricsTotals {
   refunds_count: number
   gross_revenue_inr: number
   refunds_inr: number
+  chargebacks_inr?: number
   revenue_inr: number
   sparse_days: number
 }
@@ -1635,6 +1675,8 @@ export interface AdminAnalyticsOverviewResponse {
     total_optimizations: number
     active_subscriptions: number
     total_revenue_inr: number
+    chargebacks_inr?: number
+    chargebacks_count?: number
     trial_users: number
     conversion_rate: number
     paid_conversions?: number
@@ -11836,6 +11878,28 @@ class ApiClient {
 
   async getAdminOperationsQueues(): Promise<AdminQueueMetricsResponse> {
     return this.request<AdminQueueMetricsResponse>('/admin/operations/queues')
+  }
+
+  async getAdminOperationsDlq(params: { taskName?: string; limit?: number } = {}): Promise<AdminDlqResponse> {
+    const qs = new URLSearchParams()
+    if (params.taskName) qs.set('task_name', params.taskName)
+    if (params.limit) qs.set('limit', String(params.limit))
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminDlqResponse>(`/admin/operations/dlq${suffix}`)
+  }
+
+  async retryAdminDlqEntry(taskName: string, taskId: string): Promise<AdminDlqMutationResponse> {
+    return this.request<AdminDlqMutationResponse>(
+      `/admin/operations/dlq/${encodeURIComponent(taskName)}/${encodeURIComponent(taskId)}/retry`,
+      { method: 'POST' },
+    )
+  }
+
+  async resolveAdminDlqEntry(taskName: string, taskId: string): Promise<AdminDlqMutationResponse> {
+    return this.request<AdminDlqMutationResponse>(
+      `/admin/operations/dlq/${encodeURIComponent(taskName)}/${encodeURIComponent(taskId)}/resolve`,
+      { method: 'POST' },
+    )
   }
 
   async getAdminArtifactLifecycle(): Promise<AdminArtifactLifecycleReport> {

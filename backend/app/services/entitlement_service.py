@@ -282,8 +282,16 @@ class EffectivePlanState:
 
     @property
     def display_status(self) -> str:
+        # A linked provider row is authoritative when it exists. The
+        # denormalized ``users.subscription_status`` can lag a webhook, and
+        # showing "active" for a provider-cancelled/past-due term (or a stale
+        # "active" label during a trial) would contradict the plan and quotas
+        # resolved from the same authority.
         if self.is_trialing:
             return "trialing"
+        provider_status = (self.provider_status or "").strip().lower()
+        if provider_status:
+            return provider_status
         if self.subscription_status:
             return self.subscription_status
         return "active" if self.effective_plan != "free" else "inactive"
@@ -805,6 +813,9 @@ class EntitlementService:
                             stored_plan="team_member", effective_plan="team",
                             status=status, provider_status=status, provider_plan=subscription_plan,
                             current_period_end=period_end, is_trialing=True,
+                            # Never surface the internal membership marker as a
+                            # trial SKU; the trialed product is Team.
+                            trial_plan=subscription_plan,
                             trial_ends_at=period_end, reason="team_trial_active",
                         )
                     if status in {"past_due", "cancel_scheduled"} and period_end is not None and period_end > now:
@@ -834,7 +845,11 @@ class EntitlementService:
         inverted by this projection so an operator can never read a live feature
         as "on" while intending a kill.
         """
-        blob = await self._get_blob()
+        blob = (
+            _blob_from_rows((await db.execute(_snapshot_query())).all())
+            if db is not None
+            else await self._get_blob()
+        )
         registry = [
             {"key": f.key, "label": f.label, "category": f.category,
              "description": f.description, "gateable": f.gateable,

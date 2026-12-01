@@ -910,10 +910,6 @@ SCHEDULE_WAIVERS = {
     # cost more than the metric is worth; queue depth is meaningless there anyway,
     # since Modal does not use the Celery broker to dispatch.
     "sample-queue-depths": "Celery-broker-specific metric; no broker on Modal",
-    # The daily metrics rollup is a read optimisation only. The admin payload
-    # falls back to base tables and labels itself when the rollup is stale, so
-    # Modal needs no extra scheduled function (and its schedule budget is full).
-    "refresh-daily-metrics": "Read optimisation with base-table fallback; no Celery beat on Modal",
 }
 
 
@@ -1088,6 +1084,7 @@ def test_health_runner_is_unscheduled_and_all_maintenance_runners_are_registered
         "scheduled_tracker_notifications",
         "scheduled_comment_mention_recovery",
         "scheduled_document_email_recovery",
+        "run_scheduled_daily_metrics_refresh",
     }
     assert maintenance_runners <= set(functions)
 
@@ -1192,6 +1189,7 @@ def test_modal_scheduled_fanouts_attempt_both_children_and_signal_spawn_failures
     expected = {
         "scheduled_five_minute_maintenance": (
             "run_scheduled_health_check",
+            "run_scheduled_daily_metrics_refresh",
             "scheduled_tracker_notifications",
             "run_scheduled_admin_alert_evaluation",
         ),
@@ -1230,6 +1228,7 @@ def test_modal_scheduled_fanouts_isolate_each_child_spawn():
     expected = {
         "scheduled_five_minute_maintenance": (
             "run_scheduled_health_check",
+            "run_scheduled_daily_metrics_refresh",
             "scheduled_tracker_notifications",
             "run_scheduled_admin_alert_evaluation",
         ),
@@ -1240,7 +1239,7 @@ def test_modal_scheduled_fanouts_isolate_each_child_spawn():
         ),
     }
     expected_try_counts = {
-        "scheduled_five_minute_maintenance": 3,
+        "scheduled_five_minute_maintenance": 4,
         "scheduled_minute_recovery": 4,  # reaper + three recovery/sampling branches
     }
     for wrapper_name, children in expected.items():
@@ -1447,6 +1446,43 @@ def test_minute_recovery_spawns_the_fast_job_reaper():
         and isinstance(sub.func, ast.Name)
         and sub.func.id == "_init_worker_redis"
         for sub in ast.walk(reaper_runner)
+    )
+
+
+def test_five_minute_maintenance_spawns_daily_metrics_refresh():
+    """The production scheduler must run the daily rollup on Modal."""
+    tree = _parse(MODAL_APP)
+    wrapper = next(
+        node for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "scheduled_five_minute_maintenance"
+    )
+    refresh_spawns = [
+        node
+        for node in ast.walk(wrapper)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "spawn"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "run_scheduled_daily_metrics_refresh"
+    ]
+    assert len(refresh_spawns) == 1
+    runner = next(
+        node for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "run_scheduled_daily_metrics_refresh"
+    )
+    assert any(
+        isinstance(sub, ast.Call)
+        and isinstance(sub.func, ast.Name)
+        and sub.func.id == "_init_worker_redis"
+        for sub in ast.walk(runner)
+    )
+    assert any(
+        isinstance(sub, ast.ImportFrom)
+        and sub.module == "app.workers.cleanup_worker"
+        and any(alias.name == "refresh_daily_metrics_task" for alias in sub.names)
+        for sub in ast.walk(runner)
     )
 
 

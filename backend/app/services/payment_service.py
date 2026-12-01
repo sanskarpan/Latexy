@@ -675,11 +675,12 @@ class PaymentService:
             logger.warning("Subscription display metadata unavailable", exc_info=True)
 
         trial_active = state.is_trialing
-        trial_expired = (
-            not trial_active
-            and state.trial_ends_at is not None
-            and state.trial_ends_at <= datetime.now(timezone.utc)
-        )
+        # The resolver's reason is authoritative. Historical trial dates stay on
+        # an account after conversion, so a date comparison would keep showing a
+        # conversion prompt to a paid customer. Conversely an explicitly
+        # trialing account with no stored end date resolves to Free and still
+        # needs the expired-trial prompt.
+        trial_expired = state.reason == "trial_expired"
         trial_plan_id = state.trial_plan or (stored_plan_id if stored_plan_id != "free" else None)
         conversion_visible = trial_active or trial_expired
         if trial_active:
@@ -713,10 +714,12 @@ class PaymentService:
                 "Your payment needs attention. Paid access continues until "
                 f"{state.grace_ends_at.date().isoformat()}."
             )
+        elif state.effective_plan == "free":
+            # A scheduled cancellation whose paid term already ended is no
+            # longer "scheduled"; enforcement is Free now.
+            dunning_message = "Your paid access has ended. Choose a plan to restore it."
         elif state.subscription_status == "cancel_scheduled":
             dunning_message = "Your subscription is scheduled to end. Choose a plan to keep paid features."
-        elif state.effective_plan == "free":
-            dunning_message = "Your paid access has ended. Choose a plan to restore it."
         else:
             dunning_message = "Billing needs attention. Review your subscription details."
         dunning = {

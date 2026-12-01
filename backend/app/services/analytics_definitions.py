@@ -30,7 +30,7 @@ any helper in this module.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Sequence
 
 from sqlalchemy import Select, and_, func, or_, select
@@ -43,6 +43,61 @@ User = models.User
 Payment = models.Payment
 PaymentRefund = models.PaymentRefund
 Subscription = models.Subscription
+
+# --------------------------------------------------------------------------- #
+# Time windows                                                                 #
+# --------------------------------------------------------------------------- #
+
+MAX_REPORT_DAYS = 365
+
+
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def utc_day_window(
+    days: int, *, now: datetime | None = None
+) -> tuple[date, date, datetime, datetime, int]:
+    """Return the one ``days=N`` window every dashboard must share.
+
+    The window is ``N`` inclusive UTC calendar days ending today. ``start_at``
+    is midnight of the first day and ``end_at`` is midnight after the last day,
+    so callers use a half-open ``[start_at, end_at)`` filter. This is the same
+    definition the daily rollup writes, which is why a rolling ``now - N*24h``
+    start must never be used for a days-based admin payload.
+    """
+    current = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    period_days = max(1, min(int(days), MAX_REPORT_DAYS))
+    end_day = current.date()
+    start_day = end_day - timedelta(days=period_days - 1)
+    start_at = datetime.combine(start_day, time.min, tzinfo=timezone.utc)
+    end_at = datetime.combine(end_day + timedelta(days=1), time.min, tzinfo=timezone.utc)
+    return start_day, end_day, start_at, end_at, period_days
+
+
+def previous_utc_day_window(
+    days: int, *, now: datetime | None = None
+) -> tuple[date, date, datetime, datetime, int]:
+    """Return the immediately preceding equal-length UTC calendar window."""
+    start_day, _end_day, start_at, _end_at, period_days = utc_day_window(days, now=now)
+    previous_end_day = start_day - timedelta(days=1)
+    previous_start_day = previous_end_day - timedelta(days=period_days - 1)
+    previous_start_at = datetime.combine(
+        previous_start_day, time.min, tzinfo=timezone.utc
+    )
+    previous_end_at = datetime.combine(
+        previous_end_day + timedelta(days=1), time.min, tzinfo=timezone.utc
+    )
+    return (
+        previous_start_day,
+        previous_end_day,
+        previous_start_at,
+        previous_end_at,
+        period_days,
+    )
+
 
 # --------------------------------------------------------------------------- #
 # Payments, revenue and refunds                                                #
@@ -350,6 +405,7 @@ __all__ = [
     "COMPED_SUBSCRIPTION_STATUSES",
     "INTERNAL_EMAIL_PATTERNS",
     "MRR_SUBSCRIPTION_STATUSES",
+    "MAX_REPORT_DAYS",
     "NON_MRR_SUBSCRIPTION_STATUSES",
     "PAID_CONVERSION_PAYMENT_STATUSES",
     "PAYMENT_STATUS_POLICY",
@@ -367,9 +423,11 @@ __all__ = [
     "paid_user_ids_query",
     "payment_status_summary",
     "plan_interval",
+    "previous_utc_day_window",
     "refund_amount_expression",
     "refund_filters",
     "settled_payment_filters",
     "test_account_count",
     "user_is_internal",
+    "utc_day_window",
 ]

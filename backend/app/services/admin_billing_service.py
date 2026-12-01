@@ -269,8 +269,15 @@ class AdminBillingService:
         include_internal: bool = False,
     ) -> dict[str, Any]:
         now = datetime.now(timezone.utc)
-        period_end = _as_utc(end) or now
-        period_start = _as_utc(start) or (period_end - timedelta(days=days))
+        if start is None and end is None:
+            from .analytics_definitions import utc_day_window
+
+            _start_day, _end_day, period_start, period_end, days = utc_day_window(
+                days, now=now
+            )
+        else:
+            period_end = _as_utc(end) or now
+            period_start = _as_utc(start) or (period_end - timedelta(days=days))
         if period_start > period_end:
             raise ValueError("The summary start must not be after the end")
         if start is not None and end is not None:

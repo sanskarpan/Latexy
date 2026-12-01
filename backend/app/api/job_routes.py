@@ -1286,6 +1286,26 @@ async def submit_job(
             await _mark_dispatch_accepted(job_id)
         dispatched = True
 
+        # One compile event per durable Compilation row, written server-side so
+        # a browser callback (or its absence) cannot decide whether the compile
+        # is counted. The row already carries the admission template/plan
+        # attribution, and terminal worker updates reuse the same event id.
+        if compilation_record is not None:
+            try:
+                from ..services.analytics_service import analytics_service
+
+                await analytics_service.track_compilation_event(
+                    db=db,
+                    user_id=user_id,
+                    device_fingerprint=request.device_fingerprint,
+                    compilation_id=job_id,
+                    status="processing",
+                )
+            except Exception as exc:  # analytics never fails an accepted job
+                logger.warning(
+                    "Compile admission event failed (%s)", type(exc).__name__
+                )
+
         record_job_submitted(request.job_type, authenticated=user_id is not None)
         posthog_service.capture(
             user_id,
@@ -2372,6 +2392,13 @@ async def jobs_health(db: AsyncSession = Depends(get_db)):
             "timestamp": time.time(),
         }
 
+    queue_health: Dict[str, Any] = {
+        "queues": {},
+        "sampled_at": None,
+        "age_seconds": None,
+        "fresh": False,
+        "freshness_threshold_seconds": None,
+    }
     try:
         from ..services.queue_snapshot_service import latest_snapshot_health
 
@@ -2391,7 +2418,9 @@ async def jobs_health(db: AsyncSession = Depends(get_db)):
         payload["queue_depths"] = {}
         payload["queue_snapshots"] = {}
         payload["queue_sampled_at"] = None
+        payload["queue_snapshot_age_seconds"] = None
         payload["queue_snapshot_fresh"] = False
+        payload["queue_freshness_threshold_seconds"] = None
 
     try:
         from ..services.compile_admission import compile_admission_snapshot_async
@@ -2407,13 +2436,14 @@ async def jobs_health(db: AsyncSession = Depends(get_db)):
             "error": "snapshot_unavailable",
         }
 
+    modal_spawns: Dict[str, Any] = {"error": "spawn_state_unavailable"}
     try:
         from ..core.modal_job_state import spawn_snapshot
 
-        payload["modal_spawns"] = await asyncio.to_thread(spawn_snapshot)
+        modal_spawns = await asyncio.to_thread(spawn_snapshot)
     except Exception as exc:  # noqa: BLE001 — enrichment only
         logger.warning("Job health Modal spawn read failed (%s)", type(exc).__name__)
-        payload["modal_spawns"] = {"error": "spawn_state_unavailable"}
+    payload["modal_spawns"] = modal_spawns
 
     # Celery workers do not exist on Modal, but omitting the field made dead
     # broker sampling look healthy. Always report the Celery count and add the
@@ -2421,7 +2451,8 @@ async def jobs_health(db: AsyncSession = Depends(get_db)):
     celery_worker_count = await _count_workers()
     payload["worker_count"] = celery_worker_count
     payload["worker_count_source"] = "celery"
-    payload["sampled_at"] = datetime.now(timezone.utc).isoformat()
+    sampled_at = datetime.now(timezone.utc).isoformat()
+    payload["sampled_at"] = sampled_at
     try:
         from ..services import worker_health_service
 
@@ -2446,6 +2477,89 @@ async def jobs_health(db: AsyncSession = Depends(get_db)):
         logger.warning("Job health worker heartbeat read failed (%s)", type(exc).__name__)
         payload["modal_worker_count"] = 0
         payload["worker_health"] = {"status": "unavailable"}
+
+    # Compose one Modal-aware backlog/freshness view. On Modal the Celery
+    # broker is intentionally empty, so a fresh all-zero snapshot is not
+    # evidence of a healthy queue; the spawn backlog is the real signal.
+    try:
+        from ..services.queue_snapshot_service import BACKLOG_DEPTH_THRESHOLD
+    except Exception:  # noqa: BLE001 - health must stay available
+        BACKLOG_DEPTH_THRESHOLD = 100
+
+    queue_entries = queue_health.get("queues") or {}
+    queue_pending = sum(int(item.get("depth") or 0) for item in queue_entries.values())
+    queue_unhealthy = sum(
+        1 for item in queue_entries.values() if item.get("status") != "healthy"
+    )
+    queue_ages = [
+        item["oldest_age_seconds"]
+        for item in queue_entries.values()
+        if isinstance(item.get("oldest_age_seconds"), int)
+    ]
+    modal_available = "error" not in modal_spawns
+    modal_pending = (
+        int(modal_spawns.get("pending_spawns") or 0) if modal_available else None
+    )
+    modal_stale = (
+        int(modal_spawns.get("stale_pending_spawns") or 0) if modal_available else None
+    )
+    modal_oldest = (
+        modal_spawns.get("oldest_pending_age_seconds") if modal_available else None
+    )
+    modal_aware = (settings.DEPLOY_TARGET or "").lower() == "modal"
+
+    if modal_aware:
+        backlog_source = "modal"
+        backlog_pending = modal_pending
+        backlog_stale = modal_stale
+        backlog_oldest = modal_oldest
+        backlog_fresh = modal_available
+        if not modal_available:
+            backlog_status = "unavailable"
+        elif (modal_stale or 0) > 0 or (modal_pending or 0) >= BACKLOG_DEPTH_THRESHOLD:
+            backlog_status = "backlogged"
+        else:
+            backlog_status = "healthy"
+    else:
+        backlog_source = "celery"
+        backlog_pending = queue_pending
+        backlog_stale = queue_unhealthy
+        backlog_oldest = max(queue_ages) if queue_ages else None
+        backlog_fresh = bool(queue_health.get("fresh"))
+        if queue_unhealthy:
+            backlog_status = "backlogged"
+        elif not backlog_fresh and queue_entries:
+            backlog_status = "stale"
+        else:
+            backlog_status = "healthy"
+
+    payload["backlog"] = {
+        "source": backlog_source,
+        "status": backlog_status,
+        "fresh": backlog_fresh,
+        "pending": backlog_pending,
+        "stale": backlog_stale,
+        "oldest_age_seconds": backlog_oldest,
+        "threshold": BACKLOG_DEPTH_THRESHOLD,
+    }
+    payload["backlog_source"] = backlog_source
+    payload["backlog_status"] = backlog_status
+    payload["backlog_fresh"] = backlog_fresh
+    payload["freshness"] = {
+        "sampled_at": sampled_at,
+        "source": backlog_source,
+        "fresh": backlog_fresh,
+        "queue_snapshot": {
+            "sampled_at": queue_health.get("sampled_at"),
+            "age_seconds": queue_health.get("age_seconds"),
+            "fresh": bool(queue_health.get("fresh")),
+        },
+        "modal_spawns": {
+            "sampled_at": modal_spawns.get("sampled_at"),
+            "available": modal_available,
+            "fresh": modal_available,
+        },
+    }
 
     return payload
 

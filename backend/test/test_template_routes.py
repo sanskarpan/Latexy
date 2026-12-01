@@ -353,6 +353,39 @@ class TestUseTemplate:
         assert resume.json()["selected_template_id"] == str(t.id)
         assert uuid.UUID(data["resume_id"])  # must be valid UUID
 
+    async def test_compile_attribution_resolves_the_selected_template(
+        self, client: AsyncClient, db_session
+    ):
+        """Use-template must feed the same id compile/export analytics read."""
+        from sqlalchemy import text
+
+        from app.api.job_routes import _resolve_compile_template_id
+
+        t = await _insert_template(db_session)
+        headers = await _create_auth_headers(db_session)
+        resp = await client.post(
+            f"/templates/{t.id}/use",
+            json={"title": "Attribution Resume"},
+            headers=headers,
+        )
+        assert resp.status_code == 200
+        resume_id = resp.json()["resume_id"]
+        user_id = await db_session.scalar(
+            text('SELECT "userId" FROM session WHERE token = :token'),
+            {"token": headers["Authorization"].removeprefix("Bearer ")},
+        )
+
+        resolved = await _resolve_compile_template_id(db_session, user_id, resume_id)
+        assert resolved == str(t.id)
+
+        # Another user's id must not resolve the same template.
+        assert (
+            await _resolve_compile_template_id(
+                db_session, str(uuid.uuid4()), resume_id
+            )
+            is None
+        )
+
     async def test_title_defaults_to_template_name(self, client: AsyncClient, db_session):
         t = await _insert_template(db_session, name="test_tmpl_AutoTitle")
         headers = await _create_auth_headers(db_session)

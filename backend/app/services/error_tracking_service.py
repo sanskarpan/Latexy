@@ -335,9 +335,14 @@ async def error_feed(
     days = max(1, min(int(days), 90))
     limit = max(1, min(int(limit), MAX_FEED_GROUPS))
     now = _now()
-    start = now - timedelta(days=days)
+    from .analytics_definitions import utc_day_window
 
-    filters = [models.AdminErrorGroup.last_seen_at >= start]
+    _start_day, _end_day, start, end, days = utc_day_window(days, now=now)
+
+    filters = [
+        models.AdminErrorGroup.last_seen_at >= start,
+        models.AdminErrorGroup.last_seen_at < end,
+    ]
     normalized_route: str | None = None
     normalized_class: str | None = None
     if source is not None:

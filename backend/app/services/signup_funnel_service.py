@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import statistics
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping
 
 from sqlalchemy import func, select, text
@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.logging import get_logger
 from ..database import models
+from .analytics_definitions import utc_day_window
 from .posthog_service import posthog_service
 
 logger = get_logger(__name__)
@@ -371,8 +372,10 @@ async def signup_funnel(
     """Build the provider-segmented signup funnel for the selected period."""
 
     period_days = _event_scope_days(days)
-    now = now or datetime.now(timezone.utc)
-    start = now - timedelta(days=period_days)
+    current = now or datetime.now(timezone.utc)
+    _start_day, _end_day, start, end, period_days = utc_day_window(
+        period_days, now=current
+    )
 
     stmt = select(
         User.id,
@@ -380,7 +383,7 @@ async def signup_funnel(
         User.email_verified,
         User.auth_provider,
         User.subscription_plan,
-    ).where(User.created_at >= start, User.created_at <= now)
+    ).where(User.created_at >= start, User.created_at < end)
     if plan:
         stmt = stmt.where(User.subscription_plan == plan)
     user_rows = (await db.execute(stmt)).all()
@@ -413,11 +416,11 @@ async def signup_funnel(
 
     started_scope = [SignupFunnelEvent.event == "signup_started"]
     started_scope.append(SignupFunnelEvent.created_at >= start)
-    started_scope.append(SignupFunnelEvent.created_at <= now)
+    started_scope.append(SignupFunnelEvent.created_at < end)
     failure_scope = [
         SignupFunnelEvent.event == "oauth_failure",
         SignupFunnelEvent.created_at >= start,
-        SignupFunnelEvent.created_at <= now,
+        SignupFunnelEvent.created_at < end,
     ]
     if plan:
         # Anonymous attempt rows cannot be safely split by plan, so a
@@ -447,7 +450,7 @@ async def signup_funnel(
                 SignupFunnelEvent.event == "email_verified",
                 SignupFunnelEvent.user_id.in_(cohort_ids),
                 SignupFunnelEvent.created_at >= start,
-                SignupFunnelEvent.created_at <= now,
+                SignupFunnelEvent.created_at < end,
             )
             .group_by(SignupFunnelEvent.user_id)
         )
@@ -613,7 +616,7 @@ async def signup_funnel(
                 started_by_provider.items(), key=lambda item: (-item[1], item[0])
             )
         ],
-        "generated_at": now.isoformat(),
+        "generated_at": current.isoformat(),
     }
 
 

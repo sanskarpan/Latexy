@@ -230,6 +230,7 @@ async def _chargeback_data(
     start: datetime,
     end: datetime,
     currency: str,
+    include_internal: bool = False,
 ) -> dict[str, Any]:
     lowered = _coalesced_lower(BillingWebhookEvent.event_type)
     filters = [
@@ -261,6 +262,12 @@ async def _chargeback_data(
         match_conditions = [Payment.provider_payment_id.in_(resource_ids)]
         if local_payment_ids:
             match_conditions.append(Payment.id.in_(local_payment_ids))
+        payment_conditions: list[Any] = [or_(*match_conditions)]
+        cohort_filter = exclude_internal_user(
+            Payment.user_id, include_internal=include_internal
+        )
+        if cohort_filter is not None:
+            payment_conditions.append(cohort_filter)
         payment_rows = (
             await db.execute(
                 select(
@@ -272,7 +279,7 @@ async def _chargeback_data(
                     Subscription.plan_id,
                 )
                 .outerjoin(Subscription, Payment.subscription_id == Subscription.id)
-                .where(or_(*match_conditions))
+                .where(*payment_conditions)
             )
         ).all()
         for payment_row in payment_rows:
@@ -382,6 +389,38 @@ async def _chargeback_data(
         ],
         "_series_minor": dict(series_minor),
         "_series_count": dict(series_count),
+    }
+
+
+async def chargeback_totals(
+    db: AsyncSession,
+    *,
+    start: datetime,
+    end: datetime,
+    currency: str = "INR",
+    include_internal: bool = False,
+) -> dict[str, Any]:
+    """Return dispute/chargeback exposure for cross-dashboard reconciliation.
+
+    This is the same aggregate the Revenue tab uses: one dispute event per
+    provider resource (the latest status wins), linked to the local payment so
+    the disputed amount is charged exactly once. Analytics and the daily rollup
+    call this instead of re-deriving the policy, which is how the two surfaces
+    stay equal for chargebacks.
+    """
+
+    data = await _chargeback_data(
+        db,
+        start=start,
+        end=end,
+        currency=currency,
+        include_internal=include_internal,
+    )
+    return {
+        "total_minor": int(data["total_minor"]),
+        "count": int(data["count"]),
+        "series_minor": dict(data["_series_minor"]),
+        "series_count": dict(data["_series_count"]),
     }
 
 
@@ -609,7 +648,11 @@ async def revenue_analytics(
     ]
 
     chargebacks = await _chargeback_data(
-        db, start=period_start, end=period_end, currency=currency
+        db,
+        start=period_start,
+        end=period_end,
+        currency=currency,
+        include_internal=include_internal,
     )
     chargebacks_minor = int(chargebacks["total_minor"])
     net_after_chargebacks_minor = net_minor - chargebacks_minor

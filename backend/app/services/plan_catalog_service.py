@@ -26,7 +26,7 @@ from ..core.errors import error_body
 from ..core.feature_registry import PLAN_SKU_ALIASES
 from ..core.logging import get_logger
 from ..database.connection import get_async_db_session
-from ..database.models import PlanCatalog, PlanCatalogRevision
+from ..database.models import PlanCatalog, PlanCatalogRevision, User
 from .entitlement_service import _subject_parts, entitlement_service
 from .quota_policy_service import format_quota_policy, quota_policy_service
 
@@ -91,8 +91,18 @@ class PlanCatalogService:
             "roles": state["role_matrix"],
         } if state else None
         if user_id and state is not None:
-            subjects, blob = await entitlement_service._subject_snapshot((user_id,))
-            role, _plan, _overrides = _subject_parts(subjects[user_id])
+            identity = (
+                await db.execute(
+                    select(User.role, User.subscription_plan, User.user_metadata).where(
+                        User.id == user_id
+                    )
+                )
+            ).first()
+            if identity is None:
+                raise LookupError("Entitlement owner no longer exists")
+            role, _plan, _overrides = _subject_parts(
+                (identity.role, identity.subscription_plan, identity.user_metadata)
+            )
         plans = {}
         for sku in settings.SUBSCRIPTION_PLANS:
             config = get_plan_config(sku)

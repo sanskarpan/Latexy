@@ -22,7 +22,6 @@ export type EventType =
   | 'log.line'
   | 'ats.deep_complete'
   | 'sys.heartbeat'
-  | 'document.convert_complete'
 
 export interface BaseEvent {
   event_id: string
@@ -252,14 +251,6 @@ export interface HeartbeatEvent extends BaseEvent {
   server_time: number
 }
 
-export interface DocumentConvertCompleteEvent extends BaseEvent {
-  type: 'document.convert_complete'
-  source_format: string
-  latex_content: string
-  tokens_used: number
-  conversion_time: number
-}
-
 // ------------------------------------------------------------------ //
 //  Union type                                                         //
 // ------------------------------------------------------------------ //
@@ -280,7 +271,6 @@ export type AnyEvent =
   | ATSDeepCompleteEvent
   | PDFTextExtractedEvent
   | HeartbeatEvent
-  | DocumentConvertCompleteEvent
 
 // ------------------------------------------------------------------ //
 //  WebSocket protocol messages                                        //

@@ -372,6 +372,61 @@ class TestBYOKAddKeyRejection:
         assert "rejected" in exc.value.detail["error"]["message"].lower()
         assert exc.value.detail["error"]["details"]["error_kind"] == "rejected"
 
+    async def test_storage_failure_is_a_typed_500_not_a_key_rejection(self):
+        from app.api import byok_routes
+
+        result = {
+            "success": False,
+            "message": "Failed to add API key. Please try again.",
+            "error": "Failed to add API key. Please try again.",
+            "error_kind": "storage",
+        }
+        request = byok_routes.AddAPIKeyRequest(
+            provider="openai", api_key="sk-valid-looking", validate_key=False
+        )
+
+        with patch.object(
+            byok_routes.api_key_service,
+            "add_api_key",
+            new=AsyncMock(return_value=result),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                await byok_routes.add_api_key(
+                    request=request, db=AsyncMock(), user_id="user-1"
+                )
+
+        assert exc.value.status_code == 500
+        assert exc.value.detail["error"]["code"] == "byok_key_store_failed"
+        assert "rejected" not in exc.value.detail["error"]["message"].lower()
+
+    async def test_provider_outage_is_retryable_not_a_key_rejection(self):
+        from app.api import byok_routes
+
+        result = {
+            "success": False,
+            "message": "The provider could not be reached to validate this key.",
+            "error": "The provider could not be reached to validate this key.",
+            "error_kind": "network",
+            "validation_details": {"valid": False, "error_kind": "network"},
+        }
+        request = byok_routes.AddAPIKeyRequest(
+            provider="openai", api_key="sk-valid-looking", validate_key=True
+        )
+
+        with patch.object(
+            byok_routes.api_key_service,
+            "add_api_key",
+            new=AsyncMock(return_value=result),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                await byok_routes.add_api_key(
+                    request=request, db=AsyncMock(), user_id="user-1"
+                )
+
+        assert exc.value.status_code == 503
+        assert exc.value.detail["error"]["code"] == "byok_validation_unavailable"
+        assert exc.value.headers == {"Retry-After": "5"}
+
     async def test_stored_key_failure_result_includes_message_contract(self):
         """Service failures satisfy AddAPIKeyResponse without raising ValidationError."""
         from app.api.byok_routes import AddAPIKeyResponse
@@ -383,3 +438,46 @@ class TestBYOKAddKeyRejection:
         )
         assert response.success is False
         assert response.message
+
+    async def test_rejected_key_returns_typed_422_over_http(
+        self,
+        client: AsyncClient,
+        auth_headers: dict,
+        db_session,
+    ):
+        """The real route must not turn a provider rejection into a 500."""
+        from sqlalchemy import text
+
+        from app.api import byok_routes
+
+        await db_session.execute(
+            text(
+                "UPDATE users SET subscription_plan='byok', subscription_status='active' "
+                "WHERE id = (SELECT \"userId\"::uuid FROM session WHERE token = :token)"
+            ),
+            {"token": auth_headers["Authorization"].removeprefix("Bearer ")},
+        )
+        await db_session.commit()
+
+        rejection = AsyncMock(
+            return_value={
+                "success": False,
+                "message": "The provider rejected this API key.",
+                "error": "The provider rejected this API key.",
+                "error_kind": "rejected",
+                "validation_details": {"valid": False, "error_kind": "rejected"},
+            }
+        )
+        with patch.object(byok_routes.api_key_service, "add_api_key", new=rejection):
+            response = await client.post(
+                "/byok/api-keys",
+                headers=auth_headers,
+                json={"provider": "openai", "api_key": "sk-invalid", "validate_key": True},
+            )
+
+        assert response.status_code == 422
+        body = response.json()
+        assert body["error"]["code"] == "byok_key_rejected"
+        assert "rejected" in body["error"]["message"].lower()
+        assert body["error"]["details"]["error_kind"] == "rejected"
+        rejection.assert_awaited_once()

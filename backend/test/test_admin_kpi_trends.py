@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -396,20 +396,23 @@ async def test_conversion_rate_prior_window_matches_utc_counts(
 async def test_prior_window_boundary_is_utc_exclusive(
     client: AsyncClient, db_session: AsyncSession
 ):
-    """Records on either side of the UTC window boundary land in the right window."""
+    """Records on either side of the shared UTC calendar-day boundary land in the right window."""
     headers = await _headers(db_session)
     now = datetime.now(timezone.utc)
     days = 7
-    start = now - timedelta(days=days)
+    # days=N is N inclusive UTC calendar days, shared with the daily rollup.
+    current_start = datetime.combine(
+        now.date() - timedelta(days=days - 1), time.min, tzinfo=timezone.utc
+    )
 
     reset_admin_overview_cache()
     baseline = await client.get("/analytics/admin/overview?days=7", headers=headers)
     base_trend = _trend(baseline.json(), "total_compilations")
 
     # One compile an hour before the window start (prior window) and one an hour
-    # after it (current window). Prior is [start-days, start), current is
-    # [start, now).
-    for created_at in (start - timedelta(hours=1), start + timedelta(hours=1)):
+    # after it (current window). Prior is [current_start-days, current_start),
+    # current is [current_start, tomorrow-midnight).
+    for created_at in (current_start - timedelta(hours=1), current_start + timedelta(hours=1)):
         await db_session.execute(
             text(
                 "INSERT INTO compilations (id, job_id, status, created_at) "

@@ -1124,6 +1124,21 @@ async def retry_stuck_job(
     await db.commit()
 
     try:
+        from .analytics_service import analytics_service
+
+        await analytics_service.track_compilation_event(
+            db=db,
+            user_id=owner_id,
+            device_fingerprint=device_fingerprint,
+            compilation_id=new_job_id,
+            status="processing",
+        )
+    except Exception as exc:  # analytics never fails an accepted retry
+        logger.warning(
+            "Admin retry compile event failed (%s)", type(exc).__name__
+        )
+
+    try:
         dispatch_status = await _dispatch_compile_retry(
             job_id=new_job_id,
             source_job_id=job_id,
