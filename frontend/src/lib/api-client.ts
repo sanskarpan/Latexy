@@ -6533,6 +6533,13 @@ export interface AdminEmailHealthResponse {
   configured_provider: string
   period: { days: number; start: string; end: string }
   minimum_rate_sample: number
+  delivery_target_pct: number
+  alert_thresholds: {
+    window_days: number
+    bounce_rate_pct: number
+    complaint_rate_pct: number
+    delay_rate_pct: number
+  }
   signature_verification: {
     configured: boolean
     scheme: string
@@ -6546,6 +6553,7 @@ export interface AdminEmailHealthResponse {
       bounced: number
       complained: number
       delayed: number
+      delayed_messages: number
       failed: number
       suppressed: number
       suppression_added: number
@@ -6556,11 +6564,26 @@ export interface AdminEmailHealthResponse {
     bounce_rate_pct: number | null
     complaint_rate_pct: number | null
     delivery_rate_pct: number | null
+    delay_rate_pct: number | null
     bounce_rate: number | null
     complaint_rate: number | null
     delivery_rate: number | null
+    delay_rate: number | null
     rates_withheld: boolean
     sample_size: number
+  }
+  ledger: {
+    recorded: number
+    local_recorded: number
+    provider_reconciled: number
+    outcomes: Record<string, number>
+    provider_outcomes: Record<string, number>
+    provider_messages: number
+    matched_provider_messages: number
+    unmatched_provider_messages: number
+    match_rate_pct: number | null
+    local_coverage_pct: number | null
+    parity_ok: boolean | null
   }
   event_types: Array<{ event_type: string; count: number }>
   recent_failures: AdminEmailHealthFailure[]
@@ -6571,7 +6594,11 @@ export interface AdminEmailHealthResponse {
     removed_in_period: number
     provider_side_suppression: boolean
     local_enforcement: boolean
-    review_thresholds: { complaint_rate_pct: number; bounce_rate_pct: number }
+    review_thresholds: {
+      complaint_rate_pct: number
+      bounce_rate_pct: number
+      delay_rate_pct: number
+    }
     policy: string
   }
   notes: string[]
