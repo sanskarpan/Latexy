@@ -174,6 +174,7 @@ export default function AdminPostHogInsights({
             <li>{POSTHOG_INSIGHT_GUARDRAILS.adminOnly}</li>
             <li>{POSTHOG_INSIGHT_GUARDRAILS.noPublicSharing}</li>
             <li>{POSTHOG_INSIGHT_GUARDRAILS.piiBreakdowns}</li>
+            <li>{POSTHOG_INSIGHT_GUARDRAILS.parity}</li>
             <li>{state.cohortLabel}.</li>
           </ul>
         </div>

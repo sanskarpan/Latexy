@@ -85,7 +85,7 @@ The secret is attached through `_base_secrets` in `backend/modal_app.py`.
 | Event | Properties | Where |
 | --- | --- | --- |
 | `$pageview` | `path`, sanitized `$current_url`, sanitized `$referrer` | `AnalyticsProvider` on route change |
-| `product_event` | `event_type`, sanitized metadata | `apiClient.trackEvent` |
+| `$autocapture` | sanitized URL/route only; clicked element text and DOM chains are stripped | PostHog autocapture (`autocapture: true`) |
 | `compilation_tracked` | `status`, `duration_ms` | `apiClient.trackCompilation` |
 | `optimization_tracked` | `provider`, `model`, `tokens_used` | `apiClient.trackOptimization` |
 | `feature_used` | `feature` | `apiClient.trackFeatureUsage` |
@@ -99,6 +99,18 @@ The secret is attached through `_base_secrets` in `backend/modal_app.py`.
 | `$rageclick` | sanitized `$current_url`, `route`, `$release_id` | PostHog autocapture |
 | `$dead_click` | sanitized `$current_url`, `route`, `$release_id` | PostHog dead-click extension (`capture_dead_clicks: true`) |
 
+The generic `apiClient.trackEvent` no longer emits a browser `product_event`.
+Its server endpoint accepts only the shared client vocabulary, so an arbitrary
+action cannot create a `usage_analytics` row or a PostHog event. The accepted
+actions and feature labels live in
+`backend/app/services/analytics_vocabulary.py`; feature labels are limited to
+the registry keys plus the six labels the shipped client sends.
+
+Autocapture is disabled entirely on document, share, portfolio, guest-editor
+and workspace surfaces. On other routes the `before_send` boundary removes
+`$el_text`, `$elements_chain` and `$elements`, so a generic click event cannot
+carry clicked résumé text.
+
 Paths are templated before capture: `/r/:token`, `/u/:username`,
 `/workspace/:resumeId`, `/workspaces/:workspaceId`. Every SDK event also gets a
 `route` property derived from the sanitized pathname and, when configured, the
@@ -108,7 +120,14 @@ Paths are templated before capture: `/r/:token`, `/u/:username`,
 
 The analytics mirror emits `backend_<event_type>` for every first-party
 `analytics_service.track_event` call (for example `backend_compile`,
-`backend_optimize`, `backend_feature_usage`).
+`backend_optimize`, `backend_feature_usage`). The mirrored vocabulary is
+writer-backed: `backend/test/test_analytics_funnel_contract.py` verifies that
+every allowlisted name has a live emitter and fails CI otherwise.
+
+Career generations use the same names as their first-party actions:
+`backend_cover_letter_generated`, `backend_interview_prep_generated` and
+`backend_career_analysis_generated`. Signup, public share views, checkout start,
+tenant upgrade intent and ATS scores are mirrored from their owning services.
 
 Explicit lifecycle events:
 
@@ -157,9 +176,10 @@ Create these once in the project; the admin deep links assume the project. The
 five **saved insight** names match the typed catalog and are opened directly by
 the admin Analytics tab when their short ids are configured.
 
-1. **Activation funnel** (saved insight): `$pageview` → `product_event`
-   (sign-up) → `compilation_tracked` → `optimization_tracked` →
-   `checkout_started`.
+1. **Activation funnel** (saved insight): `backend_signup` → `backend_resume_created`
+   → `backend_compile` → `backend_export` → `backend_optimize` →
+   `backend_payment_succeeded`. These are the same six milestones as the
+   first-party activation report in `admin_growth_service.ACTIVATION_STEPS`.
 2. **Product event trends** (saved insight): daily `compilation_tracked`,
    `optimization_tracked`, and `checkout_started`, grouped by sanitized `route`.
 3. **Compile health**: `compilation_tracked` broken down by `status`; alert on
@@ -192,7 +212,7 @@ aggregate views:
 
 | Descriptor | PostHog type | Events / grouping |
 | --- | --- | --- |
-| Activation funnel | `FUNNELS` | `$pageview` → `product_event` → `compilation_tracked` → `checkout_started` |
+| Activation funnel | `FUNNELS` | `backend_signup` → `backend_resume_created` → `backend_compile` → `backend_export` → `backend_optimize` → `backend_payment_succeeded` |
 | Product event trends | `TRENDS` | daily `compilation_tracked`, `optimization_tracked`, `checkout_started`, grouped by sanitized `route` |
 | Navigation paths | `PATHS` | `$pageview` paths starting at `/dashboard` |
 | Weekly retention | `RETENTION` | weekly recurring `compilation_tracked` cohorts |
@@ -220,6 +240,19 @@ panel labels the exploration links as unavailable and lists the five
 descriptors without hrefs. The authoritative first-party KPI cards continue to
 load from the Latexy database; no count is zero-filled from a missing PostHog
 project.
+
+**Parity limitation.** The admin never reads counts from PostHog. PostHog-vs-DB
+parity is therefore a manual comparison in the PostHog UI; the admin panel says
+so explicitly. Programmatic parity requires the planned server-side HogQL proxy
+(X10) and a backend-only personal API key, which this deployment does not use.
+
+**Consent parity.** PostHog browser capture starts only after an explicit
+grant, and the first-party `page_view` writer now checks the same consent state.
+A visitor who denies or withdraws analytics therefore produces neither a
+PostHog event nor a first-party landing/app pageview. The one intentional
+asymmetry is the consent-choice record itself: a denial or withdrawal is stored
+in the first-party consent table so the privacy decision is provable, but no
+PostHog event is sent for it.
 
 **Privacy guardrails.**
 

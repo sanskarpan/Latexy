@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.logging import get_logger
 from ..database.models import UsageAnalytics
+from .posthog_service import posthog_service
 
 logger = get_logger(__name__)
 
@@ -146,6 +147,13 @@ async def record_generation_event(
         if inspect.isawaitable(added):
             await added
         await db.commit()
+        # Mirror the completed career generation under the same allowlisted
+        # action name used by the first-party row. Metadata is feature-only.
+        posthog_service.capture_event(
+            user_id=str(user_id),
+            event_type=CANONICAL_EVENTS[feature],
+            metadata={"feature": feature, "surface": "career"},
+        )
         return True
     except Exception:
         try:
