@@ -23,9 +23,12 @@ router = APIRouter()
 @router.get("/admin/analytics/plan-health")
 async def get_admin_plan_health(
     days: int = Query(30, ge=1, le=365),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
     """Return aggregate weekly/lifetime counts, revenue, retention and risk flags."""
 
-    return await plan_health_snapshot(db, days=days)
+    return await plan_health_snapshot(
+        db, days=days, include_internal=include_internal
+    )

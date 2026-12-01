@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..core.config import settings
+from ..core.config import resolve_plan_family, settings
 from ..core.log_sanitize import sanitize_for_log
 from ..core.logging import get_logger
 from ..core.modal_dispatch import submit_async
@@ -799,10 +799,11 @@ async def compile_latex_endpoint(
             )
 
         # Charge the allowance only once the input is known to be compilable.
+        resolved_plan = await _resolve_user_plan(db, user_id)
         quota_ticket = await entitlement_service.enforce_quota(
             "compilations",
             user_id=user_id,
-            plan=await _resolve_user_plan(db, user_id),
+            plan=resolved_plan,
         )
 
         # Compile LaTeX
@@ -811,6 +812,16 @@ async def compile_latex_endpoint(
 
         if not result.success:
             await entitlement_service.refund_quota(quota_ticket)
+
+        # The direct endpoint is metered before compiling, so it must also
+        # produce the same durable evidence as the queued path: exactly one
+        # Compilation row and one compile usage event per job.
+        await _record_direct_compile(
+            db,
+            user_id=user_id,
+            plan=resolved_plan,
+            result=result,
+        )
 
         # Schedule cleanup after retention period only if compilation was successful
         if result.success:
@@ -826,6 +837,78 @@ async def compile_latex_endpoint(
             await entitlement_service.refund_quota(quota_ticket)
         logger.error("Unexpected error in compile endpoint (%s)", type(e).__name__)
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+async def _record_direct_compile(
+    db: AsyncSession,
+    *,
+    user_id: str,
+    plan: Optional[str],
+    result,
+) -> None:
+    """Persist the direct compile's Compilation row and usage event once.
+
+    A database/analytics failure must never fail an already-successful compile,
+    but it is logged so the metric gap is visible to operators. The row is
+    keyed by the unique ``job_id``, so retries cannot duplicate it; the event is
+    idempotent on ``compile:<job_id>:<status>``.
+    """
+    status = "completed" if bool(getattr(result, "success", False)) else "failed"
+    compilation_time = getattr(result, "compilation_time", None)
+    pdf_size = getattr(result, "pdf_size", None)
+    try:
+        row = (
+            await db.execute(
+                select(Compilation)
+                .where(Compilation.job_id == result.job_id)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            row = Compilation(
+                user_id=user_id,
+                job_id=result.job_id,
+                status=status,
+                compilation_time=compilation_time,
+                pdf_size=pdf_size,
+                plan_family=resolve_plan_family(plan),
+                compiler="pdflatex",
+            )
+            db.add(row)
+        else:
+            row.status = status
+            row.user_id = row.user_id or user_id
+            if compilation_time is not None:
+                row.compilation_time = compilation_time
+            if pdf_size is not None:
+                row.pdf_size = pdf_size
+            row.plan_family = row.plan_family or resolve_plan_family(plan)
+            row.compiler = row.compiler or "pdflatex"
+        await db.commit()
+    except Exception as exc:
+        try:
+            await db.rollback()
+        except Exception:
+            pass
+        logger.error(
+            "Direct compile row persistence failed (%s)", type(exc).__name__
+        )
+
+    try:
+        from ..services.analytics_service import analytics_service
+
+        await analytics_service.track_compilation_event(
+            db=db,
+            user_id=user_id,
+            device_fingerprint=None,
+            compilation_id=result.job_id,
+            status=status,
+            compilation_time=compilation_time,
+        )
+    except Exception as exc:
+        logger.error(
+            "Direct compile usage event failed (%s)", type(exc).__name__
+        )
 
 
 async def _assert_job_download_access(job_id: str, user_id: Optional[str]) -> None:

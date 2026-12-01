@@ -1,0 +1,94 @@
+# Analytics source-truth definitions
+
+Status: authoritative for the admin Analytics/Revenue dashboards (2026-12).
+Related trackers: #2301–#2306. Implementation: `backend/app/services/analytics_definitions.py`.
+
+Every admin KPI must use these definitions. When two dashboards disagree, this
+page and the shared helper module win.
+
+## Payments
+
+| Concept | Definition |
+| --- | --- |
+| Settled payment | `payments.status IN ('paid', 'captured', 'succeeded', 'partially_refunded')` |
+| Gross revenue | Sum of `payments.amount` for settled payments **plus** `refunded` payments (the refund is subtracted separately, so gross and net stay auditable) |
+| Failed/declined/cancelled/pending payment | Never revenue, never a paid conversion |
+| Paid conversion | A distinct user with at least one settled payment in the selected period. A subscription status alone is not money. |
+| Comped subscription | A subscription in an active state whose owner has no settled payment. Counted and labelled separately; excluded from paid conversions and MRR. |
+
+## Refunds
+
+**Policy: refund date.** A refund is attributed to `payment_refunds.created_at`
+(the UTC timestamp of the refund event), never to the original payment date.
+This is applied in:
+
+- `analytics_service.get_system_analytics` / `get_admin_timeseries`
+- `admin_daily_metrics_service` (rollup and base-table fallback)
+- `admin_revenue_service` (Revenue tab and plan mix)
+
+Only `payment_refunds.status = 'succeeded'` reduces net revenue. Failed or
+pending refund attempts remain visible in the ledger but never move revenue.
+A refund that arrives in a later period therefore reduces that later period in
+all three surfaces.
+
+## Subscriptions and MRR
+
+| State | MRR | Reporting |
+| --- | --- | --- |
+| `active`, `cancel_scheduled` with an open current period and a settled payment | Included (annual ÷ 12, weekly × 52/12, lifetime excluded) | Active subscriptions |
+| Same state but no settled payment | Excluded | `comped` classification |
+| `past_due`, `on_hold`, `paused` | Excluded | Risk / dunning counts |
+| `trialing` | Excluded | Trial count |
+| `cancelled`, `expired`, `failed`, `refunded` | Excluded | Churn / terminal classification |
+
+`/admin/subscriptions/analytics` derives active subscriptions, plan mix and MRR
+from the current `subscriptions` + `payments` state. Movement and churn remain
+history-derived; when the ledger has no rows the payload labels
+`history_available=false` instead of reporting a live subscription set as zero.
+Migration `0110_analytics_cohort` backfills one `backfill` history snapshot for
+subscriptions that predate the ledger.
+
+## Trial conversion
+
+**Definition: converted trials ÷ eligible trials**, both over the same period.
+
+- Eligible trials: `device_trials.created_at` inside the window (internal
+  accounts excluded by default).
+- Converted trials: an eligible trial whose consent-gated
+  `trial_attributions.paid_at` is set. The attribution link is only persisted
+  when a settled payment exists, so a comped subscription cannot create a paid
+  conversion.
+- The numerator is a subset of the denominator, so the rate cannot exceed 100%.
+- The previous "new users ÷ trials" ratio is retained as
+  `new_users_per_trial_device`, never under a paid/trial-conversion label.
+
+## Internal/test cohort
+
+`users.is_test_account` is the authoritative flag; first-party events carry
+`usage_analytics.is_test_event`. Migration 0110 backfills the synthetic domains
+used by the audit (`audit+*`, `@example.test`, `@example.invalid`,
+`@latexy.test`, `@test.latexy.xyz`); ordinary `@example.com` fixtures are not
+reclassified.
+
+All admin KPI payloads exclude the cohort by default and return:
+
+```json
+"cohort": {
+  "include_test_accounts": false,
+  "excluded_test_accounts": 17,
+  "filter": "internal/test accounts excluded (users.is_test_account = false)"
+}
+```
+
+The Analytics tab has an **Include test/internal accounts** toggle
+(`include_internal=true` on the API). The daily rollup is computed for the live
+cohort only; requesting the internal cohort recomputes from base tables and
+labels `source="base_tables"`.
+
+## Direct compiles
+
+`POST /compile` charges quota and now writes exactly one `compilations` row
+(unique `job_id`) plus one `compile` usage event. Failed compiles are persisted
+with `status='failed'` and the quota is refunded. The asynchronous job path
+keeps the same terminal row identity; a retried terminal callback is idempotent
+on `compile:<job_id>:<status>`.

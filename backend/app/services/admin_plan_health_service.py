@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.config import settings
 from ..database import models
 from .admin_revenue_service import live_provider_clause
+from .analytics_definitions import cohort_context, exclude_internal_user
 
 Payment = models.Payment
 PaymentRefund = models.PaymentRefund
@@ -572,7 +573,12 @@ def build_plan_health(
     }
 
 
-async def _fetch_subscriptions(db: AsyncSession) -> tuple[list[SubscriptionRow], bool]:
+async def _fetch_subscriptions(
+    db: AsyncSession, *, include_internal: bool = False
+) -> tuple[list[SubscriptionRow], bool]:
+    cohort_filter = exclude_internal_user(
+        Subscription.user_id, include_internal=include_internal
+    )
     stmt = (
         select(
             Subscription.id,
@@ -587,6 +593,7 @@ async def _fetch_subscriptions(db: AsyncSession) -> tuple[list[SubscriptionRow],
             Subscription.plan_id.in_(PLANS),
             live_provider_clause(Subscription.provider),
             _live_identifier_clause(Subscription.provider_subscription_id),
+            *([cohort_filter] if cohort_filter is not None else []),
         )
         .order_by(Subscription.created_at.asc())
         .limit(MAX_SCANNED_ROWS + 1)
@@ -608,7 +615,17 @@ async def _fetch_subscriptions(db: AsyncSession) -> tuple[list[SubscriptionRow],
     return rows, truncated
 
 
-async def _fetch_payments(db: AsyncSession, *, start: datetime, now: datetime, currency: str) -> list[PaymentRow]:
+async def _fetch_payments(
+    db: AsyncSession,
+    *,
+    start: datetime,
+    now: datetime,
+    currency: str,
+    include_internal: bool = False,
+) -> list[PaymentRow]:
+    cohort_filter = exclude_internal_user(
+        Subscription.user_id, include_internal=include_internal
+    )
     stmt = (
         select(
             Subscription.plan_id,
@@ -628,6 +645,7 @@ async def _fetch_payments(db: AsyncSession, *, start: datetime, now: datetime, c
             live_provider_clause(Subscription.provider),
             _live_identifier_clause(Payment.provider_payment_id),
             _live_identifier_clause(Subscription.provider_subscription_id),
+            *([cohort_filter] if cohort_filter is not None else []),
         )
         .order_by(Payment.created_at.asc())
         .limit(MAX_SCANNED_ROWS)
@@ -644,7 +662,17 @@ async def _fetch_payments(db: AsyncSession, *, start: datetime, now: datetime, c
     ]
 
 
-async def _fetch_refunds(db: AsyncSession, *, start: datetime, now: datetime, currency: str) -> list[RefundRow]:
+async def _fetch_refunds(
+    db: AsyncSession,
+    *,
+    start: datetime,
+    now: datetime,
+    currency: str,
+    include_internal: bool = False,
+) -> list[RefundRow]:
+    cohort_filter = exclude_internal_user(
+        Subscription.user_id, include_internal=include_internal
+    )
     stmt = (
         select(
             Subscription.plan_id,
@@ -667,6 +695,7 @@ async def _fetch_refunds(db: AsyncSession, *, start: datetime, now: datetime, cu
             _live_identifier_clause(PaymentRefund.provider_refund_id),
             _live_identifier_clause(Payment.provider_payment_id),
             _live_identifier_clause(Subscription.provider_subscription_id),
+            *([cohort_filter] if cohort_filter is not None else []),
         )
         .order_by(PaymentRefund.created_at.asc())
         .limit(MAX_SCANNED_ROWS)
@@ -683,7 +712,12 @@ async def _fetch_refunds(db: AsyncSession, *, start: datetime, now: datetime, cu
     ]
 
 
-async def _fetch_lifetime_totals(db: AsyncSession, *, currency: str) -> tuple[int, int]:
+async def _fetch_lifetime_totals(
+    db: AsyncSession, *, currency: str, include_internal: bool = False
+) -> tuple[int, int]:
+    cohort_filter = exclude_internal_user(
+        Subscription.user_id, include_internal=include_internal
+    )
     paid = int(
         (
             await db.execute(
@@ -697,6 +731,7 @@ async def _fetch_lifetime_totals(db: AsyncSession, *, currency: str) -> tuple[in
                     live_provider_clause(Subscription.provider),
                     _live_identifier_clause(Payment.provider_payment_id),
                     _live_identifier_clause(Subscription.provider_subscription_id),
+                    *([cohort_filter] if cohort_filter is not None else []),
                 )
             )
         ).scalar()
@@ -720,6 +755,7 @@ async def _fetch_lifetime_totals(db: AsyncSession, *, currency: str) -> tuple[in
                     _live_identifier_clause(PaymentRefund.provider_refund_id),
                     _live_identifier_clause(Payment.provider_payment_id),
                     _live_identifier_clause(Subscription.provider_subscription_id),
+                    *([cohort_filter] if cohort_filter is not None else []),
                 )
             )
         ).scalar()
@@ -728,7 +764,16 @@ async def _fetch_lifetime_totals(db: AsyncSession, *, currency: str) -> tuple[in
     return paid, refunded
 
 
-async def _fetch_renewals(db: AsyncSession, *, start: datetime, now: datetime) -> list[RenewalEventRow]:
+async def _fetch_renewals(
+    db: AsyncSession,
+    *,
+    start: datetime,
+    now: datetime,
+    include_internal: bool = False,
+) -> list[RenewalEventRow]:
+    cohort_filter = exclude_internal_user(
+        SubscriptionHistory.user_id, include_internal=include_internal
+    )
     stmt = (
         select(
             SubscriptionHistory.plan_id,
@@ -740,6 +785,7 @@ async def _fetch_renewals(db: AsyncSession, *, start: datetime, now: datetime) -
             SubscriptionHistory.event_type.in_(("renewed", "period_updated")),
             SubscriptionHistory.effective_at >= start,
             SubscriptionHistory.effective_at < now,
+            *([cohort_filter] if cohort_filter is not None else []),
         )
         .limit(MAX_SCANNED_ROWS)
     )
@@ -897,6 +943,7 @@ async def plan_health_snapshot(
     *,
     days: int = 30,
     now: datetime | None = None,
+    include_internal: bool = False,
 ) -> dict[str, Any]:
     """Return aggregate weekly/lifetime plan health for the admin view."""
 
@@ -904,15 +951,37 @@ async def plan_health_snapshot(
     window_days = max(1, min(int(days), 365))
     start = generated_at - timedelta(days=window_days)
     currency = (settings.BILLING_CURRENCY or "INR").strip().upper()
+    cohort = await cohort_context(db, include_internal=include_internal)
 
-    subscriptions, truncated = await _fetch_subscriptions(db)
-    payments = await _fetch_payments(db, start=start, now=generated_at, currency=currency)
-    refunds = await _fetch_refunds(db, start=start, now=generated_at, currency=currency)
-    lifetime_sales, lifetime_refunds = await _fetch_lifetime_totals(db, currency=currency)
-    renewals = await _fetch_renewals(db, start=start, now=generated_at)
+    subscriptions, truncated = await _fetch_subscriptions(
+        db, include_internal=include_internal
+    )
+    payments = await _fetch_payments(
+        db,
+        start=start,
+        now=generated_at,
+        currency=currency,
+        include_internal=include_internal,
+    )
+    refunds = await _fetch_refunds(
+        db,
+        start=start,
+        now=generated_at,
+        currency=currency,
+        include_internal=include_internal,
+    )
+    lifetime_sales, lifetime_refunds = await _fetch_lifetime_totals(
+        db, currency=currency, include_internal=include_internal
+    )
+    renewals = await _fetch_renewals(
+        db,
+        start=start,
+        now=generated_at,
+        include_internal=include_internal,
+    )
     chargebacks, unlinked = await _fetch_chargebacks(db, start=start, now=generated_at, currency=currency)
 
-    return build_plan_health(
+    payload = build_plan_health(
         subscriptions=subscriptions,
         payments=payments,
         refunds=refunds,
@@ -926,6 +995,8 @@ async def plan_health_snapshot(
         rows_truncated=truncated,
         unlinked_chargebacks=unlinked,
     )
+    payload["cohort"] = cohort
+    return payload
 
 
 async def collect_alert_signals(

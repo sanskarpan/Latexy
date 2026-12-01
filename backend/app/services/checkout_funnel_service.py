@@ -10,9 +10,11 @@ Counts reconcile by construction:
 * ``started`` counts every local checkout intent created in the window.
 * ``completed`` counts intents where the provider issued a checkout session or
   subscription identifier (or a payment already settled).
-* ``paid`` counts intents with a settled payment or a paid subscription state.
-* Every started intent that has not paid is assigned exactly one failure
-  bucket, so ``started == paid + failures.total``.
+* ``paid`` counts intents with a settled payment. A paid subscription state
+  without a settled payment is counted as ``comped`` and labelled separately,
+  never as a conversion and never as a failure.
+* Every started intent that has not paid and is not comped is assigned exactly
+  one failure bucket, so ``started == paid + comped + failures.total``.
 
 Duplicate webhook deliveries share the provider's unique ``event_id`` and are
 deduplicated per checkout intent; paid conversion is counted per intent, not
@@ -32,6 +34,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import settings
 from ..database import models
+from .analytics_definitions import (
+    PAID_CONVERSION_PAYMENT_STATUSES,
+    cohort_context,
+    exclude_internal_user,
+)
 
 Subscription = models.Subscription
 Payment = models.Payment
@@ -44,7 +51,7 @@ MAX_RESOURCE_IDS_PER_QUERY = 500
 # Mirrors payment_service.PAID_SUBSCRIPTION_STATUSES while keeping this
 # read-only service independent of provider construction.
 PAID_SUBSCRIPTION_STATUSES = frozenset({"active", "cancel_scheduled", "past_due", "on_hold", "paused"})
-SETTLED_PAYMENT_STATUSES = frozenset({"paid", "captured", "partially_refunded", "refunded", "succeeded"})
+SETTLED_PAYMENT_STATUSES = frozenset(PAID_CONVERSION_PAYMENT_STATUSES)
 FAILED_PAYMENT_STATUSES = frozenset({"failed", "cancelled", "declined", "error"})
 FAILURE_EVENT_TYPES = frozenset({"payment.failed", "payment.cancelled", "subscription.failed"})
 
@@ -191,9 +198,13 @@ class _Attempt:
 
     @property
     def paid(self) -> bool:
-        if self.status in PAID_SUBSCRIPTION_STATUSES:
-            return True
+        """Paid means a settled payment, never a subscription status alone."""
         return any(payment.status in SETTLED_PAYMENT_STATUSES for payment in self.payments)
+
+    @property
+    def comped(self) -> bool:
+        """A paid-state checkout with no settled payment is a labelled comp."""
+        return not self.paid and self.status in PAID_SUBSCRIPTION_STATUSES
 
 
 def classify_failure(
@@ -247,6 +258,7 @@ class CheckoutFunnelService:
         *,
         days: int = 30,
         now: datetime | None = None,
+        include_internal: bool = False,
     ) -> dict[str, Any]:
         if type(days) is not int or days < 1 or days > 365:
             raise ValueError("The checkout funnel range must be between 1 and 365 days")
@@ -254,6 +266,17 @@ class CheckoutFunnelService:
         generated_at = datetime.now(timezone.utc)
         period_end = _as_utc(now) or generated_at
         period_start = period_end - timedelta(days=days)
+        cohort = await cohort_context(db, include_internal=include_internal)
+
+        attempt_conditions = [
+            Subscription.created_at >= period_start,
+            Subscription.created_at <= period_end,
+        ]
+        internal_filter = exclude_internal_user(
+            Subscription.user_id, include_internal=include_internal
+        )
+        if internal_filter is not None:
+            attempt_conditions.append(internal_filter)
 
         rows = (
             await db.execute(
@@ -266,10 +289,7 @@ class CheckoutFunnelService:
                     Subscription.provider_subscription_id,
                     Subscription.provider_product_id,
                 )
-                .where(
-                    Subscription.created_at >= period_start,
-                    Subscription.created_at <= period_end,
-                )
+                .where(*attempt_conditions)
                 .order_by(Subscription.created_at.asc())
             )
         ).all()
@@ -300,10 +320,11 @@ class CheckoutFunnelService:
         started = len(attempts)
         completed = 0
         paid = 0
+        comped = 0
         completed_not_paid = 0
         bucket_counts = {key: 0 for key, _label, _description in FAILURE_BUCKETS}
         plan_stats: dict[str, dict[str, int]] = defaultdict(
-            lambda: {"started": 0, "completed": 0, "paid": 0, "failed": 0}
+            lambda: {"started": 0, "completed": 0, "paid": 0, "failed": 0, "comped": 0}
         )
         amount_by_currency: dict[str, dict[str, int]] = defaultdict(
             lambda: {"amount_minor": 0, "checkouts": 0}
@@ -311,6 +332,7 @@ class CheckoutFunnelService:
 
         for attempt in attempts:
             attempt_paid = attempt.paid
+            attempt_comped = attempt.comped
             attempt_completed = attempt.completed
             stats = plan_stats[attempt.plan_id]
             stats["started"] += 1
@@ -328,6 +350,14 @@ class CheckoutFunnelService:
                     amount_minor = max(0, int(first_settled.amount_minor or 0))
                     amount_by_currency[currency]["amount_minor"] += amount_minor
                     amount_by_currency[currency]["checkouts"] += 1
+                continue
+
+            # A paid-state row with no money is a comp, not a conversion and not
+            # a failure. It is counted and labelled separately so the funnel
+            # still reconciles.
+            if attempt_comped:
+                comped += 1
+                stats["comped"] += 1
                 continue
 
             if attempt_completed:
@@ -350,7 +380,7 @@ class CheckoutFunnelService:
             )
             bucket_counts[bucket] += 1
 
-        failure_total = started - paid
+        failure_total = started - paid - comped
         failure_sum = sum(bucket_counts.values())
         buckets = [
             {
@@ -366,9 +396,10 @@ class CheckoutFunnelService:
         step_labels = (
             ("checkout_started", "Checkout started"),
             ("checkout_completed", "Provider checkout created"),
-            ("checkout_paid", "Paid"),
+            ("checkout_paid", "Paid (settled payment)"),
+            ("checkout_comped", "Comped (no payment)"),
         )
-        counts = (started, completed, paid)
+        counts = (started, completed, paid, comped)
         steps: list[dict[str, Any]] = []
         previous = started
         for index, ((key, label), count) in enumerate(zip(step_labels, counts)):
@@ -405,6 +436,7 @@ class CheckoutFunnelService:
                     "started": stats["started"],
                     "completed": stats["completed"],
                     "paid": stats["paid"],
+                    "comped": stats["comped"],
                     "failed": stats["failed"],
                     "conversion_pct": _pct(stats["paid"], stats["started"]),
                 }
@@ -419,6 +451,8 @@ class CheckoutFunnelService:
             "currency": _currency(settings.BILLING_CURRENCY),
             "minimum_segment_size": MIN_SEGMENT_SIZE,
             "abandonment_hours": ABANDONMENT_HOURS,
+            "cohort": cohort,
+            "paid_basis": "settled_payment",
             "steps": steps,
             "conversion": {
                 "started_to_completed": _pct(completed, started),
@@ -433,10 +467,14 @@ class CheckoutFunnelService:
                 "started": started,
                 "completed": completed,
                 "paid": paid,
+                "comped": comped,
                 "failed": failure_total,
                 "completed_not_paid": completed_not_paid,
                 "failure_bucket_sum": failure_sum,
-                "started_equals_paid_plus_failed": started == paid + failure_total,
+                "started_equals_paid_plus_failed": started
+                == paid + comped + failure_total,
+                "started_equals_paid_plus_comped_plus_failed": started
+                == paid + comped + failure_total,
                 "completed_at_least_paid": completed >= paid,
                 "failure_buckets_match": failure_sum == failure_total,
             },
@@ -457,14 +495,17 @@ class CheckoutFunnelService:
             "definitions": {
                 "started": "A local checkout intent was created for a signed-in purchase request.",
                 "completed": "The provider issued a checkout session or subscription identifier, or a payment settled.",
-                "paid": "A settled payment exists or the subscription is in a paid state.",
-                "failures": "Every started checkout without a settled payment is assigned exactly one failure bucket.",
+                "paid": "A settled payment exists (paid/captured/succeeded/partially_refunded). A subscription status alone is not paid.",
+                "comped": "A paid-state checkout with no settled payment; labelled separately and excluded from paid and from failures.",
+                "failures": "Every started checkout without a settled payment or comp is assigned exactly one failure bucket.",
+                "refund_attribution_policy": "refund_date",
             },
             "notes": [
                 "Counts are first-party rows only; duplicate provider webhook deliveries and payment rows are deduplicated per checkout intent.",
                 "Failure reasons cover every started checkout that has not settled a payment; no raw provider errors are returned.",
                 "Segments with fewer than 5 started checkouts are suppressed; no user, document, or provider secret is returned.",
                 "Replay links are built client-side by the consent/masking-safe replay helpers; document, share, portfolio, and editor surfaces are excluded.",
+                "Internal/test accounts are excluded unless the admin includes them.",
             ],
         }
 

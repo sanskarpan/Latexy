@@ -109,6 +109,19 @@ async def test_kpi_trends_are_complete_finite_and_cached(
     now = datetime.now(timezone.utc)
     reset_admin_overview_cache()
 
+    # The shared suite mutates the same database, so a Redis hit from an earlier
+    # test would make the baseline a different cohort. Force a DB read for the
+    # baseline and seeding phase; the in-process cache assertion below still
+    # exercises the cache path.
+    async def _cache_miss(key: str):
+        return None
+
+    async def _cache_store(key: str, value: Any, ttl: int | None = None):
+        return None
+
+    monkeypatch.setattr(analytics_routes.cache_manager, "get", _cache_miss)
+    monkeypatch.setattr(analytics_routes.cache_manager, "set", _cache_store)
+
     baseline_response = await client.get("/analytics/admin/overview?days=7", headers=headers)
     assert baseline_response.status_code == 200
     baseline = baseline_response.json()
@@ -294,22 +307,46 @@ async def test_conversion_rate_kpi_is_percent_and_consistent(
 async def test_conversion_rate_prior_window_matches_utc_counts(
     client: AsyncClient, db_session: AsyncSession
 ):
-    """The prior conversion rate is new users / trials over the prior UTC window."""
+    """The prior conversion rate is converted trials / eligible trials (not users/trials)."""
     headers = await _headers(db_session)
     now = datetime.now(timezone.utc)
     previous_point = now - timedelta(days=9)
     current_point = now - timedelta(hours=1)
 
-    # Prior window: two users over four trials. Current window: three users
-    # over two trials, which clamps to 100%.
-    for _ in range(2):
-        await _create_user(db_session, created_at=previous_point)
-    for _ in range(4):
-        await _create_trial(db_session, created_at=previous_point)
-    for _ in range(3):
-        await _create_user(db_session, created_at=current_point)
-    for _ in range(2):
-        await _create_trial(db_session, created_at=current_point)
+    async def _seed_converted_trial(point: datetime, *, converted: bool) -> None:
+        trial_id = str(uuid.uuid4())
+        await db_session.execute(
+            text(
+                "INSERT INTO device_trials "
+                "(id, device_fingerprint, usage_count, blocked, last_used, created_at) "
+                "VALUES (:id, :fingerprint, 0, false, :created, :created)"
+            ),
+            {
+                "id": trial_id,
+                "fingerprint": f"trend_conv_{uuid.uuid4().hex}",
+                "created": point,
+            },
+        )
+        await db_session.execute(
+            text(
+                "INSERT INTO trial_attributions "
+                "(id, trial_id, consent_granted, trial_started_at, paid_at, created_at, updated_at) "
+                "VALUES (:id, :trial_id, true, :created, :paid_at, :created, :created)"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "trial_id": trial_id,
+                "created": point,
+                "paid_at": point + timedelta(hours=1) if converted else None,
+            },
+        )
+        await db_session.commit()
+
+    # Prior window: 4 trials, 2 converted. Current window: 2 trials, 1 converted.
+    for index in range(4):
+        await _seed_converted_trial(previous_point, converted=index < 2)
+    for index in range(2):
+        await _seed_converted_trial(current_point, converted=index < 1)
 
     reset_admin_overview_cache()
     response = await client.get("/analytics/admin/overview?days=7", headers=headers)
@@ -319,12 +356,6 @@ async def test_conversion_rate_prior_window_matches_utc_counts(
 
     start = datetime.now(timezone.utc) - timedelta(days=7)
     previous_start = start - timedelta(days=7)
-    previous_users = (
-        await db_session.execute(
-            text("SELECT count(*) FROM users WHERE created_at >= :start AND created_at < :end"),
-            {"start": previous_start, "end": start},
-        )
-    ).scalar_one()
     previous_trials = (
         await db_session.execute(
             text(
@@ -334,13 +365,28 @@ async def test_conversion_rate_prior_window_matches_utc_counts(
             {"start": previous_start, "end": start},
         )
     ).scalar_one()
+    previous_converted = (
+        await db_session.execute(
+            text(
+                "SELECT count(*) FROM device_trials dt "
+                "JOIN trial_attributions ta ON ta.trial_id = dt.id "
+                "WHERE dt.created_at >= :start AND dt.created_at < :end "
+                "AND ta.paid_at IS NOT NULL"
+            ),
+            {"start": previous_start, "end": start},
+        )
+    ).scalar_one()
     expected_previous = (
-        min(previous_users / previous_trials * 100, 100.0) if previous_trials else 0.0
+        round(previous_converted / previous_trials * 100, 2)
+        if previous_trials
+        else 0.0
     )
 
+    assert previous_converted >= 2
     assert expected_previous > 0
     assert trend["previous"] == pytest.approx(expected_previous, abs=0.01)
     assert trend["current"] == pytest.approx(body["system"]["conversion_rate"], abs=0.01)
+    assert body["system"]["conversion_rate"] <= 100
     assert trend["absolute_delta"] == pytest.approx(
         trend["current"] - trend["previous"], abs=0.01
     )
@@ -393,7 +439,7 @@ async def test_overview_served_from_redis_cache(
     payload = first.json()
 
     async def fake_get(key: str):
-        if key == "analytics:admin_overview:7":
+        if key == "analytics:admin_overview:7:0":
             return payload
         return None
 
@@ -429,7 +475,7 @@ async def test_overview_redis_miss_stores_payload(
 
     response = await client.get("/analytics/admin/overview?days=7", headers=headers)
     assert response.status_code == 200
-    assert ("analytics:admin_overview:7", 60) in stored
+    assert ("analytics:admin_overview:7:0", 60) in stored
 
 
 async def test_overview_redis_outage_falls_through(

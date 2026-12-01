@@ -145,6 +145,11 @@ class User(Base):
         String(20), default="unknown", server_default="unknown", nullable=False
     )
     trial_used: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Explicit internal/test cohort flag (migration 0110). Admin KPIs exclude
+    # these accounts by default; an admin can include them with a visible label.
+    is_test_account: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False, server_default="false", index=True
+    )
     email_notifications: Mapped[Optional[Dict]] = mapped_column(
         JSONB,
         nullable=True,
@@ -926,6 +931,12 @@ class UsageAnalytics(Base):
     event_metadata: Mapped[Optional[dict]] = mapped_column(JSONB)
     ip_address: Mapped[Optional[str]] = mapped_column(INET)
     user_agent: Mapped[Optional[str]] = mapped_column(Text)
+    # Explicit internal/test cohort flag on the event itself (migration 0110).
+    # Set at write time from the account flag so anonymous replay/export rows
+    # can be excluded without a join.
+    is_test_event: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False, server_default="false"
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
 
     # Relationships

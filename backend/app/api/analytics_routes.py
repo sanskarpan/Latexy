@@ -52,7 +52,7 @@ LandingPageKey = Literal[
 DeviceClass = Literal["mobile", "tablet", "desktop", "unknown"]
 
 _ADMIN_OVERVIEW_CACHE_SECONDS = 60
-_admin_overview_cache: Dict[int, tuple[float, Dict[str, Any]]] = {}
+_admin_overview_cache: Dict[tuple[int, bool], tuple[float, Dict[str, Any]]] = {}
 
 
 def reset_admin_overview_cache() -> None:
@@ -113,12 +113,24 @@ class SystemAnalyticsResponse(BaseModel):
     total_revenue_inr: float
     trial_users: int
     conversion_rate: float
+    paid_conversions: int = 0
+    comped_subscriptions: int = 0
+    trial_conversions: int = 0
+    eligible_trials: int = 0
+    trial_conversion_rate: float = 0
+    new_users_per_trial_device: float = 0
+    cohort: Optional[Dict[str, Any]] = None
+    definitions: Optional[Dict[str, Any]] = None
     real_time_metrics: Dict[str, Any]
 
 class ConversionFunnelResponse(BaseModel):
     period_days: int
     funnel_steps: Dict[str, int]
     conversion_rates: Dict[str, float]
+    paid_conversions: int = 0
+    comped_subscriptions: int = 0
+    paid_basis: str = "settled_payment"
+    cohort: Optional[Dict[str, Any]] = None
     signup: Optional[Dict[str, Any]] = None
     by_provider: List[Dict[str, Any]] = Field(default_factory=list)
 
@@ -377,14 +389,20 @@ async def get_user_analytics(
 @router.get("/system", response_model=SystemAnalyticsResponse)
 async def get_system_analytics(
     days: int = Query(default=7, ge=1, le=365),
+    include_internal: bool = Query(default=False),
     db: AsyncSession = Depends(get_db),
     admin_user: str = Depends(require_admin)
 ):
-    """Get system-wide analytics. Requires admin access."""
+    """Get system-wide analytics. Requires admin access.
+
+    Internal/test accounts are excluded by default; ``include_internal=true``
+    includes them and the payload always reports the cohort size.
+    """
     try:
         analytics_data = await analytics_service.get_system_analytics(
             db=db,
-            days=days
+            days=days,
+            include_internal=include_internal,
         )
 
         return SystemAnalyticsResponse(**analytics_data)
@@ -399,6 +417,7 @@ async def get_system_analytics(
 @router.get("/conversion-funnel", response_model=ConversionFunnelResponse)
 async def get_conversion_funnel(
     days: int = Query(default=30, ge=1, le=365),
+    include_internal: bool = Query(default=False),
     db: AsyncSession = Depends(get_db),
     admin_user: str = Depends(require_admin)
 ):
@@ -406,7 +425,8 @@ async def get_conversion_funnel(
     try:
         funnel_data = await analytics_service.get_conversion_funnel(
             db=db,
-            days=days
+            days=days,
+            include_internal=include_internal,
         )
 
         return ConversionFunnelResponse(**funnel_data)
@@ -602,6 +622,7 @@ async def track_feature_usage(
 @router.get("/admin/overview", response_model=AdminAnalyticsOverviewResponse)
 async def get_admin_analytics_overview(
     days: int = Query(default=30, ge=1, le=365),
+    include_internal: bool = Query(default=False),
     db: AsyncSession = Depends(get_db),
     admin_user: str = Depends(require_admin),
 ):
@@ -610,15 +631,18 @@ async def get_admin_analytics_overview(
     This is intentionally one round-trip so the Control Plane does not fan out
     into five independently-failing requests. Each section is still computed from
     the authoritative first-party database; PostHog is the replay/exploration
-    layer, not the source of truth for billing or entitlements.
+    layer, not the source of truth for billing or entitlements. Internal/test
+    accounts are excluded unless ``include_internal`` is set; the cohort size is
+    returned in the ``system.cohort`` block.
     """
-    cached = _admin_overview_cache.get(days)
+    cache_bucket = (days, bool(include_internal))
+    cached = _admin_overview_cache.get(cache_bucket)
     if cached is not None and time.monotonic() < cached[0]:
         return AdminAnalyticsOverviewResponse(**cached[1])
 
     # PERF-003: Redis cache-aside — a 60s cross-instance cache keyed only by the
-    # bounded `days` parameter. A miss or a Redis outage falls through to the DB.
-    cache_key = f"analytics:admin_overview:{days}"
+    # bounded parameters. A miss or a Redis outage falls through to the DB.
+    cache_key = f"analytics:admin_overview:{days}:{int(bool(include_internal))}"
     try:
         cached = await cache_manager.get(cache_key)
         if cached is not None:
@@ -630,17 +654,28 @@ async def get_admin_analytics_overview(
         pass  # Redis unavailable or malformed entry — fall through to the database
 
     try:
-        system = await analytics_service.get_system_analytics(db=db, days=days)
-        funnel = await analytics_service.get_conversion_funnel(db=db, days=days)
-        timeseries, metrics_freshness = await admin_daily_series(db=db, days=days)
-        top_features = await analytics_service.get_admin_top_features(db=db, days=days)
+        system = await analytics_service.get_system_analytics(
+            db=db, days=days, include_internal=include_internal
+        )
+        funnel = await analytics_service.get_conversion_funnel(
+            db=db, days=days, include_internal=include_internal
+        )
+        timeseries, metrics_freshness = await admin_daily_series(
+            db=db, days=days, include_internal=include_internal
+        )
+        top_features = await analytics_service.get_admin_top_features(
+            db=db, days=days, include_internal=include_internal
+        )
         recent_events = await analytics_service.get_admin_recent_events(db=db)
-        operations = await analytics_service.get_admin_operations(db=db)
+        operations = await analytics_service.get_admin_operations(
+            db=db, include_internal=include_internal
+        )
         kpi_trends = await analytics_service.get_admin_kpi_trends(
             db=db,
             days=days,
             system=system,
             timeseries=timeseries,
+            include_internal=include_internal,
         )
         response = AdminAnalyticsOverviewResponse(
             period_days=days,
@@ -655,7 +690,7 @@ async def get_admin_analytics_overview(
             generated_at=datetime.now().isoformat(),
         )
         payload = response.model_dump()
-        _admin_overview_cache[days] = (
+        _admin_overview_cache[cache_bucket] = (
             time.monotonic() + _ADMIN_OVERVIEW_CACHE_SECONDS,
             payload,
         )
@@ -677,14 +712,19 @@ async def get_admin_analytics_overview(
 @router.get("/dashboard")
 async def get_analytics_dashboard(
     days: int = Query(default=7, ge=1, le=365),
+    include_internal: bool = Query(default=False),
     db: AsyncSession = Depends(get_db),
     admin_user: str = Depends(require_admin)
 ):
     """Get comprehensive analytics dashboard data."""
     try:
         # Get all analytics data
-        system_analytics = await analytics_service.get_system_analytics(db, days)
-        conversion_funnel = await analytics_service.get_conversion_funnel(db, days)
+        system_analytics = await analytics_service.get_system_analytics(
+            db, days, include_internal=include_internal
+        )
+        conversion_funnel = await analytics_service.get_conversion_funnel(
+            db, days, include_internal=include_internal
+        )
 
         return {
             "system_analytics": system_analytics,

@@ -166,6 +166,7 @@ async def get_admin_billing_summary(
     granularity: Literal["day", "month", "daily", "monthly"] = Query("day"),
     range_: Optional[Literal["day", "month", "daily", "monthly"]] = Query(None, alias="range"),
     currency: Optional[str] = Query(None, min_length=3, max_length=3, pattern="^[A-Za-z]{3}$"),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -177,6 +178,7 @@ async def get_admin_billing_summary(
             end=end or end_date,
             granularity=range_ or granularity,
             currency=currency,
+            include_internal=include_internal,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -718,6 +720,7 @@ async def get_admin_activation(
     plan: Optional[str] = Query(None, max_length=50),
     provider: Optional[str] = Query(None, max_length=64),
     activation_window_days: int = Query(30, ge=1, le=365),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -728,6 +731,7 @@ async def get_admin_activation(
             plan=plan,
             provider=provider,
             activation_window_days=activation_window_days,
+            include_internal=include_internal,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -737,11 +741,17 @@ async def get_admin_activation(
 async def get_admin_retention(
     weeks: int = Query(8, ge=1, le=26),
     signup_month: Optional[str] = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
     try:
-        return await admin_growth_service.retention(db, weeks=weeks, signup_month=signup_month)
+        return await admin_growth_service.retention(
+            db,
+            weeks=weeks,
+            signup_month=signup_month,
+            include_internal=include_internal,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
