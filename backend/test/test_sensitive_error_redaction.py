@@ -114,7 +114,7 @@ def test_analytics_metadata_redacts_credentials_and_direct_identifiers():
     from app.api.analytics_routes import EventTrackingRequest
 
     request = EventTrackingRequest(
-        event_type="editor_opened",
+        event_type="share_viewed",
         metadata={
             "api_key": SECRET,
             "nested": [{"email": "person@example.com", "feature": "editor"}],

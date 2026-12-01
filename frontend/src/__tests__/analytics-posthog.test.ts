@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   analyticsDashboardLinks,
+  analyticsPersonKey,
   analyticsReplayLinkConfig,
   analyticsReplayTriageLinks,
+  buildAnalyticsPersonProperties,
   isAnalyticsConfigured,
   isBlockedAnalyticsPath,
+  normalizeAnalyticsPlan,
   sanitizeAnalyticsEvent,
   sanitizeAnalyticsPath,
   sanitizeAnalyticsProperties,
@@ -44,6 +47,16 @@ describe('analytics event boundary', () => {
           properties: {
             $current_url: `https://latexy.xyz${path}?token=secret`,
             $exception_list: [{ type: 'TypeError', value: 'document error' }],
+          },
+        }),
+      ).toBeNull()
+      expect(
+        sanitizeAnalyticsEvent({
+          event: '$autocapture',
+          properties: {
+            $current_url: `https://latexy.xyz${path}?token=secret`,
+            $el_text: 'Download my résumé',
+            $elements_chain: 'button:text="Download my résumé"',
           },
         }),
       ).toBeNull()
@@ -99,8 +112,8 @@ describe('analytics event boundary', () => {
     expect(event?.properties?.$selected_content).toBeUndefined()
   })
 
-  it('strips clicked element text from rage and dead-click events', () => {
-    for (const eventName of ['$rageclick', '$dead_click']) {
+  it('strips clicked element text from autocapture, rage and dead-click events', () => {
+    for (const eventName of ['$autocapture', '$rageclick', '$dead_click']) {
       const event = sanitizeAnalyticsEvent({
         event: eventName,
         properties: {
@@ -241,6 +254,37 @@ describe('analytics property boundary', () => {
       resume_content: 'private document text',
     })
     expect(safe).toEqual({})
+  })
+})
+
+describe('analytics person identity', () => {
+  it('normalizes effective plans and billing SKUs to the person-property family', () => {
+    expect(normalizeAnalyticsPlan('free')).toBe('free')
+    expect(normalizeAnalyticsPlan('pro')).toBe('pro')
+    expect(normalizeAnalyticsPlan('pro_annual')).toBe('pro')
+    expect(normalizeAnalyticsPlan('student')).toBe('pro')
+    expect(normalizeAnalyticsPlan('team_monthly')).toBe('team')
+    expect(normalizeAnalyticsPlan('byok')).toBe('byok')
+    expect(normalizeAnalyticsPlan('unknown')).toBeNull()
+    expect(normalizeAnalyticsPlan('')).toBeNull()
+    expect(normalizeAnalyticsPlan(null)).toBeNull()
+  })
+
+  it('writes the effective plan and never a placeholder unknown value', () => {
+    expect(buildAnalyticsPersonProperties({ plan: 'free', role: 'user' }).plan).toBe('free')
+    expect(buildAnalyticsPersonProperties({ plan: 'pro', role: 'user' }).plan).toBe('pro')
+    expect(buildAnalyticsPersonProperties({ plan: 'team', role: 'admin' }).plan).toBe('team')
+    expect(buildAnalyticsPersonProperties({ plan: null, role: 'user' })).not.toHaveProperty('plan')
+    expect(buildAnalyticsPersonProperties({ plan: 'unknown', role: 'user' })).not.toHaveProperty('plan')
+    expect(buildAnalyticsPersonProperties({ plan: 'attacker-value', role: 'user' })).not.toHaveProperty('plan')
+  })
+
+  it('changes the identity key when a plan changes so the person is re-identified', () => {
+    expect(analyticsPersonKey('user-1', 'free')).toBe('user-1:free')
+    expect(analyticsPersonKey('user-1', 'pro_annual')).toBe('user-1:pro')
+    expect(analyticsPersonKey('user-1', 'team')).not.toBe(analyticsPersonKey('user-1', 'free'))
+    expect(analyticsPersonKey('user-1', null)).toBe('user-1:unattributed')
+    expect(analyticsPersonKey('user-2', 'free')).not.toBe(analyticsPersonKey('user-1', 'free'))
   })
 })
 

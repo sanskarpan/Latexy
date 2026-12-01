@@ -8,6 +8,8 @@ import { isFeatureAllowed, parseEffectiveFeatures } from '@/lib/entitlement-poli
 interface EntitlementsContextValue {
   /** Effective feature map for this exact identity and refresh generation. */
   features: Record<string, boolean>
+  /** Effective plan family for this exact identity, or null until loaded. */
+  plan: string | null
   loading: boolean
   loaded: boolean
   error: string | null
@@ -23,6 +25,7 @@ export const ENTITLEMENT_MAX_AGE_MS = ENTITLEMENT_REFRESH_MS + ENTITLEMENT_REQUE
 const EMPTY_FEATURES: Record<string, boolean> = Object.freeze({})
 const EntitlementsContext = createContext<EntitlementsContextValue>({
   features: EMPTY_FEATURES,
+  plan: null,
   loading: true,
   loaded: false,
   error: null,
@@ -35,7 +38,20 @@ type Snapshot = {
   invalidation: number
   verifiedAt: number
   features: Record<string, boolean>
+  plan: string | null
   error: string | null
+}
+
+/**
+ * Accept only a bounded plan-family label. The server sends the resolved
+ * family; an unexpected value is treated as unknown rather than written to a
+ * PostHog person property.
+ */
+function parsePlanFamily(data: { plan_family?: unknown; plan?: unknown } | null | undefined): string | null {
+  const raw = data?.plan_family ?? data?.plan
+  return typeof raw === 'string' && ['free', 'basic', 'pro', 'byok', 'team'].includes(raw)
+    ? raw
+    : null
 }
 
 export function EntitlementsProvider({ children }: { children: ReactNode }) {
@@ -66,7 +82,7 @@ export function EntitlementsProvider({ children }: { children: ReactNode }) {
       active = false
       controller.abort()
       setSnapshot({ identity: scopedIdentity, invalidation: generation.invalidation,
-        verifiedAt: Date.now(), features: EMPTY_FEATURES, error })
+        verifiedAt: Date.now(), features: EMPTY_FEATURES, plan: null, error })
     }
     const timeout = window.setTimeout(() => deny('Feature availability check timed out'), ENTITLEMENT_REQUEST_TIMEOUT_MS)
     // Same-identity background refresh preserves verified grants only for the
@@ -74,7 +90,7 @@ export function EntitlementsProvider({ children }: { children: ReactNode }) {
     apiClient.getEntitlements(controller.signal).then((data) => {
       const features = parseEffectiveFeatures(data?.features)
       if (active) setSnapshot({ identity: scopedIdentity, invalidation: generation.invalidation,
-        verifiedAt: Date.now(), features, error: null })
+        verifiedAt: Date.now(), features, plan: parsePlanFamily(data), error: null })
     }).catch((err: unknown) => {
       deny(err instanceof Error ? err.message : 'Could not load feature availability')
     }).finally(() => window.clearTimeout(timeout))
@@ -110,12 +126,13 @@ export function EntitlementsProvider({ children }: { children: ReactNode }) {
     && (snapshot.error || Date.now() - snapshot.verifiedAt < ENTITLEMENT_MAX_AGE_MS)
     ? snapshot : null
   const features = current?.features ?? EMPTY_FEATURES
+  const plan = current?.plan ?? null
   const error = sessionError ? 'Could not verify your session' : current?.error ?? null
   const loading = !current && !error
   const loaded = Boolean(current && !current.error)
   const can = useCallback((key: string) => isFeatureAllowed(features, key), [features])
-  const value = useMemo(() => ({ features, loading, loaded, error, can, refresh }),
-    [features, loading, loaded, error, can, refresh])
+  const value = useMemo(() => ({ features, plan, loading, loaded, error, can, refresh }),
+    [features, plan, loading, loaded, error, can, refresh])
 
   return <EntitlementsContext.Provider value={value}>{children}</EntitlementsContext.Provider>
 }
