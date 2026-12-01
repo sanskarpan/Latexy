@@ -7,6 +7,7 @@ import { PreviewScheduler } from '@/lib/preview-scheduler'
 import type { AccountPreferenceRequestContext } from '@/lib/api-client'
 import { isCurrentAcceptedPreviewRecovery, isMatchingAcceptedArtifact, resolveCurrentAcceptedPreviewRecovery, shouldSubmitInitialPreview, type AcceptedPreviewRecoveryResponse } from '@/lib/accepted-artifact-recovery'
 import { sha256Bytes } from '@/hooks/useArtifactPreview'
+import { resolveResumeKind } from '@/lib/resume-kind'
 
 const source = ts.createSourceFile('editor/page.tsx', readFileSync(
   new URL('../app/workspace/[resumeId]/edit/page.tsx', import.meta.url), 'utf8',
@@ -84,7 +85,7 @@ function harness() {
     return true
   })
   const context: Record<string, unknown> = {
-    recoveredDraftBaseline,
+    recoveredDraftBaseline, resolveResumeKind,
     Error, AbortController, performance, TextEncoder, navigator: { onLine: true }, shouldSubmitInitialPreview,
     useCallback: (callback: (...args: never[]) => unknown) => callback,
     isCurrentAcceptedPreviewRecovery, isMatchingAcceptedArtifact, resolveCurrentAcceptedPreviewRecovery, sha256Bytes,

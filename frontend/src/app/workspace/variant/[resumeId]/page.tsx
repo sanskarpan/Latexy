@@ -13,6 +13,8 @@ import ExportDropdown from '@/components/ExportDropdown'
 import LoadingSpinner from '@/components/LoadingSpinner'
 import SessionLoadError from '@/components/SessionLoadError'
 import { useRequireAuth } from '@/hooks/useRequireAuth'
+import { resumeRouteFailure } from '@/lib/resume-kind'
+import { resumeSourceEditorHref } from '@/lib/resume-navigation'
 import {
   apiClient,
   type StructuredResume,
@@ -258,13 +260,33 @@ export default function LinkedVariantPage() {
   if (isPending || loading) return <LoadingSpinner />
   if (sessionError && !session) return <SessionLoadError area="Linked variant" />
   if (!session) return null
+  if (loadError && resumeRouteFailure(loadError) === 'not_linked_variant') {
+    return (
+      <div className="content-shell py-16 text-center">
+        <div role="status" className="mx-auto max-w-lg rounded-[var(--radius-lg)] border border-line bg-surface p-6">
+          <h1 className="text-xl font-semibold text-fg">This resume is edited as LaTeX source</h1>
+          <p className="mt-2 text-sm text-fg-2">
+            Only variants created from a Builder resume have a visibility editor. This document has no source-linked Builder data, so edit it in the source editor instead.
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <Link href="/workspace" className="rounded border border-line px-4 py-2 text-sm text-fg-2">Back to workspace</Link>
+            <Link href={resumeSourceEditorHref(resumeId)} className="rounded bg-accent px-4 py-2 text-sm font-medium text-accent-fg">Open source editor</Link>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   if (loadError || !data || !visibility) {
     if (!loadError && loading) return <LoadingSpinner />
     return (
       <div className="content-shell py-16 text-center">
         <h1 className="text-xl font-semibold text-fg">Linked variant could not be loaded</h1>
         <p role="alert" className="mt-2 text-sm text-err">{loadError}</p>
-        <button type="button" onClick={() => setReload((value) => value + 1)} className="mt-4 rounded border border-line px-4 py-2 text-sm">Retry</button>
+        <div className="mt-4 flex justify-center gap-2">
+          <Link href={resumeSourceEditorHref(resumeId)} className="rounded border border-line px-4 py-2 text-sm">Open source editor</Link>
+          <button type="button" onClick={() => setReload((value) => value + 1)} className="rounded border border-line px-4 py-2 text-sm">Retry</button>
+        </div>
       </div>
     )
   }

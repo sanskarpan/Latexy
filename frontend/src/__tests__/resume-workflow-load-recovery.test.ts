@@ -12,8 +12,12 @@ const COVER_LETTER = readFileSync(
 
 describe('resume workflow load recovery', () => {
   it('keeps optimization load failures visible and retryable', () => {
-    expect(OPTIMIZE).toContain('Optimization workspace could not be loaded')
-    expect(OPTIMIZE).toContain('setLoadAttempt(value => value + 1)')
+    // The error copy and bounded controls now live in the immediately rendered
+    // shell, so the route never waits on availability to explain a failure.
+    expect(OPTIMIZE).toContain("import OptimizeLoadState from '@/components/optimize/OptimizeLoadState'")
+    expect(OPTIMIZE).toContain('state="error"')
+    expect(OPTIMIZE).toContain('onRetry={retryLoad}')
+    expect(OPTIMIZE).toContain('setLoadAttempt((value) => value + 1)')
     expect(OPTIMIZE).not.toContain("toast.error('Failed to load resume')")
     expect(OPTIMIZE).not.toContain("router.push('/workspace')\n      } finally")
   })

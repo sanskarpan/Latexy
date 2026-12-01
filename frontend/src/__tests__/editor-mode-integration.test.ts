@@ -197,12 +197,14 @@ describe('engine mode capability visibility', () => {
     expect(expressions.editorMode).not.toBeUndefined()
     const grants = new Set(['b10', 'c01'])
     for (const preferred of ['pdf', 'wysiwyg', 'source']) {
-      const effectiveMode = (entitlementsLoaded = true) => {
-        const scope = { can: (key: string) => grants.has(key), entitlementsLoaded, engineMode: preferred }
+      const effectiveMode = (entitlementsLoaded = true, legacySourceOnly = false) => {
+        const scope = { can: (key: string) => grants.has(key), entitlementsLoaded, engineMode: preferred, legacySourceOnly }
         const shouldFallbackFromDeniedVisualMode = runInNewContext(expressions.shouldFallbackFromDeniedVisualMode, scope)
         return runInNewContext(expressions.editorMode, { ...scope, shouldFallbackFromDeniedVisualMode })
       }
       expect(effectiveMode()).toBe(preferred)
+      // Imported/manual LaTeX has one edit surface: source, regardless of preference.
+      expect(effectiveMode(true, true)).toBe('source')
       grants.delete(denied)
       expect(effectiveMode(false)).toBe(preferred)
       expect(effectiveMode()).toBe('source')
@@ -229,8 +231,10 @@ describe('engine mode capability visibility', () => {
     visit(ast)
     expect(condition).not.toBe('')
     const can = (key: string) => key !== denied
-    expect(runInNewContext(condition, { can })).toBe(false)
-    expect(runInNewContext(condition, { can: () => true })).toBe(true)
+    expect(runInNewContext(condition, { can, legacySourceOnly: false })).toBe(false)
+    expect(runInNewContext(condition, { can: () => true, legacySourceOnly: false })).toBe(true)
+    // Imported LaTeX keeps the field-mode control out of the toolbar entirely.
+    expect(runInNewContext(condition, { can: () => true, legacySourceOnly: true })).toBe(false)
     expect(runInNewContext(disabled, { engineSupported: false })).toBe(true)
     expect(runInNewContext(disabled, { engineSupported: true })).toBe(false)
     expect(pages.saved).toContain("onClick={() => handleToggleEditorMode('source')}")
