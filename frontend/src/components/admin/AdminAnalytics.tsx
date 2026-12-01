@@ -117,15 +117,24 @@ function KpiCard({
   value,
   detail,
   trend,
+  hint,
 }: {
   label: string
   value: string
   detail?: string
   trend?: AdminKpiTrend
+  hint?: string
 }) {
   return (
-    <div className="rounded-[var(--radius-lg)] border border-line bg-surface p-4">
-      <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-fg-3">{label}</p>
+    <div
+      className="rounded-[var(--radius-lg)] border border-line bg-surface p-4"
+      title={hint}
+      aria-label={hint ? `${label}. ${hint}` : undefined}
+    >
+      <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-fg-3">
+        {label}
+        {hint && <span aria-hidden="true" className="ml-1 cursor-help text-fg-3/70">ⓘ</span>}
+      </p>
       <p className="mt-2 text-2xl font-semibold tracking-tight text-fg">{value}</p>
       {detail && <p className="mt-1 text-[11px] text-fg-3">{detail}</p>}
       {trend && <TrendNote trend={trend} />}
@@ -159,13 +168,16 @@ function Funnel({ data }: { data: AdminAnalyticsOverviewResponse['conversion_fun
     { key: 'landing_visits', label: 'Landing visits' },
     { key: 'trial_starts', label: 'Trial starts' },
     { key: 'registrations', label: 'Registrations' },
-    { key: 'subscriptions', label: 'Subscriptions' },
+    { key: 'subscriptions', label: 'Paid conversions' },
   ] as const
   const max = Math.max(...steps.map((step) => data.funnel_steps[step.key] ?? 0), 1)
   return (
     <div className="rounded-[var(--radius-lg)] border border-line bg-surface p-5">
       <h3 className="text-sm font-semibold text-fg">Conversion funnel</h3>
-      <p className="mt-1 text-xs text-fg-3">First-party events and billing records for the selected period.</p>
+      <p className="mt-1 text-xs text-fg-3">
+        First-party events and billing records for the selected period. The final step counts
+        settled payments, not subscription status; comped subscriptions are labelled separately.
+      </p>
       <div className="mt-4 space-y-3">
         {steps.map((step) => {
           const value = data.funnel_steps[step.key] ?? 0
@@ -260,6 +272,7 @@ export default function AdminAnalytics({
   onDaysChange?: (days: number) => void
 } = {}) {
   const [days, setDays] = useState<number>(initialDays)
+  const [includeInternal, setIncludeInternal] = useState(false)
   const [data, setData] = useState<AdminAnalyticsOverviewResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -267,12 +280,12 @@ export default function AdminAnalytics({
   const posthogLinks = analyticsDashboardLinks()
   const replayTriageLinks = useMemo(() => analyticsReplayTriageLinks(days), [days])
 
-  const load = useCallback(async (range: number) => {
+  const load = useCallback(async (range: number, withInternal = false) => {
     const generation = ++requestGeneration.current
     setLoading(true)
     setError(null)
     try {
-      const next = await apiClient.getAdminAnalyticsOverview(range)
+      const next = await apiClient.getAdminAnalyticsOverview(range, withInternal)
       if (requestGeneration.current === generation) setData(next)
     } catch (err) {
       if (requestGeneration.current === generation) {
@@ -284,11 +297,11 @@ export default function AdminAnalytics({
   }, [])
 
   useEffect(() => {
-    void load(days)
+    void load(days, includeInternal)
     return () => {
       requestGeneration.current += 1
     }
-  }, [days, load])
+  }, [days, includeInternal, load])
 
   const activitySeries = useMemo(
     () => (data?.timeseries ?? []).map((point) => ({ date: point.date, value: point.events })),
@@ -322,7 +335,7 @@ export default function AdminAnalytics({
         <p className="mt-1 text-xs text-err/80">{error}</p>
         <button
           type="button"
-          onClick={() => void load(days)}
+          onClick={() => void load(days, includeInternal)}
           className="mt-3 rounded-[var(--radius-md)] border border-line px-3 py-1.5 text-xs font-medium text-fg-2 hover:bg-surface-2"
         >
           Retry
@@ -384,9 +397,18 @@ export default function AdminAnalytics({
               </button>
             ))}
           </div>
+          <label className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-line px-3 py-1.5 text-xs font-medium text-fg-2">
+            <input
+              type="checkbox"
+              checked={includeInternal}
+              onChange={(event) => setIncludeInternal(event.target.checked)}
+              className="h-3.5 w-3.5 accent-[var(--color-accent)]"
+            />
+            Include test/internal accounts
+          </label>
           <button
             type="button"
-            onClick={() => void load(days)}
+            onClick={() => void load(days, includeInternal)}
             disabled={loading}
             className="rounded-[var(--radius-md)] border border-line px-3 py-1.5 text-xs font-medium text-fg-2 hover:bg-surface-2 disabled:opacity-50"
           >
@@ -422,13 +444,31 @@ export default function AdminAnalytics({
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <KpiCard label="Total users" value={formatNumber(system.total_users)} detail={`${formatNumber(system.new_users)} new in period`} trend={trendMap.get('total_users')} />
-        <KpiCard label="Active subscriptions" value={formatNumber(system.active_subscriptions)} detail={`${formatPercent(system.conversion_rate)} trial conversion`} trend={trendMap.get('active_subscriptions')} />
-        <KpiCard label="Revenue" value={formatCurrency(system.total_revenue_inr)} detail="Net of succeeded refunds" trend={trendMap.get('total_revenue_inr')} />
+        <KpiCard
+          label="Active subscriptions"
+          value={formatNumber(system.active_subscriptions)}
+          detail={`${formatNumber(system.paid_conversions ?? 0)} paid conversions · ${formatNumber(system.comped_subscriptions ?? 0)} comped`}
+          trend={trendMap.get('active_subscriptions')}
+          hint="Paid means at least one settled payment (paid/captured/succeeded/partially refunded). Active subscriptions exclude past-due, cancelled and comped rows; comped rows are labelled separately."
+        />
+        <KpiCard label="Revenue" value={formatCurrency(system.total_revenue_inr)} detail="Net of succeeded refunds (refund-date attribution)" trend={trendMap.get('total_revenue_inr')} />
         <KpiCard label="Compilations" value={formatNumber(system.total_compilations)} detail={`${formatPercent(system.success_rate)} success`} trend={trendMap.get('total_compilations')} />
         <KpiCard label="Optimizations" value={formatNumber(system.total_optimizations)} detail="AI rewrite runs" trend={trendMap.get('total_optimizations')} />
         <KpiCard label="Trial users" value={formatNumber(system.trial_users)} detail="Anonymous trial starts" trend={trendMap.get('trial_users')} />
-        <KpiCard label="Conversion" value={formatPercent(system.conversion_rate)} detail="Trial → registration" trend={trendMap.get('conversion_rate')} />
+        <KpiCard
+          label="Trial → paid"
+          value={formatPercent(system.conversion_rate)}
+          detail={`${formatNumber(system.trial_conversions ?? 0)} of ${formatNumber(system.eligible_trials ?? system.trial_users)} eligible trials`}
+          trend={trendMap.get('conversion_rate')}
+          hint="Trial conversion = converted trials ÷ eligible trials in the same window. A converted trial has a paid attribution backed by a settled payment; the numerator is a subset of the denominator, so the rate cannot exceed 100%."
+        />
       </div>
+      {system.cohort && (
+        <p className="text-[11px] text-fg-3">
+          Cohort: {system.cohort.include_test_accounts ? 'internal/test accounts included' : 'internal/test accounts excluded'} ·{' '}
+          {formatNumber(system.cohort.excluded_test_accounts)} flagged account(s) in the database.
+        </p>
+      )}
 
       <OperationsStrip data={operations} />
 

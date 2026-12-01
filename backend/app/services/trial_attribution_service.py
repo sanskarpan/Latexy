@@ -22,13 +22,20 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Iterable, Mapping
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.logging import get_logger
 from ..database import models
+from .analytics_definitions import (
+    PAID_CONVERSION_PAYMENT_STATUSES,
+    SETTLED_PAYMENT_STATUSES,
+    cohort_context,
+    exclude_internal_trial,
+    exclude_internal_user,
+)
 from .traffic_source_service import (
     ATTRIBUTION_LOOKBACK_DAYS,
     LANDING_ACTION,
@@ -59,6 +66,7 @@ DeviceTrial = models.DeviceTrial
 UsageAnalytics = models.UsageAnalytics
 User = models.User
 Subscription = models.Subscription
+Payment = models.Payment
 
 
 def _pct(value: int, total: int) -> float:
@@ -215,9 +223,29 @@ async def _earliest_paid_subscription(
     *,
     after: datetime | None,
 ) -> Subscription | None:
+    """Return the first subscription that is backed by a settled payment.
+
+    A subscription row alone is not proof of payment: admin comps and audit
+    fixtures create active rows with no money moving. Requiring a settled
+    payment keeps the trial cohort's ``paid_at`` on the same definition as the
+    Revenue and checkout dashboards.
+    """
+    settled_payment = (
+        select(models.Payment.id)
+        .where(
+            models.Payment.user_id == user_id,
+            models.Payment.status.in_(SETTLED_PAYMENT_STATUSES),
+            or_(
+                models.Payment.subscription_id.is_(None),
+                models.Payment.subscription_id == Subscription.id,
+            ),
+        )
+        .exists()
+    )
     stmt = select(Subscription).where(
         Subscription.user_id == user_id,
         Subscription.status.in_(PAID_SUBSCRIPTION_STATUSES),
+        settled_payment,
     )
     if after is not None:
         stmt = stmt.where(Subscription.created_at >= after)
@@ -497,18 +525,25 @@ async def snapshot(
     days: int = 30,
     start_date: date | None = None,
     end_date: date | None = None,
+    include_internal: bool = False,
 ) -> dict[str, Any]:
-    """Aggregate trial-start -> signup -> paid cohorts for admins."""
+    """Aggregate trial-start -> signup -> paid cohorts for admins.
+
+    Paid means a settled payment on the shared definition. The internal/test
+    cohort is excluded by default and the payload reports the cohort size.
+    """
 
     start_at, end_at = resolve_period(
         days=days, start_date=start_date, end_date=end_date
     )
+    cohort = await cohort_context(db, include_internal=include_internal)
+    trial_scope = [DeviceTrial.created_at >= start_at, DeviceTrial.created_at < end_at]
+    trial_filter = exclude_internal_trial(include_internal=include_internal)
+    if trial_filter is not None:
+        trial_scope.append(trial_filter)
     total_trials = await _count_scalar(
         db,
-        select(func.count(DeviceTrial.id)).where(
-            DeviceTrial.created_at >= start_at,
-            DeviceTrial.created_at < end_at,
-        ),
+        select(func.count(DeviceTrial.id)).where(*trial_scope),
     )
 
     rows = (
@@ -523,10 +558,7 @@ async def snapshot(
             .join(DeviceTrial, DeviceTrial.id == TrialAttribution.trial_id)
             .outerjoin(User, User.id == TrialAttribution.user_id)
             .outerjoin(Subscription, Subscription.id == TrialAttribution.subscription_id)
-            .where(
-                DeviceTrial.created_at >= start_at,
-                DeviceTrial.created_at < end_at,
-            )
+            .where(*trial_scope)
             .order_by(DeviceTrial.created_at.asc(), TrialAttribution.id.asc())
             .limit(MAX_TRIAL_ROWS)
         )
@@ -621,28 +653,33 @@ async def snapshot(
         count = sum(1 for value in paid_days if value <= window)
         window_totals[window] = count if show_total_paid else None
 
+    signup_conditions = [User.created_at >= start_at, User.created_at < end_at]
+    signup_filter = exclude_internal_user(
+        User.id, include_internal=include_internal
+    )
+    if signup_filter is not None:
+        signup_conditions.append(signup_filter)
     period_signups = await _count_scalar(
         db,
-        select(func.count(User.id)).where(
-            User.created_at >= start_at,
-            User.created_at < end_at,
-        ),
+        select(func.count(User.id)).where(*signup_conditions),
     )
+    paid_conditions = [
+        Payment.created_at >= start_at,
+        Payment.created_at < end_at,
+        Payment.status.in_(PAID_CONVERSION_PAYMENT_STATUSES),
+    ]
+    paid_filter = exclude_internal_user(
+        Payment.user_id, include_internal=include_internal
+    )
+    if paid_filter is not None:
+        paid_conditions.append(paid_filter)
     period_paid_subscriptions = await _count_scalar(
         db,
-        select(func.count(Subscription.id)).where(
-            Subscription.created_at >= start_at,
-            Subscription.created_at < end_at,
-            Subscription.status.in_(PAID_SUBSCRIPTION_STATUSES),
-        ),
+        select(func.count(Payment.id)).where(*paid_conditions),
     )
     period_paid_users = await _count_scalar(
         db,
-        select(func.count(func.distinct(Subscription.user_id))).where(
-            Subscription.created_at >= start_at,
-            Subscription.created_at < end_at,
-            Subscription.status.in_(PAID_SUBSCRIPTION_STATUSES),
-        ),
+        select(func.count(func.distinct(Payment.user_id))).where(*paid_conditions),
     )
     cohort_signups_in_period = sum(
         1
@@ -663,6 +700,18 @@ async def snapshot(
         },
         "minimum_cohort_size": MIN_COHORT_SIZE,
         "conversion_windows_days": list(CONVERSION_WINDOWS),
+        "cohort": cohort,
+        "paid_basis": "settled_payment",
+        "definitions": {
+            "paid_users": (
+                "trial cohort rows with a paid attribution timestamp; the link is "
+                "only persisted when a settled payment exists"
+            ),
+            "period_paid_users": (
+                "distinct users with at least one settled payment in the period"
+            ),
+            "period_paid_subscriptions": "settled payment rows in the period",
+        },
         "totals": {
             "trial_starts": total_trials,
             "linked_trials": linked_trials,

@@ -223,6 +223,17 @@ class Settings(BaseSettings):
         le=3600,
         description="Lifetime of the terminal presigned PDF URL in seconds",
     )
+    # Public share PDFs are bearer capabilities that cannot be revoked inside an
+    # already-signed bucket URL. Keep their lifetime within the documented
+    # revocation SLO (60 s) so revoking a share or removing a collaborator can
+    # never leave a leaked link usable for an hour. The hard upper bound is part
+    # of the security contract, not a tunable deployment preference.
+    SHARE_PDF_URL_TTL_SECONDS: int = Field(
+        default=60,
+        ge=1,
+        le=60,
+        description="Max lifetime of a public-share presigned PDF URL (revocation SLO)",
+    )
 
     # Database Configuration
     DATABASE_URL: str = Field(default="", description="PostgreSQL database URL")
@@ -269,6 +280,18 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: str = Field(default="", description="SMTP password")
     EMAIL_FROM: str = Field(default="noreply@latexy.xyz", description="From address for outgoing emails")
     EMAIL_FROM_NAME: str = Field(default="Latexy", description="From name for outgoing emails")
+    # Optional isolation for lifecycle/marketing mail. Empty values fall back to
+    # EMAIL_FROM so existing deployments keep their current sender.
+    EMAIL_MARKETING_FROM: str = Field(
+        default="", description="Optional From address for marketing/lifecycle email"
+    )
+    EMAIL_MARKETING_FROM_NAME: str = Field(
+        default="", description="Optional From name for marketing/lifecycle email"
+    )
+    RESEND_MARKETING_API_KEY: str = Field(
+        default="",
+        description="Optional separate Resend key/domain for marketing email",
+    )
 
     # LanguageTool spell/grammar check (Feature 35)
     LANGUAGETOOL_URL: str = Field(
@@ -721,6 +744,106 @@ class Settings(BaseSettings):
         """Return the normalized billing mode."""
         return (self.BILLING_MODE or "auto").strip().lower()
 
+    def provider_oauth_configuration(self) -> dict[str, dict[str, Any]]:
+        """Return read-only provider OAuth configuration status.
+
+        This is safe to expose to admins: it reports whether each credential
+        pair and callback URI is present, never the credential value itself.
+        """
+        providers = {
+            "google_drive": {
+                "credentials": (self.GOOGLE_DRIVE_CLIENT_ID, self.GOOGLE_DRIVE_CLIENT_SECRET),
+                "redirect_uri": self.GOOGLE_DRIVE_REDIRECT_URI,
+            },
+            "github": {
+                "credentials": (self.GITHUB_CLIENT_ID, self.GITHUB_CLIENT_SECRET),
+                "redirect_uri": self.GITHUB_OAUTH_REDIRECT_URI,
+            },
+            "dropbox": {
+                "credentials": (self.DROPBOX_APP_KEY, self.DROPBOX_APP_SECRET),
+                "redirect_uri": self.DROPBOX_REDIRECT_URI,
+            },
+            "zotero": {
+                "credentials": (self.ZOTERO_CLIENT_KEY, self.ZOTERO_CLIENT_SECRET),
+                "redirect_uri": self.ZOTERO_REDIRECT_URI,
+            },
+            "mendeley": {
+                "credentials": (self.MENDELEY_CLIENT_ID, self.MENDELEY_CLIENT_SECRET),
+                "redirect_uri": self.MENDELEY_REDIRECT_URI,
+            },
+        }
+        production = self.is_production_like()
+        status: dict[str, dict[str, Any]] = {}
+        for provider, config in providers.items():
+            credentials = tuple(value.strip() for value in config["credentials"])
+            redirect_uri = (config["redirect_uri"] or "").strip()
+            credential_count = sum(1 for value in credentials if value)
+
+            parsed = urlsplit(redirect_uri) if redirect_uri else None
+            host = (parsed.hostname or "").lower() if parsed is not None else ""
+            callback_valid = bool(
+                parsed is not None
+                and parsed.scheme in {"http", "https"}
+                and host
+                and parsed.username is None
+                and parsed.password is None
+            )
+            if production and host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}:
+                callback_valid = False
+
+            if credential_count == 0:
+                state = "not_configured"
+            elif credential_count != 2:
+                state = "incomplete_credentials"
+            elif not redirect_uri:
+                state = "missing_callback"
+            elif not callback_valid:
+                state = "invalid_callback"
+            else:
+                state = "configured"
+
+            status[provider] = {
+                "provider": provider,
+                "status": state,
+                "credentials_configured": credential_count == 2,
+                "callback_configured": bool(redirect_uri),
+                "callback_valid": callback_valid,
+                "callback_host": host or None,
+            }
+        return status
+
+    def provider_oauth_configuration_errors(self) -> list[str]:
+        """Return production-blocking provider OAuth configuration errors."""
+        if not self.is_production_like():
+            return []
+        errors: list[str] = []
+        configured_any = False
+        for provider, item in self.provider_oauth_configuration().items():
+            if item["status"] == "not_configured":
+                continue
+            configured_any = True
+            if item["status"] == "incomplete_credentials":
+                errors.append(f"{provider}: credentials are partially configured")
+            elif item["status"] == "missing_callback":
+                errors.append(f"{provider}: OAuth callback URI is missing")
+            elif item["status"] == "invalid_callback":
+                errors.append(
+                    f"{provider}: OAuth callback URI must be an absolute non-localhost URL"
+                )
+        if configured_any:
+            frontend = urlsplit(self.FRONTEND_URL or "")
+            if frontend.hostname in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}:
+                errors.append("FRONTEND_URL must not point at localhost when integrations are configured")
+        return errors
+
+    def validate_provider_oauth_configuration(self) -> None:
+        """Fail boot when a configured provider cannot complete its OAuth flow."""
+        errors = self.provider_oauth_configuration_errors()
+        if errors:
+            raise ValueError(
+                "Provider OAuth configuration is incomplete: " + "; ".join(sorted(errors))
+            )
+
     def is_production_like(self) -> bool:
         """Return whether the app is running in a production-like environment."""
         return self.normalized_environment in {"production", "staging"}
@@ -931,6 +1054,12 @@ class Settings(BaseSettings):
                     _var,
                     repr(_value) if _value else "empty",
                 )
+
+        # Provider OAuth callbacks have unsafe localhost/empty defaults. A
+        # production deployment that configured credentials but left a callback
+        # unset would fail only after a user clicked Connect (503/localhost
+        # redirect), so reject that state at boot instead.
+        self.validate_provider_oauth_configuration()
 
     def admin_email_set(self) -> set[str]:
         """Return the union of ADMIN_EMAIL + ADMIN_EMAILS, lowercased and stripped.

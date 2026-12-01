@@ -83,7 +83,7 @@ describe('admin PostHog saved insights panel', () => {
       "import AdminPostHogInsights from '@/components/admin/AdminPostHogInsights'",
     )
     expect(analytics).toContain('<AdminPostHogInsights days={days} />')
-    expect(analytics).toContain('await apiClient.getAdminAnalyticsOverview(range)')
+    expect(analytics).toContain('await apiClient.getAdminAnalyticsOverview(range, withInternal)')
     const kpiIndex = analytics.indexOf('<KpiCard label="Total users"')
     const panelIndex = analytics.indexOf('<AdminPostHogInsights days={days} />')
     expect(kpiIndex).toBeGreaterThan(-1)

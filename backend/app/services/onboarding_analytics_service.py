@@ -382,7 +382,8 @@ class OnboardingAnalyticsService:
         ).all()
 
         events: list[dict[str, Any]] = []
-        versions: dict[str, int] = defaultdict(int)
+        version_events: dict[str, int] = defaultdict(int)
+        version_accounts: dict[str, set[str]] = defaultdict(set)
         for (
             event_id,
             user_id,
@@ -397,7 +398,9 @@ class OnboardingAnalyticsService:
                 continue
             safe_metadata = metadata if isinstance(metadata, Mapping) else {}
             version = normalize_flow_version(safe_metadata.get("flow_version"))
-            versions[version] += 1
+            version_events[version] += 1
+            if user_id:
+                version_accounts[version].add(str(user_id))
             if requested_version is not None and version != requested_version:
                 continue
             step = normalize_step_key(safe_metadata.get("step_key")) or UNKNOWN_STEP
@@ -462,10 +465,10 @@ class OnboardingAnalyticsService:
             },
             "minimum_cohort_size": MIN_COHORT_SIZE,
             "flow_version": requested_version,
-            "available_flow_versions": [
-                {"flow_version": version, "events": count}
-                for version, count in sorted(versions.items())
-            ],
+            "available_flow_versions": _flow_version_rows(
+                version_events,
+                version_accounts,
+            ),
             "summary": summary,
             "steps": steps,
             "completion_reconciliation": reconciliation,
@@ -525,6 +528,32 @@ def _needs_suppression(values: Iterable[int]) -> bool:
     """True when any published cohort is between one and four accounts."""
 
     return any(0 < int(value) < MIN_COHORT_SIZE for value in values)
+
+
+def _flow_version_rows(
+    events_by_version: Mapping[str, int],
+    accounts_by_version: Mapping[str, set[str]],
+) -> list[dict[str, Any]]:
+    """Publish a version selector without leaking a sub-five-account cohort.
+
+    The selector is nested metadata on the report, so the same cohort rule
+    applies to it: the label stays visible, but the event count is suppressed
+    when that version was used by one to four accounts.
+    """
+
+    rows: list[dict[str, Any]] = []
+    for version in sorted(events_by_version):
+        accounts = len(accounts_by_version.get(version, set()))
+        suppressed = 0 < accounts < MIN_COHORT_SIZE
+        rows.append(
+            {
+                "flow_version": version,
+                "events": None if suppressed else events_by_version[version],
+                "suppressed": suppressed,
+                "suppressed_cells": ["events"] if suppressed else [],
+            }
+        )
+    return rows
 
 
 def _hide_row(row: dict[str, Any], keys: Sequence[str]) -> dict[str, Any]:

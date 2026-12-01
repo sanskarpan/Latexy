@@ -5,11 +5,10 @@ import { AlertTriangle, BookOpen, Check, CheckCircle2, ChevronDown, ChevronRight
 import { apiClient, type BibTeXEntry, type CitationVerification, type ZoteroCollection, type ZoteroStatusResponse, type MendeleyStatusResponse } from '@/lib/api-client'
 import type { ReferenceLibrarySource } from '@/lib/api-client'
 import { downloadBlob } from '@/lib/download'
+import { safeOAuthAuthorizationUrl } from '@/lib/oauth-navigation'
 import { detectReferenceIdentifierType } from '@/lib/reference-identifiers'
 import { isOrcidId, normalizeOrcidId } from '@/lib/orcid'
 import { useEntitlements } from '@/contexts/EntitlementsContext'
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8030'
 
 interface ReferencesPanelProps {
   resumeId?: string
@@ -318,12 +317,29 @@ function ZoteroSection({
     return () => window.removeEventListener('message', handler)
   }, [])
 
-  const handleConnect = () => {
+  const handleConnect = async () => {
     if (!allowedRef.current) return
     setError(null)
-    oauthPopup.current = window.open(`${API_BASE}/zotero/connect`, '_blank', 'width=600,height=700,popup=1')
-    if (!oauthPopup.current) {
+    // Open the popup synchronously so the click's user activation is preserved;
+    // the OAuth start route is an authenticated POST and cannot be a popup URL.
+    const popup = window.open('', '_blank', 'width=600,height=700,popup=1')
+    if (!popup) {
       setError('The Zotero sign-in popup was blocked. Allow popups for Latexy and try again.')
+      return
+    }
+    oauthPopup.current = popup
+    try {
+      const { authorization_url: rawAuthorizationUrl } = await apiClient.startZoteroOAuth()
+      const authorizationUrl = safeOAuthAuthorizationUrl(rawAuthorizationUrl, {
+        hostname: 'www.zotero.org',
+        pathname: '/oauth/authorize',
+      })
+      if (!authorizationUrl) throw new Error('Zotero returned an invalid authorization URL. Please retry.')
+      popup.location.assign(authorizationUrl)
+    } catch (e) {
+      oauthPopup.current = null
+      popup.close()
+      setError(e instanceof Error ? e.message : 'Failed to start Zotero connection')
     }
   }
 
@@ -539,12 +555,29 @@ function MendeleySection({
     return () => window.removeEventListener('message', handler)
   }, [])
 
-  const handleConnect = () => {
+  const handleConnect = async () => {
     if (!allowedRef.current) return
     setError(null)
-    oauthPopup.current = window.open(`${API_BASE}/mendeley/connect`, '_blank', 'width=600,height=700,popup=1')
-    if (!oauthPopup.current) {
+    // See ZoteroSection: preserve user activation, then navigate the blank
+    // popup to the validated provider URL returned by the authenticated POST.
+    const popup = window.open('', '_blank', 'width=600,height=700,popup=1')
+    if (!popup) {
       setError('The Mendeley sign-in popup was blocked. Allow popups for Latexy and try again.')
+      return
+    }
+    oauthPopup.current = popup
+    try {
+      const { authorization_url: rawAuthorizationUrl } = await apiClient.startMendeleyOAuth()
+      const authorizationUrl = safeOAuthAuthorizationUrl(rawAuthorizationUrl, {
+        hostname: 'api.mendeley.com',
+        pathname: '/oauth/authorize',
+      })
+      if (!authorizationUrl) throw new Error('Mendeley returned an invalid authorization URL. Please retry.')
+      popup.location.assign(authorizationUrl)
+    } catch (e) {
+      oauthPopup.current = null
+      popup.close()
+      setError(e instanceof Error ? e.message : 'Failed to start Mendeley connection')
     }
   }
 

@@ -84,13 +84,21 @@ export default function WorkspacesPage() {
           <Building2 className="h-6 w-6 text-accent-strong" />
           <h1 className="text-2xl font-semibold">Team Workspaces</h1>
         </div>
-        {canCreate && <button
-          onClick={() => setShowCreate(true)}
-          className="flex items-center gap-2 px-4 py-2 bg-accent hover:brightness-110 text-accent-fg rounded-[var(--radius-md)] text-sm font-medium transition-colors"
-        >
-          <Plus className="h-4 w-4" />
-          New Workspace
-        </button>}
+        <div className="flex items-center gap-2">
+          <Link
+            href="/admin/tenant"
+            className="rounded-[var(--radius-md)] border border-line px-4 py-2 text-sm text-fg-2 transition hover:bg-surface-2 hover:text-fg"
+          >
+            Tenant administration
+          </Link>
+          {canCreate && <button
+            onClick={() => setShowCreate(true)}
+            className="flex items-center gap-2 px-4 py-2 bg-accent hover:brightness-110 text-accent-fg rounded-[var(--radius-md)] text-sm font-medium transition-colors"
+          >
+            <Plus className="h-4 w-4" />
+            New Workspace
+          </button>}
+        </div>
       </div>
 
       {loadError && (

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import re
 import smtplib
 import ssl
 from contextvars import ContextVar
@@ -31,18 +32,42 @@ logger = get_logger(__name__)
 MAX_EMAIL_ATTACHMENT_BYTES = 8 * 1024 * 1024
 
 
-def _from_header() -> str:
+TRANSACTIONAL_STREAM = "transactional"
+MARKETING_STREAM = "marketing"
+_STREAM_LABEL_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
+
+
+def _setting_text(name: str) -> str:
+    """Read one optional string setting without trusting mock/test objects."""
+
+    value = getattr(settings, name, "")
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _safe_email_label(value: str, default: str = TRANSACTIONAL_STREAM) -> str:
+    """Return a bounded lower-case tag value accepted by Resend."""
+
+    text = str(value or "").strip().lower().replace("-", "_")
+    return text if _STREAM_LABEL_RE.fullmatch(text) else default
+
+
+def _from_header(stream: str = TRANSACTIONAL_STREAM) -> str:
     """Return one RFC-5322 From value without double-wrapping a display name.
 
     Operators may configure EMAIL_FROM as either ``noreply@example.com`` or
     ``Product <noreply@example.com>``. Blindly prefixing EMAIL_FROM_NAME to the
     latter produces an invalid header and providers reject the whole message.
+    Marketing/lifecycle mail may use a separate verified domain when configured.
     """
 
-    raw = (settings.EMAIL_FROM or "").strip()
+    if stream == MARKETING_STREAM and _setting_text("EMAIL_MARKETING_FROM"):
+        raw = _setting_text("EMAIL_MARKETING_FROM")
+        name = _setting_text("EMAIL_MARKETING_FROM_NAME")
+    else:
+        raw = (settings.EMAIL_FROM or "").strip()
+        name = (settings.EMAIL_FROM_NAME or "").strip()
     if "<" in raw and ">" in raw:
         return raw
-    name = (settings.EMAIL_FROM_NAME or "").strip()
     return f"{name} <{raw}>" if name and raw else raw
 
 
@@ -95,6 +120,9 @@ class EmailService:
         text_body: Optional[str] = None,
         idempotency_key: Optional[str] = None,
         attachments: Optional[Sequence[EmailAttachment]] = None,
+        *,
+        category: str = TRANSACTIONAL_STREAM,
+        stream: str = TRANSACTIONAL_STREAM,
     ) -> bool:
         """Send an email. Returns True if sent, False if skipped or failed."""
         result = await self._deliver_email(
@@ -104,6 +132,8 @@ class EmailService:
             text_body,
             idempotency_key,
             attachments,
+            category=category,
+            stream=stream,
         )
         _SEND_RECEIPT.set(result)
         return result.accepted
@@ -116,6 +146,9 @@ class EmailService:
         text_body: Optional[str] = None,
         idempotency_key: Optional[str] = None,
         attachments: Optional[Sequence[EmailAttachment]] = None,
+        *,
+        category: str = TRANSACTIONAL_STREAM,
+        stream: str = TRANSACTIONAL_STREAM,
     ) -> EmailSendResult:
         """Send once and return acceptance, retryability and provider id.
 
@@ -133,6 +166,8 @@ class EmailService:
                     text_body=text_body,
                     idempotency_key=idempotency_key,
                     attachments=attachments,
+                    category=category,
+                    stream=stream,
                 )
             )
             result = _SEND_RECEIPT.get()
@@ -150,6 +185,9 @@ class EmailService:
         text_body: Optional[str] = None,
         idempotency_key: Optional[str] = None,
         attachments: Optional[Sequence[EmailAttachment]] = None,
+        *,
+        category: str = TRANSACTIONAL_STREAM,
+        stream: str = TRANSACTIONAL_STREAM,
     ) -> EmailSendResult:
         if not settings.EMAIL_ENABLED:
             logger.debug("Email disabled — skipping send")
@@ -165,7 +203,14 @@ class EmailService:
         try:
             if settings.EMAIL_PROVIDER == "resend":
                 return await self._send_via_resend(
-                    to, subject, html_body, text_body, idempotency_key, safe_attachments
+                    to,
+                    subject,
+                    html_body,
+                    text_body,
+                    idempotency_key,
+                    safe_attachments,
+                    category=category,
+                    stream=stream,
                 )
             elif settings.EMAIL_PROVIDER == "smtp":
                 # Resend's SMTP gateway honors the idempotency header; other
@@ -211,18 +256,27 @@ class EmailService:
         text_body: Optional[str],
         idempotency_key: Optional[str] = None,
         attachments: Sequence[EmailAttachment] = (),
+        *,
+        category: str = TRANSACTIONAL_STREAM,
+        stream: str = TRANSACTIONAL_STREAM,
     ) -> EmailSendResult:
-        if not settings.RESEND_API_KEY:
+        marketing_key = _setting_text("RESEND_MARKETING_API_KEY")
+        api_key = marketing_key if stream == MARKETING_STREAM and marketing_key else settings.RESEND_API_KEY
+        if not api_key:
             logger.warning("RESEND_API_KEY not set — cannot send email")
             return EmailSendResult(accepted=False)
 
         import httpx
 
         payload: dict = {
-            "from": _from_header(),
+            "from": _from_header(stream),
             "to": [to],
             "subject": subject,
             "html": html_body,
+            "tags": [
+                {"name": "category", "value": _safe_email_label(category)},
+                {"name": "stream", "value": _safe_email_label(stream)},
+            ],
         }
         if text_body:
             payload["text"] = text_body
@@ -236,7 +290,7 @@ class EmailService:
             ]
 
         async with httpx.AsyncClient(timeout=15.0) as client:
-            headers = {"Authorization": f"Bearer {settings.RESEND_API_KEY}"}
+            headers = {"Authorization": f"Bearer {api_key}"}
             if idempotency_key:
                 headers["Idempotency-Key"] = idempotency_key
             resp = await client.post(

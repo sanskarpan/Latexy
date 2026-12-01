@@ -439,6 +439,7 @@ async def use_template(
         tags=[t.category],
         document_type=t.document_type,
         resume_settings={"compiler": compiler},
+        selected_template_id=template_id,
     )
     db.add(resume)
     await db.commit()

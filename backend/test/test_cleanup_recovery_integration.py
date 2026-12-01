@@ -14,13 +14,16 @@ import redis
 from sqlalchemy import delete, text
 
 from app.database.models import JobFinalization
+from app.workers import cleanup_worker
 from app.workers.cleanup_worker import (
     _FINALIZATION_DB_UNAVAILABLE,
     _FINALIZATION_EXPIRED,
+    FAST_REAPER_STALE_SECONDS,
     _normalize_recovery_ttl,
     _read_finalization_outcome,
     _reconcile_receipts_without_compilation_rows,
     _replay_durable_completion,
+    reap_stuck_jobs_task,
 )
 from app.workers.job_lifecycle import lifecycle_key
 
@@ -516,6 +519,100 @@ async def test_stale_redis_failure_fences_pending_db_row_before_refund(
         )
         await db_session.execute(delete(JobFinalization).where(JobFinalization.job_id == job_id))
         await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_fast_reaper_terminalizes_and_refunds_exactly_once(
+    queue_redis, cache_redis, monkeypatch
+):
+    """#2299: a killed worker is terminal inside 5 minutes and refunds once."""
+    job_id = f"test_fast_reaper_{uuid.uuid4().hex}"
+    period = "209901"
+    counter_key = f"latexy:quota:compilations:test-reaper:{period}"
+    receipt_key = f"latexy:quota-refund-pending:{job_id}"
+    receipt = {
+        "dimension": "compilations",
+        "user_id": "test-reaper",
+        "period": period,
+        "cost": 1,
+        "receipt_id": uuid.uuid4().hex,
+        "created_at": datetime.now(timezone.utc).timestamp(),
+        "created_at_clock": "redis",
+    }
+    stale_at = time.time() - FAST_REAPER_STALE_SECONDS - 5
+    queue_redis.hset(
+        lifecycle_key(job_id),
+        mapping={
+            "status": "running",
+            "owner": "dead-worker",
+            "lease_until": time.time() - 1,
+        },
+    )
+    queue_redis.set(
+        f"latexy:job:{job_id}:state",
+        json.dumps({"status": "processing", "last_updated": stale_at}),
+        ex=300,
+    )
+    queue_redis.set(f"latexy:job:{job_id}:dispatch-started", "1", ex=300)
+    cache_redis.set(counter_key, 1)
+    cache_redis.set(receipt_key, json.dumps(receipt), ex=3600)
+
+    monkeypatch.setattr(
+        cleanup_worker, "_fence_database_before_timeout", lambda *_a, **_k: "legacy"
+    )
+    monkeypatch.setattr(
+        cleanup_worker, "_read_finalization_outcome", lambda *_a, **_k: (None, None, None)
+    )
+    monkeypatch.setattr(
+        cleanup_worker, "get_sync_redis_cache_client", lambda: cache_redis
+    )
+    monkeypatch.setattr(
+        cleanup_worker, "_cancel_stuck_job_modal_call", lambda *_a, **_k: True
+    )
+    monkeypatch.setattr(
+        "app.workers.quota_refund.get_worker_redis", lambda: cache_redis
+    )
+    monkeypatch.setattr(
+        "app.workers.latex_worker.reconcile_compilation_record",
+        lambda *_a, **_k: None,
+    )
+
+    try:
+        first = reap_stuck_jobs_task.apply(throw=False).get()
+        second = reap_stuck_jobs_task.apply(throw=False).get()
+
+        assert first["terminalized_jobs"] == 1
+        assert first["refunded_receipts"] == 1
+        assert second["terminalized_jobs"] == 0
+        assert second["refunded_receipts"] == 0
+        assert queue_redis.hget(lifecycle_key(job_id), "status") == b"failed"
+        assert int(cache_redis.get(counter_key) or 0) == 0
+        assert cache_redis.exists(receipt_key) == 0
+        assert cache_redis.get(f"latexy:quota-refund:compilations:{job_id}") == b"1"
+        events = queue_redis.xrange(f"latexy:stream:{job_id}")
+        failed = [
+            json.loads(fields[b"payload"])
+            for _entry_id, fields in events
+            if fields.get(b"type") == b"job.failed"
+        ]
+        assert len(failed) == 1
+        assert failed[0]["error_code"] == "stuck_timeout"
+    finally:
+        queue_redis.delete(
+            lifecycle_key(job_id),
+            f"latexy:job:{job_id}:result",
+            f"latexy:stream:{job_id}",
+            f"latexy:job:{job_id}:seq",
+            f"latexy:job:{job_id}:state",
+            f"latexy:job:{job_id}:dispatch-started",
+            f"latexy:job:{job_id}:modal-call",
+        )
+        cache_redis.delete(
+            counter_key,
+            receipt_key,
+            f"latexy:quota-terminal:{job_id}",
+            f"latexy:quota-refund:compilations:{job_id}",
+        )
 
 
 @pytest.mark.asyncio

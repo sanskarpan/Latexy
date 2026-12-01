@@ -60,6 +60,21 @@ async def _create_subscription(
         },
     )
     await db.commit()
+    # A settled subscription needs money behind it to count toward MRR. Test-mode
+    # rows are left alone because they are excluded by the provider filters.
+    if (
+        not provider.lower().startswith("test")
+        and not plan_id.lower().startswith(("test", "sandbox", "mock"))
+        and amount is not None
+    ):
+        await _insert_payment(
+            db,
+            user_id=user_id,
+            amount=amount,
+            created_at=now - timedelta(days=10),
+            subscription_id=subscription_id,
+            provider=provider,
+        )
     return subscription_id
 
 

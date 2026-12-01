@@ -5,9 +5,9 @@ from __future__ import annotations
 import inspect
 import json
 import uuid
-from typing import Annotated, Dict, Optional
+from typing import Annotated, Any, Dict, Optional
 
-from fastapi import Depends, Header, HTTPException
+from fastapi import Depends, Header, HTTPException, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -28,7 +28,7 @@ from ..services.compile_admission import (
     reserve_compile_admission_async,
 )
 from ..services.compile_complexity import count_sections
-from ..services.developer_key_service import developer_key_service
+from ..services.developer_key_service import developer_key_service, rate_limit_headers
 from ..services.entitlement_service import QuotaTicket, entitlement_service
 from ..services.job_idempotency import (
     IDEMPOTENCY_HEADER,
@@ -128,6 +128,11 @@ class V1JobResponse(BaseModel):
     poll_url: str
     result: Optional[Dict] = None
     error: Optional[str] = None
+    # Typed terminal diagnostics mirror the first-party job result endpoint.
+    error_code: Optional[str] = None
+    error_class: Optional[str] = None
+    error_message: Optional[str] = None
+    retryable: Optional[bool] = None
     pdf_url: Optional[str] = None
 
 
@@ -152,6 +157,7 @@ async def _authorize(
     api_key: DeveloperAPIKey,
     db: AsyncSession,
     *,
+    response: Response,
     job_id: Optional[str] = None,
 ) -> tuple[str, Optional[QuotaTicket]]:
     """Authorise a developer-API call and spend its plan allowance.
@@ -171,16 +177,20 @@ async def _authorize(
 
     plan_id = await _get_plan_id(db, api_key.user_id)
     meter = await developer_key_service.consume_rate_limit(api_key.user_id, plan_id)
+    limit_headers = rate_limit_headers(meter["limit"], meter.get("count", 0))
     if not meter["allowed"]:
         if meter.get("unavailable"):
             raise HTTPException(
                 status_code=503,
                 detail="Rate limiter temporarily unavailable, please retry shortly",
+                headers=limit_headers,
             )
         raise HTTPException(
             status_code=429,
             detail=f"Developer API daily limit exceeded ({meter['limit']} requests/day)",
+            headers={**limit_headers, "Retry-After": limit_headers["RateLimit-Reset"]},
         )
+    response.headers.update(limit_headers)
 
     dimension = _SCOPE_QUOTA_DIMENSIONS.get(scope)
     ticket = (
@@ -193,6 +203,11 @@ async def _authorize(
 
     await developer_key_service.touch_usage(api_key, db)
     return plan_id, ticket
+
+
+async def _apply_usage_headers(response: Response, user_id: str, plan_id: str) -> None:
+    snapshot = await developer_key_service.get_usage_snapshot(user_id, plan_id)
+    response.headers.update(rate_limit_headers(snapshot["limit"], snapshot["count"]))
 
 
 async def _assert_job_owner(job_id: str, api_key: DeveloperAPIKey, db: AsyncSession):
@@ -235,6 +250,7 @@ async def _legacy_pdf_transport_allowed(job_id: str, db: AsyncSession) -> bool:
 @router.post("/compile", response_model=V1QueuedResponse, dependencies=[Depends(require_developer_operation("compile"))])
 async def compile_v1(
     body: V1CompileRequest,
+    response: Response,
     api_key: DeveloperAPIKey = Depends(get_developer_api_key_required),
     db: AsyncSession = Depends(get_db),
     idempotency_key_header: Annotated[str | None, Header(alias=IDEMPOTENCY_HEADER)] = None,
@@ -301,7 +317,7 @@ async def compile_v1(
     db.add(finalization_record)
     await _commit_db_changes(db)
     try:
-        plan_id, quota_ticket = await _authorize("compile", api_key, db, job_id=job_id)
+        plan_id, quota_ticket = await _authorize("compile", api_key, db, response=response, job_id=job_id)
     except Exception:
         await _release_public_idempotency(job_id, idempotency_scope, idempotency_key)
         await _release_unstarted_compile_admission(job_id, compile_admission)
@@ -379,6 +395,7 @@ async def compile_v1(
 @router.post("/optimize", response_model=V1QueuedResponse, dependencies=[Depends(require_developer_operation("optimize"))])
 async def optimize_v1(
     body: V1OptimizeRequest,
+    response: Response,
     api_key: DeveloperAPIKey = Depends(get_developer_api_key_required),
     db: AsyncSession = Depends(get_db),
 ):
@@ -387,7 +404,7 @@ async def optimize_v1(
     db.add(finalization_record)
     await _commit_db_changes(db)
     try:
-        plan_id, quota_ticket = await _authorize("optimize", api_key, db, job_id=job_id)
+        plan_id, quota_ticket = await _authorize("optimize", api_key, db, response=response, job_id=job_id)
     except Exception:
         await db.delete(finalization_record)
         await _commit_db_changes(db)
@@ -437,6 +454,7 @@ async def optimize_v1(
 @router.post("/ats/score", response_model=V1ATSResponse, dependencies=[Depends(require_developer_operation("ats"))])
 async def ats_score_v1(
     body: V1ATSRequest,
+    response: Response,
     api_key: DeveloperAPIKey = Depends(get_developer_api_key_required),
     db: AsyncSession = Depends(get_db),
 ):
@@ -444,7 +462,7 @@ async def ats_score_v1(
     # dimension — the developer daily meter inside _authorize is the only limit.
     if body.industry:
         await enforce_capabilities(("d19",), api_key.user_id)
-    await _authorize("ats", api_key, db)
+    await _authorize("ats", api_key, db, response=response)
     industry = body.industry if await entitlement_service.has_feature("d19", user=api_key.user_id) else "generic"
     result = await ats_scoring_service.score_resume(
         latex_content=body.latex_content,
@@ -465,10 +483,12 @@ async def ats_score_v1(
 @router.get("/jobs/{job_id}", response_model=V1JobResponse)
 async def get_job_v1(
     job_id: str,
+    response: Response,
     api_key: DeveloperAPIKey = Depends(get_developer_api_key_required),
     db: AsyncSession = Depends(get_db),
 ):
     validate_job_id(job_id)
+    await _apply_usage_headers(response, api_key.user_id, await _get_plan_id(db, api_key.user_id))
     await _assert_job_owner(job_id, api_key, db)
     try:
         r = await get_redis_client()
@@ -522,23 +542,40 @@ async def get_job_v1(
                 raise HTTPException(status_code=503, detail="Job status temporarily unavailable") from exc
     pdf_url = f"/api/v1/jobs/{job_id}/pdf" if pdf_available and result and result.get("success") else None
 
+    succeeded = bool(result and result.get("success"))
+    terminal_error: dict[str, Any] = {}
+    if result and not succeeded:
+        terminal_error = {
+            "error_code": (recovery or {}).get("error_code") or result.get("error_code"),
+            "error_class": (recovery or {}).get("error_class") or result.get("error_class"),
+            "error_message": (
+                (recovery or {}).get("error_message")
+                or result.get("error_message")
+                or result.get("latex_error_line")
+                or result.get("error")
+            ),
+            "retryable": result.get("retryable") if isinstance(result.get("retryable"), bool) else None,
+        }
+
     return V1JobResponse(
         job_id=job_id,
         status=state.get("status", "queued"),
         stage=state.get("stage"),
         poll_url=f"/api/v1/jobs/{job_id}",
-        result=result if result and result.get("success") else None,
+        result=result if succeeded else None,
         error=(
-            None if not result or result.get("success")
+            None if not result or succeeded
             else recovery["error"] if recovery else "Job failed"
         ),
         pdf_url=pdf_url,
+        **terminal_error,
     )
 
 
 @router.get("/jobs/{job_id}/pdf")
 async def download_job_pdf_v1(
     job_id: str,
+    response: Response,
     api_key: DeveloperAPIKey = Depends(get_developer_api_key_required),
     db: AsyncSession = Depends(get_db),
 ):
@@ -548,6 +585,11 @@ async def download_job_pdf_v1(
         raise HTTPException(status_code=403, detail="API key lacks 'export' scope")
 
     validate_job_id(job_id)
+    plan_id = await _get_plan_id(db, api_key.user_id)
+    await _apply_usage_headers(response, api_key.user_id, plan_id)
+    usage = await developer_key_service.get_usage_snapshot(api_key.user_id, plan_id)
+    usage_headers = rate_limit_headers(usage["limit"], usage["count"])
+    disposition = {"Content-Disposition": f'attachment; filename="latexy-{job_id[:8]}.pdf"'}
     await _assert_job_owner(job_id, api_key, db)
 
     from ..services.job_result_recovery import recover_terminal_job
@@ -568,7 +610,7 @@ async def download_job_pdf_v1(
                 return _Response(
                     content=content,
                     media_type="application/pdf",
-                    headers={"Content-Disposition": f'attachment; filename="latexy-{job_id[:8]}.pdf"'},
+                    headers={**usage_headers, **disposition},
                 )
         except StorageObjectTooLarge as exc:
             raise HTTPException(status_code=413, detail="Compiled PDF is too large") from exc
@@ -592,7 +634,7 @@ async def download_job_pdf_v1(
             return _Response(
                 content=content,
                 media_type="application/pdf",
-                headers={"Content-Disposition": f'attachment; filename="latexy-{job_id[:8]}.pdf"'},
+                headers={**usage_headers, **disposition},
             )
     except HTTPException:
         raise
@@ -617,4 +659,5 @@ async def download_job_pdf_v1(
         path=pdf_file,
         media_type="application/pdf",
         filename=f"latexy-{job_id[:8]}.pdf",
+        headers=usage_headers,
     )

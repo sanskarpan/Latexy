@@ -108,7 +108,7 @@ def test_missing_queue_timestamp_does_not_fabricate_observation(monkeypatch):
 def test_modal_initialization_is_inside_existing_trace_before_task(monkeypatch, wrapper_name, module, task_name):
     from app.core import tracing
 
-    tree = ast.parse((Path(__file__).resolve().parents[1] / "modal_app.py").read_text())
+    tree = ast.parse((Path(__file__).resolve().parents[1] / "modal_app.py").read_text(encoding="utf-8"))
     function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == wrapper_name)
     function.decorator_list = []
     events = []
@@ -125,7 +125,7 @@ def test_modal_initialization_is_inside_existing_trace_before_task(monkeypatch, 
     task = Mock()
     task.apply.side_effect = lambda **kwargs: events.append(("task", kwargs))
     monkeypatch.setattr(module, task_name, task)
-    namespace = {"_init_worker_redis": lambda: events.append("initialize")}
+    namespace = {"_init_worker_redis": lambda *_args: events.append("initialize")}
     exec(compile(ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[])), "modal_app.py", "exec"), namespace)
     payload = {"job_id": "synthetic-job", "_trace_context": {"traceparent": "synthetic"}}
     namespace[wrapper_name](payload)

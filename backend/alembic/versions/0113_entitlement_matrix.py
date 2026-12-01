@@ -18,8 +18,8 @@ from pathlib import Path
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0110_entitlement_matrix"
-down_revision = "0109_error_alerts"
+revision = "0113_entitlement_matrix"
+down_revision = "0112_analytics_cohort"
 branch_labels = None
 depends_on = None
 

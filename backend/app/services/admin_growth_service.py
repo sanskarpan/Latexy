@@ -15,6 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.redis import cache_manager
 from ..database import models
+from .analytics_definitions import (
+    PAID_CONVERSION_PAYMENT_STATUSES,
+    cohort_context,
+    exclude_internal_user,
+)
 from .signup_funnel_service import provider_from_auth_id, signup_funnel_service
 
 User = models.User
@@ -222,7 +227,7 @@ async def _first_events(
                 select(Payment.user_id, func.min(Payment.created_at))
                 .where(
                     Payment.user_id.in_(user_ids),
-                    Payment.status.in_(("paid", "partially_refunded", "refunded", "captured")),
+                    Payment.status.in_(PAID_CONVERSION_PAYMENT_STATUSES),
                 )
                 .group_by(Payment.user_id)
             )
@@ -240,6 +245,7 @@ class AdminGrowthService:
         plan: str | None = None,
         provider: str | None = None,
         activation_window_days: int = 30,
+        include_internal: bool = False,
     ) -> dict[str, Any]:
         days = max(1, min(days, 365))
         activation_window_days = max(1, min(activation_window_days, 365))
@@ -248,6 +254,11 @@ class AdminGrowthService:
         stmt = select(
             User.id, User.subscription_plan, User.created_at, User.auth_provider
         ).where(User.created_at >= start)
+        internal_filter = exclude_internal_user(
+            User.id, include_internal=include_internal
+        )
+        if internal_filter is not None:
+            stmt = stmt.where(internal_filter)
         if plan:
             stmt = stmt.where(User.subscription_plan == plan)
         users = (await db.execute(stmt)).all()
@@ -409,6 +420,7 @@ class AdminGrowthService:
         return {
             "period_days": days,
             "activation_window_days": activation_window_days,
+            "cohort": await cohort_context(db, include_internal=include_internal),
             "cohort_size": cohort_size,
             "steps": _build_steps(primary_reached),
             "windows": {
@@ -443,6 +455,7 @@ class AdminGrowthService:
         *,
         weeks: int = 8,
         signup_month: str | None = None,
+        include_internal: bool = False,
     ) -> dict[str, Any]:
         weeks = max(1, min(weeks, 26))
         now = datetime.now(timezone.utc)
@@ -458,13 +471,14 @@ class AdminGrowthService:
             activity_start = user_start
             activity_end = now
 
+        user_conditions = [User.created_at >= user_start, User.created_at <= user_end]
+        internal_filter = exclude_internal_user(
+            User.id, include_internal=include_internal
+        )
+        if internal_filter is not None:
+            user_conditions.append(internal_filter)
         users = (
-            await db.execute(
-                select(User.id, User.created_at).where(
-                    User.created_at >= user_start,
-                    User.created_at <= user_end,
-                )
-            )
+            await db.execute(select(User.id, User.created_at).where(*user_conditions))
         ).all()
         user_ids = [str(row[0]) for row in users]
         signup = {str(user_id): created_at for user_id, created_at in users if created_at}
@@ -671,6 +685,7 @@ class AdminGrowthService:
         return {
             "weeks": weeks,
             "signup_month": signup_month,
+            "cohort": await cohort_context(db, include_internal=include_internal),
             "available_signup_months": available_signup_months,
             "cohorts": weekly_rows,
             "monthly": monthly_rows,

@@ -33,6 +33,8 @@ import {
 } from '@/lib/api-client'
 import { useRequireAuth } from '@/hooks/useRequireAuth'
 import { useBuilderPdf } from '@/hooks/useBuilderPdf'
+import { resumeRouteFailure } from '@/lib/resume-kind'
+import { resumeSourceEditorHref } from '@/lib/resume-navigation'
 import { useEntitlements } from '@/contexts/EntitlementsContext'
 import { useCapabilityDraftRecovery } from '@/contexts/CapabilityRecoveryContext'
 import {
@@ -692,6 +694,23 @@ function BuilderResumeForm({
     return <div className="content-shell py-16 text-sm text-fg-2">Loading builder…</div>
   }
 
+  if (loadError && resumeRouteFailure(loadError) === 'builder_unavailable') {
+    return (
+      <div className="content-shell py-16">
+        <div role="status" className="mx-auto max-w-lg rounded-[var(--radius-lg)] border border-line bg-surface p-6 text-center">
+          <h1 className="text-lg font-semibold text-fg">This resume is edited as LaTeX source</h1>
+          <p className="mt-2 text-sm text-fg-2">
+            It was imported or created from LaTeX, so it has no Builder fields. Edit, compile, and export it in the source editor. Builder-only tools stay hidden for this document.
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <Link href="/workspace" className="rounded-[var(--radius-md)] border border-line px-4 py-2 text-sm text-fg-2">Back to workspace</Link>
+            <Link href={resumeSourceEditorHref(resumeId)} className="rounded-[var(--radius-md)] bg-accent px-4 py-2 text-sm font-medium text-accent-fg">Open source editor</Link>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   if (loadError) {
     return (
       <div className="content-shell py-16">
@@ -700,6 +719,7 @@ function BuilderResumeForm({
           <p className="mt-2 text-sm text-fg-2">{loadError}</p>
           <div className="mt-5 flex justify-center gap-2">
             <Link href="/workspace" className="rounded-[var(--radius-md)] border border-line px-4 py-2 text-sm text-fg-2">Back to workspace</Link>
+            <Link href={resumeSourceEditorHref(resumeId)} className="rounded-[var(--radius-md)] border border-line px-4 py-2 text-sm text-fg-2">Open source editor</Link>
             <button type="button" onClick={() => setLoadAttempt(value => value + 1)} className="rounded-[var(--radius-md)] bg-accent px-4 py-2 text-sm font-medium text-accent-fg">Retry</button>
           </div>
         </div>

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.routing import APIRoute
 from httpx import ASGITransport, AsyncClient
 
@@ -513,7 +513,7 @@ async def test_existing_developer_key_cannot_dispatch_after_downgrade(scope, key
     monkeypatch.setattr(developer_key_service, "consume_rate_limit", meter)
     api_key = SimpleNamespace(user_id=USER_ID, scopes=["compile", "optimize", "ats"])
     with pytest.raises(HTTPException) as exc:
-        await _authorize(scope, api_key, db)
+        await _authorize(scope, api_key, db, response=Response())
     assert exc.value.status_code == 403
     db.execute.assert_not_awaited()
     meter.assert_not_awaited()

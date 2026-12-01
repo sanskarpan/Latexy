@@ -51,8 +51,9 @@ STUDENT_FAILED = "student_verification_failed"
 COUPON_EVENTS = (COUPON_RESERVED, COUPON_REDEEMED, COUPON_RELEASED)
 STUDENT_EVENTS = (STUDENT_REQUESTED, STUDENT_VERIFIED, STUDENT_PAID, STUDENT_FAILED)
 
-PAID_SUBSCRIPTION_STATUSES = frozenset({"active", "cancel_scheduled", "past_due", "on_hold", "paused"})
-SETTLED_PAYMENT_STATUSES = frozenset({"paid", "captured", "partially_refunded", "refunded", "succeeded"})
+PAID_CONVERSION_PAYMENT_STATUSES = frozenset(
+    {"paid", "captured", "partially_refunded", "succeeded"}
+)
 
 # Only server-selected failure reasons are persisted or returned.
 SAFE_FAILURE_REASONS = frozenset(
@@ -384,17 +385,14 @@ async def _coupon_section(
             await db.execute(
                 select(Payment.subscription_id).where(
                     Payment.subscription_id.in_(chunk),
-                    Payment.status.in_(tuple(SETTLED_PAYMENT_STATUSES)),
+                    Payment.status.in_(tuple(PAID_CONVERSION_PAYMENT_STATUSES)),
                 )
             )
         ).all()
         paid_subscription_ids.update(str(row[0]) for row in paid_rows if row[0])
     for row in included_rows:
         if str(row.status or "").lower() == "redeemed" and row.subscription_id:
-            if (
-                str(row.subscription_status or "").lower() in PAID_SUBSCRIPTION_STATUSES
-                or str(row.subscription_id) in paid_subscription_ids
-            ):
+            if str(row.subscription_id) in paid_subscription_ids:
                 coupon_id = str(row.coupon_id) if row.coupon_id else "unattributed"
                 if coupon_id in buckets:
                     buckets[coupon_id]["paid_redemptions"] += 1

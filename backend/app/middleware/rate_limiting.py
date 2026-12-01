@@ -7,10 +7,11 @@ import time
 from typing import Optional
 
 from fastapi import HTTPException, Request, status
+from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import Response
 
 from ..core.config import settings
+from ..core.errors import error_body
 from ..core.logging import get_logger
 from ..core.redis import redis_manager
 
@@ -176,6 +177,66 @@ _IP_INTEGRATION_CALLS_PER_MINUTE = 30
 _IP_INTEGRATION_CALLS_PER_HOUR = 300
 
 
+class RateLimitExceeded(HTTPException):
+    """A 429 carrying the standard envelope and proactive rate headers."""
+
+    def __init__(
+        self,
+        *,
+        limit: int,
+        reset: int,
+        window: int,
+        message: str,
+        remaining: int = 0,
+    ) -> None:
+        super().__init__(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=message,
+            headers=_rate_limit_headers(limit, remaining, reset, window),
+        )
+        self.limit = limit
+        self.remaining = remaining
+        self.reset = reset
+        self.window = window
+
+
+def _rate_limit_headers(
+    limit: int,
+    remaining: int,
+    reset: int,
+    window: int,
+) -> dict[str, str]:
+    return {
+        "Retry-After": str(max(1, reset)),
+        "X-RateLimit-Limit": str(limit),
+        "X-RateLimit-Remaining": str(max(0, remaining)),
+        "X-RateLimit-Reset": str(max(0, reset)),
+        "X-RateLimit-Window": str(window),
+    }
+
+
+def _rate_limit_response(request: Request, exc: HTTPException) -> JSONResponse:
+    """Serialize a rate rejection with the same envelope as every other API error."""
+    retry_after = 60
+    headers = dict(exc.headers or {})
+    try:
+        retry_after = int(headers.get("Retry-After", "60"))
+    except (TypeError, ValueError):
+        pass
+    message = exc.detail if isinstance(exc.detail, str) else "Rate limit exceeded"
+    request_id = getattr(request.state, "request_id", None)
+    body = error_body(
+        "rate_limited",
+        message,
+        request_id,
+        details={"retry_after": retry_after},
+        detail_compat=message,
+    )
+    body["retry_after"] = retry_after
+    headers["Content-Type"] = "application/json"
+    return JSONResponse(status_code=exc.status_code, content=body, headers=headers)
+
+
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """Rate limiting middleware using Redis for storage."""
 
@@ -206,25 +267,31 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # consume a shared IP budget. The budget is split by endpoint class so
         # bootstrap polling cannot starve an expensive read on the same IP.
         try:
-            await self.check_rate_limit(client_id, request.url.path)
+            budget = await self.check_rate_limit(client_id, request.url.path)
             if client_id != ip_id:
                 ip_suffix, ip_minute, ip_hour = self.ip_budget(request.url.path)
-                await self.check_rate_limit(
+                ip_budget = await self.check_rate_limit(
                     ip_id,
                     request.url.path,
                     per_minute=ip_minute,
                     per_hour=ip_hour,
                     bucket_suffix=ip_suffix,
                 )
+                if ip_budget["remaining"] < budget["remaining"]:
+                    budget = ip_budget
         except HTTPException as e:
-            retry_after = e.headers.get("Retry-After", "60") if e.headers else "60"
-            return Response(
-                content=f'{{"error": "{e.detail}", "retry_after": {retry_after}}}',
-                status_code=e.status_code,
-                headers={"Content-Type": "application/json", "Retry-After": retry_after}
-            )
+            return _rate_limit_response(request, e)
 
         response = await call_next(request)
+        if budget["limit"] > 0:
+            response.headers.update(
+                _rate_limit_headers(
+                    budget["limit"],
+                    budget["remaining"],
+                    budget["reset"],
+                    budget["window"],
+                )
+            )
         return response
 
     def get_client_id(self, request: Request) -> str:
@@ -268,11 +335,14 @@ return {m, h}
         per_hour: int | None = None,
         bucket_suffix: str = "",
     ):
-        """Check if client has exceeded rate limits using a single atomic script."""
+        """Check if client has exceeded rate limits using a single atomic script.
+
+        Returns the minute-window budget for proactive response headers.
+        """
         if not redis_manager.redis_client:
             # If Redis is not available, allow the request (fail-open).
             _warn_fail_open("rate limiting")
-            return
+            return {"limit": 0, "remaining": 0, "reset": 60, "window": 60}
 
         if per_minute is not None:
             minute_limit, hour_limit = per_minute, per_hour or per_minute * 20
@@ -301,25 +371,35 @@ return {m, h}
                 self._LUA_INCR_EXPIRE_2, 2, minute_key, hour_key, 60, 3600
             )
             minute_count, hour_count = int(counts[0]), int(counts[1])
+            minute_reset = 60 - (current_time % 60)
+            hour_reset = 3600 - (current_time % 3600)
             if minute_count > minute_limit:
-                raise HTTPException(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail=f"Rate limit exceeded: {minute_limit} calls per minute",
-                    headers={"Retry-After": "60"},
+                raise RateLimitExceeded(
+                    limit=minute_limit,
+                    reset=minute_reset,
+                    window=60,
+                    message=f"Rate limit exceeded: {minute_limit} calls per minute",
                 )
             if hour_count > hour_limit:
-                raise HTTPException(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail=f"Rate limit exceeded: {hour_limit} calls per hour",
-                    headers={"Retry-After": "3600"},
+                raise RateLimitExceeded(
+                    limit=hour_limit,
+                    reset=hour_reset,
+                    window=3600,
+                    message=f"Rate limit exceeded: {hour_limit} calls per hour",
                 )
+            return {
+                "limit": minute_limit,
+                "remaining": max(0, minute_limit - minute_count),
+                "reset": minute_reset,
+                "window": 60,
+            }
 
         except HTTPException:
             raise
         except Exception as e:
             logger.error("Rate limiting error", extra={"error_type": type(e).__name__})
             # If there's an error with rate limiting, allow the request
-            pass
+            return {"limit": 0, "remaining": 0, "reset": 60, "window": 60}
 
 
 class APIKeyRateLimitMiddleware(BaseHTTPMiddleware):
@@ -349,15 +429,19 @@ class APIKeyRateLimitMiddleware(BaseHTTPMiddleware):
         client_id = self.get_client_id(request)
 
         try:
-            await self.check_operation_limit(client_id, operation)
+            budget = await self.check_operation_limit(client_id, operation)
         except HTTPException as e:
-            return Response(
-                content=f'{{"error": "{e.detail}", "retry_after": {self.byok_limits[operation]["window"]}}}',
-                status_code=e.status_code,
-                headers={"Content-Type": "application/json", "Retry-After": str(self.byok_limits[operation]["window"])}
-            )
+            return _rate_limit_response(request, e)
 
         response = await call_next(request)
+        response.headers.update(
+            _rate_limit_headers(
+                budget["limit"],
+                budget["remaining"],
+                budget["reset"],
+                budget["window"],
+            )
+        )
         return response
 
     def get_operation_type(self, request: Request) -> Optional[str]:
@@ -378,16 +462,18 @@ class APIKeyRateLimitMiddleware(BaseHTTPMiddleware):
         """Get a spoofing-resistant client identifier (shared with the main limiter)."""
         return _spoof_resistant_client_id(request)
 
-    async def check_operation_limit(self, client_id: str, operation: str):
-        """Check operation-specific rate limits."""
+    async def check_operation_limit(self, client_id: str, operation: str) -> dict[str, int]:
+        """Check operation-specific rate limits and return the remaining budget."""
+        limit_config = self.byok_limits[operation]
+        window = int(limit_config["window"])
+        limit = int(limit_config["calls"])
         if not redis_manager.redis_client:
             # Fail-open when Redis is down (availability over strict limiting).
             _warn_fail_open("operation rate limiting")
-            return
+            return {"limit": limit, "remaining": limit, "reset": window, "window": window}
 
-        limit_config = self.byok_limits[operation]
         current_time = int(time.time())
-        window_start = current_time - limit_config["window"]
+        window_start = current_time - window
 
         key = f"op_limit:{client_id}:{operation}"
 
@@ -406,20 +492,31 @@ class APIKeyRateLimitMiddleware(BaseHTTPMiddleware):
             pipe.zadd(key, {f"{current_time}:{_uuid.uuid4().hex[:8]}": current_time})
 
             # Set expiration
-            pipe.expire(key, limit_config["window"])
+            pipe.expire(key, window)
 
             results = await pipe.execute()
             current_count = results[1]  # Result of zcard
 
-            if current_count >= limit_config["calls"]:
-                raise HTTPException(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail=f"Operation rate limit exceeded: {limit_config['calls']} {operation} operations per {limit_config['window']} seconds"
+            if current_count >= limit:
+                raise RateLimitExceeded(
+                    limit=limit,
+                    reset=window,
+                    window=window,
+                    message=(
+                        f"Operation rate limit exceeded: {limit} {operation} "
+                        f"operations per {window} seconds"
+                    ),
                 )
+            return {
+                "limit": limit,
+                "remaining": max(0, limit - current_count - 1),
+                "reset": window,
+                "window": window,
+            }
 
         except HTTPException:
             raise
         except Exception as e:
             logger.error("Operation rate limiting error", extra={"error_type": type(e).__name__})
             # If there's an error, allow the request
-            pass
+            return {"limit": limit, "remaining": limit, "reset": window, "window": window}

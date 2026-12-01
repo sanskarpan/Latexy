@@ -149,6 +149,7 @@ test('managed review keeps provisional candidates separate and applies authorita
     providers: [{ provider: 'anthropic', key_available: true, models: ['contract-exact-model-a', 'contract-exact-model-b'] }],
   } }))
   await mockEngineRoute(page, `**/resumes/${resumeId}`, route => fulfillEngineResponse(route, { json: { id: resumeId, user_id: 'engine-owner', title: 'Managed contract resume', latex_content: authority,
+    content_source: 'builder', builder_status: 'active', selected_template_id: 'test-managed', structured_content: { version: 1 },
     document_type: 'resume', metadata: {}, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z' } }))
   await mockEngineRoute(page, `**/resumes/${resumeId}/engine/import`, route => fulfillEngineResponse(route, { status: 404, json: { detail: 'No original upload' } }))
   await mockEngineRoute(page, `**/resumes/${resumeId}/engine/document`, route => {

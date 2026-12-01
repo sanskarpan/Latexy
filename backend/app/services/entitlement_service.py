@@ -634,11 +634,18 @@ class EntitlementService:
                 else:
                     # No account row: there is no authenticated subject to
                     # resolve. Preserve the caller-supplied server plan for
-                    # quota/worker compatibility; capability lookups never take
+                    # quota/worker compatibility only when its status is not a
+                    # suspended/cancelled state; capability lookups never take
                     # this path because they require an existing owner.
+                    unverified_status = str(subscription_status or "inactive").strip().lower() or "inactive"
+                    if unverified_status in suspended_statuses:
+                        return _effective_state(
+                            stored_plan=stored_plan, effective_plan="free",
+                            status=unverified_status, reason="unverified_suspended",
+                        )
                     return _effective_state(
                         stored_plan=stored_plan, effective_plan=stored_plan,
-                        status=subscription_status or "inactive", reason="unverified_plan",
+                        status=unverified_status, reason="unverified_plan",
                     )
                 status = str(subscription_status or "inactive").strip().lower() or "inactive"
 
@@ -1331,10 +1338,15 @@ class EntitlementService:
             from ..core.redis import get_redis_cache_client
 
             redis = await get_redis_cache_client()
-            for dimension in QUOTA_DIMENSIONS:
-                raw = await redis.get(
-                    f"latexy:quota:{dimension}:{user_id}:{periods[dimension]}"
-                )
+            keys = [
+                f"latexy:quota:{dimension}:{user_id}:{periods[dimension]}"
+                for dimension in QUOTA_DIMENSIONS
+            ]
+            # One MGET instead of six sequential reads; the entitlement snapshot
+            # is on every authenticated bootstrap and an outlier here stalls the
+            # whole workspace shell (FB-04).
+            values = await redis.mget(keys)
+            for dimension, raw in zip(QUOTA_DIMENSIONS, values or [], strict=False):
                 counts[dimension] = int(raw or 0)
         except Exception as exc:
             logger.warning(

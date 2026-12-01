@@ -216,7 +216,7 @@ class TestATSScore:
         job_id = resp.json()["job_id"]
 
         assert (await client.get(f"/jobs/{job_id}/state", headers=auth_headers)).status_code == 200
-        assert (await client.get(f"/jobs/{job_id}/state", headers=auth_headers2)).status_code == 403
+        assert (await client.get(f"/jobs/{job_id}/state", headers=auth_headers2)).status_code == 404
 
 
 # ── POST /ats/analyze-job-description ────────────────────────────────────────

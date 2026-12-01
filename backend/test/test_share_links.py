@@ -683,7 +683,7 @@ class TestShareLinks:
             "export": True,
         }
         if accepted:
-            presign.assert_called_once_with(manifest.pdf.key, ttl=3600)
+            presign.assert_called_once_with(manifest.pdf.key, ttl=60)
         else:
             presign.assert_not_called()
 

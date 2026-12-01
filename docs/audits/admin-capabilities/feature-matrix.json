@@ -1113,6 +1113,7 @@
       ],
       "dynamicOrServiceGates": [],
       "clientControls": [
+        "frontend/src/app/workspace/[resumeId]/edit/page.tsx",
         "frontend/src/app/workspace/builder/[resumeId]/page.tsx",
         "frontend/src/app/workspace/builder/new/page.tsx",
         "frontend/src/app/workspace/new/page.tsx",
@@ -3550,7 +3551,9 @@
         "backend/app/api/job_routes.py:create_batch_tailor"
       ],
       "dynamicOrServiceGates": [],
-      "clientControls": [],
+      "clientControls": [
+        "frontend/src/app/workspace/page.tsx"
+      ],
       "verification": {
         "status": "automated_backend_policy_coverage",
         "automatedBackendEvidence": [
@@ -5317,7 +5320,8 @@
       ],
       "dynamicOrServiceGates": [],
       "clientControls": [
-        "frontend/src/app/workspace/[resumeId]/cover-letter/page.tsx"
+        "frontend/src/app/workspace/[resumeId]/cover-letter/page.tsx",
+        "frontend/src/app/workspace/page.tsx"
       ],
       "verification": {
         "status": "automated_backend_policy_coverage",

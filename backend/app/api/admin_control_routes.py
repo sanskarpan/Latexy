@@ -45,6 +45,13 @@ class ReconcileWebhookRequest(BaseModel):
     note: Optional[ShortNote] = None
 
 
+class BulkAcknowledgeWebhooksRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    note: Reason
+    older_than_hours: int = Field(default=168, ge=24, le=24 * 365)
+    dry_run: bool = True
+
+
 class RefundCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     # Exactly one identifier is required. The local UUID is preferred; the
@@ -166,6 +173,7 @@ async def get_admin_billing_summary(
     granularity: Literal["day", "month", "daily", "monthly"] = Query("day"),
     range_: Optional[Literal["day", "month", "daily", "monthly"]] = Query(None, alias="range"),
     currency: Optional[str] = Query(None, min_length=3, max_length=3, pattern="^[A-Za-z]{3}$"),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -177,6 +185,7 @@ async def get_admin_billing_summary(
             end=end or end_date,
             granularity=range_ or granularity,
             currency=currency,
+            include_internal=include_internal,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -225,6 +234,27 @@ async def acknowledge_admin_billing_webhook(
     try:
         return await admin_billing_service.acknowledge_webhook(
             db, event_id=event_id, actor=actor, note=body.note, request=request
+        )
+    except Exception as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/admin/billing/webhooks/acknowledge-unlinked")
+async def acknowledge_unlinked_admin_billing_webhooks(
+    body: BulkAcknowledgeWebhooksRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    actor: AdminActor = Depends(require_admin_actor),
+) -> dict[str, Any]:
+    """Dry-run or acknowledge failed events with no local resource link."""
+    try:
+        return await admin_billing_service.acknowledge_unlinked_webhooks(
+            db,
+            actor=actor,
+            note=body.note,
+            older_than_hours=body.older_than_hours,
+            dry_run=body.dry_run,
+            request=request,
         )
     except Exception as exc:
         raise _http_error(exc) from exc
@@ -718,6 +748,7 @@ async def get_admin_activation(
     plan: Optional[str] = Query(None, max_length=50),
     provider: Optional[str] = Query(None, max_length=64),
     activation_window_days: int = Query(30, ge=1, le=365),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -728,6 +759,7 @@ async def get_admin_activation(
             plan=plan,
             provider=provider,
             activation_window_days=activation_window_days,
+            include_internal=include_internal,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -737,11 +769,17 @@ async def get_admin_activation(
 async def get_admin_retention(
     weeks: int = Query(8, ge=1, le=26),
     signup_month: Optional[str] = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
     try:
-        return await admin_growth_service.retention(db, weeks=weeks, signup_month=signup_month)
+        return await admin_growth_service.retention(
+            db,
+            weeks=weeks,
+            signup_month=signup_month,
+            include_internal=include_internal,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

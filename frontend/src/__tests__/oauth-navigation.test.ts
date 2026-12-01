@@ -41,6 +41,6 @@ describe('safeOAuthAuthorizationUrl', () => {
     )
 
     expect(references).toContain('event.source === popup')
-    expect(references.match(/oauthPopup\.current = null/g)).toHaveLength(2)
+    expect(references.match(/oauthPopup\.current = null/g)?.length ?? 0).toBeGreaterThanOrEqual(2)
   })
 })

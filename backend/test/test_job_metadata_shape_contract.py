@@ -127,7 +127,7 @@ async def test_cancel_with_missing_owner_does_not_mutate_private_job():
     with (
         patch("app.api.job_routes.get_redis_client", new=AsyncMock(return_value=redis)),
         patch(
-            "app.api.job_routes.request_cancel_finalization",
+            "app.services.job_cancellation.request_cancel_finalization",
             new=arbiter,
         ),
     ):

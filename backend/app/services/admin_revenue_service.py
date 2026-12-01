@@ -15,15 +15,29 @@ from uuid import UUID
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..core.config import get_plan_config, settings
+from ..core.config import settings
 from ..database import models
+from .analytics_definitions import (
+    MRR_SUBSCRIPTION_STATUSES,
+    PAYMENT_STATUS_POLICY,
+    REFUND_ATTRIBUTION_POLICY,
+    REVENUE_PAYMENT_STATUSES,
+    SETTLED_PAYMENT_STATUSES,
+    cohort_context,
+    exclude_internal_user,
+)
+from .analytics_definitions import (
+    monthly_amount as _shared_monthly_amount,
+)
+from .analytics_definitions import (
+    plan_interval as _shared_plan_interval,
+)
 
 Payment = models.Payment
 PaymentRefund = models.PaymentRefund
 Subscription = models.Subscription
 BillingWebhookEvent = models.BillingWebhookEvent
 
-SETTLED_PAYMENT_STATUSES = ("paid", "partially_refunded", "captured", "refunded", "succeeded")
 DISPUTE_EVENT_MARKERS = ("dispute", "chargeback")
 MAX_SERIES_BUCKETS = 400
 MAX_CHARGEBACK_ITEMS = 25
@@ -73,19 +87,43 @@ def _live_subscription_ids():
     )
 
 
-def _payment_filters(start: datetime, end: datetime, currency: str) -> list[Any]:
-    return [
+def _payment_filters(
+    start: datetime,
+    end: datetime,
+    currency: str,
+    *,
+    include_internal: bool = False,
+) -> list[Any]:
+    filters = [
         Payment.created_at >= start,
         Payment.created_at <= end,
-        Payment.status.in_(SETTLED_PAYMENT_STATUSES),
+        Payment.status.in_(REVENUE_PAYMENT_STATUSES),
         _live_provider_clause(Payment.provider),
         _live_identifier_clause(Payment.provider_payment_id),
         func.upper(func.coalesce(Payment.currency, currency)) == currency,
         or_(Payment.subscription_id.is_(None), Payment.subscription_id.in_(_live_subscription_ids())),
     ]
+    cohort_filter = exclude_internal_user(
+        Payment.user_id, include_internal=include_internal
+    )
+    if cohort_filter is not None:
+        filters.append(cohort_filter)
+    return filters
 
 
-def _refund_filters(start: datetime, end: datetime, currency: str, *, status: str | None = None) -> list[Any]:
+def _refund_filters(
+    start: datetime,
+    end: datetime,
+    currency: str,
+    *,
+    status: str | None = None,
+    include_internal: bool = False,
+) -> list[Any]:
+    """Refunds are selected by their own timestamp, never the payment date.
+
+    A refund that arrives in a later period belongs to that later period, which
+    is the same policy the Analytics KPI and daily rollup use.
+    """
     filters = [
         PaymentRefund.created_at >= start,
         PaymentRefund.created_at <= end,
@@ -97,43 +135,24 @@ def _refund_filters(start: datetime, end: datetime, currency: str, *, status: st
         func.upper(func.coalesce(Payment.currency, currency)) == currency,
         or_(Payment.subscription_id.is_(None), Payment.subscription_id.in_(_live_subscription_ids())),
     ]
+    cohort_filter = exclude_internal_user(
+        Payment.user_id, include_internal=include_internal
+    )
+    if cohort_filter is not None:
+        filters.append(cohort_filter)
     if status is not None:
         filters.append(PaymentRefund.status == status)
     return filters
 
 
 def plan_interval(plan_id: str | None) -> str:
-    config = get_plan_config(plan_id) or {}
-    interval = str(config.get("interval") or "month").strip().lower()
-    return interval if interval in {"week", "month", "year", "lifetime"} else "month"
+    """Re-export the shared interval normalization for callers and tests."""
+    return _shared_plan_interval(plan_id)
 
 
 def monthly_amount(plan_id: str | None, quoted_amount: int | None) -> int:
-    """Normalize one subscription quote to a monthly minor-unit amount.
-
-    Annual quotes are divided by 12, weekly quotes use 52/12 weeks per month,
-    and lifetime purchases are excluded from MRR because they are not
-    recurring. A provider quote wins over catalog pricing so discounts and
-    grandfathering are reflected; the catalog's ``monthly_equivalent_price`` is
-    the fallback for annual rows without a stored quote.
-    """
-    config = get_plan_config(plan_id) or {}
-    interval = plan_interval(plan_id)
-    if interval == "lifetime":
-        return 0
-    monthly_equivalent = config.get("monthly_equivalent_price")
-    quoted = quoted_amount if type(quoted_amount) is int and quoted_amount >= 0 else None
-    if quoted is not None and quoted > 0:
-        amount = float(quoted)
-    elif type(monthly_equivalent) is int:
-        return max(0, int(monthly_equivalent))
-    else:
-        amount = float(config.get("price") or 0)
-    if interval == "year":
-        amount = amount / 12
-    elif interval == "week":
-        amount = amount * 52 / 12
-    return max(0, int(round(amount)))
+    """Re-export the shared MRR normalization for callers and tests."""
+    return _shared_monthly_amount(plan_id, quoted_amount)
 
 
 def _to_minor_float(amount_minor: int) -> float:
@@ -408,6 +427,7 @@ async def revenue_analytics(
     currency: str | None = None,
     granularity: str = "day",
     now: datetime | None = None,
+    include_internal: bool = False,
 ) -> dict[str, Any]:
     """Build the revenue view shared by the admin billing summary and tests."""
     currency = (currency or settings.BILLING_CURRENCY or "INR").strip().upper()
@@ -418,16 +438,26 @@ async def revenue_analytics(
     if granularity not in {"day", "month"}:
         raise ValueError("Granularity must be day or month")
     now = _as_utc(now) or datetime.now(timezone.utc)
+    cohort = await cohort_context(db, include_internal=include_internal)
 
     subscription_filters = [
-        Subscription.status.in_(("cancel_scheduled", "active", "past_due", "on_hold", "paused")),
+        Subscription.status.in_(
+            tuple(MRR_SUBSCRIPTION_STATUSES)
+            + ("past_due", "on_hold", "paused", "trialing", "cancelled", "expired")
+        ),
         _live_provider_clause(Subscription.provider),
         _live_plan_clause(Subscription.plan_id),
         _live_identifier_clause(Subscription.provider_subscription_id),
     ]
+    subscription_cohort = exclude_internal_user(
+        Subscription.user_id, include_internal=include_internal
+    )
+    if subscription_cohort is not None:
+        subscription_filters.append(subscription_cohort)
     subscription_rows = (
         await db.execute(
             select(
+                Subscription.user_id,
                 Subscription.plan_id,
                 Subscription.quoted_amount,
                 Subscription.current_period_end,
@@ -436,23 +466,43 @@ async def revenue_analytics(
         )
     ).all()
 
-    # Preserve the control room's paid-status definition of "active": a paused
-    # or past-due subscription still carries contracted MRR until it expires or
-    # is cancelled. ``past_due_subscriptions`` remains a separate risk count.
+    # Contracted MRR: active/cancel_scheduled rows whose period has not ended.
+    # Past-due, paused, on-hold and trialing rows keep their own classification
+    # and never inflate MRR. A comp (paid state, no settled payment) is labelled
+    # separately and excluded from MRR.
     active_rows = [
         row
         for row in subscription_rows
-        if row.status in ("cancel_scheduled", "active", "past_due", "on_hold", "paused")
+        if row.status in MRR_SUBSCRIPTION_STATUSES
         and (row.current_period_end is None or _as_utc(row.current_period_end) >= now)
     ]
+    payer_cohort = exclude_internal_user(
+        Payment.user_id, include_internal=include_internal
+    )
+    payer_ids = {
+        str(value)
+        for (value,) in (
+            await db.execute(
+                select(func.distinct(Payment.user_id)).where(
+                    Payment.status.in_(SETTLED_PAYMENT_STATUSES),
+                    _live_provider_clause(Payment.provider),
+                    _live_identifier_clause(Payment.provider_payment_id),
+                    *([payer_cohort] if payer_cohort is not None else []),
+                )
+            )
+        ).all()
+        if value is not None
+    }
+    billable_rows = [row for row in active_rows if str(row.user_id) in payer_ids]
+    comped_count = len(active_rows) - len(billable_rows)
     past_due = sum(1 for row in subscription_rows if row.status in {"past_due", "on_hold"})
-    active_count = len(active_rows)
-    recurring_count = sum(1 for row in active_rows if plan_interval(row.plan_id) != "lifetime")
+    active_count = len(billable_rows)
+    recurring_count = sum(1 for row in billable_rows if plan_interval(row.plan_id) != "lifetime")
 
     interval_buckets: dict[str, dict[str, Any]] = {}
     mrr_minor = 0
     active_plan_rows: dict[str, dict[str, Any]] = {}
-    for row in active_rows:
+    for row in billable_rows:
         amount = monthly_amount(row.plan_id, row.quoted_amount)
         interval = plan_interval(row.plan_id)
         mrr_minor += amount
@@ -463,17 +513,42 @@ async def revenue_analytics(
         interval_bucket["mrr_minor"] += amount
         plan_bucket = active_plan_rows.setdefault(
             row.plan_id,
-            {"plan_id": row.plan_id, "subscriptions": 0, "mrr_minor": 0, "interval": interval},
+            {
+                "plan_id": row.plan_id,
+                "subscriptions": 0,
+                "mrr_minor": 0,
+                "interval": interval,
+                "comped": 0,
+            },
         )
         plan_bucket["subscriptions"] += 1
         plan_bucket["mrr_minor"] += amount
+
+    # Comps keep their plan visible in the mix (with zero MRR) so a plan family
+    # cannot vanish just because it was granted rather than purchased.
+    for row in active_rows:
+        if str(row.user_id) in payer_ids:
+            continue
+        interval = plan_interval(row.plan_id)
+        plan_bucket = active_plan_rows.setdefault(
+            row.plan_id,
+            {
+                "plan_id": row.plan_id,
+                "subscriptions": 0,
+                "mrr_minor": 0,
+                "interval": interval,
+                "comped": 0,
+            },
+        )
+        plan_bucket["subscriptions"] += 1
+        plan_bucket["comped"] += 1
 
     gross_minor, payments_count = (
         await db.execute(
             select(
                 func.coalesce(func.sum(Payment.amount), 0),
                 func.count(Payment.id),
-            ).where(*_payment_filters(period_start, period_end, currency))
+            ).where(*_payment_filters(period_start, period_end, currency, include_internal=include_internal))
         )
     ).one()
     gross_minor = int(gross_minor)
@@ -487,7 +562,7 @@ async def revenue_analytics(
                 func.coalesce(func.sum(func.coalesce(PaymentRefund.amount, 0)), 0),
             )
             .join(Payment, Payment.id == PaymentRefund.payment_id)
-            .where(*_refund_filters(period_start, period_end, currency))
+            .where(*_refund_filters(period_start, period_end, currency, include_internal=include_internal))
             .group_by(PaymentRefund.status)
         )
     ).all()
@@ -516,7 +591,7 @@ async def revenue_analytics(
                 PaymentRefund.created_at,
             )
             .join(Payment, Payment.id == PaymentRefund.payment_id)
-            .where(*_refund_filters(period_start, period_end, currency))
+            .where(*_refund_filters(period_start, period_end, currency, include_internal=include_internal))
             .order_by(PaymentRefund.created_at.desc(), PaymentRefund.id.desc())
             .limit(10)
         )
@@ -561,7 +636,7 @@ async def revenue_analytics(
                 func.count(PaymentRefund.id),
             )
             .join(Payment, Payment.id == PaymentRefund.payment_id)
-            .where(*_refund_filters(period_start, period_end, currency, status="succeeded"))
+            .where(*_refund_filters(period_start, period_end, currency, status="succeeded", include_internal=include_internal))
             .group_by(refund_bucket)
             .order_by(refund_bucket)
         )
@@ -627,7 +702,7 @@ async def revenue_analytics(
             )
             .join(Payment, Payment.id == PaymentRefund.payment_id)
             .outerjoin(Subscription, Payment.subscription_id == Subscription.id)
-            .where(*_refund_filters(period_start, period_end, currency, status="succeeded"))
+            .where(*_refund_filters(period_start, period_end, currency, status="succeeded", include_internal=include_internal))
             .group_by(plan_expression)
         )
     ).all()
@@ -638,6 +713,7 @@ async def revenue_analytics(
             "subscriptions": active_bucket["subscriptions"],
             "mrr_minor": active_bucket["mrr_minor"],
             "interval": active_bucket["interval"],
+            "comped_subscriptions": active_bucket.get("comped", 0),
             "revenue_minor": 0,
             "refunded_minor": 0,
             "payments_count": 0,
@@ -652,6 +728,7 @@ async def revenue_analytics(
                 "subscriptions": 0,
                 "mrr_minor": 0,
                 "interval": plan_interval(key) if key != "unattributed" else "unknown",
+                "comped_subscriptions": 0,
                 "revenue_minor": 0,
                 "refunded_minor": 0,
                 "payments_count": 0,
@@ -669,6 +746,7 @@ async def revenue_analytics(
                 "subscriptions": 0,
                 "mrr_minor": 0,
                 "interval": plan_interval(key) if key != "unattributed" else "unknown",
+                "comped_subscriptions": 0,
                 "revenue_minor": 0,
                 "refunded_minor": 0,
                 "payments_count": 0,
@@ -794,25 +872,43 @@ async def revenue_analytics(
             "Rows whose provider contains test/sandbox/mock, or whose provider "
             "identifier is test-prefixed, are excluded from every total."
         ),
+        "refund_attribution_policy": REFUND_ATTRIBUTION_POLICY,
+        "payment_status_policy": PAYMENT_STATUS_POLICY,
         "checks": checks,
     }
 
     return {
         "currency": currency,
         "granularity": granularity,
+        "cohort": cohort,
         "active_subscriptions": active_count,
         "active_recurring_subscriptions": recurring_count,
+        "comped_subscriptions": comped_count,
         "past_due_subscriptions": past_due,
+        "subscription_classification": {
+            "mrr_statuses": list(MRR_SUBSCRIPTION_STATUSES),
+            "active": sum(1 for row in billable_rows if row.status == "active" and plan_interval(row.plan_id) != "lifetime"),
+            "cancel_scheduled": sum(1 for row in billable_rows if row.status == "cancel_scheduled"),
+            "past_due": sum(1 for row in subscription_rows if row.status == "past_due"),
+            "on_hold_or_paused": sum(1 for row in subscription_rows if row.status in {"on_hold", "paused"}),
+            "trialing": sum(1 for row in subscription_rows if row.status == "trialing"),
+            "cancelled": sum(1 for row in subscription_rows if row.status == "cancelled"),
+            "expired": sum(1 for row in subscription_rows if row.status == "expired"),
+            "comped": comped_count,
+        },
         "mrr_minor": mrr_minor,
         "arr_minor": mrr_minor * 12,
         "arpu_minor": int(round(mrr_minor / active_count)) if active_count else 0,
         "mrr_normalization": {
-            "basis": "active_subscriptions",
+            "basis": "active_non_comped_subscriptions",
             "annual_divisor": 12,
             "weekly_weeks_per_month": round(52 / 12, 4),
             "lifetime_policy": "excluded_from_mrr",
+            "past_due_policy": "excluded_from_mrr_labelled_separately",
+            "comped_policy": "excluded_from_mrr_labelled_separately",
             "active_subscriptions": active_count,
             "recurring_subscriptions": recurring_count,
+            "comped_subscriptions": comped_count,
             "by_interval": sorted(
                 (
                     {**bucket, "mrr": _to_minor_float(bucket["mrr_minor"])}

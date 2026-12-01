@@ -143,6 +143,7 @@ def _persist_arbiter_terminal(
                 return outcome in {
                     FinalizationOutcome.ACCEPTED,
                     FinalizationOutcome.CANCELLED,
+                    FinalizationOutcome.ALREADY_CANCELLED,
                     FinalizationOutcome.ALREADY_COMPLETED,
                 }
         finally:
@@ -292,6 +293,16 @@ elseif lifecycle_status and ARGV[3] == 'job.retrying' then
     redis.call('HSET', lifecycle_key, 'status', 'queued', 'updated_at', now)
     redis.call('HDEL', lifecycle_key, 'owner', 'lease_until')
   else
+    return {'', '0', ''}
+  end
+end
+if terminal_event then
+  -- Exactly one terminal event per job.  The API cancellation publisher and
+  -- every worker terminal path claim this same marker; the loser must not
+  -- allocate a sequence or append a second stream entry.  The marker key is
+  -- derived from the state key so the caller's KEYS layout stays unchanged.
+  local terminal_marker = string.gsub(KEYS[4], ':state$', ':terminal-event')
+  if not redis.call('SET', terminal_marker, ARGV[3], 'NX', 'EX', ARGV[1]) then
     return {'', '0', ''}
   end
 end

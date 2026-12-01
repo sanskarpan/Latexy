@@ -181,7 +181,8 @@ class TestAddComment:
             headers=team_auth_headers2,
             json={"content": "Unauthorized"},
         )
-        assert resp.status_code == 403
+        # No collaborator relationship: indistinguishable from a missing resume.
+        assert resp.status_code == 404
 
     @pytest.mark.parametrize("role", ["editor", "commenter"])
     async def test_writable_personal_collaborator_can_add_comment(
@@ -368,7 +369,8 @@ class TestAddComment:
             json={"content": "No longer authorized"},
         )
 
-        assert response.status_code == 403
+        # Removed collaborator has no relationship: uniform not-found.
+        assert response.status_code == 404
 
     async def test_non_member_cannot_add_workspace_comment(
         self, client: AsyncClient, team_auth_headers: dict, team_auth_headers2: dict
@@ -541,7 +543,8 @@ class TestDeleteComment:
             f"/resumes/{resume['id']}/comments/{comment['id']}",
             headers=team_auth_headers2,
         )
-        assert resp.status_code == 403
+        # No collaborator relationship: indistinguishable from a missing resume.
+        assert resp.status_code == 404
 
 
 # ── Resolve comment ───────────────────────────────────────────────────────────

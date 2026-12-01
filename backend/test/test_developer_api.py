@@ -11,6 +11,7 @@ from httpx import AsyncClient
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_developer_api_daily_limit
 from app.database.models import Compilation, DeveloperAPIKey, JobFinalization
 from app.services.ats_scoring_service import ATSScoreResult
 
@@ -669,6 +670,7 @@ class TestDeveloperAPI:
             headers={"Authorization": f"Bearer {session_token}"},
         )
         assert listed.status_code == 200
+        assert listed.headers["x-ratelimit-limit"]
         first = listed.json()[0]
         assert "full_key" not in first
         assert first["name"] == "My App"
@@ -680,6 +682,140 @@ class TestDeveloperAPI:
         ).scalar_one()
         assert row.key_hash == hashlib.sha256(created["full_key"].encode("utf-8")).hexdigest()
         assert row.key_hash != created["full_key"]
+
+        usage = await client.get(
+            "/developer/usage",
+            headers={"Authorization": f"Bearer {session_token}"},
+        )
+        assert usage.status_code == 200
+        assert usage.headers["x-ratelimit-limit"] == str(get_developer_api_daily_limit("pro"))
+
+    async def test_empty_scopes_are_rejected_instead_of_granting_all(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+    ):
+        await _ensure_developer_api_schema(db_session)
+        user_id, _ = await _create_user(db_session, plan="pro")
+        session_token = await _create_session(db_session, user_id)
+
+        for scopes in ([], ["   "]):
+            response = await client.post(
+                "/developer/keys",
+                json={"name": "No scopes", "scopes": scopes},
+                headers={"Authorization": f"Bearer {session_token}"},
+            )
+            assert response.status_code == 422
+
+    async def test_whitespace_name_is_rejected_on_create_and_rename(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+    ):
+        await _ensure_developer_api_schema(db_session)
+        user_id, _ = await _create_user(db_session, plan="pro")
+        session_token = await _create_session(db_session, user_id)
+        headers = {"Authorization": f"Bearer {session_token}"}
+
+        created = await client.post(
+            "/developer/keys",
+            json={"name": "   ", "scopes": ["ats"]},
+            headers=headers,
+        )
+        assert created.status_code == 422
+
+        valid = await client.post(
+            "/developer/keys",
+            json={"name": "Valid key", "scopes": ["ats"]},
+            headers=headers,
+        )
+        assert valid.status_code == 201
+        assert valid.json()["scopes"] == ["ats"]
+
+        renamed = await client.patch(
+            f"/developer/keys/{valid.json()['id']}",
+            json={"name": "  "},
+            headers=headers,
+        )
+        assert renamed.status_code == 422
+
+    async def test_usage_history_uses_one_aggregate_read(
+        self,
+        db_session: AsyncSession,
+    ):
+        from app.services import developer_key_service as service_module
+
+        fake_redis = AsyncMock()
+        fake_redis.mget = AsyncMock(return_value=[b"1", b"0", b"2", None, b"4", b"0", b"3"])
+
+        with patch.object(
+            service_module,
+            "get_redis_cache_client",
+            new=AsyncMock(return_value=fake_redis),
+        ):
+            history = await service_module.developer_key_service.get_usage_history("user-1")
+
+        assert [point["count"] for point in history] == [1, 0, 2, 0, 4, 0, 3]
+        fake_redis.mget.assert_awaited_once()
+        keys = fake_redis.mget.await_args.args[0]
+        assert len(keys) == 7
+
+    async def test_rate_limit_headers_are_exposed_on_success_and_429(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+    ):
+        await _ensure_developer_api_schema(db_session)
+        user_id, _ = await _create_user(db_session, plan="free")
+        session_token = await _create_session(db_session, user_id)
+        created = await _create_key(client, session_token, name="Header key")
+        api_key = created["full_key"]
+
+        fake_score = ATSScoreResult(
+            overall_score=82.0,
+            category_scores={"keywords": 80.0},
+            recommendations=[],
+            warnings=[],
+            strengths=[],
+            detailed_analysis={},
+            processing_time=0.02,
+            timestamp=datetime.now(timezone.utc).isoformat(),
+        )
+        body = {
+            "latex_content": r"\documentclass{article}\begin{document}Python engineer\end{document}",
+            "job_description": "FastAPI developer",
+        }
+
+        with patch(
+            "app.api.public_api_routes.ats_scoring_service.score_resume",
+            new=AsyncMock(return_value=fake_score),
+        ):
+            first = await client.post(
+                "/api/v1/ats/score",
+                json=body,
+                headers={"Authorization": f"Bearer {api_key}"},
+            )
+            assert first.status_code == 200
+            assert first.headers["x-ratelimit-limit"] == "10"
+            assert first.headers["x-ratelimit-remaining"] == "9"
+            assert "x-ratelimit-reset" in first.headers
+
+            for _ in range(9):
+                allowed = await client.post(
+                    "/api/v1/ats/score",
+                    json=body,
+                    headers={"Authorization": f"Bearer {api_key}"},
+                )
+                assert allowed.status_code == 200
+
+            blocked = await client.post(
+                "/api/v1/ats/score",
+                json=body,
+                headers={"Authorization": f"Bearer {api_key}"},
+            )
+            assert blocked.status_code == 429, dict(blocked.headers)
+            assert blocked.headers["retry-after"]
+            assert blocked.headers["ratelimit-remaining"] == "0"
 
     async def test_rate_limit_blocks_eleventh_free_request(
         self,
@@ -772,3 +908,48 @@ class TestDeveloperAPI:
             headers={"Authorization": f"Bearer {other_session}"},
         )
         assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_failed_terminal_exposes_typed_compiler_error(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    """R-D05: developer API results carry the compiler error class/message."""
+    await _ensure_developer_api_schema(db_session)
+    user_id, _ = await _create_user(db_session, plan="pro")
+    session_token = await _create_session(db_session, user_id)
+    created = await _create_key(client, session_token, name="Typed failure key")
+    job_id = str(uuid.uuid4())
+    db_session.add(
+        Compilation(
+            id=str(uuid.uuid4()),
+            job_id=job_id,
+            user_id=user_id,
+            status="failed",
+            error_class="engine",
+            error_message="! Undefined control sequence.",
+        )
+    )
+    db_session.add(
+        JobFinalization(
+            job_id=job_id,
+            user_id=user_id,
+            state="failed",
+            terminal_result="failed",
+            result_payload={"success": False, "error_code": "latex_error"},
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        )
+    )
+    await db_session.commit()
+
+    response = await client.get(
+        f"/api/v1/jobs/{job_id}",
+        headers={"Authorization": f"Bearer {created['full_key']}"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "failed"
+    assert body["error_code"] == "latex_error"
+    assert body["error_class"] == "engine"
+    assert body["error_message"] == "! Undefined control sequence."

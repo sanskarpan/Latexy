@@ -341,10 +341,16 @@ export default function AdminLandingConversion({ days }: { days: number }) {
                                 detail={`n = ${formatNumber(summary.sample_sizes.registrations)} · ${rate(rates.trial_to_registration)} of trials`}
                             />
                             <Metric
-                                label="Subscriptions"
+                                label="Paid conversions"
                                 value={formatNumber(steps.subscriptions)}
-                                detail={`n = ${formatNumber(summary.sample_sizes.subscriptions)} · ${rate(rates.overall_conversion)} of visits`}
+                                detail={`n = ${formatNumber(summary.sample_sizes.subscriptions)} · settled payments · ${rate(rates.overall_conversion)} of visits`}
                             />
+                            {summary.comped_subscriptions != null && summary.comped_subscriptions > 0 && (
+                                <p className="text-[10px] text-fg-3">
+                                    {formatNumber(summary.comped_subscriptions)} comped subscription
+                                    {summary.comped_subscriptions === 1 ? '' : 's'} excluded (no settled payment).
+                                </p>
+                            )}
                         </div>
                         {attribution && (
                             <p className="mt-2 text-[10px] leading-relaxed text-fg-3">

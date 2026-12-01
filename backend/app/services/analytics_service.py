@@ -24,8 +24,21 @@ from ..database.models import (
     Payment,
     PaymentRefund,
     Subscription,
+    TrialAttribution,
     UsageAnalytics,
     User,
+)
+from .analytics_definitions import (
+    MRR_SUBSCRIPTION_STATUSES,
+    PAID_CONVERSION_PAYMENT_STATUSES,
+    REVENUE_PAYMENT_STATUSES,
+    SETTLED_PAYMENT_STATUSES,
+    cohort_context,
+    exclude_internal_event,
+    exclude_internal_trial,
+    exclude_internal_user,
+    payment_status_summary,
+    refund_filters,
 )
 from .client_environment import normalize_country_code
 from .landing_conversion_service import (
@@ -54,18 +67,29 @@ class AnalyticsService:
         device_fingerprint: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None,
         ip_address: Optional[str] = None,
-        user_agent: Optional[str] = None
+        user_agent: Optional[str] = None,
+        is_test_account: Optional[bool] = None,
     ) -> bool:
         """Track a user event for analytics."""
         try:
+            resolved_test = await self._resolve_test_event_flag(
+                db, user_id, is_test_account
+            )
+            event_metadata = dict(metadata or {})
+            if resolved_test:
+                # Propagate the cohort flag to the first-party row (column) and
+                # to the PostHog mirror (bounded boolean property) so internal
+                # traffic can be filtered downstream without a join.
+                event_metadata["is_test_account"] = True
             analytics_record = UsageAnalytics(
                 user_id=user_id,
                 device_fingerprint=device_fingerprint,
                 action=event_type,
                 resource_type=metadata.get('resource_type') if metadata else None,
-                event_metadata=metadata or {},
+                event_metadata=event_metadata,
                 ip_address=ip_address,
-                user_agent=user_agent
+                user_agent=user_agent,
+                is_test_event=resolved_test,
             )
 
             added = db.add(analytics_record)
@@ -84,7 +108,7 @@ class AnalyticsService:
             posthog_service.capture_event(
                 user_id=str(user_id) if user_id else None,
                 event_type=event_type,
-                metadata=metadata,
+                metadata=event_metadata,
             )
 
             logger.info(f"Tracked event: {sanitize_for_log(event_type)} for user: {sanitize_for_log(user_id)}")
@@ -93,6 +117,31 @@ class AnalyticsService:
         except Exception as e:
             logger.error("Error tracking event %s (%s)", sanitize_for_log(event_type), type(e).__name__)
             await db.rollback()
+            return False
+
+    @staticmethod
+    async def _resolve_test_event_flag(
+        db: AsyncSession,
+        user_id: Optional[UUID],
+        explicit: Optional[bool],
+    ) -> bool:
+        """Resolve the event's cohort flag from the explicit account flag.
+
+        A caller that already knows the cohort (compile admission, tests) can
+        pass it directly. Otherwise one indexed lookup reads the authoritative
+        ``users.is_test_account`` value. A mocked/absent session leaves the
+        event in the live cohort rather than guessing.
+        """
+        if explicit is not None:
+            return bool(explicit)
+        if not user_id:
+            return False
+        try:
+            row = await db.execute(
+                select(User.is_test_account).where(User.id == user_id).limit(1)
+            )
+            return row.scalar_one_or_none() is True
+        except Exception:
             return False
 
     async def track_event_in_own_session(
@@ -484,85 +533,307 @@ class AnalyticsService:
             logger.error("Error getting user analytics timeseries (%s)", type(e).__name__)
             return {}
 
+    async def _trial_conversion_counts(
+        self,
+        db: AsyncSession,
+        *,
+        start: datetime,
+        end: datetime,
+        include_internal: bool,
+    ) -> tuple[int, int]:
+        """Return ``(converted_trials, eligible_trials)`` for a UTC window.
+
+        A trial is eligible when it started inside the window. It is converted
+        when its consent-gated attribution row records a paid timestamp. The
+        numerator is always a subset of the denominator, so the headline trial
+        conversion can never exceed 100%.
+        """
+        trial_filters = [
+            DeviceTrial.created_at >= start,
+            DeviceTrial.created_at < end,
+        ]
+        internal_filter = exclude_internal_trial(include_internal=include_internal)
+        if internal_filter is not None:
+            trial_filters.append(internal_filter)
+        eligible = int(
+            (
+                await db.execute(
+                    select(func.count(DeviceTrial.id)).where(*trial_filters)
+                )
+            ).scalar()
+            or 0
+        )
+        converted = int(
+            (
+                await db.execute(
+                    select(func.count(DeviceTrial.id))
+                    .join(
+                        TrialAttribution,
+                        TrialAttribution.trial_id == DeviceTrial.id,
+                    )
+                    .where(*trial_filters, TrialAttribution.paid_at.is_not(None))
+                )
+            ).scalar()
+            or 0
+        )
+        return min(converted, eligible), eligible
+
+    @staticmethod
+    def _trial_conversion_rate(converted: int, eligible: int) -> float:
+        return round((converted / eligible) * 100, 2) if eligible else 0.0
+
+    async def _paid_conversion_summary(
+        self,
+        db: AsyncSession,
+        *,
+        start: datetime,
+        end: datetime,
+        include_internal: bool,
+    ) -> dict[str, Any]:
+        """Paid conversion and comped-subscription counts on one definition.
+
+        Paid means at least one settled payment in the window. A subscription
+        in a paid state with no settled payment is labelled ``comped`` and is
+        never counted as a conversion.
+        """
+        paid_filters = [
+            Payment.created_at >= start,
+            Payment.created_at < end,
+            Payment.status.in_(PAID_CONVERSION_PAYMENT_STATUSES),
+        ]
+        internal_payment = exclude_internal_user(
+            Payment.user_id, include_internal=include_internal
+        )
+        if internal_payment is not None:
+            paid_filters.append(internal_payment)
+        paid_conversions = int(
+            (
+                await db.execute(
+                    select(func.count(func.distinct(Payment.user_id))).where(
+                        *paid_filters
+                    )
+                )
+            ).scalar()
+            or 0
+        )
+
+        subscription_filters = [
+            Subscription.status.in_(MRR_SUBSCRIPTION_STATUSES),
+            or_(
+                Subscription.current_period_end.is_(None),
+                Subscription.current_period_end >= datetime.now(timezone.utc),
+            ),
+        ]
+        internal_subscription = exclude_internal_user(
+            Subscription.user_id, include_internal=include_internal
+        )
+        if internal_subscription is not None:
+            subscription_filters.append(internal_subscription)
+        subscription_rows = (
+            await db.execute(
+                select(Subscription.id, Subscription.user_id).where(
+                    *subscription_filters
+                )
+            )
+        ).all()
+        payer_filters = [Payment.status.in_(SETTLED_PAYMENT_STATUSES)]
+        internal_payer = exclude_internal_user(
+            Payment.user_id, include_internal=include_internal
+        )
+        if internal_payer is not None:
+            payer_filters.append(internal_payer)
+        payer_ids = {
+            str(value)
+            for (value,) in (
+                await db.execute(
+                    select(func.distinct(Payment.user_id)).where(*payer_filters)
+                )
+            ).all()
+            if value is not None
+        }
+        comped = sum(
+            1 for _sid, user_id in subscription_rows if str(user_id) not in payer_ids
+        )
+        return {
+            "paid_conversions": paid_conversions,
+            "comped_subscriptions": comped,
+            "active_subscriptions": len(subscription_rows),
+        }
+
     async def get_system_analytics(
         self,
         db: AsyncSession,
-        days: int = 7
+        days: int = 7,
+        *,
+        include_internal: bool = False,
     ) -> Dict[str, Any]:
-        """Get system-wide analytics."""
+        """Get system-wide analytics.
+
+        Every KPI excludes the explicit internal/test cohort by default. The
+        response carries the cohort descriptor and a single paid/MRR definition
+        block so the Analytics tab and the Revenue tab cannot disagree.
+        """
         try:
             start_date = datetime.now(timezone.utc) - timedelta(days=days)
+            now = datetime.now(timezone.utc)
+            cohort = await cohort_context(db, include_internal=include_internal)
+            user_filter = exclude_internal_user(
+                User.id, include_internal=include_internal
+            )
+            compilation_filter = exclude_internal_user(
+                Compilation.user_id, include_internal=include_internal
+            )
+            optimization_filter = exclude_internal_user(
+                Optimization.user_id, include_internal=include_internal
+            )
+
+            def _with(conditions: list[Any], extra: Any) -> list[Any]:
+                return conditions + ([extra] if extra is not None else [])
 
             # Total users
-            users_query = select(func.count(User.id))
-            users_result = await db.execute(users_query)
-            total_users = users_result.scalar()
+            total_users = int(
+                (
+                    await db.execute(
+                        select(func.count(User.id)).where(
+                            *_with([], user_filter)
+                        )
+                    )
+                ).scalar()
+                or 0
+            )
 
             # New users in period
-            new_users_query = select(func.count(User.id)).where(
-                User.created_at >= start_date
+            new_users = int(
+                (
+                    await db.execute(
+                        select(func.count(User.id)).where(
+                            *_with([User.created_at >= start_date], user_filter)
+                        )
+                    )
+                ).scalar()
+                or 0
             )
-            new_users_result = await db.execute(new_users_query)
-            new_users = new_users_result.scalar()
 
             # Total compilations
-            compilations_query = select(func.count(Compilation.id)).where(
-                Compilation.created_at >= start_date
+            total_compilations = int(
+                (
+                    await db.execute(
+                        select(func.count(Compilation.id)).where(
+                            *_with(
+                                [Compilation.created_at >= start_date],
+                                compilation_filter,
+                            )
+                        )
+                    )
+                ).scalar()
+                or 0
             )
-            compilations_result = await db.execute(compilations_query)
-            total_compilations = compilations_result.scalar()
 
             # Successful compilations
-            successful_query = select(func.count(Compilation.id)).where(
-                and_(
-                    Compilation.created_at >= start_date,
-                    Compilation.status == 'completed'
-                )
+            successful_compilations = int(
+                (
+                    await db.execute(
+                        select(func.count(Compilation.id)).where(
+                            *_with(
+                                [
+                                    Compilation.created_at >= start_date,
+                                    Compilation.status == "completed",
+                                ],
+                                compilation_filter,
+                            )
+                        )
+                    )
+                ).scalar()
+                or 0
             )
-            successful_result = await db.execute(successful_query)
-            successful_compilations = successful_result.scalar()
 
             # Total optimizations
-            optimizations_query = select(func.count(Optimization.id)).where(
-                Optimization.created_at >= start_date
+            total_optimizations = int(
+                (
+                    await db.execute(
+                        select(func.count(Optimization.id)).where(
+                            *_with(
+                                [Optimization.created_at >= start_date],
+                                optimization_filter,
+                            )
+                        )
+                    )
+                ).scalar()
+                or 0
             )
-            optimizations_result = await db.execute(optimizations_query)
-            total_optimizations = optimizations_result.scalar()
 
-            # Active subscriptions
-            active_subs_query = select(func.count(Subscription.id)).where(
-                Subscription.status.in_(['active', 'cancel_scheduled', 'past_due'])
+            # Active subscriptions share the Revenue tab's MRR definition:
+            # active/cancel_scheduled, period open, billable (not comped).
+            # ``_paid_conversion_summary`` computes the total and comp counts on
+            # exactly the same filters.
+            paid_summary = await self._paid_conversion_summary(
+                db,
+                start=start_date,
+                end=now,
+                include_internal=include_internal,
             )
-            active_subs_result = await db.execute(active_subs_query)
-            active_subscriptions = active_subs_result.scalar()
+            active_subscriptions = max(
+                0,
+                paid_summary["active_subscriptions"]
+                - paid_summary["comped_subscriptions"],
+            )
 
             # Revenue over the requested period (matches period_days in the response)
             revenue_query = select(func.sum(Payment.amount)).where(
                 and_(
                     Payment.created_at >= start_date,
-                    Payment.currency == 'INR',
-                    Payment.status.in_(['paid', 'partially_refunded', 'captured', 'refunded'])
+                    Payment.currency == "INR",
+                    Payment.status.in_(REVENUE_PAYMENT_STATUSES),
                 )
             )
-            revenue_result = await db.execute(revenue_query)
-            total_revenue = revenue_result.scalar() or 0
-            refund_result = await db.execute(
+            revenue_filter = exclude_internal_user(
+                Payment.user_id, include_internal=include_internal
+            )
+            if revenue_filter is not None:
+                revenue_query = revenue_query.where(revenue_filter)
+            total_revenue = int((await db.execute(revenue_query)).scalar() or 0)
+
+            # Refunds follow the shared policy: the refund's own timestamp picks
+            # the period, so a refund of an older payment lands here, not in the
+            # historical payment month.
+            refund_query = (
                 select(func.sum(PaymentRefund.amount))
                 .join(Payment, PaymentRefund.payment_id == Payment.id)
                 .where(
-                    Payment.created_at >= start_date,
-                    Payment.currency == 'INR',
-                    PaymentRefund.status == 'succeeded',
+                    *refund_filters(
+                        start=start_date,
+                        end=now,
+                        currency="INR",
+                    )
                 )
             )
-            total_revenue -= refund_result.scalar() or 0
+            refund_payment_filter = exclude_internal_user(
+                Payment.user_id, include_internal=include_internal
+            )
+            if refund_payment_filter is not None:
+                refund_query = refund_query.where(refund_payment_filter)
+            total_revenue -= int((await db.execute(refund_query)).scalar() or 0)
 
             # Trial conversions
             trial_users_query = select(func.count(DeviceTrial.id)).where(
                 DeviceTrial.created_at >= start_date
             )
-            trial_users_result = await db.execute(trial_users_query)
-            trial_users = trial_users_result.scalar()
+            trial_filter = exclude_internal_trial(
+                include_internal=include_internal
+            )
+            if trial_filter is not None:
+                trial_users_query = trial_users_query.where(trial_filter)
+            trial_users = int((await db.execute(trial_users_query)).scalar() or 0)
+
+            converted_trials, eligible_trials = await self._trial_conversion_counts(
+                db,
+                start=start_date,
+                end=now,
+                include_internal=include_internal,
+            )
+            trial_conversion_rate = self._trial_conversion_rate(
+                converted_trials, eligible_trials
+            )
 
             # Get real-time metrics from Redis
             real_time_metrics = await self._get_real_time_metrics()
@@ -576,12 +847,39 @@ class AnalyticsService:
                 "success_rate": (successful_compilations / total_compilations * 100) if total_compilations > 0 else 0,
                 "total_optimizations": total_optimizations,
                 "active_subscriptions": active_subscriptions,
+                "paid_conversions": paid_summary["paid_conversions"],
+                "comped_subscriptions": paid_summary["comped_subscriptions"],
                 "total_revenue_inr": total_revenue / 100,  # Convert from paise to rupees
                 "trial_users": trial_users,
-                # Clamp to [0, 100]: new_users and trial_users are distinct cohorts,
-                # so the raw ratio can otherwise exceed 100%.
-                "conversion_rate": min((new_users / trial_users * 100), 100.0) if trial_users > 0 else 0,
-                "real_time_metrics": real_time_metrics
+                "trial_conversions": converted_trials,
+                "eligible_trials": eligible_trials,
+                # Trial conversion is converted trials / eligible trials in the
+                # same window; it cannot exceed 100% because the numerator is a
+                # subset of the denominator.
+                "conversion_rate": trial_conversion_rate,
+                "trial_conversion_rate": trial_conversion_rate,
+                "new_users_per_trial_device": (
+                    round(new_users / trial_users, 4) if trial_users > 0 else 0.0
+                ),
+                "cohort": cohort,
+                "definitions": {
+                    **payment_status_summary(),
+                    "paid_conversion": (
+                        "distinct users with at least one settled payment "
+                        "(paid/captured/succeeded/partially_refunded) in the period"
+                    ),
+                    "active_subscriptions": (
+                        "subscriptions in active/cancel_scheduled whose current "
+                        "period has not ended; past-due and comped rows are "
+                        "reported separately"
+                    ),
+                    "trial_conversion": (
+                        "converted trials / eligible trials; a converted trial has "
+                        "a paid attribution timestamp, and both sides use the same "
+                        "period and cohort filter"
+                    ),
+                },
+                "real_time_metrics": real_time_metrics,
             }
 
         except Exception as e:
@@ -647,12 +945,19 @@ class AnalyticsService:
     async def get_conversion_funnel(
         self,
         db: AsyncSession,
-        days: int = 30
+        days: int = 30,
+        *,
+        include_internal: bool = False,
     ) -> Dict[str, Any]:
-        """Get conversion funnel analytics."""
+        """Get conversion funnel analytics.
+
+        The final step is paid conversions on the shared settled-payment
+        definition, not a subscription status. The internal/test cohort is
+        excluded by default and the same predicate is used for every step.
+        """
         try:
             # PERF-003: cache-aside
-            cache_key = f"analytics:funnel:{days}"
+            cache_key = f"analytics:funnel:{days}:{int(bool(include_internal))}"
             try:
                 cached = await cache_manager.get(cache_key)
                 if cached is not None:
@@ -661,41 +966,86 @@ class AnalyticsService:
                 pass  # Redis unavailable — fall through to DB
 
             start_date = datetime.now(timezone.utc) - timedelta(days=days)
+            now = datetime.now(timezone.utc)
+            cohort = await cohort_context(db, include_internal=include_internal)
 
             # PERF-002: replace Python-side JSON filter with SQL JSON path operator
             # .as_string() generates the ->> operator (text extraction, no JSON quoting)
-            landing_visits_query = select(func.count(UsageAnalytics.id)).where(
-                and_(
-                    UsageAnalytics.action == "page_view",
-                    UsageAnalytics.created_at >= start_date,
-                    UsageAnalytics.event_metadata["page"].as_string() == "landing",
-                )
+            landing_conditions = [
+                UsageAnalytics.action == "page_view",
+                UsageAnalytics.created_at >= start_date,
+                UsageAnalytics.event_metadata["page"].as_string() == "landing",
+            ]
+            event_filter = exclude_internal_event(include_internal=include_internal)
+            if event_filter is not None:
+                landing_conditions.append(event_filter)
+            landing_visits = int(
+                (
+                    await db.execute(
+                        select(func.count(UsageAnalytics.id)).where(*landing_conditions)
+                    )
+                ).scalar()
+                or 0
             )
-            landing_visits = (await db.execute(landing_visits_query)).scalar() or 0
 
             # Trial starts
-            trial_starts_query = select(func.count(DeviceTrial.id)).where(
-                DeviceTrial.created_at >= start_date
+            trial_conditions = [DeviceTrial.created_at >= start_date]
+            trial_filter = exclude_internal_trial(
+                include_internal=include_internal
             )
-            trial_starts_result = await db.execute(trial_starts_query)
-            trial_starts = trial_starts_result.scalar() or 0
+            if trial_filter is not None:
+                trial_conditions.append(trial_filter)
+            trial_starts = int(
+                (
+                    await db.execute(
+                        select(func.count(DeviceTrial.id)).where(*trial_conditions)
+                    )
+                ).scalar()
+                or 0
+            )
 
             # Registrations
-            registrations_query = select(func.count(User.id)).where(
-                User.created_at >= start_date
+            user_filter = exclude_internal_user(
+                User.id, include_internal=include_internal
             )
-            registrations_result = await db.execute(registrations_query)
-            registrations = registrations_result.scalar() or 0
+            registration_conditions = [User.created_at >= start_date]
+            if user_filter is not None:
+                registration_conditions.append(user_filter)
+            registrations = int(
+                (
+                    await db.execute(
+                        select(func.count(User.id)).where(*registration_conditions)
+                    )
+                ).scalar()
+                or 0
+            )
 
-            # Subscriptions
-            subscriptions_query = select(func.count(func.distinct(Subscription.user_id))).where(
-                and_(
-                    Subscription.created_at >= start_date,
-                    Subscription.status.in_(['active', 'cancel_scheduled', 'past_due'])
-                )
+            # Paid conversions: distinct users with a settled payment in period.
+            paid_conditions = [
+                Payment.created_at >= start_date,
+                Payment.status.in_(PAID_CONVERSION_PAYMENT_STATUSES),
+            ]
+            paid_filter = exclude_internal_user(
+                Payment.user_id, include_internal=include_internal
             )
-            subscriptions_result = await db.execute(subscriptions_query)
-            subscriptions = subscriptions_result.scalar() or 0
+            if paid_filter is not None:
+                paid_conditions.append(paid_filter)
+            subscriptions = int(
+                (
+                    await db.execute(
+                        select(func.count(func.distinct(Payment.user_id))).where(
+                            *paid_conditions
+                        )
+                    )
+                ).scalar()
+                or 0
+            )
+            paid_summary = await self._paid_conversion_summary(
+                db,
+                start=start_date,
+                end=now,
+                include_internal=include_internal,
+            )
 
             # Provider-segmented signup start -> complete -> verified funnel.
             # Always server-derived; anonymous attempt counters never assign an
@@ -704,8 +1054,8 @@ class AnalyticsService:
 
             # Calculate conversion rates
             # These are bounded period-count ratios, not cohort conversions.
-            # Distinct subscription owners plus a visible cap avoid impossible
-            # >100% funnel steps when the two sides cover different cohorts.
+            # Distinct paid users plus a visible cap avoid impossible >100%
+            # funnel steps when the two sides cover different cohorts.
             trial_conversion = min((trial_starts / landing_visits * 100), 100.0) if landing_visits > 0 else 0
             registration_conversion = min((registrations / trial_starts * 100), 100.0) if trial_starts > 0 else 0
             subscription_conversion = min((subscriptions / registrations * 100), 100.0) if registrations > 0 else 0
@@ -718,6 +1068,7 @@ class AnalyticsService:
                     "trial_starts": trial_starts,
                     "registrations": registrations,
                     "subscriptions": subscriptions,
+                    "paid_conversions": subscriptions,
                 },
                 "conversion_rates": {
                     "landing_to_trial": round(trial_conversion, 2),
@@ -725,6 +1076,9 @@ class AnalyticsService:
                     "registration_to_subscription": round(subscription_conversion, 2),
                     "overall_conversion": round(overall_conversion, 2),
                 },
+                "comped_subscriptions": paid_summary["comped_subscriptions"],
+                "paid_basis": "settled_payment",
+                "cohort": cohort,
                 "signup": signup_funnel,
                 "by_provider": signup_funnel["by_provider"],
             }
@@ -742,11 +1096,19 @@ class AnalyticsService:
             logger.error("Error getting conversion funnel (%s)", type(e).__name__)
             raise
 
-    async def get_admin_timeseries(self, db: AsyncSession, days: int = 30) -> List[Dict[str, Any]]:
+    async def get_admin_timeseries(
+        self,
+        db: AsyncSession,
+        days: int = 30,
+        *,
+        include_internal: bool = False,
+    ) -> List[Dict[str, Any]]:
         """Return per-day product, user and revenue series for the admin view.
 
         All buckets are UTC. Empty days are returned with zeros so charts do not
-        silently compress gaps into a misleading slope.
+        silently compress gaps into a misleading slope. Refunds use the shared
+        refund-date policy, so a refund appears on the day it happened rather
+        than rewriting the day of the original payment.
         """
         period_days = max(1, min(days, 365))
         today = datetime.now(timezone.utc).date()
@@ -754,83 +1116,118 @@ class AnalyticsService:
         start_date = datetime.combine(start_day, datetime.min.time(), tzinfo=timezone.utc)
         days_list = [(start_day + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(period_days)]
 
+        user_filter = exclude_internal_user(
+            User.id, include_internal=include_internal
+        )
+        compilation_filter = exclude_internal_user(
+            Compilation.user_id, include_internal=include_internal
+        )
+        optimization_filter = exclude_internal_user(
+            Optimization.user_id, include_internal=include_internal
+        )
+        event_filter = exclude_internal_event(include_internal=include_internal)
+        payment_filter = exclude_internal_user(
+            Payment.user_id, include_internal=include_internal
+        )
+
+        def _apply(stmt, condition):
+            return stmt.where(condition) if condition is not None else stmt
+
         users_day = func.date_trunc("day", User.created_at).label("day")
         users_rows = (
             await db.execute(
-                select(users_day, func.count(User.id).label("cnt"))
-                .where(User.created_at >= start_date)
-                .group_by(users_day)
+                _apply(
+                    select(users_day, func.count(User.id).label("cnt"))
+                    .where(User.created_at >= start_date)
+                    .group_by(users_day),
+                    user_filter,
+                )
             )
         ).all()
 
         comp_day = func.date_trunc("day", Compilation.created_at).label("day")
         comp_rows = (
             await db.execute(
-                select(
-                    comp_day,
-                    func.count(Compilation.id).label("total"),
-                    func.count(Compilation.id).filter(Compilation.status == "completed").label("completed"),
-                    func.count(Compilation.id).filter(Compilation.status == "failed").label("failed"),
+                _apply(
+                    select(
+                        comp_day,
+                        func.count(Compilation.id).label("total"),
+                        func.count(Compilation.id).filter(Compilation.status == "completed").label("completed"),
+                        func.count(Compilation.id).filter(Compilation.status == "failed").label("failed"),
+                    )
+                    .where(Compilation.created_at >= start_date)
+                    .group_by(comp_day),
+                    compilation_filter,
                 )
-                .where(Compilation.created_at >= start_date)
-                .group_by(comp_day)
             )
         ).all()
 
         opt_day = func.date_trunc("day", Optimization.created_at).label("day")
         opt_rows = (
             await db.execute(
-                select(opt_day, func.count(Optimization.id).label("cnt"))
-                .where(Optimization.created_at >= start_date)
-                .group_by(opt_day)
+                _apply(
+                    select(opt_day, func.count(Optimization.id).label("cnt"))
+                    .where(Optimization.created_at >= start_date)
+                    .group_by(opt_day),
+                    optimization_filter,
+                )
             )
         ).all()
 
         events_day = func.date_trunc("day", UsageAnalytics.created_at).label("day")
         event_rows = (
             await db.execute(
-                select(
-                    events_day,
-                    func.count(UsageAnalytics.id).label("cnt"),
-                    func.count(func.distinct(UsageAnalytics.user_id)).label("active_users"),
+                _apply(
+                    select(
+                        events_day,
+                        func.count(UsageAnalytics.id).label("cnt"),
+                        func.count(func.distinct(UsageAnalytics.user_id)).label("active_users"),
+                    )
+                    .where(UsageAnalytics.created_at >= start_date)
+                    .group_by(events_day),
+                    event_filter,
                 )
-                .where(UsageAnalytics.created_at >= start_date)
-                .group_by(events_day)
             )
         ).all()
 
         payment_day = func.date_trunc("day", Payment.created_at).label("day")
         payment_rows = (
             await db.execute(
-                select(payment_day, func.coalesce(func.sum(Payment.amount), 0).label("amount"))
-                .where(
-                    and_(
-                        Payment.created_at >= start_date,
-                        Payment.currency == "INR",
-                        Payment.status.in_(["paid", "captured", "partially_refunded", "refunded"]),
+                _apply(
+                    select(payment_day, func.coalesce(func.sum(Payment.amount), 0).label("amount"))
+                    .where(
+                        and_(
+                            Payment.created_at >= start_date,
+                            Payment.currency == "INR",
+                            Payment.status.in_(REVENUE_PAYMENT_STATUSES),
+                        )
                     )
+                    .group_by(payment_day),
+                    payment_filter,
                 )
-                .group_by(payment_day)
             )
         ).all()
 
-        # Match the KPI: subtract only INR refunds belonging to INR payments,
-        # bucketed by the original payment date. A refund created after the
-        # period must not rewrite a prior day's revenue, and a non-INR refund
-        # must not reduce INR revenue.
-        refund_day = func.date_trunc("day", Payment.created_at).label("day")
+        # Refund-date attribution: bucket by ``payment_refunds.created_at``.
+        refund_day = func.date_trunc("day", PaymentRefund.created_at).label("day")
         refund_rows = (
             await db.execute(
-                select(refund_day, func.coalesce(func.sum(PaymentRefund.amount), 0).label("amount"))
-                .join(Payment, PaymentRefund.payment_id == Payment.id)
-                .where(
-                    and_(
-                        Payment.created_at >= start_date,
-                        Payment.currency == "INR",
-                        PaymentRefund.status == "succeeded",
+                _apply(
+                    select(
+                        refund_day,
+                        func.coalesce(func.sum(PaymentRefund.amount), 0).label("amount"),
                     )
+                    .join(Payment, PaymentRefund.payment_id == Payment.id)
+                    .where(
+                        *refund_filters(
+                            start=start_date,
+                            end=datetime.now(timezone.utc),
+                            currency="INR",
+                        )
+                    )
+                    .group_by(refund_day),
+                    payment_filter,
                 )
-                .group_by(refund_day)
             )
         ).all()
 
@@ -866,18 +1263,38 @@ class AnalyticsService:
         *,
         system: Mapping[str, Any],
         timeseries: Sequence[Mapping[str, Any]],
+        include_internal: bool = False,
     ) -> List[Dict[str, Any]]:
         """Return prior-period deltas and daily sparklines for the KPI cards.
 
         Snapshot KPIs (total users, active subscriptions) compare the current
         total with the count that existed at the start of the period. Period
         KPIs compare equal-length current and previous windows. A zero prior
-        baseline returns ``percent_delta=None`` instead of infinity.
+        baseline returns ``percent_delta=None`` instead of infinity. Every
+        window uses the same cohort filter and the same paid/MRR definitions as
+        the KPI cards they decorate.
         """
         period_days = max(1, min(days, 365))
         now = datetime.now(timezone.utc)
         start = now - timedelta(days=period_days)
         previous_start = start - timedelta(days=period_days)
+
+        user_filter = exclude_internal_user(
+            User.id, include_internal=include_internal
+        )
+        compilation_filter = exclude_internal_user(
+            Compilation.user_id, include_internal=include_internal
+        )
+        optimization_filter = exclude_internal_user(
+            Optimization.user_id, include_internal=include_internal
+        )
+        subscription_filter = exclude_internal_user(
+            Subscription.user_id, include_internal=include_internal
+        )
+        payment_filter = exclude_internal_user(
+            Payment.user_id, include_internal=include_internal
+        )
+        trial_filter = exclude_internal_trial(include_internal=include_internal)
 
         async def _count(model, *conditions) -> int:
             return int(
@@ -889,49 +1306,87 @@ class AnalyticsService:
                 or 0
             )
 
-        previous_total_users = await _count(User, User.created_at < start)
-        previous_new_users = await _count(
+        previous_total_users = await _count(
+            User,
+            User.created_at < start,
+            *([user_filter] if user_filter is not None else []),
+        )
+        await _count(
             User,
             User.created_at >= previous_start,
             User.created_at < start,
+            *([user_filter] if user_filter is not None else []),
         )
         previous_compilations = await _count(
             Compilation,
             Compilation.created_at >= previous_start,
             Compilation.created_at < start,
+            *([compilation_filter] if compilation_filter is not None else []),
         )
         previous_optimizations = await _count(
             Optimization,
             Optimization.created_at >= previous_start,
             Optimization.created_at < start,
+            *([optimization_filter] if optimization_filter is not None else []),
         )
         previous_trials = await _count(
             DeviceTrial,
             DeviceTrial.created_at >= previous_start,
             DeviceTrial.created_at < start,
+            *([trial_filter] if trial_filter is not None else []),
         )
-        # Conversion mirrors get_system_analytics(): new_users / trial_users,
-        # clamped to 100 and zeroed when the prior window has no trials. A zero
-        # baseline never divides — it yields a null percent delta downstream.
-        previous_conversion = (
-            min((previous_new_users / previous_trials * 100), 100.0)
-            if previous_trials > 0
-            else 0.0
+        previous_converted, previous_eligible = await self._trial_conversion_counts(
+            db,
+            start=previous_start,
+            end=start,
+            include_internal=include_internal,
+        )
+        previous_conversion = self._trial_conversion_rate(
+            previous_converted, previous_eligible
         )
         previous_active_subscriptions = int(
             (
                 await db.execute(
                     select(func.count(Subscription.id)).where(
-                        Subscription.status.in_(("active", "cancel_scheduled", "past_due")),
+                        Subscription.status.in_(MRR_SUBSCRIPTION_STATUSES),
                         Subscription.created_at < start,
                         or_(
                             Subscription.current_period_end.is_(None),
                             Subscription.current_period_end >= start,
                         ),
+                        *([subscription_filter] if subscription_filter is not None else []),
                     )
                 )
             ).scalar()
             or 0
+        )
+        payer_rows = (
+            await db.execute(
+                select(func.distinct(Payment.user_id)).where(
+                    Payment.status.in_(SETTLED_PAYMENT_STATUSES),
+                    *([payment_filter] if payment_filter is not None else []),
+                )
+            )
+        ).all()
+        payer_ids = {str(value) for (value,) in payer_rows if value is not None}
+        previous_active_user_rows = (
+            await db.execute(
+                select(Subscription.user_id).where(
+                    Subscription.status.in_(MRR_SUBSCRIPTION_STATUSES),
+                    Subscription.created_at < start,
+                    or_(
+                        Subscription.current_period_end.is_(None),
+                        Subscription.current_period_end >= start,
+                    ),
+                    *([subscription_filter] if subscription_filter is not None else []),
+                )
+            )
+        ).all()
+        previous_comped = sum(
+            1 for (user_id,) in previous_active_user_rows if str(user_id) not in payer_ids
+        )
+        previous_active_subscriptions = max(
+            0, previous_active_subscriptions - previous_comped
         )
 
         previous_gross = int(
@@ -941,7 +1396,8 @@ class AnalyticsService:
                         Payment.created_at >= previous_start,
                         Payment.created_at < start,
                         Payment.currency == "INR",
-                        Payment.status.in_(("paid", "partially_refunded", "captured", "refunded")),
+                        Payment.status.in_(REVENUE_PAYMENT_STATUSES),
+                        *([payment_filter] if payment_filter is not None else []),
                     )
                 )
             ).scalar()
@@ -953,10 +1409,12 @@ class AnalyticsService:
                     select(func.coalesce(func.sum(PaymentRefund.amount), 0))
                     .join(Payment, PaymentRefund.payment_id == Payment.id)
                     .where(
-                        Payment.created_at >= previous_start,
-                        Payment.created_at < start,
-                        Payment.currency == "INR",
-                        PaymentRefund.status == "succeeded",
+                        *refund_filters(
+                            start=previous_start,
+                            end=start,
+                            currency="INR",
+                        ),
+                        *([payment_filter] if payment_filter is not None else []),
                     )
                 )
             ).scalar()
@@ -968,22 +1426,56 @@ class AnalyticsService:
         trial_rows = (
             await db.execute(
                 select(trial_day, func.count(DeviceTrial.id).label("cnt"))
-                .where(DeviceTrial.created_at >= start)
+                .where(
+                    DeviceTrial.created_at >= start,
+                    *([trial_filter] if trial_filter is not None else []),
+                )
                 .group_by(trial_day)
             )
         ).all()
         trial_map = {row.day.strftime("%Y-%m-%d"): int(row.cnt or 0) for row in trial_rows if row.day}
+
+        converted_rows = (
+            await db.execute(
+                select(trial_day, func.count(DeviceTrial.id).label("cnt"))
+                .join(
+                    TrialAttribution,
+                    TrialAttribution.trial_id == DeviceTrial.id,
+                )
+                .where(
+                    DeviceTrial.created_at >= start,
+                    TrialAttribution.paid_at.is_not(None),
+                    *([trial_filter] if trial_filter is not None else []),
+                )
+                .group_by(trial_day)
+            )
+        ).all()
+        converted_map = {
+            row.day.strftime("%Y-%m-%d"): int(row.cnt or 0)
+            for row in converted_rows
+            if row.day
+        }
 
         # Active-subscription sparkline: reconstruct a daily snapshot from the
         # current active rows. This is an approximation (status history is not
         # stored), so the final point is pinned to the authoritative KPI value.
         active_rows = (
             await db.execute(
-                select(Subscription.created_at, Subscription.current_period_end).where(
-                    Subscription.status.in_(("active", "cancel_scheduled", "past_due"))
+                select(
+                    Subscription.user_id,
+                    Subscription.created_at,
+                    Subscription.current_period_end,
+                ).where(
+                    Subscription.status.in_(MRR_SUBSCRIPTION_STATUSES),
+                    *([subscription_filter] if subscription_filter is not None else []),
                 )
             )
         ).all()
+        active_rows = [
+            (created_at, period_end)
+            for user_id, created_at, period_end in active_rows
+            if str(user_id) in payer_ids
+        ]
 
         def sparkline(
             metric: str,
@@ -1009,9 +1501,9 @@ class AnalyticsService:
                     value = trial_map.get(day, 0)
                 elif metric == "conversion_rate":
                     day_trials = int(trial_map.get(day, 0))
-                    day_new_users = int(point.get("new_users") or 0)
+                    day_converted = int(converted_map.get(day, 0))
                     value = (
-                        min((day_new_users / day_trials * 100), 100.0)
+                        min((day_converted / day_trials * 100), 100.0)
                         if day_trials > 0
                         else 0.0
                     )
@@ -1094,13 +1586,18 @@ class AnalyticsService:
                 sparkline("trial_users", current=system["trial_users"]),
             ),
             trend(
-                "conversion_rate", "Conversion", "percent", system["conversion_rate"],
+                "conversion_rate", "Trial → paid", "percent", system["conversion_rate"],
                 previous_conversion, sparkline("conversion_rate"),
             ),
         ]
 
     async def get_admin_top_features(
-        self, db: AsyncSession, days: int = 30, limit: int = 10
+        self,
+        db: AsyncSession,
+        days: int = 30,
+        limit: int = 10,
+        *,
+        include_internal: bool = False,
     ) -> List[Dict[str, Any]]:
         """Rank feature labels, falling back to the event action when unlabelled."""
         start_date = datetime.now(timezone.utc) - timedelta(days=max(1, min(days, 365)))
@@ -1108,6 +1605,10 @@ class AnalyticsService:
             UsageAnalytics.event_metadata["feature"].as_string(),
             UsageAnalytics.action,
         )
+        conditions = [UsageAnalytics.created_at >= start_date]
+        event_filter = exclude_internal_event(include_internal=include_internal)
+        if event_filter is not None:
+            conditions.append(event_filter)
         rows = (
             await db.execute(
                 select(
@@ -1115,7 +1616,7 @@ class AnalyticsService:
                     func.count(UsageAnalytics.id).label("cnt"),
                     func.max(UsageAnalytics.created_at).label("last_used_at"),
                 )
-                .where(UsageAnalytics.created_at >= start_date)
+                .where(*conditions)
                 .group_by(feature_expr)
                 .order_by(func.count(UsageAnalytics.id).desc())
                 .limit(max(1, min(limit, 50)))
@@ -1153,13 +1654,21 @@ class AnalyticsService:
             for event in rows
         ]
 
-    async def get_admin_operations(self, db: AsyncSession) -> Dict[str, int]:
+    async def get_admin_operations(
+        self, db: AsyncSession, *, include_internal: bool = False
+    ) -> Dict[str, int]:
         """24-hour operational counters useful before opening a queue dashboard."""
         since = datetime.now(timezone.utc) - timedelta(hours=24)
+        status_conditions = [Compilation.created_at >= since]
+        compilation_filter = exclude_internal_user(
+            Compilation.user_id, include_internal=include_internal
+        )
+        if compilation_filter is not None:
+            status_conditions.append(compilation_filter)
         status_rows = (
             await db.execute(
                 select(Compilation.status, func.count(Compilation.id).label("cnt"))
-                .where(Compilation.created_at >= since)
+                .where(*status_conditions)
                 .group_by(Compilation.status)
             )
         ).all()
@@ -1174,13 +1683,17 @@ class AnalyticsService:
                 )
             )
         ).scalar() or 0
+        active_conditions = [
+            UsageAnalytics.created_at >= since,
+            UsageAnalytics.user_id.is_not(None),
+        ]
+        event_filter = exclude_internal_event(include_internal=include_internal)
+        if event_filter is not None:
+            active_conditions.append(event_filter)
         active_users = (
             await db.execute(
                 select(func.count(func.distinct(UsageAnalytics.user_id))).where(
-                    and_(
-                        UsageAnalytics.created_at >= since,
-                        UsageAnalytics.user_id.is_not(None),
-                    )
+                    *active_conditions
                 )
             )
         ).scalar() or 0

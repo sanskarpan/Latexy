@@ -121,13 +121,30 @@ class LandingSeed:
         await self.db.commit()
 
     async def subscription(self, user_id: str, *, created_at: datetime | None = None) -> None:
+        subscription_id = str(uuid.uuid4())
         await self.db.execute(
             text(
                 "INSERT INTO subscriptions "
                 "(id, user_id, provider, plan_id, status, created_at) "
                 "VALUES (:id, :uid, 'dodo', 'pro', 'active', :created)"
             ),
-            {"id": str(uuid.uuid4()), "uid": user_id, "created": created_at or NOW},
+            {"id": subscription_id, "uid": user_id, "created": created_at or NOW},
+        )
+        # A paid conversion is a settled payment, not a subscription status.
+        await self.db.execute(
+            text(
+                "INSERT INTO payments "
+                "(id, user_id, subscription_id, provider, provider_payment_id, "
+                "amount, currency, status, created_at) "
+                "VALUES (:id, :uid, :sub, 'dodo', :provider_payment, 59900, 'INR', 'paid', :created)"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "uid": user_id,
+                "sub": subscription_id,
+                "provider_payment": f"pay_{uuid.uuid4().hex[:16]}",
+                "created": created_at or NOW,
+            },
         )
         await self.db.commit()
 
@@ -135,6 +152,10 @@ class LandingSeed:
         if self.user_ids:
             await self.db.execute(
                 text("DELETE FROM usage_analytics WHERE user_id = ANY(CAST(:ids AS uuid[]))"),
+                {"ids": self.user_ids},
+            )
+            await self.db.execute(
+                text("DELETE FROM payments WHERE user_id = ANY(CAST(:ids AS uuid[]))"),
                 {"ids": self.user_ids},
             )
             await self.db.execute(

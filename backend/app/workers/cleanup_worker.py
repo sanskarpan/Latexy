@@ -47,6 +47,15 @@ from ..workers.job_lifecycle import (
 
 logger = get_logger(__name__)
 
+# Fast recovery contract (#2299). A live worker renews its lifecycle lease
+# every 30s; a killed worker's lease therefore expires within three minutes.
+# This sweep runs every minute and acts once the snapshot/heartbeat is older
+# than four minutes, keeping terminalization inside the five-minute SLO even
+# when the hourly retention/pruning sweep is delayed.
+FAST_REAPER_STALE_SECONDS = 4 * 60
+FAST_REAPER_RECEIPT_SCAN_LIMIT = 100
+STUCK_JOB_TIMEOUT_SECONDS = 4 * 60
+
 
 @celery_app.task(bind=True, name="app.workers.cleanup_worker.cleanup_temp_files_task")
 def cleanup_temp_files_task(
@@ -103,6 +112,7 @@ def cleanup_temp_files_task(
                 "directories_deleted": 0,
                 "space_freed": 0,
                 "space_freed_mb": 0.0,
+                "bytes_reclaimed": 0,
                 "max_age_hours": max_age_hours,
                 "target_directory": str(cleanup_dir),
                 "errors": [],
@@ -202,6 +212,7 @@ def cleanup_temp_files_task(
             "directories_deleted": directories_deleted,
             "space_freed": space_freed,
             "space_freed_mb": round(space_freed / (1024 * 1024), 2),
+            "bytes_reclaimed": space_freed,
             "max_age_hours": max_age_hours,
             "target_directory": str(cleanup_dir),
             "errors": errors,
@@ -241,6 +252,7 @@ def cleanup_temp_files_task(
             "files_deleted": 0,
             "directories_deleted": 0,
             "space_freed": 0,
+            "bytes_reclaimed": 0,
             "completed_at": time.time()
         }
 
@@ -354,6 +366,26 @@ def _refund_pending_quota_receipt(
     # A worker may have completed the atomic refund and died before deleting
     # the receipt.  The marker is durable proof that retrying is unnecessary.
     return bool(cache_client.exists(f"latexy:quota-refund:{dimension}:{job_id}"))
+
+
+def _cancel_stuck_job_modal_call(job_id: str) -> bool:
+    """Best-effort Modal cancellation for a fenced, apparently abandoned job.
+
+    Celery ``control.revoke`` is inert in production because no Celery worker
+    consumes the queue. The API records the Modal FunctionCall id at spawn time,
+    so recovery can cancel that actual call after the durable fence wins.
+    """
+    try:
+        from ..core.modal_job_state import cancel_modal_job_call
+
+        return bool(cancel_modal_job_call(job_id))
+    except Exception as exc:
+        logger.warning(
+            "Could not cancel Modal call for timed-out job %s (%s)",
+            job_id,
+            type(exc).__name__,
+        )
+        return False
 
 
 def _terminalize_timeout(job_id: str, *, reason: str = "timeout") -> None:
@@ -493,7 +525,12 @@ def _scan_pending_receipt_job_ids(cache_client, count: int = 500) -> list[str]:
     return job_ids
 
 
-def _reconcile_receipts_without_compilation_rows(redis_client, cache_client) -> int:
+def _reconcile_receipts_without_compilation_rows(
+    redis_client,
+    cache_client,
+    *,
+    scan_limit: int = 500,
+) -> int:
     """Refund receipts for jobs that died before a Compilation row existed.
 
     A receipt with no job state and no dispatch marker is unambiguously a
@@ -502,7 +539,7 @@ def _reconcile_receipts_without_compilation_rows(redis_client, cache_client) -> 
     untouched because work may still be live or waiting in the broker.
     """
     repaired = 0
-    for job_id in _scan_pending_receipt_job_ids(cache_client):
+    for job_id in _scan_pending_receipt_job_ids(cache_client, count=scan_limit):
         state_key = f"latexy:job:{job_id}:state"
         result_key = f"latexy:job:{job_id}:result"
         marker_key = f"latexy:job:{job_id}{_DISPATCH_MARKER_SUFFIX}"
@@ -1316,7 +1353,7 @@ def _prune_orphaned_compilation_objects() -> Dict[str, int]:
 
     from ..services import storage_service
 
-    stats = {"scanned": 0, "deleted": 0}
+    stats = {"scanned": 0, "deleted": 0, "bytes_reclaimed": 0}
     try:
         objects = storage_service.list_objects(_COMPILATION_PREFIX, max_keys=5000)
     except Exception as exc:
@@ -1327,7 +1364,7 @@ def _prune_orphaned_compilation_objects() -> Dict[str, int]:
         return stats
 
     cutoff = datetime.now(timezone.utc) - timedelta(seconds=_ORPHAN_GRACE_SECONDS)
-    candidates: list[str] = []
+    candidates: list[tuple[str, int]] = []
     for obj in objects:
         stats["scanned"] += 1
         key = obj.get("key") if isinstance(obj, dict) else None
@@ -1345,21 +1382,29 @@ def _prune_orphaned_compilation_objects() -> Dict[str, int]:
             # Missing timestamps cannot establish the grace period. A recent
             # upload must never be deleted merely because metadata is absent.
             continue
-        candidates.append(key)
+        raw_size = obj.get("size") if isinstance(obj, dict) else None
+        try:
+            size = max(0, int(raw_size or 0))
+        except (TypeError, ValueError):
+            size = 0
+        candidates.append((key, size))
 
     if not candidates:
         return stats
 
-    committed_paths = asyncio.run(_select_committed_compilation_paths(candidates))
+    committed_paths = asyncio.run(
+        _select_committed_compilation_paths([key for key, _size in candidates])
+    )
     if committed_paths is None:
         return stats
 
-    for key in candidates:
+    for key, size in candidates:
         if key in committed_paths:
             continue
         try:
             if storage_service.delete_object(key):
                 stats["deleted"] += 1
+                stats["bytes_reclaimed"] += size
         except Exception as exc:
             logger.warning(
                 "Failed to delete orphaned compilation object",
@@ -1455,6 +1500,242 @@ def _prune_render_artifacts(redis_client) -> Dict[str, int]:
                 logger.warning("Render artifact sweep lock release deferred (%s)", type(exc).__name__)
 
 
+def _reap_stuck_jobs(
+    redis_client,
+    cache_client,
+    *,
+    stale_after_seconds: int = FAST_REAPER_STALE_SECONDS,
+    receipt_scan_limit: int = FAST_REAPER_RECEIPT_SCAN_LIMIT,
+) -> Dict[str, Any]:
+    """Terminalize abandoned queued/processing jobs without touching retention.
+
+    The durable DB arbiter and the Redis lifecycle fence make every step
+    idempotent: concurrent reapers can both observe a stale snapshot, but only
+    the winner may commit the terminal result/event and refund the receipt.
+    """
+    stats: Dict[str, Any] = {
+        "jobs_scanned": 0,
+        "terminalized_jobs": 0,
+        "refunded_receipts": 0,
+        "replayed_terminal_jobs": 0,
+        "receipts_recovered": 0,
+        "errors": [],
+    }
+    try:
+        stats["receipts_recovered"] = _reconcile_receipts_without_compilation_rows(
+            redis_client,
+            cache_client,
+            scan_limit=max(1, int(receipt_scan_limit)),
+        )
+    except Exception as exc:
+        logger.warning(
+            "Fast reaper receipt reconciliation failed",
+            extra={"error_type": type(exc).__name__},
+        )
+        stats["errors"].append("receipt_reconciliation_failed")
+
+    redis_now = _redis_server_time(redis_client)
+    if redis_now is None:
+        # Failing closed is mandatory: a host clock skew must not turn live
+        # work into a timeout.
+        stats["errors"].append("redis_clock_unavailable")
+        return stats
+
+    state_keys = _scan_job_state_keys(redis_client)
+    for state_key in state_keys:
+        job_id = state_key[len("latexy:job:"):-len(":state")]
+        if job_id.startswith(_SYNTHETIC_JOB_PREFIXES):
+            continue
+        try:
+            raw_state = redis_client.get(state_key)
+            if not raw_state:
+                continue
+            if isinstance(raw_state, bytes):
+                raw_state = raw_state.decode("utf-8", "replace")
+            state = json.loads(raw_state)
+            if not isinstance(state, dict):
+                continue
+            stats["jobs_scanned"] += 1
+            status = state.get("status")
+            if status not in _ACTIVE_JOB_STATES:
+                continue
+            last_updated = state.get("last_updated")
+            if (
+                not isinstance(last_updated, (int, float))
+                or isinstance(last_updated, bool)
+                or redis_now - float(last_updated) <= stale_after_seconds
+            ):
+                continue
+
+            result_key = f"latexy:job:{job_id}:result"
+            durable_state, durable_payload, durable_ttl = _read_finalization_outcome(job_id)
+            if durable_state == _FINALIZATION_DB_UNAVAILABLE:
+                continue
+            if durable_state in {
+                FinalizationState.COMPLETED.value,
+                FinalizationState.FAILED.value,
+                FinalizationState.CANCELLED.value,
+                FinalizationState.FENCED.value,
+            }:
+                replayed = False
+                if durable_state == FinalizationState.COMPLETED.value:
+                    replayed = _replay_durable_completion(
+                        redis_client, job_id, durable_payload, durable_ttl
+                    )
+                else:
+                    replayed = _replay_durable_terminal(
+                        redis_client,
+                        job_id,
+                        durable_payload,
+                        terminal_status=(
+                            "cancelled"
+                            if durable_state == FinalizationState.CANCELLED.value
+                            else "failed"
+                        ),
+                        ttl=durable_ttl,
+                    )
+                if replayed:
+                    stats["replayed_terminal_jobs"] += 1
+                    if _refund_pending_quota_receipt(cache_client, job_id):
+                        stats["refunded_receipts"] += 1
+                continue
+
+            result_exists = bool(redis_client.exists(result_key))
+            if result_exists:
+                raw_result = redis_client.get(result_key)
+                if isinstance(raw_result, bytes):
+                    raw_result = raw_result.decode("utf-8", "replace")
+                try:
+                    parsed_result = json.loads(raw_result) if raw_result else {}
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    parsed_result = {}
+                if isinstance(parsed_result, dict) and parsed_result.get("success") is True:
+                    # The success result is the durable transport evidence; a
+                    # worker died before publishing the matching completion
+                    # event. Never overwrite it with a timeout.
+                    try:
+                        from .latex_worker import reconcile_compilation_record
+
+                        reconcile_compilation_record(
+                            job_id,
+                            success=True,
+                            compilation_time=parsed_result.get("compilation_time"),
+                        )
+                    except Exception as exc:
+                        logger.warning(
+                            "Could not reconcile completed result %s",
+                            job_id,
+                            extra={"error_type": type(exc).__name__},
+                        )
+                    continue
+
+            lifecycle = lifecycle_status(redis_client, job_id)
+            if lifecycle in {"failed", "cancelled"}:
+                # A previous reaper won the fence but died before publishing
+                # its transport. Re-publishing is safe only while the result is
+                # absent; a present result is the terminal authority.
+                if result_exists:
+                    continue
+                _terminalize_timeout(job_id, reason="stuck_timeout")
+                stats["terminalized_jobs"] += 1
+                if _refund_pending_quota_receipt(cache_client, job_id):
+                    stats["refunded_receipts"] += 1
+                continue
+
+            db_fence = _fence_database_before_timeout(job_id, "stuck_timeout")
+            if db_fence == "blocked":
+                continue
+            if db_fence == "fenced":
+                durable_state, durable_payload, durable_ttl = _read_finalization_outcome(job_id)
+                replayed = durable_state in {
+                    FinalizationState.FAILED.value,
+                    FinalizationState.CANCELLED.value,
+                    FinalizationState.FENCED.value,
+                } and _replay_durable_terminal(
+                    redis_client,
+                    job_id,
+                    durable_payload,
+                    terminal_status=(
+                        "cancelled"
+                        if durable_state == FinalizationState.CANCELLED.value
+                        else "failed"
+                    ),
+                    ttl=durable_ttl,
+                )
+                if replayed:
+                    stats["replayed_terminal_jobs"] += 1
+                    if _refund_pending_quota_receipt(cache_client, job_id):
+                        stats["refunded_receipts"] += 1
+                continue
+
+            # No durable arbiter row: the Redis lifecycle fence is authoritative.
+            if not fence_job(redis_client, job_id, "stuck_timeout"):
+                continue
+            _cancel_stuck_job_modal_call(job_id)
+            _terminalize_timeout(job_id, reason="stuck_timeout")
+            stats["terminalized_jobs"] += 1
+            if _refund_pending_quota_receipt(cache_client, job_id):
+                stats["refunded_receipts"] += 1
+        except Exception as exc:
+            logger.warning(
+                "Fast reaper failed for job %s",
+                job_id,
+                extra={"error_type": type(exc).__name__},
+            )
+            stats["errors"].append(f"reap_failed:{job_id}")
+    return stats
+
+
+@celery_app.task(bind=True, name="app.workers.cleanup_worker.reap_stuck_jobs_task")
+def reap_stuck_jobs_task(
+    self,
+    stale_after_seconds: int = FAST_REAPER_STALE_SECONDS,
+    receipt_scan_limit: int = FAST_REAPER_RECEIPT_SCAN_LIMIT,
+    metadata: Optional[Dict] = None,
+) -> Dict[str, Any]:
+    """Run the minute-level worker recovery sweep.
+
+    This task is intentionally not counted as a user job: it publishes no
+    synthetic job events, does not prune storage, and never deletes retained
+    history. Its only write is the same fenced terminal/refund transition a
+    crashed worker should have performed.
+    """
+    task_id = self.request.id
+    try:
+        stale_after = max(60, int(stale_after_seconds))
+    except (TypeError, ValueError):
+        stale_after = FAST_REAPER_STALE_SECONDS
+    try:
+        scan_limit = max(1, min(int(receipt_scan_limit), 500))
+    except (TypeError, ValueError):
+        scan_limit = FAST_REAPER_RECEIPT_SCAN_LIMIT
+
+    redis_client = get_worker_redis()
+    cache_client = get_sync_redis_cache_client()
+    stats = _reap_stuck_jobs(
+        redis_client,
+        cache_client,
+        stale_after_seconds=stale_after,
+        receipt_scan_limit=scan_limit,
+    )
+    result = {
+        "success": not stats["errors"],
+        "task_id": task_id,
+        "stale_after_seconds": stale_after,
+        "completed_at": time.time(),
+        **stats,
+        "error_count": len(stats["errors"]),
+    }
+    logger.info(
+        "Fast job reaper %s completed: %s terminalized, %s refunded, %s errors",
+        task_id,
+        stats["terminalized_jobs"],
+        stats["refunded_receipts"],
+        len(stats["errors"]),
+    )
+    return result
+
+
 @celery_app.task(bind=True, name="app.workers.cleanup_worker.cleanup_expired_jobs_task")
 def cleanup_expired_jobs_task(
     self,
@@ -1533,6 +1814,7 @@ def cleanup_expired_jobs_task(
                 "minio_objects_pruned": minio_prune["deleted"],
                 "render_objects_scanned": render_prune["scanned"],
                 "render_objects_pruned": render_prune["deleted"],
+                "bytes_reclaimed": int(minio_prune.get("bytes_reclaimed", 0)),
                 "jobs_cleaned": 0,
                 "total_jobs_scanned": 0,
                 "jobs_timed_out": 0,
@@ -1567,8 +1849,10 @@ def cleanup_expired_jobs_task(
             if retention_now is not None
             else None
         )
-        # Threshold for detecting stuck "processing" jobs (10 minutes)
-        processing_timeout = 10 * 60
+        # Threshold for detecting stuck "processing" jobs. The fast reaper runs
+        # every minute; this hourly pass uses the same bounded timeout so the
+        # two paths cannot disagree about what "stuck" means.
+        processing_timeout = STUCK_JOB_TIMEOUT_SECONDS
 
         # Update progress
         publish_event(job_id, "job.progress", {
@@ -1763,18 +2047,11 @@ def cleanup_expired_jobs_task(
                                 f"Job {job_id_to_check} stuck in 'processing' for "
                                 f"{(redis_now - processing_since):.0f}s — marking failed"
                             )
-                            try:
-                                celery_app.control.revoke(
-                                    job_id_to_check,
-                                    terminate=True,
-                                    signal="SIGTERM",
-                                )
-                            except Exception as revoke_exc:
-                                logger.warning(
-                                    "Failed to revoke timed-out job %s (%s)",
-                                    job_id_to_check,
-                                    type(revoke_exc).__name__,
-                                )
+                            # The durable Redis fence above already stops the
+                            # abandoned worker's output. Cancel the actual Modal
+                            # call if one was recorded; never issue Celery's
+                            # revoke, which has no consumer in production.
+                            _cancel_stuck_job_modal_call(job_id_to_check)
                             _terminalize_timeout(job_id_to_check)
                             _refund_pending_quota_receipt(quota_cache, job_id_to_check)
                             jobs_timed_out += 1
@@ -1823,6 +2100,7 @@ def cleanup_expired_jobs_task(
             "minio_objects_pruned": minio_prune["deleted"],
             "render_objects_scanned": render_prune["scanned"],
             "render_objects_pruned": render_prune["deleted"],
+            "bytes_reclaimed": int(minio_prune.get("bytes_reclaimed", 0)),
             "jobs_cleaned": jobs_cleaned,
             "jobs_timed_out": jobs_timed_out,
             "orphaned_compilations": orphaned_compilations,

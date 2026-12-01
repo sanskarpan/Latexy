@@ -184,6 +184,7 @@ export interface JobResultResponse {
   recovery_complete?: boolean
   omitted_output_fields?: string[]
   error_code?: string
+  error_class?: string
   /** Null is meaningful for jobs that complete without a PDF artifact. */
   pdf_job_id?: string | null
   ats_score?: number
@@ -1616,6 +1617,12 @@ export interface AdminDailyMetricsResponse {
   generated_at: string
 }
 
+export interface AdminAnalyticsCohort {
+  include_test_accounts: boolean
+  excluded_test_accounts: number
+  filter: string
+}
+
 export interface AdminAnalyticsOverviewResponse {
   period_days: number
   system: {
@@ -1630,12 +1637,24 @@ export interface AdminAnalyticsOverviewResponse {
     total_revenue_inr: number
     trial_users: number
     conversion_rate: number
+    paid_conversions?: number
+    comped_subscriptions?: number
+    trial_conversions?: number
+    eligible_trials?: number
+    trial_conversion_rate?: number
+    new_users_per_trial_device?: number
+    cohort?: AdminAnalyticsCohort
+    definitions?: Record<string, string>
     real_time_metrics: Record<string, unknown>
   }
   conversion_funnel: {
     period_days: number
     funnel_steps: Record<string, number>
     conversion_rates: Record<string, number>
+    paid_conversions?: number
+    comped_subscriptions?: number
+    paid_basis?: string
+    cohort?: AdminAnalyticsCohort
   }
   timeseries: AdminAnalyticsTimeseriesPoint[]
   top_features: AdminFeatureUsage[]
@@ -3773,6 +3792,20 @@ export interface AdminIntegrationProvider {
   reconciliation: AdminIntegrationReconciliation
 }
 
+export interface AdminIntegrationConfiguration {
+  provider: AdminIntegrationProviderKey
+  status:
+    | 'configured'
+    | 'not_configured'
+    | 'incomplete_credentials'
+    | 'missing_callback'
+    | 'invalid_callback'
+  credentials_configured: boolean
+  callback_configured: boolean
+  callback_valid: boolean
+  callback_host: string | null
+}
+
 export interface AdminIntegrationsResponse {
   period: { start: string; end: string; days: number; timezone: string }
   filters: {
@@ -3782,6 +3815,7 @@ export interface AdminIntegrationsResponse {
   minimum_cohort_size: number
   summary: AdminIntegrationSummary
   providers: AdminIntegrationProvider[]
+  configuration: Record<string, AdminIntegrationConfiguration>
   reconciliation: {
     connection_rows_truncated: boolean
     event_rows_truncated: boolean
@@ -5035,16 +5069,57 @@ export interface GdprRetentionException {
   legal_basis: string
 }
 
+export type GdprCountStatus = 'counted' | 'not_counted' | 'count_failed'
+
 export interface GdprTableResult {
   table: string
   step: string
-  action: 'delete' | 'update' | 'anonymize' | 'retain'
+  action: 'delete' | 'update' | 'anonymize' | 'retain' | 'scan'
   status: 'completed' | 'failed' | 'retained'
-  rows_affected: number
+  rows_affected: number | null
+  retained_rows?: number | null
+  residual_rows?: number | null
+  count_status?: GdprCountStatus
   description?: string
   error_code?: string
   reason?: string
   category?: string
+}
+
+export interface GdprDeletionPreviewRow {
+  table: string
+  step: string
+  action: 'delete' | 'update' | 'anonymize' | 'retain'
+  rows: number | null
+  count_status: GdprCountStatus
+  description?: string
+  reason?: string
+  category?: string
+}
+
+export interface GdprDeletionPreview {
+  dry_run: boolean
+  generated_at: string | null
+  confirmation: string
+  reauth_max_age_minutes: number
+  session_created_at: string | null
+  erase: GdprDeletionPreviewRow[]
+  retain: GdprDeletionPreviewRow[]
+  totals: {
+    erase_rows: number
+    erase_tables: number
+    erase_counted_tables: number
+    retain_rows: number
+    retain_tables: number
+    retain_counted_tables: number
+  }
+  existing_request: {
+    id: string
+    status: GdprRequestStatus
+    created_at: string | null
+  } | null
+  retention_exceptions: GdprRetentionException[]
+  notes: string[]
 }
 
 export interface GdprRequestSummary {
@@ -5207,6 +5282,7 @@ export interface AdminLandingConversionResponse {
       trial_starts: number
       registrations: number
       subscriptions: number
+      paid_conversions?: number
     }
     conversion_rates: {
       landing_to_trial: number
@@ -5220,6 +5296,8 @@ export interface AdminLandingConversionResponse {
       registrations: number
       subscriptions: number
     }
+    paid_basis?: string
+    comped_subscriptions?: number
     attribution: {
       model: string
       attributed_trial_starts: number
@@ -5230,6 +5308,7 @@ export interface AdminLandingConversionResponse {
       description: string
     }
   }
+  cohort?: AdminAnalyticsCohort
   by_device: AdminLandingConversionRow[]
   by_page: AdminLandingConversionRow[]
   by_page_variant: AdminLandingConversionRow[]
@@ -5318,7 +5397,12 @@ export interface AdminOnboardingAnalyticsResponse {
   period: { start: string; end: string; timezone: string }
   minimum_cohort_size: number
   flow_version: string | null
-  available_flow_versions: Array<{ flow_version: string; events: number }>
+  available_flow_versions: Array<{
+    flow_version: string
+    events: number | null
+    suppressed: boolean
+    suppressed_cells: string[]
+  }>
   summary: AdminOnboardingSummary
   steps: AdminOnboardingStepRow[]
   completion_reconciliation: AdminOnboardingReconciliation
@@ -6568,6 +6652,13 @@ export interface AdminEmailHealthResponse {
   configured_provider: string
   period: { days: number; start: string; end: string }
   minimum_rate_sample: number
+  delivery_target_pct: number
+  alert_thresholds: {
+    window_days: number
+    bounce_rate_pct: number
+    complaint_rate_pct: number
+    delay_rate_pct: number
+  }
   signature_verification: {
     configured: boolean
     scheme: string
@@ -6581,6 +6672,7 @@ export interface AdminEmailHealthResponse {
       bounced: number
       complained: number
       delayed: number
+      delayed_messages: number
       failed: number
       suppressed: number
       suppression_added: number
@@ -6591,11 +6683,26 @@ export interface AdminEmailHealthResponse {
     bounce_rate_pct: number | null
     complaint_rate_pct: number | null
     delivery_rate_pct: number | null
+    delay_rate_pct: number | null
     bounce_rate: number | null
     complaint_rate: number | null
     delivery_rate: number | null
+    delay_rate: number | null
     rates_withheld: boolean
     sample_size: number
+  }
+  ledger: {
+    recorded: number
+    local_recorded: number
+    provider_reconciled: number
+    outcomes: Record<string, number>
+    provider_outcomes: Record<string, number>
+    provider_messages: number
+    matched_provider_messages: number
+    unmatched_provider_messages: number
+    match_rate_pct: number | null
+    local_coverage_pct: number | null
+    parity_ok: boolean | null
   }
   event_types: Array<{ event_type: string; count: number }>
   recent_failures: AdminEmailHealthFailure[]
@@ -6606,7 +6713,11 @@ export interface AdminEmailHealthResponse {
     removed_in_period: number
     provider_side_suppression: boolean
     local_enforcement: boolean
-    review_thresholds: { complaint_rate_pct: number; bounce_rate_pct: number }
+    review_thresholds: {
+      complaint_rate_pct: number
+      bounce_rate_pct: number
+      delay_rate_pct: number
+    }
     policy: string
   }
   notes: string[]
@@ -8424,6 +8535,8 @@ class ApiClient {
       job_id: string
       result?: Record<string, unknown>
       error?: string
+      error_code?: string
+      error_class?: string
     }>(`/jobs/${encodeURIComponent(jobId)}/result`)
     if (raw.job_id !== jobId) {
       throw new Error('Job result identity mismatch')
@@ -8435,11 +8548,15 @@ class ApiClient {
     // The envelope is the owner-scoped identity boundary. A stale/corrupt
     // nested payload must not be relabeled as the requested job before
     // useJobStream validates the recovered result.
+    const nestedErrorCode = typeof raw.result?.error_code === 'string' ? raw.result.error_code : undefined
+    const nestedErrorClass = typeof raw.result?.error_class === 'string' ? raw.result.error_class : undefined
     return {
       ...(raw.result || {}),
       success: raw.success,
       job_id: raw.job_id,
       error: raw.error,
+      error_code: raw.error_code ?? nestedErrorCode,
+      error_class: raw.error_class ?? nestedErrorClass,
     } as JobResultResponse
   }
 
@@ -8721,8 +8838,10 @@ class ApiClient {
     return this.request<UserAnalyticsTimeseriesResponse>(`/analytics/me/timeseries?days=${days}`)
   }
 
-  async getAdminAnalyticsOverview(days: number = 30): Promise<AdminAnalyticsOverviewResponse> {
-    return this.request<AdminAnalyticsOverviewResponse>(`/analytics/admin/overview?days=${days}`)
+  async getAdminAnalyticsOverview(days: number = 30, includeInternal: boolean = false): Promise<AdminAnalyticsOverviewResponse> {
+    const qs = new URLSearchParams({ days: String(days) })
+    if (includeInternal) qs.set('include_internal', 'true')
+    return this.request<AdminAnalyticsOverviewResponse>(`/analytics/admin/overview?${qs}`)
   }
 
                   //
@@ -8966,12 +9085,6 @@ class ApiClient {
         signal?.addEventListener('abort', onAbort, { once: true })
       })
     }
-  }
-
-  async getArtifactManifest(jobId: string, fingerprint?: string, signal?: AbortSignal) {
-    return this.request<import('@/lib/event-types').RenderArtifact | null>(`/download/${encodeURIComponent(jobId)}/preview/manifest`, {
-      signal, headers: fingerprint ? { 'X-Device-Fingerprint': fingerprint } : undefined,
-    })
   }
 
   async getArtifactGeometry(jobId: string, artifactId: string, fingerprint?: string, signal?: AbortSignal) {
@@ -12792,6 +12905,12 @@ class ApiClient {
     })
   }
 
+  async previewGdprDeletion(): Promise<GdprDeletionPreview> {
+    return this.request<GdprDeletionPreview>('/account/gdpr/deletion/preview', {
+      method: 'POST',
+    })
+  }
+
   async cancelGdprDeletion(id: string): Promise<GdprRequestSummary> {
     return this.request<GdprRequestSummary>(
       `/account/gdpr/deletion/${encodeURIComponent(id)}/cancel`,
@@ -13244,10 +13363,6 @@ class ApiClient {
     return this.request('/github/disconnect', { method: 'DELETE' }, accountContext)
   }
 
-  async getResumeGitHubStatus(resumeId: string): Promise<GitHubResumeStatus> {
-    return this.request<GitHubResumeStatus>(`/github/resumes/${encodeURIComponent(resumeId)}/status`)
-  }
-
   async enableGitHubSync(resumeId: string, repoName = 'latexy-resumes'): Promise<GitHubResumeStatus> {
     return this.request<GitHubResumeStatus>(`/github/resumes/${encodeURIComponent(resumeId)}/enable`, {
       method: 'POST',
@@ -13338,10 +13453,6 @@ class ApiClient {
 
   async disconnectDropbox(accountContext?: AccountPreferenceRequestContext): Promise<{ success: boolean; message: string }> {
     return this.request('/dropbox/disconnect', { method: 'DELETE' }, accountContext)
-  }
-
-  async getResumeDropboxStatus(resumeId: string): Promise<DropboxResumeStatus> {
-    return this.request<DropboxResumeStatus>(`/dropbox/resumes/${encodeURIComponent(resumeId)}/status`)
   }
 
   async enableDropboxSync(resumeId: string): Promise<DropboxResumeStatus> {

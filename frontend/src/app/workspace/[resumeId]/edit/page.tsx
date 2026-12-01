@@ -104,6 +104,7 @@ import ResumeFieldsEditor from '@/components/ResumeFieldsEditor'
 import EngineCapabilityNotice from '@/components/EngineCapabilityNotice'
 import { useEngineCapability } from '@/hooks/useEngineCapability'
 import { engineEditorMode } from '@/lib/engine-capability'
+import { resolveResumeKind, type ResumeKind } from '@/lib/resume-kind'
 import ResumeOriginalPdf from '@/components/ResumeOriginalPdf'
 import { useQuickATSScore } from '@/hooks/useQuickATSScore'
 import { buildATSCategories, type SimulatorIssueSignal } from '@/lib/ats-categories'
@@ -1116,11 +1117,15 @@ export default function ResumeEditPage() {
   const engineCapability = useEngineCapability(sessionUserId ?? 'signed-out')
   const engineSupported = engineCapability.status === 'supported'
   const [preferredEditorMode, setEditorMode] = useState<'source' | 'wysiwyg' | 'pdf'>('pdf')
+  // Imported/manual LaTeX has no structured fields. It gets exactly one edit
+  // surface: the source editor, with Builder-only entry points hidden.
+  const [resumeKind, setResumeKind] = useState<ResumeKind | null>(null)
   const engineMode = engineEditorMode(preferredEditorMode, engineCapability.status, engineCapability.sourceFallback)
   // Entitlement fallback is temporary, just like an unavailable engine. Keep
   // the user's preferred view so regrant restores it without changing source.
   const shouldFallbackFromDeniedVisualMode = entitlementsLoaded && (!can('b10') || !can('c01')) && engineMode !== 'source'
-  const editorMode = shouldFallbackFromDeniedVisualMode ? 'source' : engineMode
+  const legacySourceOnly = resumeKind === 'legacy' && !isLinkedVariant
+  const editorMode = shouldFallbackFromDeniedVisualMode || legacySourceOnly ? 'source' : engineMode
   const visualPanels: RightTab[] = ['preview', 'ai', 'comments', 'interview', 'layout']
   const visibleRightTab = (editorMode === 'pdf' && !['preview', 'ai', 'comments', 'interview'].includes(rightTab))
     || (editorMode === 'wysiwyg' && !visualPanels.includes(rightTab)) ? 'preview' : rightTab
@@ -1146,6 +1151,7 @@ export default function ResumeEditPage() {
       setEditorMode(saved === 'source' || saved === 'wysiwyg' ? saved : 'pdf')
     } catch { /* Browser preferences are optional. */ }
   }, [resumeId])
+  useEffect(() => { setResumeKind(null) }, [resumeId])
   const [engineDocument, setEngineDocument] = useState<ResumeEngineDocument | null>(null)
   const engineDocumentIdentityRef = useRef<string | null>(null)
   const [engineGeometry, setEngineGeometry] = useState<ArtifactGeometry | null>(null)
@@ -2274,6 +2280,8 @@ export default function ResumeEditPage() {
         setShareReviewComments(data.share_review_comments ?? false)
         // Feature 86 — presentation support
         setDocumentType(data.document_type ?? 'resume')
+        // Route-boundary knowledge: imported/manual LaTeX is source-only.
+        setResumeKind(resolveResumeKind(data))
         setAcademicReport(null)
         if ((data.document_type ?? 'resume') !== 'presentation') {
           apiClient.getAcademicCVReport(resumeId).then(report => {
@@ -4264,6 +4272,21 @@ export default function ResumeEditPage() {
         </div>
       )}
 
+      {/* Imported/manual LaTeX has no structured fields, so source is its one edit path. */}
+      {legacySourceOnly && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 border-b border-accent/20 bg-accent/5 px-4 py-2">
+          <p className="text-xs text-fg-2">
+            <span className="font-semibold text-fg">Imported LaTeX resume.</span>{' '}
+            You are editing the LaTeX source. Field editing and linked Builder variants are only available for resumes created in the Builder.
+          </p>
+          <CapabilityGate feature="b08">
+            <Link href="/workspace/builder/new" className="text-xs font-semibold text-accent-strong hover:underline">
+              Create a Builder resume →
+            </Link>
+          </CapabilityGate>
+        </div>
+      )}
+
       {/* Resize drag overlay */}
       {isDraggingResize && (
         <div className="fixed inset-0 z-50" style={{ cursor: 'col-resize' }} />
@@ -4315,7 +4338,7 @@ export default function ResumeEditPage() {
             </div>
             {engineSupported && sessionUserId && <ResumeOriginalPdf key={`${sessionUserId}:${resumeId}`} resumeId={resumeId} ownerId={sessionUserId} />}
             <div className="ml-auto flex items-center gap-0.5 rounded-[var(--radius-md)] bg-surface-2 p-0.5">
-              {can('b10') && can('c01') && <button disabled={!engineSupported} onClick={() => handleToggleEditorMode('pdf')} aria-pressed={editorMode === 'pdf'}
+              {can('b10') && can('c01') && !legacySourceOnly && <button disabled={!engineSupported} onClick={() => handleToggleEditorMode('pdf')} aria-pressed={editorMode === 'pdf'}
                 className={`rounded px-2 py-0.5 text-[10px] font-medium disabled:opacity-50 ${editorMode === 'pdf' ? 'bg-surface text-fg' : 'text-fg-3'}`}>
                 Resume
               </button>}
@@ -4331,7 +4354,7 @@ export default function ResumeEditPage() {
                 <Code2 size={10} />
                 Source
               </button>
-              {can('c01') && <CapabilityGate feature="b10"><button
+              {can('c01') && !legacySourceOnly && <CapabilityGate feature="b10"><button
                 onClick={() => handleToggleEditorMode('wysiwyg')}
                 aria-pressed={editorMode === 'wysiwyg'}
                 className={`flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium transition ${
@@ -4453,7 +4476,8 @@ export default function ResumeEditPage() {
             {/* WYSIWYG mode (Feature 78) */}
             {!currentCheckpointRecoveryPreview && can('b10') && editorMode === 'pdf' ? (
               <ResumeFieldsEditor document={visibleEngineDocument} currentSourceHash={sourceHash} selectedNode={selectedEngineNode}
-                onSelect={setSelectedEngineNode} onSave={saveResumeField} onReorder={can('b10') ? reorderResumeStructure : undefined} readOnly={!canEditDocument || !engineSupported} error={engineCapability.status === 'error' ? 'Resume fields are unavailable. Check the message above, or choose Source.' : engineDocumentError} />
+                onSelect={setSelectedEngineNode} onSave={saveResumeField} onReorder={can('b10') ? reorderResumeStructure : undefined} readOnly={!canEditDocument || !engineSupported} error={engineCapability.status === 'error' ? 'Resume fields are unavailable. Check the message above, or choose Source.' : engineDocumentError}
+                onOpenSource={() => handleToggleEditorMode('source')} />
             ) : !currentCheckpointRecoveryPreview && can('b10') && editorMode === 'wysiwyg' ? (
               <VisualResumeEditor value={latexContent} onChange={handleVisualChange} readOnly={!canEditDocument} />
             ) : recoveryEditorIsMobile ? (

@@ -389,6 +389,27 @@ dependencies in the local virtual environment if they are missing. Run one relay
 per sandbox business; use a separate terminal and keep it running during payments.
 This relay is a development tool; production uses its own HTTPS webhook endpoint.
 
+## Failed webhook triage
+
+Failed provider events stay in `billing_webhook_events` until an operator
+acknowledges or genuinely reconciles them. The admin Billing tab surfaces them,
+and the scheduled admin-alert evaluation raises `billing.webhook_failures` while
+any failed event is unacknowledged.
+
+For deterministic mismatches that can never map to local state (for example a
+test-mode checkout that never existed in production), use the dry-run first:
+
+```http
+POST /admin/billing/webhooks/acknowledge-unlinked
+{"note": "Legacy test-mode checkout; no local intent", "older_than_hours": 168, "dry_run": true}
+```
+
+The endpoint selects only failed, unacknowledged events older than the window
+whose resource has no local payment/subscription/refund link. Re-run with
+`dry_run: false` to acknowledge them; provider state is never changed and no
+entitlement is granted. Individual events can still be reconciled/replayed from
+the admin billing reconciliation surface.
+
 ## Verification checklist
 
 1. Confirm the backend reports billing available in test mode and the expected

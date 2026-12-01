@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import Link from 'next/link'
 import { toast } from 'sonner'
 import {
   apiClient,
@@ -1034,9 +1035,19 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-12">
-      <div className="mb-6">
-        <p className="text-[10px] uppercase tracking-[0.25em] text-fg-3">Admin</p>
-        <h1 className="mt-1 text-xl font-semibold text-fg">Control Plane</h1>
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-[10px] uppercase tracking-[0.25em] text-fg-3">Admin</p>
+          <h1 className="mt-1 text-xl font-semibold text-fg">Control Plane</h1>
+        </div>
+        {canAdmin && (
+          <Link
+            href="/admin/tenant"
+            className="rounded-[var(--radius-md)] border border-line-2 px-4 py-2 text-xs text-fg hover:bg-surface-2"
+          >
+            Tenant administration
+          </Link>
+        )}
       </div>
 
       {/* Tab list */}

@@ -26,10 +26,13 @@ def live_environment():
 
 
 def current_columns():
-    columns = {table: set(names) for table, names in preflight.CURRENT_BILLING_COLUMNS.items()}
-    columns.update({"render_artifact_manifests": {"artifact_id"}, "resume_optimization_runs": {"id"}})
+    columns = {**{table: set(names) for table, names in preflight.CURRENT_BILLING_COLUMNS.items()},
+               "render_artifact_manifests": {"artifact_id"}, "resume_optimization_runs": {"id"}}
     for revision in preflight.CAPABILITY_SCHEMA_COLUMNS.values():
         for table, names in revision.items():
+            columns.setdefault(table, set()).update(names)
+    for additions in preflight.BILLING_COLUMNS_ADDED_BY_REVISION.values():
+        for table, names in additions.items():
             columns.setdefault(table, set()).update(names)
     return columns
 
@@ -122,7 +125,9 @@ def test_environment_precedence_is_allowlisted_without_startup(tmp_path):
     ("0092_document_complexity", current_columns(), "known_mainline_dodo_upgrade_required"),
     ("0100_daily_metrics", current_columns(), "known_mainline_dodo_upgrade_required"),
     ("0109_error_alerts", current_columns(), "known_mainline_dodo_upgrade_required"),
-    ("0110_entitlement_matrix", current_columns(), "current_dodo_head"),
+    ("0111_email_outbound_ledger", current_columns(), "known_mainline_dodo_upgrade_required"),
+    ("0112_analytics_cohort", current_columns(), "known_mainline_dodo_upgrade_required"),
+    ("0113_entitlement_matrix", current_columns(), "current_dodo_head"),
     ("0068", {}, "schema_revision_mismatch_requires_review"),
     ("secret", current_columns(), "unknown_requires_review"),
 ])
@@ -189,7 +194,7 @@ def test_stamped_capability_revision_rejects_partial_columns(revision, table, co
 
 
 def test_d14_insert_only_revision_reuses_previous_schema_without_new_tables():
-    assert preflight.EXPECTED_HEAD == "0110_entitlement_matrix"
+    assert preflight.EXPECTED_HEAD == "0113_entitlement_matrix"
     assert preflight.CAPABILITY_SCHEMA_COLUMNS["0073_d14_subfeatures"] == {}
     previous_columns = {
         **{table: set(names) for table, names in preflight.CURRENT_BILLING_COLUMNS.items()},
@@ -197,7 +202,7 @@ def test_d14_insert_only_revision_reuses_previous_schema_without_new_tables():
         **{table: set(names) for revision, tables in preflight.CAPABILITY_SCHEMA_COLUMNS.items()
            if revision not in {"0073_d14_subfeatures", "0074_redis_authority_freeze", "0075_durable_quota_ledger",
                                "0076_spare_authority_handover", "0077_admin_control_room",
-                               "0078_admin_alerts", "0084_subscription_history", "0085_gdpr_requests", "0086_trial_attribution", "0087_email_delivery_events", "0088_admin_incidents", "0089_ai_latency_retry", "0090_ats_score_baseline", "0091_dunning_history", "0092_document_complexity", "0093_admin_saved_views", "0094_template_health", "0096_retention_controls", "0097_two_person_approvals", "0099_tenant_domain_health", "0100_daily_metrics", "0101_view_as_user", "0102_admin_user_notes", "0103_abuse_review", "0104_refund_requests", "0106_admin_experiments", "0108_cohort_sync", "0109_error_alerts", "0110_entitlement_matrix"}
+                               "0078_admin_alerts", "0084_subscription_history", "0085_gdpr_requests", "0086_trial_attribution", "0087_email_delivery_events", "0088_admin_incidents", "0089_ai_latency_retry", "0090_ats_score_baseline", "0091_dunning_history", "0092_document_complexity", "0093_admin_saved_views", "0094_template_health", "0096_retention_controls", "0097_two_person_approvals", "0099_tenant_domain_health", "0100_daily_metrics", "0101_view_as_user", "0102_admin_user_notes", "0103_abuse_review", "0104_refund_requests", "0106_admin_experiments", "0108_cohort_sync", "0109_error_alerts", "0111_email_outbound_ledger", "0112_analytics_cohort"}
            for table, names in tables.items()},
     }
     previous_tables = {
@@ -213,11 +218,16 @@ def test_d14_insert_only_revision_reuses_previous_schema_without_new_tables():
         "admin_view_as_sessions", "admin_user_notes", "admin_user_tags",
         "abuse_review_items", "feature_cohorts", "feature_cohort_members",
         "feature_cohort_flag_mappings", "admin_error_groups",
+        "email_outbound_messages",
     }
-    previous_columns["users"].update(
-        preflight.CAPABILITY_SCHEMA_COLUMNS["0110_entitlement_matrix"]["users"]
+    expected_columns = current_columns()
+    expected_columns["users"].discard("is_test_account")
+    expected_columns["users"].difference_update(
+        preflight.BILLING_COLUMNS_ADDED_BY_REVISION["0113_entitlement_matrix"]["users"]
     )
-    assert previous_columns == {table: names for table, names in current_columns().items()
+    expected_columns.pop("usage_analytics", None)
+    expected_columns.pop("email_outbound_messages", None)
+    assert previous_columns == {table: names for table, names in expected_columns.items()
                                 if table not in previous_tables}
     known = preflight.known_revisions()
     assert preflight.classify_schema(["0072_capability_roles"], previous_columns, known) == "known_mainline_dodo_upgrade_required"
@@ -761,7 +771,9 @@ def test_rollout_allows_explicitly_safe_disabled_sales(sales_mode, mode, api, ho
     ("0092_document_complexity", "known_mainline_dodo_upgrade_required"),
     ("0100_daily_metrics", "known_mainline_dodo_upgrade_required"),
     ("0109_error_alerts", "known_mainline_dodo_upgrade_required"),
-    ("0110_entitlement_matrix", "current_dodo_head"),
+    ("0111_email_outbound_ledger", "known_mainline_dodo_upgrade_required"),
+    ("0112_analytics_cohort", "known_mainline_dodo_upgrade_required"),
+    ("0113_entitlement_matrix", "current_dodo_head"),
 ])
 def test_rollout_allows_recognized_ordinary_mainline_migration_paths(revision, schema):
     assert preflight.rollout_assessment(rollout_report(revision=revision, schema=schema))["safe_to_rollout"]
@@ -771,7 +783,7 @@ def test_rollout_allows_recognized_ordinary_mainline_migration_paths(revision, s
     ("0072_capability_roles", "current_dodo_head"),
     ("0080_queue_snapshots", "current_dodo_head"),
     ("0092_document_complexity", "current_dodo_head"),
-    ("0110_entitlement_matrix", "known_mainline_dodo_upgrade_required"),
+    ("0113_entitlement_matrix", "known_mainline_dodo_upgrade_required"),
     ("0073_d14_subfeatures", "current_dodo_head"),
 ])
 def test_rollout_rejects_head_revision_classification_mismatch(revision, schema):

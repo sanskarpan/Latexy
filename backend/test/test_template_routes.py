@@ -348,6 +348,9 @@ class TestUseTemplate:
         assert "resume_id" in data
         assert "title" in data
         assert data["title"] == "My Test Resume"
+        resume = await client.get(f"/resumes/{data['resume_id']}", headers=headers)
+        assert resume.status_code == 200
+        assert resume.json()["selected_template_id"] == str(t.id)
         assert uuid.UUID(data["resume_id"])  # must be valid UUID
 
     async def test_title_defaults_to_template_name(self, client: AsyncClient, db_session):
