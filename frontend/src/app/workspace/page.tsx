@@ -961,6 +961,9 @@ export default function WorkspacePage() {
           <Link href="/workspace/history" className="rounded-[var(--radius-md)] border border-line-2 text-fg hover:bg-surface-2 px-4 py-2 text-xs">
             {t('workspace.runHistory')}
           </Link>
+          <Link href="/workspaces" className="rounded-[var(--radius-md)] border border-line-2 text-fg hover:bg-surface-2 px-4 py-2 text-xs">
+            Team workspaces
+          </Link>
           <CapabilityGate feature="e01"><Link href="/workspace/cover-letters" className="rounded-[var(--radius-md)] border border-line-2 text-fg hover:bg-surface-2 px-4 py-2 text-xs">
             Cover letters
           </Link></CapabilityGate>
