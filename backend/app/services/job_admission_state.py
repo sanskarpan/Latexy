@@ -27,11 +27,17 @@ meta['submitted_at'] = now
 event['timestamp'] = now
 event['sequence'] = sequence
 local payload = cjson.encode(event)
+-- Upstash's Lua cjson drops JSON nulls while decoding. Restore the explicit
+-- anonymous owner so the fail-closed ownership parser accepts the job.
+local meta_payload = cjson.encode(meta)
+if ARGV[5] == '0' and not string.find(meta_payload, '"user_id"', 1, true) then
+  meta_payload = string.sub(meta_payload, 1, -2) .. ',"user_id":null}'
+end
 local stream_id = redis.call('XADD', KEYS[4], 'MAXLEN', '~', 10000, '*',
   'payload', payload, 'type', 'job.queued', 'sequence', tostring(sequence),
   'event_id', event['event_id'])
 redis.call('SET', KEYS[1], cjson.encode({status='queued', stage='', percent=0, last_updated=now}), 'EX', ttl)
-redis.call('SET', KEYS[2], cjson.encode(meta), 'EX', ttl)
+redis.call('SET', KEYS[2], meta_payload, 'EX', ttl)
 redis.call('EXPIRE', KEYS[3], ttl)
 redis.call('EXPIRE', KEYS[4], ttl)
 if ARGV[5] == '1' then

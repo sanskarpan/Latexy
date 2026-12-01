@@ -34,6 +34,9 @@ async def test_anonymous_metadata_contains_explicit_null_owner():
     redis = AsyncMock()
     await initialize(redis, "job", None)
     args = redis.eval.call_args.args
+    # Upstash decodes JSON null to nil; the Lua script must restore it before
+    # encoding or the fail-closed ownership parser rejects every anonymous job.
+    assert ',"user_id":null}' in args[0]
     assert json.loads(args[12]) == {"job_id": "job", "job_type": "combined", "user_id": None}
     assert json.loads(args[13])["user_id"] is None
     assert args[-1] == "0"
