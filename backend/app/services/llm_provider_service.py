@@ -324,12 +324,20 @@ class OpenAIProvider(BaseLLMProvider):
         )
 
     def get_available_models(self) -> List[str]:
+        # BYOK and the resume engine must advertise the same operator-priced
+        # OpenAI catalog. Legacy static names are only a last-resort display
+        # fallback when no prices are configured at all.
+        from .resume_engine.provider import configured_models
+
+        priced = configured_models("openai")
+        if priced:
+            return priced
         return [
-            "gpt-4-turbo-preview",
+            "gpt-4o-mini",
+            "gpt-4o",
             "gpt-4-turbo",
             "gpt-4",
             "gpt-3.5-turbo",
-            "gpt-3.5-turbo-16k"
         ]
 
 

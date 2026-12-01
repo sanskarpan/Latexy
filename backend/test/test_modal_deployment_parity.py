@@ -1196,6 +1196,7 @@ def test_modal_scheduled_fanouts_attempt_both_children_and_signal_spawn_failures
             "run_scheduled_admin_alert_evaluation",
         ),
         "scheduled_minute_recovery": (
+            "run_scheduled_job_reaper",
             "scheduled_comment_mention_recovery",
             "scheduled_document_email_recovery",
         ),
@@ -1233,14 +1234,19 @@ def test_modal_scheduled_fanouts_isolate_each_child_spawn():
             "run_scheduled_admin_alert_evaluation",
         ),
         "scheduled_minute_recovery": (
+            "run_scheduled_job_reaper",
             "scheduled_comment_mention_recovery",
             "scheduled_document_email_recovery",
         ),
     }
+    expected_try_counts = {
+        "scheduled_five_minute_maintenance": 3,
+        "scheduled_minute_recovery": 4,  # reaper + three recovery/sampling branches
+    }
     for wrapper_name, children in expected.items():
         wrapper = functions[wrapper_name]
         try_nodes = [node for node in ast.walk(wrapper) if isinstance(node, ast.Try)]
-        assert len(try_nodes) == len(children), wrapper_name
+        assert len(try_nodes) == expected_try_counts[wrapper_name], wrapper_name
         for child in children:
             child_spawns = [
                 node
@@ -1265,7 +1271,10 @@ def test_modal_scheduled_fanouts_isolate_each_child_spawn():
             and len(call.args) == 1
             and isinstance(call.args[0], ast.Constant)
         }
-        assert appended_failures == set(children), wrapper_name
+        expected_failures = set(children)
+        if wrapper_name == "scheduled_minute_recovery":
+            expected_failures.add("sample_queue_depths")
+        assert appended_failures == expected_failures, wrapper_name
         assert any(
             isinstance(node, ast.Raise)
             and isinstance(node.exc, ast.Call)
@@ -1340,6 +1349,104 @@ def test_scheduled_functions_initialize_worker_redis():
         "Their dispatched tasks publish events on a fresh container whose worker "
         "Redis is uninitialized → get_worker_redis() raises and the task no-ops "
         "silently. Add _init_worker_redis() as the first call."
+    )
+
+
+def test_job_workers_have_explicit_timeout_and_bounded_retry_policy():
+    """A hard container kill must have an explicit Modal retry policy."""
+    tree = _parse(MODAL_APP)
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    job_workers = {
+        "run_latex_task",
+        "run_orchestrator_task",
+        "run_llm_task",
+        "run_ats_task",
+        "run_jd_analysis_task",
+        "run_deep_analyze_task",
+        "run_embed_resume_task",
+        "run_cover_letter_task",
+        "run_interview_prep_task",
+        "run_github_import_task",
+        "run_document_conversion_task",
+        "run_auto_save_task",
+    }
+    for name in job_workers:
+        decorator = next(
+            dec
+            for dec in functions[name].decorator_list
+            if isinstance(dec, ast.Call)
+            and isinstance(dec.func, ast.Attribute)
+            and isinstance(dec.func.value, ast.Name)
+            and dec.func.value.id == "app"
+            and dec.func.attr == "function"
+        )
+        keywords = {keyword.arg: keyword.value for keyword in decorator.keywords}
+        assert "timeout" in keywords, name
+        assert isinstance(keywords.get("retries"), ast.Name), name
+        assert keywords["retries"].id == "_JOB_WORKER_RETRY_POLICY", name
+
+    policy = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "_JOB_WORKER_RETRY_POLICY"
+                for target in node.targets)
+    )
+    retries_call = policy.value
+    assert isinstance(retries_call, ast.Call)
+    assert isinstance(retries_call.func, ast.Attribute)
+    assert retries_call.func.attr == "Retries"
+    retry_kwargs = {keyword.arg: keyword.value for keyword in retries_call.keywords}
+    assert retry_kwargs["max_retries"].value >= 1
+
+
+def test_run_cleanup_task_initializes_worker_redis_before_dispatch():
+    """The admin cleanup path must not silently abort before reaping."""
+    tree = _parse(MODAL_APP)
+    function = next(
+        node for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "run_cleanup_task"
+    )
+    calls_init = any(
+        isinstance(sub, ast.Call)
+        and isinstance(sub.func, ast.Name)
+        and sub.func.id == "_init_worker_redis"
+        for sub in ast.walk(function)
+    )
+    assert calls_init, "run_cleanup_task must call _init_worker_redis() before .apply()"
+
+
+def test_minute_recovery_spawns_the_fast_job_reaper():
+    tree = _parse(MODAL_APP)
+    wrapper = next(
+        node for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "scheduled_minute_recovery"
+    )
+    reaper_spawns = [
+        node
+        for node in ast.walk(wrapper)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "spawn"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "run_scheduled_job_reaper"
+    ]
+    assert len(reaper_spawns) == 1
+    reaper_runner = next(
+        node for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "run_scheduled_job_reaper"
+    )
+    assert any(
+        isinstance(sub, ast.Call)
+        and isinstance(sub.func, ast.Name)
+        and sub.func.id == "_init_worker_redis"
+        for sub in ast.walk(reaper_runner)
     )
 
 

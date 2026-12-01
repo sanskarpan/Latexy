@@ -2,6 +2,7 @@
 LLM service for resume optimization using OpenAI.
 """
 
+import asyncio
 import json
 import re
 import time
@@ -21,6 +22,13 @@ from ..models.llm_schemas import (
     OptimizationChange,
     OptimizationRequest,
     OptimizationResponse,
+)
+from .llm_error_taxonomy import (
+    PROVIDER_MAX_ATTEMPTS,
+    PROVIDER_RETRY_BUDGET_SECONDS,
+    ProviderFailure,
+    classify_provider_exception,
+    retry_delay_seconds,
 )
 
 logger = get_logger(__name__)
@@ -63,9 +71,13 @@ class LLMService:
         """Initialize the LLM service."""
         self.client = None
         if settings.OPENAI_API_KEY:
+            # Own the retry policy here; the SDK's default retries would
+            # multiply it and hide the real provider attempt count.
             self.client = AsyncOpenAI(
                 api_key=settings.OPENAI_API_KEY,
                 base_url=resolve_openai_base_url(settings.OPENAI_API_KEY, platform_key=True),
+                timeout=60.0,
+                max_retries=0,
             )
         self.encoding = self._load_tokenizer()
 
@@ -219,25 +231,70 @@ class LLMService:
                 self.count_tokens(prompt)
             prompt_build_seconds = time.perf_counter() - _t_prompt
 
-            # Call OpenAI API
+            # Call OpenAI API. Deterministic 4xx responses fail immediately;
+            # only transient 408/429/5xx, timeout and connection failures are
+            # retried with a bounded, jittered delay.
             _t_call = time.perf_counter()
-            with traced("llm.provider_call", model=settings.OPENAI_MODEL, provider="openai"):
-                response = await self.client.chat.completions.create(
-                    model=settings.OPENAI_MODEL,
-                    messages=[
-                        {
-                            "role": "system",
-                            "content": "You are an expert resume optimizer specializing in ATS-friendly LaTeX resumes. You help job seekers optimize their resumes for specific job descriptions while maintaining professional formatting."
-                        },
-                        {
-                            "role": "user",
-                            "content": prompt
-                        }
-                    ],
-                    max_tokens=settings.OPENAI_MAX_TOKENS,
-                    temperature=settings.OPENAI_TEMPERATURE,
-                )
+            provider_failure: Optional[ProviderFailure] = None
+            response = None
+            retry_deadline = time.monotonic() + PROVIDER_RETRY_BUDGET_SECONDS
+            for attempt in range(1, PROVIDER_MAX_ATTEMPTS + 1):
+                try:
+                    with traced(
+                        "llm.provider_call",
+                        model=settings.OPENAI_MODEL,
+                        provider="openai",
+                        attempt=attempt,
+                    ):
+                        response = await self.client.chat.completions.create(
+                            model=settings.OPENAI_MODEL,
+                            messages=[
+                                {
+                                    "role": "system",
+                                    "content": "You are an expert resume optimizer specializing in ATS-friendly LaTeX resumes. You help job seekers optimize their resumes for specific job descriptions while maintaining professional formatting."
+                                },
+                                {
+                                    "role": "user",
+                                    "content": prompt
+                                }
+                            ],
+                            max_tokens=settings.OPENAI_MAX_TOKENS,
+                            temperature=settings.OPENAI_TEMPERATURE,
+                        )
+                    provider_failure = None
+                    break
+                except Exception as exc:
+                    provider_failure = classify_provider_exception(exc)
+                    logger.warning(
+                        "Resume optimization provider attempt %s/%s failed (%s)",
+                        attempt,
+                        PROVIDER_MAX_ATTEMPTS,
+                        provider_failure.error_class,
+                        extra={"provider_status": provider_failure.status_code},
+                    )
+                    if (
+                        provider_failure.retryable
+                        and attempt < PROVIDER_MAX_ATTEMPTS
+                        and time.monotonic() < retry_deadline
+                    ):
+                        await asyncio.sleep(retry_delay_seconds(attempt, provider_failure))
+                        continue
+                    break
             provider_call_seconds = time.perf_counter() - _t_call
+
+            if provider_failure is not None:
+                optimization_time = time.time() - start_time
+                record_llm_call("openai", settings.OPENAI_MODEL, "error", total_seconds=optimization_time)
+                return OptimizationResponse(
+                    success=False,
+                    original_latex=request.latex_content,
+                    job_description=request.job_description,
+                    error_message=provider_failure.message,
+                    error_code=provider_failure.error_code,
+                    error_class=provider_failure.error_class,
+                    retryable=provider_failure.retryable,
+                    optimization_time=optimization_time,
+                )
 
             # Parse the delimiter-formatted response (matches _create_optimization_prompt).
             raw_content = response.choices[0].message.content or ""
@@ -283,14 +340,25 @@ class LLMService:
             )
 
         except Exception as e:
+            failure = classify_provider_exception(e)
             record_llm_call("openai", settings.OPENAI_MODEL, "error", total_seconds=time.time() - start_time)
-            logger.error("Error during resume optimization", extra={"error_type": type(e).__name__})
+            logger.error(
+                "Error during resume optimization",
+                extra={"error_type": type(e).__name__, "error_class": failure.error_class},
+            )
             return OptimizationResponse(
                 success=False,
                 original_latex=request.latex_content,
                 job_description=request.job_description,
-                error_message="Resume optimization failed unexpectedly",
-                optimization_time=time.time() - start_time
+                error_message=(
+                    "Resume optimization failed unexpectedly"
+                    if failure.error_class == "unknown"
+                    else failure.message
+                ),
+                error_code=failure.error_code,
+                error_class=failure.error_class,
+                retryable=failure.retryable,
+                optimization_time=time.time() - start_time,
             )
 
     def _create_optimization_prompt(

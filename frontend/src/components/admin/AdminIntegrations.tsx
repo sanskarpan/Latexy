@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
     apiClient,
+    type AdminIntegrationConfiguration,
     type AdminIntegrationProvider,
     type AdminIntegrationProviderKey,
     type AdminIntegrationsResponse,
@@ -544,6 +545,72 @@ function ReconciliationTable({
     )
 }
 
+function ConfigurationTable({ rows }: { rows: AdminIntegrationConfiguration[] }) {
+    return (
+        <section className="overflow-hidden rounded-[var(--radius-lg)] border border-line bg-surface">
+            <div className="border-b border-line px-5 py-3">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-fg">
+                    Provider configuration
+                </h3>
+                <p className="mt-1 text-[11px] leading-relaxed text-fg-3">
+                    Credential and callback readiness from the server environment. Secrets are
+                    never returned; only presence and callback validity are shown.
+                </p>
+            </div>
+            <div className="overflow-x-auto">
+                <table className="w-full min-w-[640px] border-collapse text-xs">
+                    <caption className="sr-only">Provider OAuth configuration readiness</caption>
+                    <thead>
+                        <tr className="border-b border-line bg-surface-2 text-left text-[10px] uppercase tracking-[0.12em] text-fg-3">
+                            <th scope="col" className="px-5 py-2.5 font-semibold">Provider</th>
+                            <th scope="col" className="px-3 py-2.5 font-semibold">Credentials</th>
+                            <th scope="col" className="px-3 py-2.5 font-semibold">Callback</th>
+                            <th scope="col" className="px-5 py-2.5 font-semibold">Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {rows.map(row => {
+                            const tone =
+                                row.status === 'configured'
+                                    ? 'border-ok/30 bg-ok/[0.08] text-ok'
+                                    : row.status === 'not_configured'
+                                      ? 'border-line bg-surface-2 text-fg-3'
+                                      : 'border-warn/30 bg-warn/[0.08] text-warn'
+                            return (
+                                <tr key={row.provider} className="border-b border-line last:border-0">
+                                    <th scope="row" className="px-5 py-2 text-left font-medium text-fg">
+                                        {row.provider.replace(/_/g, ' ')}
+                                    </th>
+                                    <td className="px-3 py-2 text-fg-2">
+                                        {row.credentials_configured ? 'Configured' : 'Missing'}
+                                    </td>
+                                    <td className="px-3 py-2 text-fg-2">
+                                        {row.callback_configured
+                                            ? row.callback_host ?? 'Configured'
+                                            : 'Missing'}
+                                    </td>
+                                    <td className="px-5 py-2">
+                                        <span className={`inline-flex rounded border px-1.5 py-0.5 text-[10px] font-medium ${tone}`}>
+                                            {row.status.replace(/_/g, ' ')}
+                                        </span>
+                                    </td>
+                                </tr>
+                            )
+                        })}
+                        {rows.length === 0 && (
+                            <tr>
+                                <td colSpan={4} className="px-5 py-6 text-center text-fg-3">
+                                    Provider configuration is unavailable.
+                                </td>
+                            </tr>
+                        )}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    )
+}
+
 export default function AdminIntegrations() {
     const [days, setDays] = useState(30)
     const [plan, setPlan] = useState('')
@@ -736,6 +803,7 @@ export default function AdminIntegrations() {
                     </div>
 
                     <ProviderTable providers={data.providers} minimum={minimum} />
+                    <ConfigurationTable rows={Object.values(data.configuration ?? {})} />
                     <PlanTable providers={data.providers} minimum={minimum} />
                     <FailureDetail providers={data.providers} minimum={minimum} />
                     <ReconciliationTable providers={data.providers} minimum={minimum} />

@@ -20,6 +20,15 @@ from ..core.observability import record_llm_call
 from ..core.openai_origin import resolve_openai_base_url
 from ..core.tracing import traced
 from ..services.llm_attempt_recording import record_llm_attempt_best_effort
+from ..services.llm_error_taxonomy import (
+    ERROR_OUTPUT_INVALID,
+    PROVIDER_MAX_ATTEMPTS,
+    PROVIDER_RETRY_BUDGET_SECONDS,
+    ProviderFailure,
+    classify_provider_exception,
+    retry_delay_seconds,
+    telemetry_error_class,
+)
 from ..services.llm_service import llm_service, parse_delimited_optimization
 from ..workers.event_publisher import get_worker_redis, is_cancelled, publish_event, publish_job_result
 from ..workers.job_lifecycle import admit_worker
@@ -44,8 +53,11 @@ def _refund_optimization_quota_once(
 @celery_app.task(
     bind=True,
     name="app.workers.llm_worker.optimize_resume_task",
-    max_retries=2,
-    default_retry_delay=120,
+    # Provider attempts are retried inside this invocation with a bounded,
+    # jittered deadline. A Celery-level retry would replay an already-accepted
+    # provider call, emit a second terminal failure, and refund outside the
+    # single-use quota marker's observable window.
+    max_retries=0,
     time_limit=180,
     soft_time_limit=150,
 )
@@ -94,12 +106,51 @@ def optimize_resume_task(
     api_key = user_api_key or settings.OPENAI_API_KEY
 
     def _terminal_failure(result: Dict[str, Any], event_payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Publish the fenced terminal result before refunding or notifying."""
-        accepted = publish_job_result(job_id, result)
-        if accepted:
-            publish_event(job_id, "job.cancelled" if result.get("cancelled") else "job.failed", event_payload)
+        """Publish exactly one fenced terminal result, then refund once.
+
+        The canonical result write is the ownership decision: a duplicate
+        delivery or a losing owner gets ``False`` and must not emit another
+        terminal event or refund. Once accepted, the refund runs even when the
+        event transport fails, because the durable failure is already final.
+        """
+        try:
+            accepted = publish_job_result(job_id, result)
+        except Exception as exc:
+            # A transport failure can happen after the durable arbiter
+            # committed. Retry the exact same canonical payload once while the
+            # invocation still owns its admission capability.
+            logger.warning(
+                "[%s] terminal result write failed; retrying once",
+                job_id,
+                extra={"error_type": type(exc).__name__},
+            )
+            try:
+                accepted = publish_job_result(job_id, result)
+            except Exception:
+                accepted = False
+        if not accepted:
+            return result
+
+        event_type = "job.cancelled" if result.get("cancelled") else "job.failed"
+        try:
+            publish_event(job_id, event_type, event_payload)
+        except Exception as exc:
+            logger.warning(
+                "[%s] terminal event delivery failed",
+                job_id,
+                extra={"error_type": type(exc).__name__},
+            )
+        finally:
             _refund_optimization_quota_once(job_id, quota_refund)
         return result
+
+    def _provider_failure_result(failure: ProviderFailure) -> Dict[str, Any]:
+        """Return the persisted typed failure payload for a provider error."""
+        return {
+            "success": False,
+            "job_id": job_id,
+            **failure.result_fields(),
+        }
 
     # Validate API key BEFORE publishing job.started to avoid a confusing
     # started → immediately-failed event sequence on the frontend.
@@ -112,6 +163,7 @@ def optimize_resume_task(
         return _terminal_failure(result, {
             "stage": "llm_optimization",
             "error_code": "llm_error",
+            "error_class": "unknown",
             "error_message": "No OpenAI API key configured. Add one via BYOK settings.",
             "retryable": False,
         })
@@ -241,9 +293,13 @@ def optimize_resume_task(
         _use_platform_base = bool(settings.OPENAI_BASE_URL) and not user_api_key
         # Explicit origin: a BYOK key is always pinned to api.openai.com and
         # never inherits the platform proxy from the process environment.
+        # ``max_retries=0`` keeps the SDK from silently multiplying the
+        # bounded retry policy below; every provider attempt is intentional.
         client = openai.OpenAI(
             api_key=api_key,
             base_url=resolve_openai_base_url(api_key, platform_key=not user_api_key),
+            timeout=60.0,
+            max_retries=0,
         )
         if _use_platform_base:
             model_name = settings.OPENAI_MODEL
@@ -263,82 +319,158 @@ def optimize_resume_task(
         changes_made: list[Dict] = []
         current_attempt = 1
         current_attempt_started = provider_call_start
+        provider_retry_deadline = time.monotonic() + PROVIDER_RETRY_BUDGET_SECONDS
         for attempt in range(1, MAX_ATTEMPTS + 1):
             current_attempt = attempt
             current_attempt_started = time.perf_counter()
             accumulated = ""
             token_count = 0
             finish_reason: Optional[str] = None
-            visible_stream = DelimitedStreamFilter()
-            with traced("llm.provider_call", provider=provider, model=model_name, attempt=attempt), BufferedEventPublisher(job_id, publisher=publish_event) as content_events:
-                create_kwargs: Dict[str, Any] = dict(
-                    model=model_name,
-                    messages=[
-                        {
-                            "role": "system",
-                            "content": (
-                                "You are an expert resume optimizer specializing in ATS-friendly "
-                                "LaTeX resumes. You help job seekers optimize their resumes for "
-                                "specific job descriptions while maintaining professional formatting."
-                            ),
-                        },
-                        {"role": "user", "content": prompt},
-                    ],
-                    max_tokens=settings.OPENAI_MAX_TOKENS,
-                    temperature=settings.OPENAI_TEMPERATURE,
-                    stream=True,
-                    stream_options={"include_usage": True},
+            provider_failure: Optional[ProviderFailure] = None
+
+            # Provider attempts are separate from output-repair attempts. Only
+            # transient provider failures consume this bounded retry budget;
+            # a deterministic 4xx fails immediately on the first attempt.
+            for provider_attempt in range(1, PROVIDER_MAX_ATTEMPTS + 1):
+                current_attempt_started = time.perf_counter()
+                accumulated = ""
+                token_count = 0
+                tokens_total = 0
+                prompt_tokens = 0
+                completion_tokens = 0
+                finish_reason = None
+                visible_stream = DelimitedStreamFilter()
+                try:
+                    with traced("llm.provider_call", provider=provider, model=model_name, attempt=provider_attempt), BufferedEventPublisher(job_id, publisher=publish_event) as content_events:
+                        create_kwargs: Dict[str, Any] = dict(
+                            model=model_name,
+                            messages=[
+                                {
+                                    "role": "system",
+                                    "content": (
+                                        "You are an expert resume optimizer specializing in ATS-friendly "
+                                        "LaTeX resumes. You help job seekers optimize their resumes for "
+                                        "specific job descriptions while maintaining professional formatting."
+                                    ),
+                                },
+                                {"role": "user", "content": prompt},
+                            ],
+                            max_tokens=settings.OPENAI_MAX_TOKENS,
+                            temperature=settings.OPENAI_TEMPERATURE,
+                            stream=True,
+                            stream_options={"include_usage": True},
+                        )
+                        if _use_platform_base:
+                            create_kwargs["extra_body"] = {"reasoning_effort": "none"}
+
+                        stream = client.chat.completions.create(**create_kwargs)
+
+                        for chunk in stream:
+                            # Final chunk may carry usage info when stream_options include_usage=True
+                            if hasattr(chunk, "usage") and chunk.usage is not None:
+                                tokens_total += chunk.usage.total_tokens
+                                prompt_tokens = getattr(chunk.usage, "prompt_tokens", 0) or 0
+                                completion_tokens += getattr(chunk.usage, "completion_tokens", 0) or 0
+                                continue
+
+                            if not chunk.choices:
+                                continue
+
+                            choice = chunk.choices[0]
+                            reason = getattr(choice, "finish_reason", None)
+                            if isinstance(reason, str):
+                                finish_reason = reason
+                            delta = choice.delta.content
+                            if delta:
+                                accumulated += delta
+                                token_count += 1
+                                # Only stream tokens to the client on the attempt that
+                                # actually pans out is unknowable in advance, so the
+                                # first attempt's tokens are shown live as normal; a
+                                # retry (rare) republishes from scratch below.
+                                visible_delta = visible_stream.feed(delta)
+                                if visible_delta:
+                                    content_events.publish("llm.token", {"token": visible_delta})
+
+                                # Check cancellation every 20 tokens to avoid hammering Redis
+                                if token_count % 20 == 0 and is_cancelled(job_id):
+                                    record_llm_attempt_best_effort(
+                                        provider=provider,
+                                        model=model_name,
+                                        feature="resume_optimization",
+                                        plan=user_plan,
+                                        run_id=job_id,
+                                        attempt_number=provider_attempt,
+                                        status="cancelled",
+                                        retry_reason="none",
+                                        latency_ms=(time.perf_counter() - current_attempt_started) * 1000,
+                                    )
+                                    content_events.flush()
+                                    return _terminal_failure(
+                                        {"success": False, "job_id": job_id, "cancelled": True},
+                                        {},
+                                    )
+                    provider_failure = None
+                    break
+                except SoftTimeLimitExceeded:
+                    raise
+                except Exception as exc:
+                    failure = classify_provider_exception(exc)
+                    provider_failure = failure
+                    logger.warning(
+                        "[%s] provider attempt %s/%s failed (%s, status=%s)",
+                        job_id,
+                        provider_attempt,
+                        PROVIDER_MAX_ATTEMPTS,
+                        failure.error_class,
+                        failure.status_code,
+                    )
+                    will_retry = (
+                        failure.retryable
+                        and provider_attempt < PROVIDER_MAX_ATTEMPTS
+                        and time.monotonic() < provider_retry_deadline
+                        and not is_cancelled(job_id)
+                    )
+                    record_llm_attempt_best_effort(
+                        provider=provider,
+                        model=model_name,
+                        feature="resume_optimization",
+                        plan=user_plan,
+                        run_id=job_id,
+                        attempt_number=provider_attempt,
+                        status="timeout" if failure.error_class == "timeout" else "error",
+                        retry_reason=failure.error_class if will_retry else "none",
+                        error_class=telemetry_error_class(failure.error_class),
+                        latency_ms=(time.perf_counter() - current_attempt_started) * 1000,
+                    )
+                    if will_retry:
+                        delay = retry_delay_seconds(provider_attempt, failure)
+                        publish_event(job_id, "job.progress", {
+                            "percent": 10,
+                            "stage": "llm_optimization",
+                            "message": f"Retrying AI provider request in {max(1, round(delay))}s",
+                        })
+                        time.sleep(delay)
+                        continue
+                    break
+
+            if provider_failure is not None:
+                provider_call_seconds = time.perf_counter() - provider_call_start
+                logger.error(
+                    "[%s] LLM provider failed terminally (%s)",
+                    job_id,
+                    provider_failure.error_class,
                 )
-                if _use_platform_base:
-                    create_kwargs["extra_body"] = {"reasoning_effort": "none"}
-
-                stream = client.chat.completions.create(**create_kwargs)
-
-                for chunk in stream:
-                    # Final chunk may carry usage info when stream_options include_usage=True
-                    if hasattr(chunk, "usage") and chunk.usage is not None:
-                        tokens_total += chunk.usage.total_tokens
-                        prompt_tokens = getattr(chunk.usage, "prompt_tokens", 0) or 0
-                        completion_tokens += getattr(chunk.usage, "completion_tokens", 0) or 0
-                        continue
-
-                    if not chunk.choices:
-                        continue
-
-                    choice = chunk.choices[0]
-                    reason = getattr(choice, "finish_reason", None)
-                    if isinstance(reason, str):
-                        finish_reason = reason
-                    delta = choice.delta.content
-                    if delta:
-                        accumulated += delta
-                        token_count += 1
-                        # Only stream tokens to the client on the attempt that
-                        # actually pans out is unknowable in advance, so the
-                        # first attempt's tokens are shown live as normal; a
-                        # retry (rare) republishes from scratch below.
-                        visible_delta = visible_stream.feed(delta)
-                        if visible_delta:
-                            content_events.publish("llm.token", {"token": visible_delta})
-
-                        # Check cancellation every 20 tokens to avoid hammering Redis
-                        if token_count % 20 == 0 and is_cancelled(job_id):
-                            record_llm_attempt_best_effort(
-                                provider=provider,
-                                model=model_name,
-                                feature="resume_optimization",
-                                plan=user_plan,
-                                run_id=job_id,
-                                attempt_number=attempt,
-                                status="cancelled",
-                                retry_reason="none",
-                                latency_ms=(time.perf_counter() - current_attempt_started) * 1000,
-                            )
-                            content_events.flush()
-                            return _terminal_failure(
-                                {"success": False, "job_id": job_id, "cancelled": True},
-                                {},
-                            )
+                record_llm_call(
+                    provider, model_name, "error",
+                    total_seconds=time.perf_counter() - total_start,
+                    prompt_build_seconds=prompt_build_seconds,
+                    provider_call_seconds=provider_call_seconds,
+                )
+                return _terminal_failure(
+                    _provider_failure_result(provider_failure),
+                    provider_failure.event_fields(stage="llm_optimization", retryable=False),
+                )
 
             if finish_reason == "length":
                 record_llm_attempt_best_effort(
@@ -432,11 +564,15 @@ def optimize_resume_task(
             result = {
                 "success": False,
                 "job_id": job_id,
-                "error": "LLM returned no usable output after retrying",
+                "error": "The AI didn't return a usable result after retrying. Please try again.",
+                "error_code": ERROR_OUTPUT_INVALID,
+                "error_class": "invalid_response",
+                "retryable": True,
             }
             _terminal_failure(result, {
                 "stage": "llm_optimization",
-                "error_code": "llm_error",
+                "error_code": ERROR_OUTPUT_INVALID,
+                "error_class": "invalid_response",
                 "error_message": "The AI didn't return a usable result after retrying. Please try again.",
                 "retryable": True,
             })
@@ -517,11 +653,19 @@ def optimize_resume_task(
             extra={"job_id": job_id, "duration_ms": elapsed * 1000},
             exc_info=True,
         )
-        result = {"success": False, "job_id": job_id, "error": "Task exceeded time limit"}
+        result = {
+            "success": False,
+            "job_id": job_id,
+            "error": "The AI provider timed out. Please try again.",
+            "error_code": "llm_timeout",
+            "error_class": "timeout",
+            "retryable": False,
+        }
         _terminal_failure(result, {
             "stage": "llm_optimization",
-            "error_code": "timeout",
-            "error_message": "Task exceeded time limit",
+            "error_code": "llm_timeout",
+            "error_class": "timeout",
+            "error_message": "The AI provider timed out. Please try again.",
             "retryable": False,
         })
         return result
@@ -529,9 +673,7 @@ def optimize_resume_task(
     except Exception as exc:
         record_llm_call(provider, model_name, "error", total_seconds=time.perf_counter() - total_start)
         logger.error("LLM task %s raised", task_id, extra={"error_type": type(exc).__name__})
-        is_rate_limit = "rate limit" in str(exc).lower()
-        has_retries_left = self.request.retries < self.max_retries
-        retryable = has_retries_left
+        failure = classify_provider_exception(exc)
         record_llm_attempt_best_effort(
             provider=provider,
             model=model_name,
@@ -539,36 +681,15 @@ def optimize_resume_task(
             plan=user_plan,
             run_id=job_id,
             attempt_number=current_attempt,
-            status="error",
-            retry_reason=None if has_retries_left else "none",
+            status="timeout" if failure.error_class == "timeout" else "error",
+            retry_reason="none",
+            error_class=telemetry_error_class(failure.error_class),
             latency_ms=(time.perf_counter() - current_attempt_started) * 1000,
             exc=exc,
         )
-        if has_retries_left:
-            publish_event(job_id, "job.failed", {
-                "stage": "llm_optimization",
-                "error_code": "llm_error",
-                "error_message": "LLM provider request failed",
-                "retryable": retryable,
-            })
-            publish_event(job_id, "job.retrying", {
-                "stage": "llm_optimization",
-                "attempt": self.request.retries + 2,
-                "error_message": "LLM provider request is retrying",
-            })
-            if is_rate_limit:
-                # Exponential backoff: 30s, 60s, 120s — avoids hammering the API.
-                backoff = 30 * (2 ** self.request.retries)
-                raise self.retry(exc=exc, countdown=backoff)
-            raise self.retry(countdown=120, exc=exc)
         return _terminal_failure(
-            {"success": False, "job_id": job_id, "error": "LLM provider request failed"},
-            {
-                "stage": "llm_optimization",
-                "error_code": "llm_error",
-                "error_message": "LLM provider request failed",
-                "retryable": False,
-            },
+            _provider_failure_result(failure),
+            failure.event_fields(stage="llm_optimization", retryable=False),
         )
 
 

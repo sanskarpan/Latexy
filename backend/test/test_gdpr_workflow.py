@@ -7,6 +7,7 @@ idempotent retries, append-only history, audit rows and secret exclusion.
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -154,6 +155,38 @@ async def _seed_owned_data(db: AsyncSession, user_id: str) -> str:
     )
     await db.commit()
     return resume.id
+
+
+async def _seed_auth_challenges(db: AsyncSession, user_id: str) -> tuple[str, ...]:
+    """Seed the short-lived Better Auth rows the erasure job must also clear."""
+
+    challenge = f"2fa-{uuid.uuid4().hex[:20]}"
+    passkey_challenge = uuid.uuid4().hex
+    passkey_value = json.dumps(
+        {
+            "type": "registration",
+            "expectedChallenge": "fixture-challenge",
+            "userData": {"id": user_id, "name": "GDPR Fixture User"},
+            "context": None,
+        }
+    )
+    rows = (
+        (challenge, user_id),
+        (f"2fa-attempts-{challenge}", "0"),
+        (f"trust-device-{uuid.uuid4().hex[:24]}", user_id),
+        (f"reset-password:{uuid.uuid4().hex[:24]}", user_id),
+        (passkey_challenge, passkey_value),
+    )
+    for identifier, value in rows:
+        await db.execute(
+            text(
+                'INSERT INTO verification (id, identifier, value, "expiresAt") '
+                "VALUES (:id, :identifier, :value, now() + interval '1 hour')"
+            ),
+            {"id": str(uuid.uuid4()), "identifier": identifier, "value": value},
+        )
+    await db.commit()
+    return tuple(identifier for identifier, _ in rows)
 
 
 async def _request_deletion(client: AsyncClient, headers: dict[str, str]) -> dict[str, Any]:
@@ -314,6 +347,90 @@ async def test_deletion_requires_fresh_reauth_and_confirmation(client: AsyncClie
     assert int(count or 0) == 0
 
 
+async def test_deletion_preview_is_read_only_and_quantifies_erase_and_retain(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    user_id, email = await _create_user(db_session)
+    await _seed_owned_data(db_session, user_id)
+    await _seed_auth_challenges(db_session, user_id)
+    headers = await _session_headers(db_session, user_id)
+
+    requests_before = await db_session.scalar(
+        text("SELECT count(*) FROM gdpr_requests WHERE user_id = CAST(:uid AS uuid)"),
+        {"uid": user_id},
+    )
+    approvals_before = await db_session.scalar(
+        text("SELECT count(*) FROM admin_approvals WHERE payload->>'user_id' = :uid"),
+        {"uid": user_id},
+    )
+    verification_before = await db_session.scalar(
+        text(
+            "SELECT count(*) FROM verification "
+            "WHERE value = :uid OR value LIKE '%' || :uid || '%' OR identifier = :email"
+        ),
+        {"uid": user_id, "email": email},
+    )
+    response = await client.post("/account/gdpr/deletion/preview", headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    body = response.json()
+
+    assert body["dry_run"] is True
+    assert body["confirmation"] == CONFIRM
+    assert body["existing_request"] is None
+    assert body["totals"]["erase_rows"] >= 1
+    assert body["totals"]["retain_rows"] >= 1
+    assert {row["category"] for row in body["retain"]} >= {
+        "invoices_and_payments",
+        "security_audit",
+    }
+
+    erase = {row["table"]: row for row in body["erase"]}
+    assert erase["resumes"]["rows"] == 1
+    assert erase["resume_pdf_imports"]["rows"] == 0
+    assert erase["users"]["rows"] == 1
+    assert erase["users"]["action"] == "anonymize"
+    # The extra row is the 2FA attempt counter, which is reached through the
+    # challenge row rather than carrying the subject UUID itself.
+    assert erase["verification"]["rows"] == verification_before + 1
+    assert erase["verification"]["count_status"] == "counted"
+
+    retain = {row["table"]: row for row in body["retain"]}
+    assert retain["payments"]["rows"] == 1
+    assert retain["payments"]["category"] == "invoices_and_payments"
+    assert retain["subscriptions"]["rows"] == 0
+    assert retain["payments"]["count_status"] == "counted"
+
+    requests_after = await db_session.scalar(
+        text("SELECT count(*) FROM gdpr_requests WHERE user_id = CAST(:uid AS uuid)"),
+        {"uid": user_id},
+    )
+    approvals_after = await db_session.scalar(
+        text("SELECT count(*) FROM admin_approvals WHERE payload->>'user_id' = :uid"),
+        {"uid": user_id},
+    )
+    verification_after = await db_session.scalar(
+        text(
+            "SELECT count(*) FROM verification "
+            "WHERE value = :uid OR value LIKE '%' || :uid || '%' OR identifier = :email"
+        ),
+        {"uid": user_id, "email": email},
+    )
+    assert requests_after == requests_before == 0
+    assert approvals_after == approvals_before == 0
+    assert verification_after == verification_before
+
+    stale = await _session_headers(
+        db_session,
+        user_id,
+        created_at=datetime.now(timezone.utc) - timedelta(hours=2),
+    )
+    rejected = await client.post("/account/gdpr/deletion/preview", headers=stale)
+    assert rejected.status_code == 403, rejected.text
+    assert rejected.json()["detail"]["code"] == "reauth_required"
+
+
 async def test_deletion_review_audit_idempotency_and_retention(client: AsyncClient, db_session: AsyncSession):
     user_id, email = await _create_user(db_session)
     resume_id = await _seed_owned_data(db_session, user_id)
@@ -434,6 +551,120 @@ async def test_deletion_review_audit_idempotency_and_retention(client: AsyncClie
     assert replay.status_code == 200, replay.text
     assert replay.json()["status"] == "completed"
     assert replay.json()["attempts"] == attempts_before
+
+
+async def test_erasure_removes_subject_keyed_auth_challenges(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    user_id, email = await _create_user(db_session)
+    await _seed_owned_data(db_session, user_id)
+    challenge_identifiers = await _seed_auth_challenges(db_session, user_id)
+    other_id, _ = await _create_user(db_session)
+    other_challenge = f"2fa-{uuid.uuid4().hex[:20]}"
+    await db_session.execute(
+        text(
+            'INSERT INTO verification (id, identifier, value, "expiresAt") '
+            "VALUES (:id, :identifier, :value, now() + interval '1 hour')"
+        ),
+        {"id": str(uuid.uuid4()), "identifier": other_challenge, "value": other_id},
+    )
+    await db_session.commit()
+
+    headers = await _session_headers(db_session, user_id)
+    admin_headers, _ = await _admin_headers(db_session)
+    request_id = (await _request_deletion(client, headers))["request"]["id"]
+    await _approve(client, admin_headers, request_id)
+    executed = await _execute(client, admin_headers, request_id)
+    assert executed.status_code == 200, executed.text
+    assert executed.json()["status"] == "completed"
+
+    residual = await db_session.scalar(
+        text(
+            "SELECT count(*) FROM verification "
+            "WHERE value = :uid OR value LIKE '%' || :uid || '%' OR identifier = :email"
+        ),
+        {"uid": user_id, "email": email},
+    )
+    assert int(residual or 0) == 0
+    remaining_challenges = await db_session.scalar(
+        text("SELECT count(*) FROM verification WHERE identifier = ANY(:identifiers)"),
+        {"identifiers": list(challenge_identifiers)},
+    )
+    assert int(remaining_challenges or 0) == 0
+
+    other_rows = await db_session.scalar(
+        text("SELECT count(*) FROM verification WHERE value = :uid"),
+        {"uid": other_id},
+    )
+    assert int(other_rows or 0) == 1
+
+    results = executed.json()["table_results"]
+    verification_step = next(row for row in results if row["step"] == "auth_verification")
+    assert verification_step["rows_affected"] >= 6
+    scan = next(row for row in results if row["step"] == "auth_verification_scan")
+    assert scan["status"] == "completed"
+    assert scan["residual_rows"] == 0
+
+
+async def test_retention_report_quantifies_surviving_rows(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    user_id, _ = await _create_user(db_session)
+    await _seed_owned_data(db_session, user_id)
+    subscription = models.Subscription(
+        id=str(uuid.uuid4()),
+        user_id=user_id,
+        provider="dodo",
+        provider_subscription_id=f"sub_{uuid.uuid4().hex[:12]}",
+        plan_id="pro",
+        status="active",
+    )
+    db_session.add(subscription)
+    db_session.add(
+        models.AdminAuditLog(
+            id=str(uuid.uuid4()),
+            actor_user_id=None,
+            action="test.gdpr.retained",
+            target_type="user",
+            target_id=user_id,
+            event_metadata={"target_user_id": user_id},
+        )
+    )
+    await db_session.commit()
+
+    headers = await _session_headers(db_session, user_id)
+    admin_headers, _ = await _admin_headers(db_session)
+    request_id = (await _request_deletion(client, headers))["request"]["id"]
+    await _approve(client, admin_headers, request_id)
+    executed = await _execute(client, admin_headers, request_id)
+    assert executed.status_code == 200, executed.text
+    body = executed.json()
+    assert body["status"] == "completed"
+
+    by_table = {row["table"]: row for row in body["table_results"]}
+    assert by_table["payments"]["rows_affected"] == 1
+    assert by_table["payments"]["retained_rows"] == 1
+    assert by_table["payments"]["count_status"] == "counted"
+    assert by_table["subscriptions"]["rows_affected"] == 1
+    assert by_table["subscriptions"]["count_status"] == "counted"
+    assert by_table["gdpr_requests"]["rows_affected"] == 1
+    assert by_table["gdpr_request_events"]["rows_affected"] >= 1
+    assert by_table["admin_audit_log"]["rows_affected"] >= 1
+    assert all(
+        row["count_status"] == "counted"
+        for row in body["table_results"]
+        if row["action"] == "retain"
+    )
+
+    assert (
+        await db_session.scalar(
+            text("SELECT count(*) FROM subscriptions WHERE user_id = CAST(:uid AS uuid)"),
+            {"uid": user_id},
+        )
+        == 1
+    )
 
 
 async def test_admin_cannot_review_own_deletion_request(client: AsyncClient, db_session: AsyncSession):

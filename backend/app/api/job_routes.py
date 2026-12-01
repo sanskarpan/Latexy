@@ -488,6 +488,8 @@ def _job_result_response_from_recovery(job_id: str, recovered: Dict[str, Any]) -
     result_data["success"] = recovered_success
     result_data["job_id"] = job_id
     error_fields = _terminal_error_fields(result_data)
+    if recovered.get("error_code"):
+        error_fields["error_code"] = recovered["error_code"]
     if recovered.get("error_class"):
         error_fields["error_class"] = recovered["error_class"]
     if recovered.get("error_message"):
@@ -2106,14 +2108,14 @@ async def get_job_result(
                 r, job_id, _job_result_response_from_recovery(job_id, recovered),
             )
         result_data = json.loads(raw)
-        succeeded = bool(result_data.get("success"))
+        succeeded = result_data.get("success") is True
         error_fields = _terminal_error_fields(result_data) if not succeeded else {}
 
         return JobResultResponse(
             success=succeeded,
             job_id=job_id,
             result=result_data if succeeded else None,
-            error=result_data.get("error") if not succeeded else None,
+            error=None if succeeded else result_data.get("error"),
             **error_fields,
         )
     except HTTPException:
@@ -2303,12 +2305,12 @@ async def list_jobs(
 # ------------------------------------------------------------------ #
 
 
-async def _count_workers() -> int | None:
-    """Best-effort live Celery worker count, or ``None`` when unknown.
+async def _count_workers() -> int:
+    """Best-effort live Celery worker count (``0`` when none answer).
 
-    ``inspect().ping()`` broadcasts to workers and waits up to one second; it
-    returns the number of responding workers. Any failure (no broker, no
-    workers, timeout) yields ``None`` so the health probe never degrades.
+    ``inspect().ping()`` broadcasts to workers and waits up to one second.
+    Production is Modal-only, so an empty Celery broker is expected and must
+    still be reported explicitly rather than omitted from the health payload.
     """
     from ..core.celery_app import celery_app
 
@@ -2321,8 +2323,8 @@ async def _count_workers() -> int | None:
     try:
         pong = await asyncio.to_thread(_ping)
     except Exception:
-        return None
-    return len(pong) if pong else None
+        return 0
+    return len(pong)
 
 
 @router.get("/health")
@@ -2352,12 +2354,25 @@ async def jobs_health(db: AsyncSession = Depends(get_db)):
         }
 
     try:
-        from ..services.queue_snapshot_service import latest_depths
+        from ..services.queue_snapshot_service import latest_snapshot_health
 
-        payload["queue_depths"] = await latest_depths(db)
+        queue_health = await latest_snapshot_health(db)
+        payload["queue_snapshots"] = queue_health["queues"]
+        payload["queue_depths"] = {
+            queue: item["depth"] for queue, item in queue_health["queues"].items()
+        }
+        payload["queue_sampled_at"] = queue_health["sampled_at"]
+        payload["queue_snapshot_age_seconds"] = queue_health["age_seconds"]
+        payload["queue_snapshot_fresh"] = queue_health["fresh"]
+        payload["queue_freshness_threshold_seconds"] = queue_health[
+            "freshness_threshold_seconds"
+        ]
     except Exception as exc:  # noqa: BLE001 — enrichment only
         logger.warning("Job health queue-depths read failed (%s)", type(exc).__name__)
         payload["queue_depths"] = {}
+        payload["queue_snapshots"] = {}
+        payload["queue_sampled_at"] = None
+        payload["queue_snapshot_fresh"] = False
 
     try:
         from ..services.compile_admission import compile_admission_snapshot_async
@@ -2373,9 +2388,45 @@ async def jobs_health(db: AsyncSession = Depends(get_db)):
             "error": "snapshot_unavailable",
         }
 
-    worker_count = await _count_workers()
-    if worker_count is not None:
-        payload["worker_count"] = worker_count
+    try:
+        from ..core.modal_job_state import spawn_snapshot
+
+        payload["modal_spawns"] = await asyncio.to_thread(spawn_snapshot)
+    except Exception as exc:  # noqa: BLE001 — enrichment only
+        logger.warning("Job health Modal spawn read failed (%s)", type(exc).__name__)
+        payload["modal_spawns"] = {"error": "spawn_state_unavailable"}
+
+    # Celery workers do not exist on Modal, but omitting the field made dead
+    # broker sampling look healthy. Always report the Celery count and add the
+    # logical Modal worker heartbeat count alongside it.
+    celery_worker_count = await _count_workers()
+    payload["worker_count"] = celery_worker_count
+    payload["worker_count_source"] = "celery"
+    payload["sampled_at"] = datetime.now(timezone.utc).isoformat()
+    try:
+        from ..services import worker_health_service
+
+        worker_health = await asyncio.wait_for(
+            worker_health_service.get_worker_health(), timeout=2.0
+        )
+        modal_active = sum(
+            1
+            for component in worker_health.get("components", [])
+            if component.get("kind") == "modal"
+        )
+        payload["modal_worker_count"] = modal_active
+        payload["worker_health"] = {
+            "active_workers": worker_health.get("active_workers", 0),
+            "stale_workers": worker_health.get("stale_workers", 0),
+            "status": worker_health.get("status", "unhealthy"),
+        }
+        if celery_worker_count == 0 and modal_active:
+            payload["worker_count"] = modal_active
+            payload["worker_count_source"] = "modal_heartbeat"
+    except Exception as exc:  # noqa: BLE001 — enrichment only
+        logger.warning("Job health worker heartbeat read failed (%s)", type(exc).__name__)
+        payload["modal_worker_count"] = 0
+        payload["worker_health"] = {"status": "unavailable"}
 
     return payload
 

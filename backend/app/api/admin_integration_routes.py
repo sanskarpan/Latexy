@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..core.config import settings
 from ..database.connection import get_db
 from ..middleware.auth_middleware import require_admin_actor
 from ..services.admin_audit_service import AdminActor
@@ -38,7 +39,7 @@ async def get_admin_integrations(
     """Return aggregate integration adoption, OAuth conversion and sync health."""
 
     try:
-        return await snapshot(
+        payload = await snapshot(
             db,
             days=days,
             start_date=start_date,
@@ -46,5 +47,10 @@ async def get_admin_integrations(
             plan=plan,
             provider=provider,
         )
+        # Credential presence is configuration, not adoption: expose a boolean
+        # readiness surface so a provider with zero connections is no longer
+        # indistinguishable from one that cannot connect at all.
+        payload["configuration"] = settings.provider_oauth_configuration()
+        return payload
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc

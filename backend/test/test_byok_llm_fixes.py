@@ -13,7 +13,10 @@ Covers:
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, patch
+
 import pytest
+from fastapi import HTTPException
 from httpx import AsyncClient
 from pydantic import ValidationError
 
@@ -328,3 +331,45 @@ class TestAIAssistCoverage:
             source = inspect.getsource(endpoint)
             assert "_charge_ai_assist(" in source, endpoint.__name__
             assert "refund_quota(" in source, endpoint.__name__
+
+
+class TestBYOKAddKeyRejection:
+    async def test_rejected_key_returns_typed_422_not_500(self):
+        from app.api import byok_routes
+
+        result = {
+            "success": False,
+            "message": "The provider rejected this API key.",
+            "error": "The provider rejected this API key.",
+            "validation_details": {"valid": False, "error_kind": "rejected"},
+        }
+        request = byok_routes.AddAPIKeyRequest(
+            provider="openai", api_key="sk-invalid", validate_key=True
+        )
+
+        with patch.object(
+            byok_routes.api_key_service,
+            "add_api_key",
+            new=AsyncMock(return_value=result),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                await byok_routes.add_api_key(
+                    request=request, db=AsyncMock(), user_id="user-1"
+                )
+
+        assert exc.value.status_code == 422
+        assert exc.value.detail["error"]["code"] == "byok_key_rejected"
+        assert "rejected" in exc.value.detail["error"]["message"].lower()
+        assert exc.value.detail["error"]["details"]["error_kind"] == "rejected"
+
+    async def test_stored_key_failure_result_includes_message_contract(self):
+        """Service failures satisfy AddAPIKeyResponse without raising ValidationError."""
+        from app.api.byok_routes import AddAPIKeyResponse
+
+        response = AddAPIKeyResponse(
+            success=False,
+            message="The provider rejected this API key.",
+            error="The provider rejected this API key.",
+        )
+        assert response.success is False
+        assert response.message
