@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import Response
 from httpx import AsyncClient
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -419,6 +420,7 @@ class TestCompileAttribution:
         ):
             response = await compile_v1(
                 V1CompileRequest(latex_content=VALID_LATEX, compiler="xelatex"),
+                Response(),
                 api_key=api_key,
                 db=db,
             )

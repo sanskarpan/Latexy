@@ -10,6 +10,7 @@ from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..core.errors import error_body
 from ..core.logging import get_logger
 from ..database.connection import get_db
 from ..middleware.auth_middleware import get_current_user_required, require_admin
@@ -179,8 +180,29 @@ async def add_api_key(
             validate_key=request.validate_key
         )
 
+        if not result.get("success"):
+            # A rejected key is a client-input failure, never a 500. Keep the
+            # provider-independent message and typed error code so the UI can
+            # show an actionable validation state without retrying blindly.
+            message = result.get("message") or result.get("error") or "The provider rejected this API key."
+            validation_details = result.get("validation_details") or {}
+            raise HTTPException(
+                status_code=422,
+                detail=error_body(
+                    "byok_key_rejected",
+                    message,
+                    None,
+                    details={
+                        "provider": request.provider,
+                        "error_kind": validation_details.get("error_kind"),
+                    },
+                ),
+            )
+
         return AddAPIKeyResponse(**result)
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Error adding API key (%s)", type(e).__name__)
         raise HTTPException(status_code=500, detail="Internal server error")

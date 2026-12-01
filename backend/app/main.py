@@ -261,7 +261,17 @@ app.add_middleware(
     # header-carrying fix above pointless. X-Request-ID (set by
     # RequestContextMiddleware on every response) is exposed so clients can quote
     # it in bug reports.
-    expose_headers=["Retry-After", "X-Request-ID", "X-Latexy-Deployment-Hold"],
+    expose_headers=[
+        "Retry-After",
+        "X-Request-ID",
+        "X-Latexy-Deployment-Hold",
+        "X-RateLimit-Limit",
+        "X-RateLimit-Remaining",
+        "X-RateLimit-Reset",
+        "RateLimit-Limit",
+        "RateLimit-Remaining",
+        "RateLimit-Reset",
+    ],
 )
 # Dynamic custom domains cannot be safely expressed as a static CORS list.
 # This outer layer admits only domains that passed tenant DNS verification.

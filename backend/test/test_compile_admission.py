@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 import redis
+from fastapi import Response
 from pydantic import ValidationError
 
 from app.api import job_routes
@@ -475,12 +476,14 @@ async def test_public_api_compile_replays_an_idempotency_key_without_redispatch(
     ):
         first = await compile_v1(
             V1CompileRequest(latex_content=r"\documentclass{article}\begin{document}Example\end{document}"),
+            Response(),
             api_key=api_key,
             db=db,
             idempotency_key_header="developer-compile-1",
         )
         second = await compile_v1(
             V1CompileRequest(latex_content=r"\documentclass{article}\begin{document}Example\end{document}"),
+            Response(),
             api_key=api_key,
             db=db,
             idempotency_key_header="developer-compile-1",
