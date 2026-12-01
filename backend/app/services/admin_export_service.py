@@ -1087,12 +1087,12 @@ def validate_export_token(
     body, signature = token.split(".", 1)
     try:
         expected = hmac.new(_signing_key(), body.encode("ascii"), hashlib.sha256).digest()
-        provided = _b64url_decode(signature)
+        expected_signature = _b64url_encode(expected)
         payload = json.loads(_b64url_decode(body).decode("utf-8"))
         expires_at = datetime.fromtimestamp(int(payload["exp"]), tz=timezone.utc)
     except (ValueError, TypeError, KeyError, UnicodeError, json.JSONDecodeError, binascii.Error):
         raise AdminExportForbidden("Invalid or expired export download") from None
-    if not hmac.compare_digest(expected, provided):
+    if not hmac.compare_digest(expected_signature, signature):
         raise AdminExportForbidden("Invalid or expired export download")
     if payload.get("v") != 1:
         raise AdminExportForbidden("Invalid or expired export download")
