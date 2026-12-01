@@ -92,6 +92,38 @@ const SAFE_KEY_ALLOWLIST = new Set([
 const MAX_PROPERTIES = 25
 const MAX_STRING_LENGTH = 200
 
+// Concrete billing SKUs map to the stable free/basic/pro/byok/team family used
+// by the admin filters and the PostHog replay/cohort person property. This is
+// the same mapping as backend/app/core/config.py:PLAN_FAMILY_ALIASES.
+const PLAN_FAMILY_BY_SKU: Readonly<Record<string, string>> = {
+  free: 'free',
+  basic: 'basic',
+  basic_monthly: 'basic',
+  basic_annual: 'basic',
+  pro: 'pro',
+  pro_monthly: 'pro',
+  pro_annual: 'pro',
+  student: 'pro',
+  student_monthly: 'pro',
+  byok: 'byok',
+  byok_monthly: 'byok',
+  byok_annual: 'byok',
+  team: 'team',
+  team_monthly: 'team',
+  team_member: 'team',
+  weekly: 'pro',
+  lifetime: 'pro',
+}
+
+/**
+ * Normalize an effective plan or concrete SKU to the person-property family.
+ * Unknown values return null so the caller never writes `plan=unknown`.
+ */
+export function normalizeAnalyticsPlan(plan?: string | null): string | null {
+  const normalized = plan?.trim().toLowerCase()
+  return normalized ? PLAN_FAMILY_BY_SKU[normalized] ?? null : null
+}
+
 type PostHogClient = typeof import('posthog-js').default
 
 let client: PostHogClient | null = null
@@ -348,11 +380,14 @@ export function sanitizeAnalyticsEvent<T extends AnalyticsEventLike>(event: T): 
     event.event === '$rageclick' ||
     event.event === '$dead_click' ||
     Array.isArray(properties.$exception_list)
-  if (
-    isContentEvent &&
-    ((currentUrl && isBlockedAnalyticsPath(currentUrl)) ||
-      (pathname && isBlockedAnalyticsPath(pathname)))
-  ) {
+  const isDocumentSurface =
+    (currentUrl ? isBlockedAnalyticsPath(currentUrl) : false) ||
+    (pathname ? isBlockedAnalyticsPath(pathname) : false)
+  // Document surfaces never emit content-bearing events. Autocapture is
+  // included here: even masked replay leaves the generic `$autocapture`
+  // property payload able to carry clicked text from outside a
+  // `.ph-no-capture` subtree (audit AS-14).
+  if (isDocumentSurface && (isContentEvent || event.event === '$autocapture')) {
     return null
   }
 
@@ -381,10 +416,15 @@ export function sanitizeAnalyticsEvent<T extends AnalyticsEventLike>(event: T): 
     }
   }
 
-  // Rage/dead-click autocapture can attach the clicked element's text and DOM
-  // chain. The admin triage groups by route/release/event class only, so keep
-  // element text out of the event stream entirely.
-  if (event.event === '$rageclick' || event.event === '$dead_click') {
+  // Autocapture, rage-click, and dead-click payloads can attach the clicked
+  // element's text and DOM chain. The admin triage groups by
+  // route/release/event class only, so keep element text out of the event
+  // stream entirely.
+  if (
+    event.event === '$autocapture' ||
+    event.event === '$rageclick' ||
+    event.event === '$dead_click'
+  ) {
     for (const key of ['$el_text', '$elements_chain', '$elements']) {
       delete properties[key]
     }
@@ -629,6 +669,34 @@ export function capturePageview(
   }
 }
 
+/**
+ * Identity key that changes when the effective plan changes. The provider uses
+ * it to re-identify the person exactly once per (user, plan) pair.
+ */
+export function analyticsPersonKey(userId: string, plan?: string | null): string {
+  return `${userId}:${normalizeAnalyticsPlan(plan) ?? 'unattributed'}`
+}
+
+/**
+ * Pure person-property builder behind `identifyAnalyticsUser`. Exposed so the
+ * plan contract is testable without a PostHog key or network.
+ */
+export function buildAnalyticsPersonProperties(user: {
+  plan?: string | null
+  role?: string | null
+  createdAt?: string | Date | null
+}): AnalyticsProperties {
+  const createdAt = user.createdAt instanceof Date
+    ? user.createdAt.toISOString()
+    : user.createdAt ?? undefined
+  const plan = normalizeAnalyticsPlan(user.plan)
+  return sanitizeAnalyticsProperties({
+    ...(plan ? { plan } : {}),
+    role: user.role ?? 'user',
+    account_created_at: createdAt,
+  })
+}
+
 export function identifyAnalyticsUser(user: {
   id: string
   plan?: string | null
@@ -637,14 +705,7 @@ export function identifyAnalyticsUser(user: {
 }): void {
   if (!client || readAnalyticsConsent() !== 'granted' || !user.id) return
   try {
-    const createdAt = user.createdAt instanceof Date
-      ? user.createdAt.toISOString()
-      : user.createdAt ?? undefined
-    client.identify(user.id, sanitizeAnalyticsProperties({
-      plan: user.plan ?? 'unknown',
-      role: user.role ?? 'user',
-      account_created_at: createdAt,
-    }))
+    client.identify(user.id, buildAnalyticsPersonProperties(user))
   } catch {
     // Best effort.
   }

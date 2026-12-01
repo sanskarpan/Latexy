@@ -56,7 +56,7 @@ def test_batch_tailor_rejects_malformed_resume_id_before_database():
     [
         lambda: ATSScoreRequest(latex_content="resume", device_fingerprint="x" * 256),
         lambda: DeepAnalyzeRequest(latex_content="x" * 100, device_fingerprint="x" * 256),
-        lambda: EventTrackingRequest(event_type="view", device_fingerprint="x" * 256),
+        lambda: EventTrackingRequest(event_type="signup", device_fingerprint="x" * 256),
     ],
 )
 def test_database_backed_device_fingerprints_match_column_width(factory):
