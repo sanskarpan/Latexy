@@ -572,6 +572,12 @@ class PaymentService:
                 "backend_checkout_created",
                 {"plan_key": concrete, "billing_period": billing_period, "surface": "billing", "provider": "dodo"},
             )
+            posthog_service.capture_event(
+                user_id=str(user_id),
+                event_type="checkout_started",
+                metadata={"plan_key": concrete, "billing_period": billing_period,
+                          "provider": "dodo", "surface": "billing"},
+            )
             return {"success": True, "subscription_id": None, "checkout_session_id": str(session_id),
                     "short_url": checkout_url, "checkout_type": "hosted"}
         except DodoAPIError as exc:

@@ -8,6 +8,7 @@
  */
 
 import { sanitizeLandingPath } from './traffic-source'
+import { readAnalyticsConsent } from './posthog'
 
 export type LandingDeviceClass = 'mobile' | 'tablet' | 'desktop'
 export type LandingPageKey =
@@ -163,6 +164,10 @@ export function trackFirstPartyPageview(options: {
     pathname?: string | null
 }): void {
     if (typeof window === 'undefined') return
+    // Consent parity with PostHog (#2318 AS-07): a visitor who denied or
+    // withdrew analytics must not write a first-party page_view either, or the
+    // DB funnel would include people the PostHog funnel excludes.
+    if (readAnalyticsConsent() !== 'granted') return
     const context = resolveLandingContext(options.pathname ?? null)
     const pageKey = options.page === 'landing' ? (options.pageKey ?? context.pageKey) : null
 

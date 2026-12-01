@@ -21,6 +21,7 @@
  */
 
 import { DEFAULT_POSTHOG_UI_HOST, type ReplayLinkConfig } from './replay-links'
+import { ACTIVATION_FUNNEL_EVENTS } from './activation-funnel'
 
 export const POSTHOG_INSIGHT_RANGES = [7, 30, 90] as const
 export type PostHogInsightRange = (typeof POSTHOG_INSIGHT_RANGES)[number]
@@ -95,10 +96,10 @@ export const SAVED_INSIGHT_CATALOG: ReadonlyArray<SavedInsightDescriptor> = [
     label: 'Activation funnel',
     shortLabel: 'Funnel',
     description:
-      'Landing view → product event → compile → checkout start. Aggregate conversion across the selected period.',
+      'Signup → first résumé → first compile → first export → first optimize → first paid. The same six milestones as the first-party activation report; every step has a live server writer.',
     insightType: 'FUNNELS',
     savedInsightEnvVar: 'NEXT_PUBLIC_POSTHOG_INSIGHT_FUNNEL_ID',
-    events: ['$pageview', 'product_event', 'compilation_tracked', 'checkout_started'],
+    events: ACTIVATION_FUNNEL_EVENTS,
     breakdowns: [],
     minimumCohortSize: MIN_INSIGHT_COHORT_SIZE,
   },
@@ -586,6 +587,8 @@ export const POSTHOG_INSIGHT_GUARDRAILS = {
   smallCohorts: `Aggregate groups with fewer than ${MIN_INSIGHT_COHORT_SIZE} users or events are suppressed before interpretation.`,
   embedding:
     'No PostHog iframe or embed is rendered. PostHog embeds require a public sharing token and a CSP frame-src review, so this view links out to the authenticated project instead.',
+  parity:
+    'PostHog is link-only. The admin never reads counts from PostHog, so PostHog-vs-DB parity is checked manually in the PostHog UI; programmatic parity requires the planned server-side HogQL proxy (X10).',
 } as const
 
 export const POSTHOG_INSIGHT_EMBED_POLICY = {
