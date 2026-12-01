@@ -6,8 +6,32 @@ import pytest
 from app.core.config import Settings
 
 
+_OAUTH_ENV = (
+    "GOOGLE_DRIVE_CLIENT_ID",
+    "GOOGLE_DRIVE_CLIENT_SECRET",
+    "GOOGLE_DRIVE_REDIRECT_URI",
+    "GITHUB_CLIENT_ID",
+    "GITHUB_CLIENT_SECRET",
+    "GITHUB_OAUTH_REDIRECT_URI",
+    "DROPBOX_APP_KEY",
+    "DROPBOX_APP_SECRET",
+    "DROPBOX_REDIRECT_URI",
+    "ZOTERO_CLIENT_KEY",
+    "ZOTERO_CLIENT_SECRET",
+    "ZOTERO_REDIRECT_URI",
+    "MENDELEY_CLIENT_ID",
+    "MENDELEY_CLIENT_SECRET",
+    "MENDELEY_REDIRECT_URI",
+)
+
+
 def _settings(monkeypatch, **overrides):
     monkeypatch.delenv("SKIP_ENV_VALIDATION", raising=False)
+    # This test is about Dodo, not provider OAuth. A developer .env can carry
+    # real provider credentials with localhost callbacks, which production
+    # boot now correctly rejects; clear them so the Dodo fixture stays hermetic.
+    for name in _OAUTH_ENV:
+        monkeypatch.delenv(name, raising=False)
     values = dict(
         _env_file=None, ENVIRONMENT="production", BILLING_MODE="auto",
         DATABASE_URL="postgresql://fixture:fixture@localhost/fixture",
