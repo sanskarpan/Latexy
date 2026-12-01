@@ -19,6 +19,40 @@ flag-driven: nothing is sent by the monitoring path.
   closed with `503`; invalid or malformed requests get `400`.
 - The raw payload is never logged or persisted.
 
+## Outbound ledger and reconciliation
+
+`email_outbound_messages` is the operator-facing outbound ledger. A row is
+created when the backend submits a message and receives a durable provider id
+(`source = local`), or when the first signed provider event arrives for a
+message submitted elsewhere, such as Better Auth verification/reset mail sent
+by the frontend (`source = provider`).
+
+- `provider_message_id` and `idempotency_key` each have a unique
+  `(provider, …)` constraint, so replayed webhooks and retried submissions
+  update one row.
+- `status` follows `queued → accepted → delayed → delivered`, with
+  `bounced`, `complained`, `failed`, `rejected` and `suppressed` as terminal
+  provider outcomes. A late delayed notice cannot downgrade a delivered row.
+- `stream` is `transactional` or `marketing`; `category` is a bounded label
+  such as `auth_verification`, `auth_password_reset`, `document_delivery` or
+  `weekly_digest`. Resend `tags` carry the same labels so provider-only
+  messages are classified when imported.
+- `attempts`, `provider_status_code` and `failure_code` expose repeated
+  submissions and permanent rejections without storing recipient data.
+- `recipient_hash` is a one-way SHA-256 digest; no address, subject, body,
+  header or provider payload is stored.
+
+Migration `0111_email_outbound_ledger` backfills the ledger from the existing
+`email_delivery_events` inbox and `document_email_deliveries` state machine, so
+a deployment does not keep showing zero for events that were already ingested.
+
+The admin health response exposes `ledger.match_rate_pct`,
+`ledger.unmatched_provider_messages`, `ledger.local_coverage_pct` and
+`ledger.parity_ok`. `parity_ok` is true only when every provider message id in
+the window maps to either a local ledger row or the document-delivery state
+machine. `local_coverage_pct` shows how much of the traffic was recorded by
+the backend itself; provider-only rows explain a lower value.
+
 ## Event ingestion and idempotency
 
 Events are stored in `email_delivery_events`:
@@ -62,11 +96,17 @@ retry path.
   hard bounces, complaints, and explicit provider suppressions update this state.
 - Before a compiled-document email is submitted, the document delivery route
   and recovery worker check local suppression and refuse to send to a suppressed
-  mailbox.
+  mailbox. The admin support verification/reset paths apply the same check and
+  return an honest "suppressed" result instead of claiming the mail was sent.
 - Transient bounces do **not** suppress an address.
 - Review thresholds surfaced by the admin view: complaint rate at or above
-  `0.1%` or bounce rate at or above `5%` puts health in `review`. Any
-  bounce/complaint/failed event below that shows `watch`.
+  `0.1%`, bounce rate at or above `2%`, or delayed messages at or above `1%`
+  of attempted outcomes puts health in `review`. Any bounce/complaint/delay/
+  failed event below that shows `watch`.
+- Durable admin alerts open on the same thresholds over a rolling seven-day
+  window: `email.bounce_rate` (high), `email.complaint_rate` (critical) and
+  `email.delay_rate` (high). Alerts are aggregate-only and auto-resolve when
+  the condition clears.
 - A suppression row linked to a document delivery is deleted with that
   delivery through the existing foreign-key cascade. Resend's own suppression
   list remains authoritative for addresses used outside document delivery and
@@ -97,3 +137,26 @@ Operational response:
 
 The response and UI never include recipient addresses, subjects, message
 bodies, provider payloads, raw webhook ids, document content, or secrets.
+
+## Live-domain verification still required
+
+Local tests prove signature verification, event reconciliation, ledger parity,
+failed/rejected idempotency, alert thresholds, and auth verification/reset
+delivery against a mocked transport. They do not prove production reputation.
+Before closing the issue's live acceptance criteria:
+
+1. Confirm the `latexy.xyz` domain is verified in Resend and that DKIM, SPF and
+   DMARC records match the sending domain used by `EMAIL_FROM` and the
+   frontend `EMAIL_FROM` (the two currently differ: `noreply@latexy.xyz` vs
+   `no-reply@latexy.xyz`). Unify them or verify both.
+2. Set the Resend webhook to `POST /webhooks/resend` with the
+   `latexy-resend-webhook` secret and confirm a synthetic delivered, bounced,
+   complained and delayed event each appears in **Admin → Email health**.
+3. Exclude owner/test traffic and re-check the seven-day delivered rate
+   (`>98%`), bounce rate (`<2%`), complaint rate (`<0.1%`) and delayed rate
+   (`<1%`).
+4. Confirm a real verification email and password reset arrive end-to-end,
+   and that the ledger's `local_coverage_pct` reflects the frontend and backend
+   senders.
+5. Keep marketing/lifecycle mail on `EMAIL_MARKETING_FROM` /
+   `RESEND_MARKETING_API_KEY` once a separate verified subdomain or key exists.

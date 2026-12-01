@@ -32,7 +32,8 @@ from ..database import models
 from .admin_audit_service import AdminActor, record_admin_audit
 from .admin_user_service import invalidate_user_360_cache
 from .dodo_provider import DodoAPIError
-from .email_health_service import recipient_digest
+from .email_health_service import is_recipient_suppressed, recipient_digest
+from .email_ledger_service import record_send_attempt
 from .email_service import (
     EmailAttachment,
     EmailSendResult,
@@ -67,6 +68,15 @@ _RECEIPT_IN_PROGRESS_SECONDS = 120
 _IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{8,64}$")
 _RECEIPT_SETTLED_STATUSES = frozenset({"paid", "partially_refunded"})
 _MAX_INVOICE_ATTACHMENT_BYTES = 4 * 1024 * 1024
+_EMAIL_CATEGORY_BY_ACTION = {
+    "user.verification_email.send": "auth_verification",
+    "user.password_reset.send": "auth_password_reset",
+    "user.payment_receipt.send": "billing_receipt",
+}
+
+
+def _email_category(action: str) -> str:
+    return _EMAIL_CATEGORY_BY_ACTION.get(action, "support_transactional")
 
 # Atomic fixed-window counter. TTL is only attached on the first increment so
 # a burst cannot extend the window indefinitely.
@@ -489,20 +499,50 @@ async def _send_or_fail(
     idempotency_key: str | None = None,
     attachments: Sequence[EmailAttachment] = (),
 ) -> EmailSendResult:
+    send_key = idempotency_key or f"admin-support-{intent.id}"
+    category = _email_category(action)
+
+    async def _record(
+        *,
+        accepted: bool,
+        transient: bool,
+        status_code: int | None = None,
+        provider_message_id: str | None = None,
+    ) -> None:
+        # The ledger must never turn a delivered message into an API failure.
+        try:
+            await record_send_attempt(
+                db,
+                category=category,
+                recipient_email=to,
+                accepted=accepted,
+                transient=transient,
+                provider_message_id=provider_message_id,
+                provider_status_code=status_code,
+                idempotency_key=send_key,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Email ledger write failed",
+                extra={"error_type": type(exc).__name__, "action": action},
+            )
+
     try:
         result = await email_service.send_email_with_receipt(
             to=to,
             subject=subject,
             html_body=html_body,
             text_body=text_body,
-            idempotency_key=idempotency_key or f"admin-support-{intent.id}",
+            idempotency_key=send_key,
             attachments=attachments,
+            category=category,
         )
     except Exception as exc:
         logger.error(
             "Support email send failed",
             extra={"error_type": type(exc).__name__, "action": action},
         )
+        await _record(accepted=False, transient=True)
         await _audit_result(
             db,
             actor=actor,
@@ -520,6 +560,11 @@ async def _send_or_fail(
             retryable=True,
         ) from None
     if not result.accepted:
+        await _record(
+            accepted=False,
+            transient=bool(result.transient),
+            status_code=result.status_code,
+        )
         await _audit_result(
             db,
             actor=actor,
@@ -540,6 +585,12 @@ async def _send_or_fail(
             status_code=503 if result.transient else 502,
             retryable=bool(result.transient),
         )
+    await _record(
+        accepted=True,
+        transient=False,
+        status_code=result.status_code,
+        provider_message_id=result.provider_message_id,
+    )
     await _audit_result(
         db,
         actor=actor,
@@ -585,6 +636,25 @@ async def resend_verification_email(
         metadata={"channel": "email"},
         request=request,
     )
+    if await is_recipient_suppressed(db, user.email):
+        # Sending to a known-bad mailbox is what drives the bounce rate up and
+        # can damage the sending domain. The provider would suppress the mail
+        # anyway; surface that honestly instead of reporting "sent".
+        await _audit_result(
+            db,
+            actor=actor,
+            action="user.verification_email.send.failed",
+            target_id=user.id,
+            reason=cleaned_reason,
+            operation_id=str(intent.id),
+            outcome="recipient_suppressed",
+            metadata={"retryable": False},
+            request=request,
+        )
+        raise SupportActionNotEligible(
+            "The target email is suppressed after a prior bounce or complaint"
+        )
+
     try:
         link = _verification_link(user)
     except SupportActionUnavailable as exc:
@@ -659,6 +729,22 @@ async def send_password_reset_email(
         metadata={"channel": "email"},
         request=request,
     )
+    if await is_recipient_suppressed(db, user.email):
+        await _audit_result(
+            db,
+            actor=actor,
+            action="user.password_reset.send.failed",
+            target_id=user.id,
+            reason=cleaned_reason,
+            operation_id=str(intent.id),
+            outcome="recipient_suppressed",
+            metadata={"retryable": False},
+            request=request,
+        )
+        raise SupportActionNotEligible(
+            "The target email is suppressed after a prior bounce or complaint"
+        )
+
     try:
         verification_id, link = await _issue_password_reset_token(db, user)
     except SupportActionUnavailable as exc:
