@@ -215,7 +215,14 @@ def _typed_attr(obj: Any, name: str, expected_type: type | tuple[type, ...], def
 
 
 def _resume_response_from_obj(resume: Any, *, access_role: str = "owner") -> ResumeResponse:
-    """Serialize a Resume-like object with safe fallbacks for optional fields."""
+    """Serialize a Resume-like object with safe fallbacks for optional fields.
+
+    Public-share management is an owner capability. Collaborators need the
+    document to collaborate, but a live ``share_token`` is a bearer link they
+    could keep after removal, so non-owner responses must never contain it (or
+    the share flags that describe it).
+    """
+    is_owner = access_role == "owner"
     payload = {
         "id": str(resume.id),
         "user_id": str(resume.user_id),
@@ -234,12 +241,12 @@ def _resume_response_from_obj(resume: Any, *, access_role: str = "owner") -> Res
         "structured_version": int(getattr(resume, "structured_version", 1) or 1),
         "content_revision": _typed_attr(resume, "content_revision", int, 1),
         "metadata": _typed_attr(resume, "resume_settings", dict),
-        "share_token": _typed_attr(resume, "share_token", str),
-        "share_url": _typed_attr(resume, "share_url", str),
-        "share_anonymous": bool((_typed_attr(resume, "resume_settings", dict) or {}).get("share_anonymous", False)),
-        "share_review_comments": bool(
-            (_typed_attr(resume, "resume_settings", dict) or {}).get("share_review_comments", False)
-        ),
+        "share_token": _typed_attr(resume, "share_token", str) if is_owner else None,
+        "share_url": _typed_attr(resume, "share_url", str) if is_owner else None,
+        "share_anonymous": is_owner
+        and bool((_typed_attr(resume, "resume_settings", dict) or {}).get("share_anonymous", False)),
+        "share_review_comments": is_owner
+        and bool((_typed_attr(resume, "resume_settings", dict) or {}).get("share_review_comments", False)),
         "github_sync_enabled": bool(getattr(resume, "github_sync_enabled", False)),
         "github_repo_name": _typed_attr(resume, "github_repo_name", str),
         "github_last_sync_at": getattr(resume, "github_last_sync_at", None),
@@ -2661,7 +2668,12 @@ async def revoke_share_link(
     db: AsyncSession = Depends(get_db),
     user_id: str = Depends(get_current_user_required),
 ):
-    """Revoke a share token — the public link immediately stops working."""
+    """Revoke a share token.
+
+    Metadata/review access stops immediately. A previously issued presigned
+    PDF URL is a signed bucket capability that cannot be recalled, so it is
+    capped at ``SHARE_PDF_URL_TTL_SECONDS`` (≤60 s) to meet the revocation SLO.
+    """
     resume = await _verify_resume_ownership(db, resume_id, user_id)
     resume = await db.scalar(
         select(Resume)
@@ -3189,7 +3201,25 @@ async def remove_collaborator(
     if collab is None:
         raise HTTPException(status_code=404, detail="Collaborator not found")
 
+    # Older serializer versions disclosed the owner's public share link to
+    # collaborators. Rotate the token on removal so a leaked capability dies
+    # with the collaborator's access, while the owner keeps a working share.
+    # The row lock serializes this rotation with share create/revoke.
+    locked_resume = (
+        await db.execute(
+            select(Resume)
+            .where(Resume.id == resume_id)
+            .execution_options(populate_existing=True)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if locked_resume is None:
+        raise HTTPException(status_code=404, detail="Resume not found")
+
     await db.delete(collab)
+    if locked_resume.share_token:
+        locked_resume.share_token = secrets.token_urlsafe(24)
+        locked_resume.share_token_created_at = datetime.now(timezone.utc)
     await db.commit()
 
     # Terminate any live collaboration sockets so revocation takes effect

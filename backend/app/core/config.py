@@ -223,6 +223,17 @@ class Settings(BaseSettings):
         le=3600,
         description="Lifetime of the terminal presigned PDF URL in seconds",
     )
+    # Public share PDFs are bearer capabilities that cannot be revoked inside an
+    # already-signed bucket URL. Keep their lifetime within the documented
+    # revocation SLO (60 s) so revoking a share or removing a collaborator can
+    # never leave a leaked link usable for an hour. The hard upper bound is part
+    # of the security contract, not a tunable deployment preference.
+    SHARE_PDF_URL_TTL_SECONDS: int = Field(
+        default=60,
+        ge=1,
+        le=60,
+        description="Max lifetime of a public-share presigned PDF URL (revocation SLO)",
+    )
 
     # Database Configuration
     DATABASE_URL: str = Field(default="", description="PostgreSQL database URL")
