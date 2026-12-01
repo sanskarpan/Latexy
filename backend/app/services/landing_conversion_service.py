@@ -39,11 +39,21 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import models
+from .analytics_definitions import (
+    MRR_SUBSCRIPTION_STATUSES,
+    PAID_CONVERSION_PAYMENT_STATUSES,
+    SETTLED_PAYMENT_STATUSES,
+    cohort_context,
+    exclude_internal_event,
+    exclude_internal_trial,
+    exclude_internal_user,
+)
 
 User = models.User
 UsageAnalytics = models.UsageAnalytics
 DeviceTrial = models.DeviceTrial
 Subscription = models.Subscription
+Payment = models.Payment
 
 MIN_SEGMENT_SIZE = 5
 MAX_BREAKDOWN_ROWS = 200
@@ -272,60 +282,88 @@ def _aggregate(cells: Iterable[dict[str, Any]], group_keys: tuple[str, ...]) -> 
     return rows[:MAX_BREAKDOWN_ROWS]
 
 
-async def _overall_summary(db: AsyncSession, start: datetime, end: datetime) -> dict[str, Any]:
-    """The existing landing -> trial -> registration -> subscription funnel.
+async def _overall_summary(
+    db: AsyncSession,
+    start: datetime,
+    end: datetime,
+    *,
+    include_internal: bool = False,
+) -> dict[str, Any]:
+    """The existing landing -> trial -> registration -> paid funnel.
 
-    Definitions intentionally match ``analytics_service.get_conversion_funnel``
-    so the Growth summary and the Analytics tab cannot disagree about the
-    selected period.
+    The final step uses the shared settled-payment definition, so it matches the
+    Analytics tab and the Revenue tab. Definitions intentionally match
+    ``analytics_service.get_conversion_funnel`` so the Growth summary and the
+    Analytics tab cannot disagree about the selected period or cohort.
     """
 
+    visit_conditions = [
+        UsageAnalytics.action == "page_view",
+        UsageAnalytics.created_at >= start,
+        UsageAnalytics.created_at <= end,
+        UsageAnalytics.event_metadata["page"].as_string() == "landing",
+    ]
+    event_filter = exclude_internal_event(include_internal=include_internal)
+    if event_filter is not None:
+        visit_conditions.append(event_filter)
     landing_visits = int(
         (
             await db.execute(
-                select(func.count(UsageAnalytics.id)).where(
-                    UsageAnalytics.action == "page_view",
-                    UsageAnalytics.created_at >= start,
-                    UsageAnalytics.created_at <= end,
-                    UsageAnalytics.event_metadata["page"].as_string() == "landing",
-                )
+                select(func.count(UsageAnalytics.id)).where(*visit_conditions)
             )
         ).scalar()
         or 0
     )
+
+    trial_conditions = [
+        DeviceTrial.created_at >= start,
+        DeviceTrial.created_at <= end,
+    ]
+    trial_filter = exclude_internal_trial(include_internal=include_internal)
+    if trial_filter is not None:
+        trial_conditions.append(trial_filter)
     trial_starts = int(
         (
             await db.execute(
-                select(func.count(DeviceTrial.id)).where(
-                    DeviceTrial.created_at >= start,
-                    DeviceTrial.created_at <= end,
-                )
+                select(func.count(DeviceTrial.id)).where(*trial_conditions)
             )
         ).scalar()
         or 0
     )
+
+    user_conditions = [User.created_at >= start, User.created_at <= end]
+    user_filter = exclude_internal_user(User.id, include_internal=include_internal)
+    if user_filter is not None:
+        user_conditions.append(user_filter)
     registrations = int(
         (
-            await db.execute(
-                select(func.count(User.id)).where(
-                    User.created_at >= start,
-                    User.created_at <= end,
-                )
-            )
+            await db.execute(select(func.count(User.id)).where(*user_conditions))
         ).scalar()
         or 0
     )
+
+    paid_conditions = [
+        Payment.created_at >= start,
+        Payment.created_at <= end,
+        Payment.status.in_(PAID_CONVERSION_PAYMENT_STATUSES),
+    ]
+    payment_filter = exclude_internal_user(
+        Payment.user_id, include_internal=include_internal
+    )
+    if payment_filter is not None:
+        paid_conditions.append(payment_filter)
     subscriptions = int(
         (
             await db.execute(
-                select(func.count(func.distinct(Subscription.user_id))).where(
-                    Subscription.created_at >= start,
-                    Subscription.created_at <= end,
-                    Subscription.status.in_(SUBSCRIPTION_STATUSES),
+                select(func.count(func.distinct(Payment.user_id))).where(
+                    *paid_conditions
                 )
             )
         ).scalar()
         or 0
+    )
+    comped = await _comped_subscription_count(
+        db, include_internal=include_internal, start=start, end=end
     )
 
     return {
@@ -335,6 +373,7 @@ async def _overall_summary(db: AsyncSession, start: datetime, end: datetime) -> 
             "trial_starts": trial_starts,
             "registrations": registrations,
             "subscriptions": subscriptions,
+            "paid_conversions": subscriptions,
         },
         "conversion_rates": {
             "landing_to_trial": _conversion(trial_starts, landing_visits),
@@ -347,21 +386,89 @@ async def _overall_summary(db: AsyncSession, start: datetime, end: datetime) -> 
             "trial_starts": trial_starts,
             "registrations": registrations,
             "subscriptions": subscriptions,
+            "paid_conversions": subscriptions,
+        },
+        "paid_basis": "settled_payment",
+        "comped_subscriptions": comped,
+        "definitions": {
+            "paid": (
+                "distinct users with at least one settled payment "
+                "(paid/captured/succeeded/partially_refunded) in the period"
+            ),
+            "comped_subscriptions": (
+                "subscriptions in an active state whose owner has no settled "
+                "payment; labelled separately and excluded from paid"
+            ),
         },
     }
 
 
+async def _comped_subscription_count(
+    db: AsyncSession,
+    *,
+    include_internal: bool,
+    start: datetime | None = None,
+    end: datetime | None = None,
+) -> int:
+    """Count active subscriptions whose owner has never settled a payment."""
+    conditions = [Subscription.status.in_(MRR_SUBSCRIPTION_STATUSES)]
+    if start is not None:
+        conditions.append(Subscription.created_at >= start)
+    if end is not None:
+        conditions.append(Subscription.created_at <= end)
+    user_filter = exclude_internal_user(
+        Subscription.user_id, include_internal=include_internal
+    )
+    if user_filter is not None:
+        conditions.append(user_filter)
+    subscription_rows = (
+        await db.execute(select(Subscription.user_id).where(*conditions))
+    ).all()
+    if not subscription_rows:
+        return 0
+    payer_conditions = [Payment.status.in_(SETTLED_PAYMENT_STATUSES)]
+    payer_filter = exclude_internal_user(
+        Payment.user_id, include_internal=include_internal
+    )
+    if payer_filter is not None:
+        payer_conditions.append(payer_filter)
+    payer_ids = {
+        str(value)
+        for (value,) in (
+            await db.execute(
+                select(func.distinct(Payment.user_id)).where(*payer_conditions)
+            )
+        ).all()
+        if value is not None
+    }
+    return sum(1 for (user_id,) in subscription_rows if str(user_id) not in payer_ids)
+
+
+
 class LandingConversionService:
-    async def snapshot(self, db: AsyncSession, *, days: int = 30) -> dict[str, Any]:
+    async def snapshot(
+        self, db: AsyncSession, *, days: int = 30, include_internal: bool = False
+    ) -> dict[str, Any]:
         days = max(1, min(int(days), 365))
         now = datetime.now(timezone.utc)
         start = now - timedelta(days=days)
+        cohort = await cohort_context(db, include_internal=include_internal)
+        event_filter = exclude_internal_event(include_internal=include_internal)
 
         metadata = UsageAnalytics.event_metadata
         page_expr = metadata["page_key"].as_string()
         experiment_expr = metadata["experiment"].as_string()
         variant_expr = metadata["variant"].as_string()
         device_expr = metadata["device_class"].as_string()
+
+        visit_conditions = [
+            UsageAnalytics.action == "page_view",
+            UsageAnalytics.created_at >= start,
+            UsageAnalytics.created_at <= now,
+            metadata["page"].as_string() == "landing",
+        ]
+        if event_filter is not None:
+            visit_conditions.append(event_filter)
 
         visit_rows = (
             await db.execute(
@@ -372,12 +479,7 @@ class LandingConversionService:
                     device_expr,
                     func.count(UsageAnalytics.id).label("visits"),
                 )
-                .where(
-                    UsageAnalytics.action == "page_view",
-                    UsageAnalytics.created_at >= start,
-                    UsageAnalytics.created_at <= now,
-                    metadata["page"].as_string() == "landing",
-                )
+                .where(*visit_conditions)
                 .group_by(page_expr, experiment_expr, variant_expr, device_expr)
             )
         ).all()
@@ -388,6 +490,15 @@ class LandingConversionService:
 
         # First landing view per device. DISTINCT ON is PostgreSQL-specific and
         # keeps this bounded even for a month of marketing traffic.
+        device_first_conditions = [
+            UsageAnalytics.action == "page_view",
+            UsageAnalytics.created_at >= start,
+            UsageAnalytics.created_at <= now,
+            metadata["page"].as_string() == "landing",
+            UsageAnalytics.device_fingerprint.is_not(None),
+        ]
+        if event_filter is not None:
+            device_first_conditions.append(event_filter)
         device_first_rows = (
             await db.execute(
                 select(
@@ -398,13 +509,7 @@ class LandingConversionService:
                     metadata["variant"].as_string(),
                     metadata["device_class"].as_string(),
                 )
-                .where(
-                    UsageAnalytics.action == "page_view",
-                    UsageAnalytics.created_at >= start,
-                    UsageAnalytics.created_at <= now,
-                    metadata["page"].as_string() == "landing",
-                    UsageAnalytics.device_fingerprint.is_not(None),
-                )
+                .where(*device_first_conditions)
                 .distinct(UsageAnalytics.device_fingerprint)
                 .order_by(
                     UsageAnalytics.device_fingerprint,
@@ -414,6 +519,16 @@ class LandingConversionService:
             )
         ).all()
 
+        user_first_conditions = [
+            UsageAnalytics.action == "page_view",
+            UsageAnalytics.created_at >= start,
+            UsageAnalytics.created_at <= now,
+            metadata["page"].as_string() == "landing",
+            UsageAnalytics.device_fingerprint.is_(None),
+            UsageAnalytics.user_id.is_not(None),
+        ]
+        if event_filter is not None:
+            user_first_conditions.append(event_filter)
         user_first_rows = (
             await db.execute(
                 select(
@@ -424,14 +539,7 @@ class LandingConversionService:
                     metadata["variant"].as_string(),
                     metadata["device_class"].as_string(),
                 )
-                .where(
-                    UsageAnalytics.action == "page_view",
-                    UsageAnalytics.created_at >= start,
-                    UsageAnalytics.created_at <= now,
-                    metadata["page"].as_string() == "landing",
-                    UsageAnalytics.device_fingerprint.is_(None),
-                    UsageAnalytics.user_id.is_not(None),
-                )
+                .where(*user_first_conditions)
                 .distinct(UsageAnalytics.user_id)
                 .order_by(
                     UsageAnalytics.user_id,
@@ -443,16 +551,19 @@ class LandingConversionService:
 
         # Same-device account links. These may come from any pageview (for
         # example the dashboard after signup); the path itself is never stored.
+        link_conditions = [
+            UsageAnalytics.action == "page_view",
+            UsageAnalytics.created_at >= start,
+            UsageAnalytics.created_at <= now,
+            UsageAnalytics.device_fingerprint.is_not(None),
+            UsageAnalytics.user_id.is_not(None),
+        ]
+        if event_filter is not None:
+            link_conditions.append(event_filter)
         link_rows = (
             await db.execute(
                 select(UsageAnalytics.device_fingerprint, UsageAnalytics.user_id)
-                .where(
-                    UsageAnalytics.action == "page_view",
-                    UsageAnalytics.created_at >= start,
-                    UsageAnalytics.created_at <= now,
-                    UsageAnalytics.device_fingerprint.is_not(None),
-                    UsageAnalytics.user_id.is_not(None),
-                )
+                .where(*link_conditions)
                 .distinct()
             )
         ).all()
@@ -461,21 +572,25 @@ class LandingConversionService:
             if fingerprint and user_id:
                 device_users[str(fingerprint)].add(str(user_id))
 
+        user_conditions = [User.created_at >= start, User.created_at <= now]
+        user_filter = exclude_internal_user(User.id, include_internal=include_internal)
+        if user_filter is not None:
+            user_conditions.append(user_filter)
         user_rows = (
             await db.execute(
-                select(User.id, User.created_at).where(
-                    User.created_at >= start,
-                    User.created_at <= now,
-                )
+                select(User.id, User.created_at).where(*user_conditions)
             )
         ).all()
         user_signup = {str(user_id): created_at for user_id, created_at in user_rows if user_id}
 
+        trial_conditions = [DeviceTrial.created_at >= start, DeviceTrial.created_at <= now]
+        trial_filter = exclude_internal_trial(include_internal=include_internal)
+        if trial_filter is not None:
+            trial_conditions.append(trial_filter)
         trial_rows = (
             await db.execute(
                 select(DeviceTrial.device_fingerprint, DeviceTrial.created_at).where(
-                    DeviceTrial.created_at >= start,
-                    DeviceTrial.created_at <= now,
+                    *trial_conditions
                 )
             )
         ).all()
@@ -533,19 +648,19 @@ class LandingConversionService:
 
         subscriptions: dict[tuple[str | None, str | None, str | None, str], int] = defaultdict(int)
         if attributed_users:
-            subscription_rows = (
+            paid_rows = (
                 await db.execute(
-                    select(Subscription.user_id)
+                    select(Payment.user_id)
                     .where(
-                        Subscription.created_at >= start,
-                        Subscription.created_at <= now,
-                        Subscription.status.in_(SUBSCRIPTION_STATUSES),
-                        Subscription.user_id.in_(list(attributed_users)),
+                        Payment.created_at >= start,
+                        Payment.created_at <= now,
+                        Payment.status.in_(PAID_CONVERSION_PAYMENT_STATUSES),
+                        Payment.user_id.in_(list(attributed_users)),
                     )
                     .distinct()
                 )
             ).all()
-            for (user_id,) in subscription_rows:
+            for (user_id,) in paid_rows:
                 attributed = attributed_users.get(str(user_id))
                 if attributed is not None:
                     subscriptions[attributed[1]] += 1
@@ -586,7 +701,9 @@ class LandingConversionService:
         by_device = _aggregate(visible_cells, ("device_class",))
         by_page_variant_device = visible_cells[:MAX_BREAKDOWN_ROWS]
 
-        summary = await _overall_summary(db, start, now)
+        summary = await _overall_summary(
+            db, start, now, include_internal=include_internal
+        )
         summary["period_days"] = days
         attributed_trials = sum(trial_starts.values())
         attributed_registrations = len(attributed_users)
@@ -608,6 +725,7 @@ class LandingConversionService:
 
         return {
             "days": days,
+            "cohort": cohort,
             "period": {
                 "start": start.isoformat(),
                 "end": now.isoformat(),
@@ -634,6 +752,9 @@ class LandingConversionService:
                 "Variant values are recorded only when supplied by the page. Missing "
                 "variant data is labelled, never imputed as a control group.",
                 "Cells below five visits are omitted; rates use visits as the sample size.",
+                "The final funnel step counts settled payments, not active "
+                "subscription rows; comped subscriptions are labelled separately.",
+                "Internal/test accounts are excluded unless the admin includes them.",
             ],
             "generated_at": now.isoformat(),
         }

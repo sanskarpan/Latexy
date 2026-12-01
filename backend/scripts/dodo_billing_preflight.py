@@ -21,7 +21,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_HEAD = "0111_email_outbound_ledger"
+EXPECTED_HEAD = "0112_analytics_cohort"
 # Oldest first. Column checks use the current-head snapshot, so a revision that
 # predates a later billing-column addition must subtract that addition below.
 DODO_MAINLINE_REVISIONS_ORDERED = (
@@ -39,6 +39,7 @@ DODO_MAINLINE_REVISIONS_ORDERED = (
     "0100_daily_metrics", "0101_view_as_user", "0102_admin_user_notes",
     "0103_abuse_review", "0104_refund_requests", "0106_admin_experiments",
     "0108_cohort_sync", "0109_error_alerts", "0111_email_outbound_ledger",
+    "0112_analytics_cohort",
 )
 DODO_MAINLINE_REVISIONS = set(DODO_MAINLINE_REVISIONS_ORDERED)
 BILLING_COLUMNS_ADDED_BY_REVISION = {
@@ -112,7 +113,7 @@ TABLES = ("users", "subscriptions", "team_seats", "alembic_version", "resume_opt
           "admin_user_notes", "admin_user_tags", "abuse_review_items",
           "admin_experiments", "admin_experiment_assignments",
           "admin_experiment_exposures", "feature_cohorts", "feature_cohort_members",
-          "feature_cohort_flag_mappings", "admin_error_groups", "email_outbound_messages")
+          "feature_cohort_flag_mappings", "admin_error_groups", "email_outbound_messages", "usage_analytics")
 CURRENT_BILLING_COLUMNS = {
     "users": {"id", "subscription_plan", "subscription_status", "subscription_id"},
     "subscriptions": {"id", "user_id", "plan_id", "status", "provider", "razorpay_subscription_id", "provider_subscription_id",
@@ -440,6 +441,10 @@ CAPABILITY_SCHEMA_COLUMNS = {
             "delivered_at", "delayed_at", "bounced_at", "complained_at",
             "failed_at", "last_event_at", "created_at", "updated_at",
         },
+    },
+    "0112_analytics_cohort": {
+        "users": {"is_test_account"},
+        "usage_analytics": {"is_test_event"},
     },
 }
 

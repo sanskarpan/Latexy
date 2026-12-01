@@ -27,13 +27,21 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..core.config import get_plan_config, settings
+from ..core.config import settings
 from ..database import models
+from .analytics_definitions import (
+    MRR_SUBSCRIPTION_STATUSES,
+    SETTLED_PAYMENT_STATUSES,
+    cohort_context,
+    exclude_internal_user,
+    monthly_amount,
+)
 from .dunning_history_service import record_subscription_status
 
 User = models.User
 Subscription = models.Subscription
 SubscriptionHistory = models.SubscriptionHistory
+Payment = models.Payment
 
 PAID_STATUSES = frozenset({"active", "cancel_scheduled", "past_due", "on_hold", "paused"})
 TERMINAL_STATUSES = frozenset({"cancelled", "expired", "failed", "refunded"})
@@ -290,14 +298,8 @@ def _signup_bounds(
 
 
 def _monthly_amount_minor(plan_id: str | None, quoted_amount: int | None) -> int:
-    config = get_plan_config(plan_id) or {}
-    is_annual = str(config.get("interval") or "").lower() in {"year", "annual"}
-    if type(quoted_amount) is int and quoted_amount >= 0 and not is_annual:
-        return quoted_amount
-    if type(config.get("monthly_equivalent_price")) is int:
-        return int(config["monthly_equivalent_price"])
-    amount = int(config.get("price") or 0)
-    return round(amount / 12) if is_annual else amount
+    """Monthly minor-unit normalization shared with the Revenue tab."""
+    return monthly_amount(plan_id, quoted_amount)
 
 
 def _plan_rank(plan_id: str | None) -> int:
@@ -536,6 +538,54 @@ def _plan_mix(bundle: Mapping[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
+def _current_mrr_snapshot(
+    rows: Iterable[Any],
+    *,
+    payer_ids: set[str],
+    currency: str,
+) -> tuple[list[dict[str, Any]], int, int]:
+    """Derive plan mix, MRR and comps from current subscription rows.
+
+    ``rows`` must already be limited to the current MRR-status/period window.
+    A row whose owner has no settled payment is a comp: it stays visible in the
+    plan mix with zero MRR and is counted separately.
+    """
+    grouped: dict[str, dict[str, Any]] = {}
+    mrr_minor = 0
+    comped = 0
+    for row in rows:
+        plan_id = str(row.plan_id)
+        bucket = grouped.setdefault(
+            plan_id,
+            {
+                "plan_id": plan_id,
+                "subscriptions": 0,
+                "users": 0,
+                "mrr_minor": 0,
+                "comped_subscriptions": 0,
+            },
+        )
+        bucket["subscriptions"] += 1
+        if str(getattr(row, "user_id", "")) in payer_ids:
+            amount = _monthly_amount_minor(plan_id, getattr(row, "quoted_amount", None))
+            bucket["mrr_minor"] += amount
+            mrr_minor += amount
+        else:
+            bucket["comped_subscriptions"] += 1
+            comped += 1
+    total = sum(bucket["subscriptions"] for bucket in grouped.values())
+    plan_rows: list[dict[str, Any]] = []
+    for bucket in grouped.values():
+        bucket["users"] = bucket["subscriptions"]
+        bucket["share_pct"] = _pct(bucket["subscriptions"], total)
+        bucket["mrr"] = round(bucket["mrr_minor"] / 100, 2)
+        bucket["currency"] = currency
+        bucket["source"] = "current_subscriptions"
+        plan_rows.append(bucket)
+    plan_rows.sort(key=lambda row: (-row["subscriptions"], row["plan_id"]))
+    return plan_rows, mrr_minor, comped
+
+
 def _movement_rows(bundle: Mapping[str, Any]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for direction, counts_key, users_key in (
@@ -644,8 +694,16 @@ async def subscription_analytics(
     signup_to: date | None = None,
     plan: str | None = None,
     now: datetime | None = None,
+    include_internal: bool = False,
 ) -> dict[str, Any]:
-    """Build aggregate plan-mix, movement and churn metrics by signup cohort."""
+    """Build aggregate plan-mix, movement and churn metrics by signup cohort.
+
+    Active subscriptions, plan mix and MRR come from the current
+    ``subscriptions``/``payments`` state so an empty history ledger can never
+    turn live subscriptions into 0 active / 0 MRR. Movements and churn still
+    come from the append-only history ledger and are labelled
+    ``history_available=false`` when it has no rows.
+    """
 
     days = max(1, min(int(days), MAX_PERIOD_DAYS))
     now = _utc(now)
@@ -656,6 +714,7 @@ async def subscription_analytics(
     plan = (plan or "").strip().lower() or None
     currency = str(settings.BILLING_CURRENCY or "INR").upper()
     cohort_bounds = _signup_bounds(signup_month, signup_from, signup_to)
+    cohort = await cohort_context(db, include_internal=include_internal)
 
     user_stmt = select(User.id, User.created_at)
     if cohort_bounds is not None:
@@ -665,6 +724,9 @@ async def subscription_analytics(
         )
     if plan:
         user_stmt = user_stmt.where(User.subscription_plan == plan)
+    internal_filter = exclude_internal_user(User.id, include_internal=include_internal)
+    if internal_filter is not None:
+        user_stmt = user_stmt.where(internal_filter)
     user_rows = (await db.execute(user_stmt)).all()
     user_ids = [str(row[0]) for row in user_rows]
     signup_by_user = {
@@ -678,6 +740,10 @@ async def subscription_analytics(
         "currency": currency,
         "minor_unit": "paise" if currency == "INR" else "minor_units",
         "minimum_cohort_size": MIN_SEGMENT_SIZE,
+        "cohort": cohort,
+        "mrr_source": "current_subscriptions",
+        "paid_basis": "settled_payment",
+        "history_available": False,
         "filters": {
             "days": days,
             "start": period_start.isoformat(),
@@ -740,6 +806,75 @@ async def subscription_analytics(
     )
     window_events = list((await db.execute(window_stmt)).scalars().all())
 
+    # Live source of truth: current subscription rows, including the states
+    # that are classified separately (past-due, paused, trialing, cancelled).
+    current_rows = (
+        await db.execute(
+            select(
+                Subscription.id,
+                Subscription.user_id,
+                Subscription.plan_id,
+                Subscription.status,
+                Subscription.quoted_amount,
+                Subscription.current_period_end,
+                Subscription.created_at,
+            ).where(
+                Subscription.user_id.in_(user_ids),
+                Subscription.status.in_(
+                    tuple(MRR_SUBSCRIPTION_STATUSES)
+                    + (
+                        "past_due",
+                        "on_hold",
+                        "paused",
+                        "trialing",
+                        "cancelled",
+                        "expired",
+                        "failed",
+                    )
+                ),
+            )
+        )
+    ).all()
+
+    def _period_open(row) -> bool:
+        return row.current_period_end is None or _as_utc(row.current_period_end) >= now
+
+    active_current = [
+        row
+        for row in current_rows
+        if row.status in MRR_SUBSCRIPTION_STATUSES and _period_open(row)
+    ]
+    payer_ids = {
+        str(value)
+        for (value,) in (
+            await db.execute(
+                select(func.distinct(Payment.user_id)).where(
+                    Payment.status.in_(SETTLED_PAYMENT_STATUSES)
+                )
+            )
+        ).all()
+        if value is not None
+    }
+    billable_current = [row for row in active_current if str(row.user_id) in payer_ids]
+    plan_mix_rows, mrr_minor, comped_count = _current_mrr_snapshot(
+        active_current, payer_ids=payer_ids, currency=currency
+    )
+    classification = {
+        "mrr_statuses": list(MRR_SUBSCRIPTION_STATUSES),
+        "active": sum(1 for row in billable_current if row.status == "active"),
+        "cancel_scheduled": sum(
+            1 for row in billable_current if row.status == "cancel_scheduled"
+        ),
+        "past_due": sum(1 for row in current_rows if row.status == "past_due"),
+        "on_hold_or_paused": sum(
+            1 for row in current_rows if row.status in {"on_hold", "paused"}
+        ),
+        "trialing": sum(1 for row in current_rows if row.status == "trialing"),
+        "cancelled": sum(1 for row in current_rows if row.status == "cancelled"),
+        "expired": sum(1 for row in current_rows if row.status == "expired"),
+        "comped": comped_count,
+    }
+
     subscription_ids: set[str] = set(start_states) | set(end_states)
     for event in window_events:
         if event.subscription_id:
@@ -751,6 +886,9 @@ async def subscription_analytics(
         for event in window_events
         if event.subscription_id
     }
+    for row in current_rows:
+        subscription_ids.add(str(row.id))
+        subscription_owner.setdefault(str(row.id), str(row.user_id))
 
     # Fill owners for subscriptions that only appear in start/end snapshots.
     if subscription_ids:
@@ -768,6 +906,7 @@ async def subscription_analytics(
         )
     ).all() if subscription_ids else []
     amounts = {str(sid): amount for sid, amount in amount_rows}
+    amounts.update({str(row.id): row.quoted_amount for row in current_rows})
 
     subscriber_user_ids = {
         owner for owner in subscription_owner.values() if owner in signup_by_user
@@ -775,6 +914,8 @@ async def subscription_analytics(
     if len(subscriber_user_ids) < MIN_SEGMENT_SIZE:
         base["suppressed"] = True
         base["suppressed_cohorts"] = 1
+        base["classification"] = classification
+        base["comped_subscriptions"] = comped_count
         return base
 
     aggregate = _bundle(
@@ -788,41 +929,70 @@ async def subscription_analytics(
         amounts=amounts,
         currency=currency,
     )
-    plan_mix_rows = _plan_mix(aggregate)
     movement_rows = _movement_rows(aggregate)
     churn_rows = _churn_rows(aggregate)
 
-    current_rows = (
-        await db.execute(
-            select(Subscription.id, Subscription.plan_id, Subscription.status, Subscription.current_period_end)
-            .where(
-                Subscription.user_id.in_(user_ids),
-                Subscription.status.in_(PAID_STATUSES),
-            )
-        )
-    ).all()
-    current_active_subscriptions = sum(
-        1
-        for _sid, _plan_id, status, period_end_value in current_rows
-        if status in PAID_STATUSES
-        and (period_end_value is None or _as_utc(period_end_value) >= now)
-    )
+    # End-state snapshot and MRR are authoritative from current subscriptions.
+    # Movement/churn remain history-derived and are labelled.
+    aggregate["active_at_end"] = len(active_current)
+    aggregate["plan_mix_total"] = len(active_current)
 
     backfill_rows = sum(1 for event in window_events if event.event_type == "backfill")
+    history_available = bool(window_events or start_states or end_states)
     summary = _public_bundle(aggregate)
-    summary["mrr_minor"] = sum(row["mrr_minor"] for row in plan_mix_rows)
-    summary["mrr"] = round(summary["mrr_minor"] / 100, 2)
+    summary["mrr_minor"] = mrr_minor
+    summary["mrr"] = round(mrr_minor / 100, 2)
+    summary["comped_subscriptions"] = comped_count
+    summary["billable_active_subscriptions"] = len(billable_current)
+    summary["mrr_source"] = "current_subscriptions"
+    summary["active_at_end_source"] = "current_subscriptions"
+    summary["movements_source"] = "subscription_history"
     base["summary"] = summary
     base["plan_mix"] = plan_mix_rows
     base["movements"] = movement_rows
     base["churn"] = churn_rows
-    base["reconciliation"] = _checks(
+    base["history_available"] = history_available
+    base["classification"] = classification
+    base["comped_subscriptions"] = comped_count
+    reconciliation = _checks(
         bundle=aggregate,
         total_history_rows=len(window_events),
         backfill_rows=backfill_rows,
         movement_rows_total=sum(row["count"] for row in movement_rows),
-        current_active_subscriptions=current_active_subscriptions,
+        current_active_subscriptions=len(active_current),
     )
+    reconciliation.update(
+        {
+            "mrr_source": "current_subscriptions",
+            "current_mrr_minor": mrr_minor,
+            "mrr_matches_current": mrr_minor == summary["mrr_minor"],
+            "history_available": history_available,
+            "classification": classification,
+            "comped_subscriptions": comped_count,
+            "billable_active_subscriptions": len(billable_current),
+            "paid_basis": "settled_payment",
+            "checks": reconciliation.get("checks", [])
+            + [
+                {
+                    "key": "mrr_matches_current",
+                    "label": "MRR equals the current subscription/payment snapshot",
+                    "ok": mrr_minor == summary["mrr_minor"],
+                    "detail": f"{mrr_minor} minor units from {len(active_current)} active rows",
+                },
+                {
+                    "key": "history_available",
+                    "label": "Movement/churn source has rows in the window",
+                    "ok": history_available,
+                    "detail": (
+                        f"{len(window_events)} history transitions"
+                        if history_available
+                        else "no history rows; active/MRR still reported from current subscriptions"
+                    ),
+                },
+            ],
+        }
+    )
+    base["reconciliation"] = reconciliation
 
     # Cohort rows are computed from the same ledger state so their totals
     # reconcile with the summary. A cohort with fewer than five subscribers is
@@ -855,12 +1025,24 @@ async def subscription_analytics(
             amounts=amounts,
             currency=currency,
         )
-        cohort_plan_mix = _plan_mix(cohort_bundle)
-        cohort_summary = _public_bundle(cohort_bundle)
-        cohort_summary["mrr_minor"] = sum(
-            row["mrr_minor"] for row in cohort_plan_mix
+        cohort_current = [
+            row for row in current_rows if str(row.id) in cohort_subscriptions[label]
+        ]
+        cohort_active = [
+            row
+            for row in cohort_current
+            if row.status in MRR_SUBSCRIPTION_STATUSES and _period_open(row)
+        ]
+        cohort_plan_mix, cohort_mrr, cohort_comped = _current_mrr_snapshot(
+            cohort_active, payer_ids=payer_ids, currency=currency
         )
-        cohort_summary["mrr"] = round(cohort_summary["mrr_minor"] / 100, 2)
+        cohort_bundle["active_at_end"] = len(cohort_active)
+        cohort_bundle["plan_mix_total"] = len(cohort_active)
+        cohort_summary = _public_bundle(cohort_bundle)
+        cohort_summary["mrr_minor"] = cohort_mrr
+        cohort_summary["mrr"] = round(cohort_mrr / 100, 2)
+        cohort_summary["comped_subscriptions"] = cohort_comped
+        cohort_summary["mrr_source"] = "current_subscriptions"
         base["cohorts"].append(
             {
                 "cohort": label,

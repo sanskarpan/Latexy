@@ -1592,6 +1592,12 @@ export interface AdminDailyMetricsResponse {
   generated_at: string
 }
 
+export interface AdminAnalyticsCohort {
+  include_test_accounts: boolean
+  excluded_test_accounts: number
+  filter: string
+}
+
 export interface AdminAnalyticsOverviewResponse {
   period_days: number
   system: {
@@ -1606,12 +1612,24 @@ export interface AdminAnalyticsOverviewResponse {
     total_revenue_inr: number
     trial_users: number
     conversion_rate: number
+    paid_conversions?: number
+    comped_subscriptions?: number
+    trial_conversions?: number
+    eligible_trials?: number
+    trial_conversion_rate?: number
+    new_users_per_trial_device?: number
+    cohort?: AdminAnalyticsCohort
+    definitions?: Record<string, string>
     real_time_metrics: Record<string, unknown>
   }
   conversion_funnel: {
     period_days: number
     funnel_steps: Record<string, number>
     conversion_rates: Record<string, number>
+    paid_conversions?: number
+    comped_subscriptions?: number
+    paid_basis?: string
+    cohort?: AdminAnalyticsCohort
   }
   timeseries: AdminAnalyticsTimeseriesPoint[]
   top_features: AdminFeatureUsage[]
@@ -5234,6 +5252,7 @@ export interface AdminLandingConversionResponse {
       trial_starts: number
       registrations: number
       subscriptions: number
+      paid_conversions?: number
     }
     conversion_rates: {
       landing_to_trial: number
@@ -5247,6 +5266,8 @@ export interface AdminLandingConversionResponse {
       registrations: number
       subscriptions: number
     }
+    paid_basis?: string
+    comped_subscriptions?: number
     attribution: {
       model: string
       attributed_trial_starts: number
@@ -5257,6 +5278,7 @@ export interface AdminLandingConversionResponse {
       description: string
     }
   }
+  cohort?: AdminAnalyticsCohort
   by_device: AdminLandingConversionRow[]
   by_page: AdminLandingConversionRow[]
   by_page_variant: AdminLandingConversionRow[]
@@ -8786,8 +8808,10 @@ class ApiClient {
     return this.request<UserAnalyticsTimeseriesResponse>(`/analytics/me/timeseries?days=${days}`)
   }
 
-  async getAdminAnalyticsOverview(days: number = 30): Promise<AdminAnalyticsOverviewResponse> {
-    return this.request<AdminAnalyticsOverviewResponse>(`/analytics/admin/overview?days=${days}`)
+  async getAdminAnalyticsOverview(days: number = 30, includeInternal: boolean = false): Promise<AdminAnalyticsOverviewResponse> {
+    const qs = new URLSearchParams({ days: String(days) })
+    if (includeInternal) qs.set('include_internal', 'true')
+    return this.request<AdminAnalyticsOverviewResponse>(`/analytics/admin/overview?${qs}`)
   }
 
                   //

@@ -134,6 +134,7 @@ class TestBillingSummaryArpu:
     async def test_arpu_and_minor_units_reconcile(self, client: AsyncClient, db_session: AsyncSession):
         admin_headers = await _headers(db_session)
         user_id, _ = await _create_user(db_session)
+        subscription_id = str(uuid.uuid4())
         await db_session.execute(
             text(
                 "INSERT INTO subscriptions (id, user_id, provider, provider_subscription_id, "
@@ -141,11 +142,26 @@ class TestBillingSummaryArpu:
                 "VALUES (:id, :uid, 'dodo', :provider_sub, 'pro', 'active', :start, :end, 59900)"
             ),
             {
-                "id": str(uuid.uuid4()),
+                "id": subscription_id,
                 "uid": user_id,
                 "provider_sub": f"sub_{uuid.uuid4().hex[:12]}",
                 "start": datetime.now(timezone.utc) - timedelta(days=2),
                 "end": datetime.now(timezone.utc) + timedelta(days=28),
+            },
+        )
+        await db_session.execute(
+            text(
+                "INSERT INTO payments (id, user_id, subscription_id, provider, provider_payment_id, "
+                "amount, currency, status, created_at) "
+                "VALUES (:id, :uid, :sid, 'dodo', :provider_payment, 59900, 'INR', "
+                "'succeeded', :created)"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "uid": user_id,
+                "sid": subscription_id,
+                "provider_payment": f"pay_{uuid.uuid4().hex[:12]}",
+                "created": datetime.now(timezone.utc) - timedelta(days=2),
             },
         )
         await db_session.commit()

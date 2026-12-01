@@ -30,6 +30,7 @@ async def get_admin_subscription_analytics(
     signup_from: Optional[date] = Query(None),
     signup_to: Optional[date] = Query(None),
     plan: Optional[str] = Query(None, max_length=50),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -45,6 +46,7 @@ async def get_admin_subscription_analytics(
             signup_from=signup_from,
             signup_to=signup_to,
             plan=plan,
+            include_internal=include_internal,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

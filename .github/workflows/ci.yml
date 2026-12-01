@@ -336,11 +336,12 @@ jobs:
           PY
 
       - name: Run tests
+        # Test-portal/socket teardown warnings are filtered narrowly in
+        # backend/pytest.ini; other unraisable warnings stay fatal there.
         run: >-
           uv run pytest --tb=short -q
           -W error::ResourceWarning
           -W error::RuntimeWarning
-          -W error::pytest.PytestUnraisableExceptionWarning
 
       - name: Retain feature-control integration evidence
         if: ${{ always() }}

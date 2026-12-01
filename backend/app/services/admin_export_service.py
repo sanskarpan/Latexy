@@ -39,6 +39,7 @@ from ..core.config import PLAN_FAMILY_ALIASES, resolve_plan_family, settings
 from ..core.redis import get_redis_client
 from ..database import models
 from .admin_audit_service import AdminActor, record_admin_audit
+from .analytics_definitions import exclude_internal_user
 from .email_service import email_service
 
 AdminAuditLog = models.AdminAuditLog
@@ -494,7 +495,26 @@ async def _metric(
 
 async def _build_overview(db: AsyncSession, spec: ExportSpec, generated_at: datetime) -> PreparedReport:
     conditions: list[Any] = []
-    user_conditions: list[Any] = []
+    user_conditions: list[Any] = [User.is_test_account.is_(False)]
+    compilation_cohort = exclude_internal_user(
+        Compilation.user_id, include_internal=False
+    )
+    resume_cohort = exclude_internal_user(Resume.user_id, include_internal=False)
+    optimization_cohort = exclude_internal_user(
+        Optimization.user_id, include_internal=False
+    )
+    resume_conditions = [c for c in (resume_cohort,) if c is not None]
+    optimization_conditions = [
+        c for c in (optimization_cohort,) if c is not None
+    ]
+    if "plan" in spec.filters:
+        plan_user_ids = select(User.id).where(
+            User.subscription_plan == spec.filters["plan"]
+        )
+        resume_conditions.append(Resume.user_id.in_(plan_user_ids))
+        optimization_conditions.append(Optimization.user_id.in_(plan_user_ids))
+    if compilation_cohort is not None:
+        conditions.append(compilation_cohort)
     if "plan" in spec.filters:
         conditions.append(Compilation.plan_family == spec.filters["plan"])
         user_conditions.append(User.subscription_plan == spec.filters["plan"])
@@ -514,7 +534,17 @@ async def _build_overview(db: AsyncSession, spec: ExportSpec, generated_at: date
                 user_column=User.id,
             ),
         ),
-        ("resumes", "resumes_created", await _run_metric(db, _metric_scope(Resume, spec))),
+        (
+            "resumes",
+            "resumes_created",
+            await _metric(
+                db,
+                Resume,
+                start_at=spec.start_at,
+                end_at=spec.end_at,
+                conditions=resume_conditions,
+            ),
+        ),
         (
             "compilations",
             "total",
@@ -542,7 +572,17 @@ async def _build_overview(db: AsyncSession, spec: ExportSpec, generated_at: date
                 conditions=[*conditions, Compilation.status == "failed"],
             ),
         ),
-        ("optimizations", "total", await _run_metric(db, _metric_scope(Optimization, spec))),
+        (
+            "optimizations",
+            "total",
+            await _metric(
+                db,
+                Optimization,
+                start_at=spec.start_at,
+                end_at=spec.end_at,
+                conditions=optimization_conditions,
+            ),
+        ),
     ]
 
     headers = _csv_headers("overview")

@@ -142,6 +142,21 @@ async def _seed_subscription(
     db.add(subscription)
     await db.commit()
     await db.refresh(subscription)
+    # A subscription status alone is not a paid conversion; seed the settled
+    # payment that the trial-paid definition requires.
+    db.add(
+        models.Payment(
+            user_id=user_id,
+            subscription_id=subscription.id,
+            provider="dodo",
+            provider_payment_id=f"pay_{uuid.uuid4().hex}",
+            amount=59900,
+            currency="INR",
+            status="paid",
+            created_at=created_at,
+        )
+    )
+    await db.commit()
     return subscription
 
 

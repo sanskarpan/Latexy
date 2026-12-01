@@ -113,6 +113,22 @@ async def _create_subscription(
         ),
         {"plan": plan, "status": status, "sub": subscription_id, "uid": user_id},
     )
+    # MRR and paid conversion require a settled payment, not just a status.
+    await db.execute(
+        text(
+            "INSERT INTO payments (id, user_id, subscription_id, provider, provider_payment_id, "
+            "amount, currency, status, created_at) "
+            "VALUES (:id, :uid, :sub, 'dodo', :provider_payment, :amount, 'INR', 'paid', :created)"
+        ),
+        {
+            "id": str(uuid.uuid4()),
+            "uid": user_id,
+            "sub": subscription_id,
+            "provider_payment": f"pay_{uuid.uuid4().hex[:16]}",
+            "amount": amount,
+            "created": period_start or datetime.now(timezone.utc) - timedelta(days=30),
+        },
+    )
     await db.commit()
     return subscription_id, provider_subscription_id
 

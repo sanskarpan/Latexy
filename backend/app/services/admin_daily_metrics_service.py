@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.logging import get_logger
 from ..database import models
+from .analytics_definitions import cohort_context
 
 logger = get_logger(__name__)
 
@@ -70,6 +71,7 @@ users_daily AS (
            COUNT(*)::bigint AS new_users
     FROM users
     WHERE created_at >= :start_at AND created_at < :end_at
+      AND (:include_internal OR NOT is_test_account)
     GROUP BY 1
 ),
 compilations_daily AS (
@@ -77,44 +79,89 @@ compilations_daily AS (
            COUNT(*)::bigint AS compilations,
            (COUNT(*) FILTER (WHERE status = 'completed'))::bigint AS completed_compilations,
            (COUNT(*) FILTER (WHERE status = 'failed'))::bigint AS failed_compilations
-    FROM compilations
+    FROM compilations c
     WHERE created_at >= :start_at AND created_at < :end_at
+      AND (
+          :include_internal
+          OR c.user_id IS NULL
+          OR NOT EXISTS (
+              SELECT 1 FROM users u
+              WHERE u.id = c.user_id AND u.is_test_account
+          )
+      )
     GROUP BY 1
 ),
 optimizations_daily AS (
     SELECT (created_at AT TIME ZONE 'UTC')::date AS metric_date,
            COUNT(*)::bigint AS optimizations
-    FROM optimizations
+    FROM optimizations o
     WHERE created_at >= :start_at AND created_at < :end_at
+      AND (
+          :include_internal
+          OR o.user_id IS NULL
+          OR NOT EXISTS (
+              SELECT 1 FROM users u
+              WHERE u.id = o.user_id AND u.is_test_account
+          )
+      )
     GROUP BY 1
 ),
 events_daily AS (
     SELECT (created_at AT TIME ZONE 'UTC')::date AS metric_date,
            COUNT(*)::bigint AS usage_events,
            COUNT(DISTINCT user_id)::bigint AS active_users
-    FROM usage_analytics
+    FROM usage_analytics ua
     WHERE created_at >= :start_at AND created_at < :end_at
+      AND (
+          :include_internal
+          OR (
+              NOT ua.is_test_event
+              AND (
+                  ua.user_id IS NULL
+                  OR NOT EXISTS (
+                      SELECT 1 FROM users u
+                      WHERE u.id = ua.user_id AND u.is_test_account
+                  )
+              )
+          )
+      )
     GROUP BY 1
 ),
 payments_daily AS (
     SELECT (created_at AT TIME ZONE 'UTC')::date AS metric_date,
            COUNT(*)::bigint AS payments_count,
            COALESCE(SUM(amount), 0)::bigint AS gross_revenue_minor
-    FROM payments
+    FROM payments p
     WHERE created_at >= :start_at AND created_at < :end_at
       AND currency = 'INR'
-      AND status IN ('paid', 'captured', 'partially_refunded', 'refunded')
+      AND status IN ('paid', 'captured', 'succeeded', 'partially_refunded', 'refunded')
+      AND (
+          :include_internal
+          OR NOT EXISTS (
+              SELECT 1 FROM users u
+              WHERE u.id = p.user_id AND u.is_test_account
+          )
+      )
     GROUP BY 1
 ),
 refunds_daily AS (
-    SELECT (p.created_at AT TIME ZONE 'UTC')::date AS metric_date,
+    -- Refunds are attributed to the refund event's own UTC date, never to the
+    -- original payment date. This matches the Revenue tab and the Analytics KPI.
+    SELECT (r.created_at AT TIME ZONE 'UTC')::date AS metric_date,
            COUNT(*)::bigint AS refunds_count,
            COALESCE(SUM(r.amount), 0)::bigint AS refund_amount_minor
     FROM payment_refunds r
     JOIN payments p ON p.id = r.payment_id
-    WHERE p.created_at >= :start_at AND p.created_at < :end_at
-      AND p.currency = 'INR'
+    WHERE r.created_at >= :start_at AND r.created_at < :end_at
       AND r.status = 'succeeded'
+      AND UPPER(COALESCE(r.currency, p.currency)) = 'INR'
+      AND (
+          :include_internal
+          OR NOT EXISTS (
+              SELECT 1 FROM users u
+              WHERE u.id = p.user_id AND u.is_test_account
+          )
+      )
     GROUP BY 1
 )
 """
@@ -253,6 +300,7 @@ async def _perform_upsert(
     start_at: datetime,
     end_at: datetime,
     refreshed_at: datetime,
+    include_internal: bool = False,
 ) -> int:
     """Upsert the inclusive day range; returns rows inserted or updated."""
     result = await db.execute(
@@ -263,6 +311,7 @@ async def _perform_upsert(
             "start_at": start_at,
             "end_at": end_at,
             "refreshed_at": refreshed_at,
+            "include_internal": bool(include_internal),
         },
     )
     return int(result.rowcount or 0)
@@ -273,6 +322,7 @@ async def refresh_daily_metrics(
     *,
     days: int = DEFAULT_REFRESH_DAYS,
     now: datetime | None = None,
+    include_internal: bool = False,
 ) -> dict[str, Any]:
     """Recompute the trailing window and upsert one row per UTC day.
 
@@ -325,6 +375,7 @@ async def refresh_daily_metrics(
             start_at=start_at,
             end_at=end_at,
             refreshed_at=refreshed_at,
+            include_internal=include_internal,
         )
         await db.commit()
         duration_ms = int((datetime.now(timezone.utc) - started).total_seconds() * 1000)
@@ -435,6 +486,7 @@ async def _series_from_base_tables(
     end_day: date,
     start_at: datetime,
     end_at: datetime,
+    include_internal: bool = False,
 ) -> dict[date, Any]:
     rows = (
         await db.execute(
@@ -444,6 +496,7 @@ async def _series_from_base_tables(
                 "end_day": end_day,
                 "start_at": start_at,
                 "end_at": end_at,
+                "include_internal": bool(include_internal),
             },
         )
     ).all()
@@ -455,12 +508,14 @@ async def daily_series(
     *,
     days: int = 30,
     now: datetime | None = None,
+    include_internal: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Return the daily series and the freshness/source descriptor.
 
-    The rollup is used only when it is recent enough and covers the requested
-    window. Otherwise the base tables are queried so the admin view never
-    silently serves a truncated or outdated snapshot.
+    The rollup is used only for the default live cohort (it is computed with the
+    same exclusion), is recent enough, and covers the requested window.
+    Otherwise the base tables are queried so the admin view never silently
+    serves a truncated or outdated snapshot.
     """
     start_day, end_day, start_at, end_at, period_days = _window(days, now)
     freshness = await daily_metrics_freshness(db, now=now)
@@ -475,7 +530,8 @@ async def daily_series(
         else None
     )
     use_rollup = bool(
-        freshness["fresh"]
+        not include_internal
+        and freshness["fresh"]
         and coverage_start is not None
         and coverage_start <= start_day
         and coverage_end is not None
@@ -498,12 +554,17 @@ async def daily_series(
             end_day=end_day,
             start_at=start_at,
             end_at=end_at,
+            include_internal=include_internal,
         )
         source = "base_tables"
         reason = (
-            freshness["reason"]
-            if not freshness["fresh"]
-            else "insufficient_coverage"
+            "include_test_accounts"
+            if include_internal
+            else (
+                freshness["reason"]
+                if not freshness["fresh"]
+                else "insufficient_coverage"
+            )
         )
         fallback_reason = reason
 
@@ -516,6 +577,7 @@ async def daily_series(
         "reason": reason,
         "source": source,
         "fallback_reason": fallback_reason,
+        "include_internal": bool(include_internal),
     }
     return series, descriptor
 
@@ -546,12 +608,16 @@ async def daily_metrics_report(
     *,
     days: int = 30,
     now: datetime | None = None,
+    include_internal: bool = False,
 ) -> dict[str, Any]:
     """Admin payload: daily rollup series, freshness, totals and privacy notes."""
     start_day, end_day, start_at, end_at, period_days = _window(days, now)
-    series, freshness = await daily_series(db, days=period_days, now=now)
+    series, freshness = await daily_series(
+        db, days=period_days, now=now, include_internal=include_internal
+    )
     generated_at = _as_utc(now) if now is not None else datetime.now(timezone.utc)
     end_at = datetime.combine(end_day + timedelta(days=1), time.min, tzinfo=timezone.utc)
+    cohort = await cohort_context(db, include_internal=include_internal)
 
     return {
         "days": period_days,
@@ -562,6 +628,14 @@ async def daily_metrics_report(
         },
         "source": freshness["source"],
         "freshness": freshness,
+        "cohort": cohort,
+        "definitions": {
+            "refund_attribution_policy": "refund_date",
+            "payment_status_policy": (
+                "gross = paid/captured/succeeded/partially_refunded/refunded; "
+                "refunds subtract only succeeded rows in their own period"
+            ),
+        },
         "rollup": {
             "table": "admin_daily_metrics",
             "refresh_interval_seconds": REFRESH_INTERVAL_SECONDS,
@@ -612,7 +686,7 @@ async def daily_metrics_report(
             "Days are UTC calendar days; empty days are returned as zeros.",
             "The rollup is refreshed every 10 minutes and is considered fresh for 30 minutes.",
             "If the rollup is stale or does not cover the window, the payload is computed from base tables and labelled accordingly.",
-            "Revenue and refunds cover INR payments only; refunds are bucketed by the original payment date.",
+            "Revenue and refunds cover INR payments only; refunds are bucketed by the refund event's own UTC date.",
         ],
         "generated_at": generated_at.isoformat(),
     }

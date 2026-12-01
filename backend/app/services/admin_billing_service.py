@@ -266,6 +266,7 @@ class AdminBillingService:
         end: datetime | None = None,
         currency: str | None = None,
         granularity: str = "day",
+        include_internal: bool = False,
     ) -> dict[str, Any]:
         now = datetime.now(timezone.utc)
         period_end = _as_utc(end) or now
@@ -284,6 +285,7 @@ class AdminBillingService:
             currency=currency,
             granularity=granularity,
             now=now,
+            include_internal=include_internal,
         )
         open_refunds = int(
             (
