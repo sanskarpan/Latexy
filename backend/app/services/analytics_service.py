@@ -683,6 +683,7 @@ class AnalyticsService:
         window the daily rollup writes. ``now`` is an explicit test/operator
         seam; production callers omit it.
         """
+        now = now or datetime.now(timezone.utc)
         try:
             start_day, end_day, start_date, end_date, period_days = utc_day_window(
                 days, now=now
