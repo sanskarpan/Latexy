@@ -5,14 +5,13 @@ export type EventType =
   | 'job.completed'
   | 'job.failed'
   | 'job.cancelled'
+  | 'job.retrying'
   | 'job.pdf_extracted'
   | 'llm.token'
   | 'llm.complete'
   | 'log.line'
   | 'ats.deep_complete'
   | 'sys.heartbeat'
-  | 'sys.error'
-  | 'document.convert_complete'
 
 export interface BaseEvent {
   event_id: string
@@ -67,6 +66,14 @@ export interface JobCancelledEvent extends BaseEvent {
   type: 'job.cancelled'
 }
 
+export interface JobRetryingEvent extends BaseEvent {
+  type: 'job.retrying'
+  worker_id?: string | null
+  stage: string
+  attempt: number
+  error_message?: string | null
+}
+
 export interface JobPdfExtractedEvent extends BaseEvent {
   type: 'job.pdf_extracted'
   pdf_url: string
@@ -106,17 +113,6 @@ export interface SysHeartbeatEvent extends BaseEvent {
   server_time: string
 }
 
-export interface SysErrorEvent extends BaseEvent {
-  type: 'sys.error'
-  error: string
-}
-
-export interface DocumentConvertCompleteEvent extends BaseEvent {
-  type: 'document.convert_complete'
-  latex_content: string
-  detected_format: string
-}
-
 export type AnyEvent =
   | JobQueuedEvent
   | JobStartedEvent
@@ -124,14 +120,13 @@ export type AnyEvent =
   | JobCompletedEvent
   | JobFailedEvent
   | JobCancelledEvent
+  | JobRetryingEvent
   | JobPdfExtractedEvent
   | LLMTokenEvent
   | LLMCompleteEvent
   | LogLineEvent
   | ATSDeepCompleteEvent
   | SysHeartbeatEvent
-  | SysErrorEvent
-  | DocumentConvertCompleteEvent
 
 /**
  * latex_worker hardcodes `ats_score: 0.0, ats_details: {}` on every plain compile, so a raw

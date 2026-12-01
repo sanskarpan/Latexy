@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -279,6 +280,41 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
             },
         )
 
+    async def dead_letters() -> dict[str, Any] | None:
+        """Alert when tasks have exhausted retries and no operator has resolved them."""
+        from ..core.redis import get_sync_redis_client
+        from . import dlq_service
+
+        try:
+            summary = await asyncio.wait_for(
+                asyncio.to_thread(
+                    dlq_service.list_entries,
+                    get_sync_redis_client(),
+                    limit=1,
+                ),
+                timeout=2.0,
+            )
+        except Exception:  # noqa: BLE001 - the rule loop isolates/logs failures
+            return None
+        total = int(summary.get("total_entries") or 0)
+        if total <= 0:
+            return None
+        return _signal(
+            kind="queue.dead_letters",
+            severity="high",
+            owner="Platform",
+            title="Dead-letter queue has failed tasks",
+            dedupe_key="queue.dead_letters",
+            payload={
+                "count": total,
+                "tasks": int(summary.get("total_tasks") or 0),
+                "retryable_entries": sum(
+                    int(task.get("retryable_entries") or 0)
+                    for task in summary.get("tasks") or []
+                ),
+            },
+        )
+
     async def queue_backlog() -> list[dict[str, Any]]:
         # Aggregate-only: latest sampled depth/age per queue. No payloads and
         # no broker/Redis credentials cross this boundary.
@@ -353,6 +389,7 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
         ("billing.plan_health", plan_health),
         ("email.delivery", email_delivery),
         ("jobs.stuck", stuck_jobs),
+        ("queue.dead_letters", dead_letters),
         ("queue.backlog", queue_backlog),
         ("spend.caps", spend_signals),
         ("domains.unverified", unverified_domains),
