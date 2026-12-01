@@ -92,6 +92,7 @@ async def _cleanup(db: AsyncSession, user_ids: list[str]) -> None:
         "usage_analytics",
         "compilations",
         "job_finalizations",
+        "optimizations",
         "resumes",
     ):
         await db.execute(
@@ -325,25 +326,40 @@ class TestDailyMetricsOperations:
             ),
             {"id": resume_id, "uid": user_id},
         )
-        for auto_save in (False, True):
-            await db_session.execute(
-                text(
-                    "INSERT INTO optimizations (id, user_id, resume_id, job_description, "
-                    "original_latex, optimized_latex, provider, model, created_at, "
-                    "is_auto_save, is_checkpoint) VALUES "
-                    "(:id, :uid, :rid, 'jd', 'a', 'b', 'openai', 'gpt-4o-mini', now(), "
-                    ":auto, :auto)"
-                ),
-                {
-                    "id": str(uuid.uuid4()),
-                    "uid": user_id,
-                    "rid": resume_id,
-                    "auto": auto_save,
-                },
-            )
-        await db_session.commit()
+        now = datetime.now(timezone.utc)
         try:
-            now = datetime.now(timezone.utc)
+            # The rollup is global. Measure the delta from the current snapshot
+            # so another test's optimization in today's shared window cannot
+            # change the expected count.
+            await refresh_daily_metrics(db_session, days=2, now=now)
+            baseline = (
+                await db_session.execute(
+                    text(
+                        "SELECT optimizations FROM admin_daily_metrics "
+                        "WHERE metric_date = :day"
+                    ),
+                    {"day": now.date()},
+                )
+            ).scalar_one_or_none() or 0
+
+            for auto_save in (False, True):
+                await db_session.execute(
+                    text(
+                        "INSERT INTO optimizations (id, user_id, resume_id, job_description, "
+                        "original_latex, optimized_latex, provider, model, created_at, "
+                        "is_auto_save, is_checkpoint) VALUES "
+                        "(:id, :uid, :rid, 'jd', 'a', 'b', 'openai', 'gpt-4o-mini', now(), "
+                        ":auto, :auto)"
+                    ),
+                    {
+                        "id": str(uuid.uuid4()),
+                        "uid": user_id,
+                        "rid": resume_id,
+                        "auto": auto_save,
+                    },
+                )
+            await db_session.commit()
+
             result = await refresh_daily_metrics(db_session, days=2, now=now)
             assert result["status"] == "refreshed"
             today = (
@@ -355,9 +371,11 @@ class TestDailyMetricsOperations:
                     {"day": now.date()},
                 )
             ).scalar_one()
-            assert today == 1
+            assert today == baseline + 1
         finally:
             await _cleanup(db_session, [user_id])
+            # Remove the test's contribution from the shared rollup.
+            await refresh_daily_metrics(db_session, days=2, now=now)
 
 
 class TestSharedUtcDayWindow:
