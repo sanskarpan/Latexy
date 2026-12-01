@@ -21,7 +21,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from starlette.websockets import WebSocketState
 
-from app.core.event_bus import EventBusManager
+from app.core.event_bus import EventBusManager, InvalidReplayCursor
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -573,18 +573,8 @@ class TestEventBusRegressions:
     """
 
     @pytest.mark.asyncio
-    async def test_replay_calls_xread_exactly_once(self):
-        """
-        Regression: _replay_events must NOT use a pagination loop.
-
-        The previous while-True/count=100 design caused test hangs because
-        AsyncMock(return_value=entries) always returns the same non-empty
-        data, so the break condition (empty response) was never reached and
-        the loop ran forever.
-
-        Contract: xread is called exactly once per _replay_events invocation,
-        regardless of whether entries are returned.
-        """
+    async def test_replay_stops_after_a_short_page(self):
+        """A non-full page is the end of the stream: no extra XREAD call."""
         job_id = str(uuid.uuid4())
         event = {
             "event_id": str(uuid.uuid4()),
@@ -604,20 +594,16 @@ class TestEventBusRegressions:
 
         await bus._replay_events(job_id, ws, "0-0")
 
-        # Must be exactly one call — not called again after processing entries.
         assert redis.xread.call_count == 1
 
     @pytest.mark.asyncio
     async def test_replay_uses_count_500(self):
         """
-        Regression: replay XREAD must request count=500 entries per call.
+        Regression: each replay XREAD requests a bounded page of 500 entries.
 
-        count=500 is the agreed contract: it provides enough headroom for any
-        job's event history within the 24-hour stream TTL, and it matches the
-        assert_called_once_with(..., count=500) assertion in TestEventReplay.
-        Changing count=100 (the old pagination value) would re-introduce the
-        mismatch that caused TestEventReplay::test_replay_uses_correct_stream_key
-        to fail.
+        The loop advances the cursor and reads another page until the stream is
+        exhausted, so a >500-event job can never truncate before its terminal
+        event.  The page size stays 500 to match the original transport budget.
         """
         job_id = str(uuid.uuid4())
         redis, _ = _make_redis(stream_entries=[])
@@ -817,3 +803,183 @@ class TestEventBusRegressions:
 
         pubsub.unsubscribe.assert_awaited_once()
         pubsub.aclose.assert_awaited_once()
+
+
+# ---------------------------------------------------------------------------
+# Tests: replay contract (issue #2313)
+# ---------------------------------------------------------------------------
+
+
+class TestReplayContract:
+    @staticmethod
+    def _message(job_id: str, sequence: int) -> tuple[str, dict]:
+        return (
+            f"{sequence}-0",
+            {
+                "payload": json.dumps(
+                    {
+                        "event_id": str(uuid.uuid4()),
+                        "job_id": job_id,
+                        "timestamp": 1234567890.0 + sequence,
+                        "sequence": sequence,
+                        "type": "log.line" if sequence < 1000 else "job.completed",
+                    }
+                ),
+                "type": "log.line" if sequence < 1000 else "job.completed",
+                "sequence": str(sequence),
+            },
+        )
+
+    @pytest.mark.asyncio
+    async def test_replay_loops_past_500_and_delivers_1000_in_order(self):
+        job_id = str(uuid.uuid4())
+        stream_key = f"latexy:stream:{job_id}"
+        first = [self._message(job_id, i) for i in range(1, 501)]
+        second = [self._message(job_id, i) for i in range(501, 1001)]
+        redis, _ = _make_redis()
+        redis.xread = AsyncMock(
+            side_effect=[
+                [(stream_key, first)],
+                [(stream_key, second)],
+                [],
+            ]
+        )
+        bus = EventBusManager()
+        await bus.init(redis)
+        ws = _make_ws()
+
+        count = await bus._replay_events(job_id, ws, "0-0")
+
+        assert count == 1000
+        assert redis.xread.await_count == 3
+        assert redis.xread.await_args_list[0].args == ({stream_key: "0-0"},)
+        assert redis.xread.await_args_list[1].args == ({stream_key: "500-0"},)
+        assert redis.xread.await_args_list[2].args == ({stream_key: "1000-0"},)
+        sequences = [json.loads(call.args[0])["event"]["sequence"] for call in ws.send_text.call_args_list]
+        assert sequences == list(range(1, 1001))
+        assert json.loads(ws.send_text.call_args_list[-1].args[0])["event"]["type"] == "job.completed"
+
+    @pytest.mark.asyncio
+    async def test_replay_accepts_a_stored_event_uuid_cursor(self):
+        job_id = str(uuid.uuid4())
+        stream_key = f"latexy:stream:{job_id}"
+        target = str(uuid.uuid4())
+        entries = [
+            (
+                "5-0",
+                {
+                    "event_id": target,
+                    "payload": json.dumps(
+                        {
+                            "event_id": target,
+                            "job_id": job_id,
+                            "sequence": 5,
+                            "type": "job.progress",
+                        }
+                    ),
+                },
+            )
+        ]
+        redis, _ = _make_redis()
+        redis.xrange = AsyncMock(return_value=entries)
+        redis.xread = AsyncMock(
+            return_value=[
+                (
+                    stream_key,
+                    [
+                        (
+                            "6-0",
+                            {
+                                "payload": json.dumps(
+                                    {
+                                        "event_id": str(uuid.uuid4()),
+                                        "job_id": job_id,
+                                        "sequence": 6,
+                                        "type": "job.completed",
+                                    }
+                                )
+                            },
+                        )
+                    ],
+                )
+            ]
+        )
+        bus = EventBusManager()
+        await bus.init(redis)
+        ws = _make_ws()
+
+        count = await bus._replay_events(job_id, ws, target)
+
+        assert count == 1
+        assert redis.xrange.await_args.kwargs["min"] == "-"
+        assert redis.xread.await_args.args == ({stream_key: "5-0"},)
+        assert json.loads(ws.send_text.call_args.args[0])["event"]["type"] == "job.completed"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("cursor", ["not-a-cursor", "123", "12-", str(uuid.uuid4())])
+    async def test_replay_rejects_garbage_cursors_with_a_typed_error(self, cursor):
+        job_id = str(uuid.uuid4())
+        redis, _ = _make_redis()
+        redis.xrange = AsyncMock(return_value=[])
+        bus = EventBusManager()
+        await bus.init(redis)
+
+        with pytest.raises(InvalidReplayCursor):
+            await bus._replay_events(job_id, _make_ws(), cursor)
+        redis.xread.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_ack_replay_and_buffered_live_frames_keep_wire_order(self):
+        job_id = str(uuid.uuid4())
+        live: asyncio.Queue = asyncio.Queue()
+        pubsub = _make_pubsub()
+
+        async def _listen():
+            while True:
+                item = await live.get()
+                if item is None:
+                    return
+                yield {"type": "message", "data": item}
+
+        pubsub.listen = _listen
+        redis = AsyncMock()
+        redis.xread = AsyncMock(return_value=[])
+        redis.pubsub = MagicMock(return_value=pubsub)
+        bus = EventBusManager()
+        await bus.init(redis)
+        ws = _make_ws()
+        order: list[str] = []
+        ws.send_text.side_effect = lambda data: order.append(
+            json.loads(data)["event"]["type"]
+        )
+        replay_started = asyncio.Event()
+        release_replay = asyncio.Event()
+
+        async def _slow_replay(_job_id, websocket, _cursor):
+            replay_started.set()
+            await release_replay.wait()
+            await websocket.send_text(
+                json.dumps({"type": "event", "event": {"type": "replayed"}})
+            )
+            return 1
+
+        async def _ack():
+            order.append("ack")
+
+        bus._replay_events = _slow_replay
+        subscribing = asyncio.create_task(
+            bus.subscribe(job_id, ws, "0-0", on_subscribed=_ack)
+        )
+        await asyncio.wait_for(replay_started.wait(), timeout=2)
+        await live.put(
+            json.dumps({"type": "event", "event": {"type": "live"}})
+        )
+        # The listener either buffers the frame or waits on the socket's send
+        # lock; either way it cannot reach the wire before replay finishes.
+        await asyncio.sleep(0)
+
+        release_replay.set()
+        assert await asyncio.wait_for(subscribing, timeout=2) == 1
+        assert order == ["ack", "replayed", "live"]
+
+        await bus.shutdown()

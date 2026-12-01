@@ -154,6 +154,17 @@ _CHAT_RATE_BACKEND_TIMEOUT_SECONDS = 1.0
 _CHAT_RATE_WARNING_INTERVAL_SECONDS = 60.0
 _MAX_LOCAL_CHAT_BUCKETS = 4096
 _chat_timestamps: dict[str, deque[float]] = {}
+
+# General per-connection frame budget for ALL collaboration frames, not just
+# chat.  The size cap alone allows a peer to force repeated 256 KiB reads and
+# Redis/fan-out work; this bounds both the frame count and the bytes admitted
+# per rolling window before any ACL/database work runs.
+_COLLAB_FRAMES_PER_WINDOW = 240
+_COLLAB_BYTES_PER_WINDOW = 4 * 1024 * 1024
+_COLLAB_FRAME_WINDOW_SECONDS = 10.0
+_MAX_LOCAL_FRAME_BUCKETS = 4096
+# client_id → deque[(monotonic_timestamp, bytes)]
+_collab_frame_buckets: dict[str, deque[tuple[float, int]]] = {}
 _last_chat_rate_warning = float("-inf")
 _CHAT_RATE_LUA = """
 local n = redis.call('INCR', KEYS[1])
@@ -379,6 +390,45 @@ def _warn_chat_rate_backend_unavailable(exc: Exception) -> None:
 def reset_chat_rate_limit(client_id: str) -> None:
     """Drop per-connection chat-rate state when a socket disconnects."""
     _chat_timestamps.pop(client_id, None)
+
+
+def collab_frame_budget_allowed(client_id: str, size: int) -> bool:
+    """Admit one collaboration frame within a per-connection rolling budget.
+
+    Counts every frame type (sync, awareness, update, chat) before the route
+    performs entitlement/ACL work.  A rejected frame is not recorded, so a
+    flood cannot grow the bucket and the connection recovers after the window.
+    """
+    now = time.monotonic()
+    bucket = _collab_frame_buckets.get(client_id)
+    if bucket is None:
+        if len(_collab_frame_buckets) >= _MAX_LOCAL_FRAME_BUCKETS:
+            cutoff = now - _COLLAB_FRAME_WINDOW_SECONDS
+            for stale_key, stale in list(_collab_frame_buckets.items()):
+                if not stale or stale[-1][0] <= cutoff:
+                    _collab_frame_buckets.pop(stale_key, None)
+            if len(_collab_frame_buckets) >= _MAX_LOCAL_FRAME_BUCKETS:
+                return False
+        bucket = deque()
+        _collab_frame_buckets[client_id] = bucket
+
+    while bucket and now - bucket[0][0] >= _COLLAB_FRAME_WINDOW_SECONDS:
+        bucket.popleft()
+
+    frame_count = len(bucket)
+    byte_count = sum(item[1] for item in bucket)
+    if (
+        frame_count >= _COLLAB_FRAMES_PER_WINDOW
+        or byte_count + max(0, size) > _COLLAB_BYTES_PER_WINDOW
+    ):
+        return False
+    bucket.append((now, max(0, size)))
+    return True
+
+
+def reset_collab_frame_budget(client_id: str) -> None:
+    """Drop per-connection frame-budget state when a socket disconnects."""
+    _collab_frame_buckets.pop(client_id, None)
 
 
 # Minimal valid Y.js empty-document update (0 structs, 0 deletes)

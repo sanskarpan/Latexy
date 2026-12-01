@@ -74,9 +74,18 @@ def ws_client():
         # does not tear down the socket, so keep the worker-side helper mocked
         # and avoid opening a process-global asyncpg pool on TestClient's
         # disposable portal loop.
-        patch("app.api.ws_routes._request_cancellation", new=AsyncMock()),
+        patch(
+            "app.api.ws_routes._request_cancellation",
+            new=AsyncMock(return_value=None),
+        ),
     ):
-        mock_bus.subscribe = AsyncMock(return_value=0)
+        async def _subscribe(job_id, websocket, last_event_id=None, on_subscribed=None):
+            # Mirror the real bus contract: the ack callback runs before replay.
+            if on_subscribed is not None:
+                await on_subscribed()
+            return 0
+
+        mock_bus.subscribe = AsyncMock(side_effect=_subscribe)
         mock_bus.disconnect = AsyncMock()
         mock_bus.disconnect_all = AsyncMock()
 
@@ -158,6 +167,31 @@ class TestWebSocketProtocol:
 
         assert msg["type"] == "pong"
 
+    def test_repeat_cancel_returns_existing_terminal_state_ack(self, ws_client: TestClient):
+        """A repeat cancel acks the current state instead of appending an event."""
+        from app.api import ws_routes
+        from app.services.job_cancellation import JobCancellation
+
+        job_id = str(uuid.uuid4())
+        result = JobCancellation(
+            accepted=False,
+            state="cancelled",
+            message="Job already cancelled",
+        )
+        with patch.object(
+            ws_routes,
+            "_request_cancellation",
+            AsyncMock(return_value=result),
+        ):
+            with ws_client.websocket_connect("/ws/jobs") as ws:
+                ws.send_json({"type": "cancel", "job_id": job_id})
+                msg = ws.receive_json()
+
+        assert msg["type"] == "cancelled"
+        assert msg["job_id"] == job_id
+        assert msg["state"] == "cancelled"
+        assert msg["message"] == "Job already cancelled"
+
     def test_unsubscribe_then_ping(self, ws_client: TestClient):
         """Unsubscribe from a job; connection remains open for further messages."""
         job_id = str(uuid.uuid4())
@@ -204,6 +238,73 @@ class TestWebSocketProtocol:
         assert msg["type"] == "subscribed"
         assert msg["job_id"] == job_id
         assert msg["replayed_count"] >= 0
+
+    def test_ack_is_sent_before_replayed_events(self, ws_client: TestClient):
+        """The subscribed ack is the first frame, followed by replayed history."""
+        from app.api import ws_routes
+
+        job_id = str(uuid.uuid4())
+
+        class _OrderedBus:
+            async def subscribe(self, job_id, websocket, last_event_id=None, on_subscribed=None):
+                if on_subscribed is not None:
+                    await on_subscribed()
+                await websocket.send_json({
+                    "type": "event",
+                    "event": {"type": "job.queued", "job_id": job_id},
+                    "stream_id": "1-0",
+                })
+                await websocket.send_json({
+                    "type": "event",
+                    "event": {"type": "job.completed", "job_id": job_id},
+                    "stream_id": "2-0",
+                })
+                return 2
+
+            async def disconnect(self, job_id, websocket):
+                return None
+
+            async def disconnect_all(self, websocket):
+                return None
+
+        with patch.object(ws_routes, "event_bus", _OrderedBus()):
+            with ws_client.websocket_connect("/ws/jobs") as ws:
+                ws.send_json({
+                    "type": "subscribe",
+                    "job_id": job_id,
+                    "last_event_id": "0-0",
+                })
+                first = ws.receive_json()
+                second = ws.receive_json()
+
+        assert first["type"] == "subscribed"
+        assert second["type"] == "event"
+        assert second["event"]["type"] == "job.queued"
+
+    def test_garbage_last_event_id_returns_typed_error(self, ws_client: TestClient):
+        """A malformed cursor is rejected explicitly, not silently replayed as zero."""
+        from app.api import ws_routes
+        from app.core.event_bus import InvalidReplayCursor
+
+        job_id = str(uuid.uuid4())
+
+        async def _reject(*args, **kwargs):
+            raise InvalidReplayCursor(
+                "last_event_id must be a Redis Stream ID or an event UUID"
+            )
+
+        with patch.object(ws_routes.event_bus, "subscribe", side_effect=_reject):
+            with ws_client.websocket_connect("/ws/jobs") as ws:
+                ws.send_json({
+                    "type": "subscribe",
+                    "job_id": job_id,
+                    "last_event_id": "not-a-cursor",
+                })
+                msg = ws.receive_json()
+
+        assert msg["type"] == "error"
+        assert msg["code"] == "invalid_last_event_id"
+        assert msg["job_id"] == job_id
 
     def test_missing_type_field_returns_error(self, ws_client: TestClient):
         """Message without 'type' field should return unknown_message_type error."""

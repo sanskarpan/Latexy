@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import select
 
 from app.api.job_routes import get_job_result, get_job_state
-from app.database.models import JobFinalization, User
+from app.database.models import Compilation, JobFinalization, User
 from app.main import app
 from app.middleware.auth_middleware import get_current_user_optional
 from app.services.job_result_recovery import recover_terminal_job
@@ -518,3 +518,66 @@ async def test_http_recovery_serializes_delivery_error_and_completed_state(
                 await session.flush()
                 await session.execute(User.__table__.delete().where(User.id == user_id))
                 await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_failed_result_surfaces_compiler_error_class_and_message(
+    db_session_factory, client
+):
+    """R-D05: a failed compile result is typed, not the generic "Job failed"."""
+    job_id = str(uuid4())
+    user_id = str(uuid4())
+    async with db_session_factory() as session:
+        session.add(User(id=user_id, email=f"{job_id}@example.com"))
+        await session.flush()
+        session.add(
+            Compilation(
+                id=str(uuid4()),
+                job_id=job_id,
+                user_id=user_id,
+                status="failed",
+                error_class="engine",
+                error_message="! Undefined control sequence.",
+            )
+        )
+        session.add(
+            JobFinalization(
+                id=str(uuid4()),
+                job_id=job_id,
+                user_id=user_id,
+                job_type="latex_compilation",
+                state="failed",
+                terminal_result="failed",
+                result_payload={"success": False, "job_id": job_id, "error_code": "latex_error"},
+                expires_at=_expires(),
+            )
+        )
+        await session.commit()
+
+    redis = _RecoveryRedis(job_id, user_id)
+    app.dependency_overrides[get_current_user_optional] = lambda: user_id
+    try:
+        with patch("app.api.job_routes.get_redis_client", new=AsyncMock(return_value=redis)):
+            response = await client.get(f"/jobs/{job_id}/result")
+        body = response.json()
+        assert response.status_code == 200
+        assert body["success"] is False
+        assert body["error_code"] == "latex_error"
+        assert body["error_class"] == "engine"
+        assert body["error_message"] == "! Undefined control sequence."
+    finally:
+        app.dependency_overrides.pop(get_current_user_optional, None)
+        async with db_session_factory() as session:
+            finalization = (
+                await session.execute(select(JobFinalization).where(JobFinalization.job_id == job_id))
+            ).scalar_one_or_none()
+            if finalization is not None:
+                await session.delete(finalization)
+            compilation = (
+                await session.execute(select(Compilation).where(Compilation.job_id == job_id))
+            ).scalar_one_or_none()
+            if compilation is not None:
+                await session.delete(compilation)
+            await session.flush()
+            await session.execute(User.__table__.delete().where(User.id == user_id))
+            await session.commit()

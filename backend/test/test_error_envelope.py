@@ -91,6 +91,14 @@ def _build_app() -> FastAPI:
         # already an error envelope built via error_body().
         raise HTTPException(status_code=403, detail=error_body("feature_disabled", "The 'x' feature is not available on your plan.", None))
 
+    @app.get("/limited")
+    async def limited():
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests. Please slow down.",
+            headers={"Retry-After": "17"},
+        )
+
     return app
 
 
@@ -189,3 +197,17 @@ async def test_validation_error_sanitizes_nonfinite_mixed_nested_input_and_prese
     assert "synthetic-token-secret" not in invalid.text
     assert "synthetic-password-secret" not in invalid.text
     assert "synthetic-private-resume-content" not in invalid.text
+
+
+async def test_rate_limit_exception_uses_standard_envelope_and_headers():
+    app = _build_app()
+    async with await _client(app) as ac:
+        resp = await ac.get("/limited")
+    assert resp.status_code == 429
+    err = resp.json()["error"]
+    assert err["code"] == "rate_limited"
+    assert err["message"] == "Too many requests. Please slow down."
+    assert resp.headers["Retry-After"] == "17"
+    assert resp.headers["X-RateLimit-Remaining"] == "0"
+    assert resp.headers["X-RateLimit-Reset"] == "17"
+    assert resp.headers["X-RateLimit-Window"] == "17"

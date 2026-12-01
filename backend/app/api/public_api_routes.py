@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 import uuid
-from typing import Annotated, Dict, Optional
+from typing import Annotated, Any, Dict, Optional
 
 from fastapi import Depends, Header, HTTPException, Response
 from fastapi.responses import FileResponse
@@ -128,8 +128,11 @@ class V1JobResponse(BaseModel):
     poll_url: str
     result: Optional[Dict] = None
     error: Optional[str] = None
-    # Additive typed failure contract; never carries a raw provider body.
+    # Typed terminal diagnostics mirror the first-party job result endpoint.
     error_code: Optional[str] = None
+    error_class: Optional[str] = None
+    error_message: Optional[str] = None
+    retryable: Optional[bool] = None
     pdf_url: Optional[str] = None
 
 
@@ -540,14 +543,19 @@ async def get_job_v1(
     pdf_url = f"/api/v1/jobs/{job_id}/pdf" if pdf_available and result and result.get("success") else None
 
     succeeded = bool(result and result.get("success"))
-    error_code = None
-    if not succeeded:
-        if recovery is not None:
-            error_code = recovery.get("error_code") or (
-                recovery.get("payload") or {}
-            ).get("error_code")
-        elif result is not None:
-            error_code = result.get("error_code")
+    terminal_error: dict[str, Any] = {}
+    if result and not succeeded:
+        terminal_error = {
+            "error_code": (recovery or {}).get("error_code") or result.get("error_code"),
+            "error_class": (recovery or {}).get("error_class") or result.get("error_class"),
+            "error_message": (
+                (recovery or {}).get("error_message")
+                or result.get("error_message")
+                or result.get("latex_error_line")
+                or result.get("error")
+            ),
+            "retryable": result.get("retryable") if isinstance(result.get("retryable"), bool) else None,
+        }
 
     return V1JobResponse(
         job_id=job_id,
@@ -559,8 +567,8 @@ async def get_job_v1(
             None if not result or succeeded
             else recovery["error"] if recovery else "Job failed"
         ),
-        error_code=error_code,
         pdf_url=pdf_url,
+        **terminal_error,
     )
 
 

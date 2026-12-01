@@ -116,10 +116,24 @@ async def _validation_handler(request: Request, exc: RequestValidationError) -> 
     )
 
 
+def _rate_limit_headers(headers: dict[str, str]) -> dict[str, str]:
+    """Ensure every 429 carries Retry-After plus proactive rate metadata."""
+    retry_after = headers.get("Retry-After", "60")
+    headers.setdefault("Retry-After", retry_after)
+    headers.setdefault("X-RateLimit-Remaining", "0")
+    headers.setdefault("X-RateLimit-Reset", retry_after)
+    headers.setdefault("X-RateLimit-Window", retry_after)
+    return headers
+
+
 async def _http_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
     # HTTPException.detail is developer-authored (safe to surface). Preserve any
     # headers (e.g. WWW-Authenticate, Retry-After) the raising code attached.
     detail = exc.detail if isinstance(exc.detail, (str, list, dict)) else str(exc.detail)
+    headers = dict(getattr(exc, "headers", None) or {})
+    is_rate_limited = exc.status_code == 429
+    if is_rate_limited:
+        _rate_limit_headers(headers)
 
     # If the raiser already built an error envelope via error_body() — e.g.
     # require_feature() raising {"error": {"code": "feature_disabled", ...}} —
@@ -135,14 +149,19 @@ async def _http_handler(request: Request, exc: StarletteHTTPException) -> JSONRe
         return JSONResponse(
             status_code=exc.status_code,
             content=body,
-            headers=getattr(exc, "headers", None),
+            headers=headers or None,
         )
 
     message = detail if isinstance(detail, str) else "Request failed."
     return JSONResponse(
         status_code=exc.status_code,
-        content=error_body("http_error", message, _request_id(request), detail_compat=detail),
-        headers=getattr(exc, "headers", None),
+        content=error_body(
+            "rate_limited" if is_rate_limited else "http_error",
+            message,
+            _request_id(request),
+            detail_compat=detail,
+        ),
+        headers=headers or None,
     )
 
 

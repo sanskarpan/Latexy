@@ -43,7 +43,6 @@ from ..middleware.auth_middleware import (
 from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..middleware.entitlements import require_feature
 from ..services.api_key_service import api_key_service
-from ..services.compile_admission import QUEUE_KEY as COMPILE_ADMISSION_QUEUE_KEY
 from ..services.compile_admission import (
     CompileAdmissionDecision,
     release_compile_admission_async,
@@ -72,13 +71,11 @@ from ..services.trial_service import trial_service
 from ..utils.file_utils import validate_job_id
 from ..workers.ats_worker import submit_ats_scoring
 from ..workers.cleanup_worker import submit_expired_jobs_cleanup, submit_temp_files_cleanup
-from ..workers.finalization_arbiter import FinalizationOutcome, bounded_result_payload
-from ..workers.finalization_arbiter import request_cancel as request_cancel_finalization
+from ..workers.finalization_arbiter import bounded_result_payload
 from ..workers.job_lifecycle import (
     begin_dispatch_async,
     lifecycle_key,
     mark_dispatch_accepted_async,
-    request_cancel_async,
 )
 from ..workers.latex_worker import submit_latex_compilation
 from ..workers.llm_worker import submit_resume_optimization
@@ -434,11 +431,53 @@ class JobResultResponse(BaseModel):
     job_id: str
     result: Optional[Dict] = None
     error: Optional[str] = None
-    # Additive typed failure contract. Older clients can keep reading
-    # ``error``; newer ones can distinguish provider classes without parsing
-    # human-readable text.
+    # Typed terminal diagnostics.  The event stream and durable Compilation row
+    # already carried these; API clients previously only saw "Job failed".
     error_code: Optional[str] = None
     error_class: Optional[str] = None
+    error_message: Optional[str] = None
+    retryable: Optional[bool] = None
+
+
+_ERROR_CODE_CLASS = {
+    "latex_error": "engine",
+    "render_pass_failed": "engine",
+    "engine_read_escape": "engine",
+    "finalization_failed": "engine",
+    "invalid_watermark": "engine",
+    "compile_timeout": "timeout",
+    "pdf_too_large": "pdf_limit",
+    "pdf_storage_failure": "storage",
+    "output_unavailable": "storage",
+}
+
+
+def _terminal_error_fields(result_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Extract bounded, typed error metadata from a terminal result payload."""
+    if not isinstance(result_data, dict):
+        return {}
+    error_code = result_data.get("error_code")
+    if not isinstance(error_code, str) or not error_code:
+        error_code = None
+    error_class = result_data.get("error_class")
+    if not isinstance(error_class, str) or not error_class:
+        error_class = _ERROR_CODE_CLASS.get(error_code) if error_code else None
+    error_message = (
+        result_data.get("error_message")
+        or result_data.get("latex_error_line")
+        or result_data.get("error")
+    )
+    if not isinstance(error_message, str) or not error_message:
+        error_message = None
+    retryable = result_data.get("retryable")
+    if not isinstance(retryable, bool):
+        retryable = None
+    return {
+        "error_code": error_code,
+        "error_class": error_class,
+        "error_message": error_message,
+        "retryable": retryable,
+    }
 
 
 def _job_result_response_from_recovery(job_id: str, recovered: Dict[str, Any]) -> JobResultResponse:
@@ -448,17 +487,19 @@ def _job_result_response_from_recovery(job_id: str, recovered: Dict[str, Any]) -
     delivery_error = recovered.get("output_unavailable") is True
     result_data["success"] = recovered_success
     result_data["job_id"] = job_id
+    error_fields = _terminal_error_fields(result_data)
+    if recovered.get("error_code"):
+        error_fields["error_code"] = recovered["error_code"]
+    if recovered.get("error_class"):
+        error_fields["error_class"] = recovered["error_class"]
+    if recovered.get("error_message"):
+        error_fields["error_message"] = recovered["error_message"]
     return JobResultResponse(
         success=recovered_success,
         job_id=job_id,
         result=result_data if recovered_success or delivery_error else None,
         error=recovered.get("error"),
-        error_code=(
-            recovered.get("error_code") or result_data.get("error_code")
-            if not recovered_success
-            else None
-        ),
-        error_class=result_data.get("error_class") if not recovered_success else None,
+        **error_fields,
     )
 
 
@@ -2078,14 +2119,14 @@ async def get_job_result(
             )
         result_data = json.loads(raw)
         succeeded = result_data.get("success") is True
+        error_fields = _terminal_error_fields(result_data) if not succeeded else {}
 
         return JobResultResponse(
             success=succeeded,
             job_id=job_id,
             result=result_data if succeeded else None,
             error=None if succeeded else result_data.get("error"),
-            error_code=None if succeeded else result_data.get("error_code"),
-            error_class=None if succeeded else result_data.get("error_class"),
+            **error_fields,
         )
     except HTTPException:
         raise
@@ -2196,90 +2237,26 @@ async def cancel_job(
         # flag.  A worker that races this lock can no longer commit success and
         # then be refunded by cleanup.  If the arbiter is unavailable, fail
         # closed and leave the accepted job running with its receipt intact.
+        # The shared helper is idempotent: a repeat cancel returns the existing
+        # terminal state and never publishes a second terminal event.
         try:
-            db_cancel = await request_cancel_finalization(session=db, job_id=job_id)
-            await db.commit()
+            from ..services.job_cancellation import request_job_cancellation
+
+            cancellation = await request_job_cancellation(
+                db,
+                r,
+                job_id,
+                reason_code="cancelled",
+            )
         except Exception as exc:
-            await db.rollback()
             logger.error(
                 "Durable cancellation failed for %s",
                 sanitize_for_log(job_id),
                 extra={"error_type": type(exc).__name__},
             )
             raise HTTPException(status_code=503, detail="Cancellation temporarily unavailable") from None
-        if db_cancel in {
-            FinalizationOutcome.ALREADY_COMPLETED,
-            FinalizationOutcome.FAILED,
-            FinalizationOutcome.FENCED,
-        }:
-            terminal_message = (
-                "Job already completed"
-                if db_cancel is FinalizationOutcome.ALREADY_COMPLETED
-                else "Job already reached a terminal state"
-            )
-            return {"success": True, "message": terminal_message}
 
-        await r.set(f"latexy:job:{job_id}:cancel", "1", ex=3600)
-        # Queue-side lifecycle fencing makes cancellation atomic with worker
-        # admission. A running owner gets a cancellation request and retains
-        # the receipt until it publishes its terminal result; queued work is
-        # fenced immediately and cleanup can refund it safely.
-        await request_cancel_async(r, job_id)
-        # A compile that is still waiting for a pool slot may never start after
-        # cancellation. Releasing only the waiting entry keeps an already
-        # running worker's slot until its own terminal cleanup.
-        try:
-            if await r.zscore(COMPILE_ADMISSION_QUEUE_KEY, job_id) is not None:
-                await release_compile_admission_async(r, job_id)
-        except Exception:  # noqa: BLE001 - TTL prunes a missed release
-            pass
-
-        # A queued/unmetered worker may never start after the durable
-        # cancellation decision.  Materialize the terminal Redis snapshots
-        # now so polling/recovery does not leave the job at ``queued`` forever.
-        cancel_result = {"success": False, "job_id": job_id, "cancelled": True}
-        await r.set(
-            f"latexy:job:{job_id}:state",
-            json.dumps({"status": "cancelled", "stage": "cancelled", "percent": 100, "last_updated": time.time()}),
-            ex=_JOB_TTL,
-        )
-        await r.set(f"latexy:job:{job_id}:result", json.dumps(cancel_result), ex=_JOB_TTL)
-
-        # Publish provisional cancellation event so WebSocket clients
-        # get immediate feedback before the worker processes it.
-        # Write to the Redis Stream (for replay) AND publish to Pub/Sub (for live delivery).
-        event_id = str(uuid.uuid4())
-        seq_key = f"latexy:job:{job_id}:seq"
-        seq = await r.incr(seq_key)
-        await r.expire(seq_key, _JOB_TTL)
-
-        cancel_event = {
-            "event_id": event_id,
-            "job_id": job_id,
-            "timestamp": time.time(),
-            "sequence": seq,
-            "type": "job.cancelled",
-        }
-        payload_json = json.dumps(cancel_event)
-
-        stream_key = f"latexy:stream:{job_id}"
-        entry_id = await r.xadd(
-            stream_key,
-            {
-                "payload": payload_json,
-                "type": "job.cancelled",
-                "sequence": str(seq),
-                "event_id": event_id,
-            },
-            maxlen=10000,
-            approximate=True,
-        )
-        await r.expire(stream_key, _JOB_TTL)
-
-        ws_message = json.dumps({"type": "event", "event": cancel_event, "stream_id": entry_id})
-        await r.publish(f"latexy:events:{job_id}", ws_message)
-
-        return {"success": True, "message": "Cancellation requested"}
+        return cancellation.as_response()
 
     except HTTPException:
         raise
