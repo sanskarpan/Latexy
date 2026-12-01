@@ -473,7 +473,8 @@ jobs:
           tmpdir="$(mktemp -d)"
           trap 'rm -rf "$tmpdir"' EXIT
           curl --fail --silent --show-error --max-time 20 \
-            "$BACKEND_URL/config/entitlements?include_quotas=false" > "$tmpdir/feature-map.json"
+            "$BACKEND_URL/config/entitlements?include_quotas=false" \
+            | jq -e '{features: .features}' > "$tmpdir/feature-map.json"
           curl --fail --silent --show-error --max-time 20 \
             "$BACKEND_URL/templates/?category=presentation" > "$tmpdir/presentation-catalog.json"
           decision="$(python backend/scripts/verify_public_template_catalog.py \

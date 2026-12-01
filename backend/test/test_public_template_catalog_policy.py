@@ -32,7 +32,7 @@ def _template(template_id: str, name: str) -> dict:
 class PublicTemplateCatalogPolicyTests(unittest.TestCase):
     def test_disabled_feature_requires_hidden_empty_catalog(self) -> None:
         result = _POLICY.verify_public_template_catalog(
-            {"features": {"b05": False}},
+            {"features": {"b05": False}, "plan": "free", "plan_family": "free"},
             [],
             ["Source Template"],
             _BACKEND_ORIGIN,

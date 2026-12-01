@@ -113,7 +113,10 @@ def verify_public_template_catalog(
     normalized_expected_origin = _normalized_https_origin(expected_origin)
     if normalized_expected_origin is None:
         raise CatalogPolicyError("invalid_expected_backend_origin")
-    if not isinstance(feature_map, dict) or set(feature_map) != {"features"}:
+    if not isinstance(feature_map, dict) or "features" not in feature_map:
+        raise CatalogPolicyError("invalid_public_feature_map")
+    allowed_identity_keys = {"features", "plan", "plan_family", "plan_sku"}
+    if set(feature_map) - allowed_identity_keys:
         raise CatalogPolicyError("invalid_public_feature_map")
     features = feature_map.get("features")
     if not isinstance(features, dict) or not isinstance(features.get("b05"), bool):
