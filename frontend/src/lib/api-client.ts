@@ -3741,6 +3741,20 @@ export interface AdminIntegrationProvider {
   reconciliation: AdminIntegrationReconciliation
 }
 
+export interface AdminIntegrationConfiguration {
+  provider: AdminIntegrationProviderKey
+  status:
+    | 'configured'
+    | 'not_configured'
+    | 'incomplete_credentials'
+    | 'missing_callback'
+    | 'invalid_callback'
+  credentials_configured: boolean
+  callback_configured: boolean
+  callback_valid: boolean
+  callback_host: string | null
+}
+
 export interface AdminIntegrationsResponse {
   period: { start: string; end: string; days: number; timezone: string }
   filters: {
@@ -3750,6 +3764,7 @@ export interface AdminIntegrationsResponse {
   minimum_cohort_size: number
   summary: AdminIntegrationSummary
   providers: AdminIntegrationProvider[]
+  configuration: Record<string, AdminIntegrationConfiguration>
   reconciliation: {
     connection_rows_truncated: boolean
     event_rows_truncated: boolean
@@ -8933,12 +8948,6 @@ class ApiClient {
     }
   }
 
-  async getArtifactManifest(jobId: string, fingerprint?: string, signal?: AbortSignal) {
-    return this.request<import('@/lib/event-types').RenderArtifact | null>(`/download/${encodeURIComponent(jobId)}/preview/manifest`, {
-      signal, headers: fingerprint ? { 'X-Device-Fingerprint': fingerprint } : undefined,
-    })
-  }
-
   async getArtifactGeometry(jobId: string, artifactId: string, fingerprint?: string, signal?: AbortSignal) {
     return this.request<import('@/lib/resume-engine-types').ArtifactGeometry>(`/download/${encodeURIComponent(jobId)}/preview/${encodeURIComponent(artifactId)}/geometry`, {
       signal, headers: fingerprint ? { 'X-Device-Fingerprint': fingerprint } : undefined,
@@ -13210,10 +13219,6 @@ class ApiClient {
     return this.request('/github/disconnect', { method: 'DELETE' }, accountContext)
   }
 
-  async getResumeGitHubStatus(resumeId: string): Promise<GitHubResumeStatus> {
-    return this.request<GitHubResumeStatus>(`/github/resumes/${encodeURIComponent(resumeId)}/status`)
-  }
-
   async enableGitHubSync(resumeId: string, repoName = 'latexy-resumes'): Promise<GitHubResumeStatus> {
     return this.request<GitHubResumeStatus>(`/github/resumes/${encodeURIComponent(resumeId)}/enable`, {
       method: 'POST',
@@ -13304,10 +13309,6 @@ class ApiClient {
 
   async disconnectDropbox(accountContext?: AccountPreferenceRequestContext): Promise<{ success: boolean; message: string }> {
     return this.request('/dropbox/disconnect', { method: 'DELETE' }, accountContext)
-  }
-
-  async getResumeDropboxStatus(resumeId: string): Promise<DropboxResumeStatus> {
-    return this.request<DropboxResumeStatus>(`/dropbox/resumes/${encodeURIComponent(resumeId)}/status`)
   }
 
   async enableDropboxSync(resumeId: string): Promise<DropboxResumeStatus> {

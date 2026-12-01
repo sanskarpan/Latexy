@@ -1021,10 +1021,15 @@ class EntitlementService:
             from ..core.redis import get_redis_cache_client
 
             redis = await get_redis_cache_client()
-            for dimension in QUOTA_DIMENSIONS:
-                raw = await redis.get(
-                    f"latexy:quota:{dimension}:{user_id}:{periods[dimension]}"
-                )
+            keys = [
+                f"latexy:quota:{dimension}:{user_id}:{periods[dimension]}"
+                for dimension in QUOTA_DIMENSIONS
+            ]
+            # One MGET instead of six sequential reads; the entitlement snapshot
+            # is on every authenticated bootstrap and an outlier here stalls the
+            # whole workspace shell (FB-04).
+            values = await redis.mget(keys)
+            for dimension, raw in zip(QUOTA_DIMENSIONS, values or [], strict=False):
                 counts[dimension] = int(raw or 0)
         except Exception as exc:
             logger.warning(

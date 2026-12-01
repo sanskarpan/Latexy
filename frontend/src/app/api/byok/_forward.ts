@@ -34,7 +34,18 @@ export async function forwardError(
   try {
     const parsed = JSON.parse(raw) as { detail?: unknown; error?: unknown }
     const candidate = parsed.detail ?? parsed.error
-    if (typeof candidate === 'string') detail = candidate
+    if (typeof candidate === 'string') {
+      detail = candidate
+    } else if (candidate && typeof candidate === 'object') {
+      // The backend error envelope is {error:{code,message,...}}. Prefer the
+      // user-facing message over stringifying the whole payload.
+      const envelope = candidate as { error?: unknown; detail?: unknown }
+      const nested = envelope.error ?? envelope.detail
+      if (typeof nested === 'string') detail = nested
+      else if (nested && typeof nested === 'object' && typeof (nested as { message?: unknown }).message === 'string') {
+        detail = (nested as { message: string }).message
+      }
+    }
   } catch {
     // Non-JSON body (HTML error page, empty) — fall back to the raw text.
   }

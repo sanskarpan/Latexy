@@ -711,6 +711,15 @@ class TestAdminReport:
         )
         assert response.status_code == 200, response.text
         body = response.json()
+        assert set(body["configuration"]) == {
+            "github", "dropbox", "google_drive", "zotero", "mendeley"
+        }
+        for configuration in body["configuration"].values():
+            assert configuration["status"] in {
+                "configured", "not_configured", "incomplete_credentials",
+                "missing_callback", "invalid_callback",
+            }
+            assert "client_secret" not in json.dumps(configuration)
         providers = {row["provider"]: row for row in body["providers"]}
 
         github = providers["github"]

@@ -557,6 +557,92 @@ class AdminBillingService:
         await db.refresh(row)
         return _webhook_row(row)
 
+    async def acknowledge_unlinked_webhooks(
+        self,
+        db: AsyncSession,
+        *,
+        actor: AdminActor,
+        note: str,
+        older_than_hours: int = 168,
+        dry_run: bool = True,
+        provider: str = "dodo",
+        request=None,
+    ) -> dict[str, Any]:
+        """Acknowledge failed provider events that can never map to a local row.
+
+        Audit DODO-01 left deterministic mismatches (for example a test-mode
+        checkout that never existed in this environment) unacknowledged forever.
+        This action only selects failed events older than the retention window
+        whose resource has no local payment/subscription/refund link, so an
+        operator can clear the backlog without hiding a genuinely reconcilable
+        event. Dry-run is the default; acknowledgement never changes provider
+        state or grants access.
+        """
+        if older_than_hours < 24:
+            raise ValueError("older_than_hours must be at least 24")
+        normalized_note = " ".join(note.split())[:1000]
+        if not normalized_note:
+            raise ValueError("An acknowledgement note is required")
+
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=older_than_hours)
+        rows = list(
+            (
+                await db.execute(
+                    select(BillingWebhookEvent)
+                    .where(
+                        BillingWebhookEvent.provider == provider,
+                        BillingWebhookEvent.status == "failed",
+                        BillingWebhookEvent.acknowledged_at.is_(None),
+                        BillingWebhookEvent.received_at <= cutoff,
+                    )
+                    .order_by(BillingWebhookEvent.received_at.asc())
+                    .with_for_update()
+                )
+            ).scalars().all()
+        )
+        links = await _local_links(db, rows)
+        unlinked: list[BillingWebhookEvent] = []
+        for row in rows:
+            prefix = _webhook_prefix(row.event_type)
+            link = links.get(f"{prefix}:{row.event_resource_id}", {})
+            if not link.get("linked"):
+                unlinked.append(row)
+
+        event_ids = [row.id for row in unlinked]
+        if dry_run or not unlinked:
+            return {
+                "dry_run": dry_run,
+                "older_than_hours": older_than_hours,
+                "candidates": len(event_ids),
+                "acknowledged": 0,
+                "event_ids": event_ids,
+            }
+
+        now = datetime.now(timezone.utc)
+        for row in unlinked:
+            row.acknowledged_at = now
+            row.acknowledged_by = actor.user_id[:36]
+            row.acknowledgement_note = normalized_note
+        await record_admin_audit(
+            db,
+            actor=actor,
+            action="billing.webhook.bulk_acknowledge",
+            target_type="billing_webhook_batch",
+            target_id="unlinked",
+            reason=normalized_note,
+            before={"unacknowledged": len(event_ids)},
+            after={"acknowledged": len(event_ids), "event_ids": event_ids[:100]},
+            request=request,
+        )
+        await db.commit()
+        return {
+            "dry_run": False,
+            "older_than_hours": older_than_hours,
+            "candidates": len(event_ids),
+            "acknowledged": len(event_ids),
+            "event_ids": event_ids,
+        }
+
     async def reconcile_webhook(
         self,
         db: AsyncSession,

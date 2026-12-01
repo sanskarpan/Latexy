@@ -828,6 +828,8 @@ Config: `backend/app/core/celery_app.py` — task routes by module → queue; pr
 
 **Celery Beat schedule** (`celery_app.py:119-155`): `cleanup-expired-jobs` (3600s), `cleanup-temp-files` (1800s), `health-check` (300s), `weekly-digest-monday-9am` (crontab Mon 09:00), `comment-mention-delivery-recovery` (60s), `document-email-delivery-recovery` (60s), `tracker-notifications` (300s), and `sample-queue-depths` (20s, observability) — **8 schedule entries**. Modal defines seven deployed scheduled functions in `modal_app.py` (hourly cleanup, 30-minute temp cleanup, health, weekly digest, tracker notifications, comment-mention recovery, document-email recovery); this inventory does not claim deployment success.
 
+**Modal cadence note (CAD-01).** Celery beat is not deployed on Modal. `retention-due-previews` therefore runs inside the hourly cleanup (3600 s) instead of its 900 s beat cadence, and `sample_queue_depths` runs in the 1-minute recovery fan-out (60 s) instead of 20 s. The queue sample also measures Celery broker queues that are structurally empty on Modal, so it proves queue health only for non-Modal deployments.
+
 ## 8. External Integrations
 
 | Integration | Service file | SDK/transport | Used by |
