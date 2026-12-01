@@ -149,11 +149,24 @@ MAX_CHAT_FRAME_BYTES = 4 * 1024
 MAX_CHAT_TEXT_BYTES = 2 * 1024
 _CHAT_MESSAGES_PER_WINDOW = 20
 _CHAT_RATE_WINDOW_SECONDS = 10.0
+# The Redis-side limiter is a token bucket: the burst capacity equals the
+# configured window allowance, and tokens refill at the window rate.  A slow
+# relay therefore cannot stretch a burst past the window, because admission is
+# decided when the frame arrives rather than when it is processed.
+_CHAT_TOKEN_REFILL_PER_SECOND = _CHAT_MESSAGES_PER_WINDOW / _CHAT_RATE_WINDOW_SECONDS
+_CHAT_RATE_KEY_TTL_SECONDS = 60
 _CHAT_SEND_TIMEOUT_SECONDS = 2.0
 _CHAT_RATE_BACKEND_TIMEOUT_SECONDS = 1.0
 _CHAT_RATE_WARNING_INTERVAL_SECONDS = 60.0
 _MAX_LOCAL_CHAT_BUCKETS = 4096
 _chat_timestamps: dict[str, deque[float]] = {}
+
+# Short-lived per-socket authorization cache for best-effort chat fan-out and
+# chat ingress. Chat is never persisted, and every revocation path closes the
+# affected sockets (locally and through Redis Pub/Sub), so re-running the full
+# entitlement + database check for every recipient on every frame only adds
+# latency. Interactive Yjs frames keep their live per-frame check.
+_COLLAB_ACCESS_CACHE_TTL_SECONDS = 30.0
 
 # General per-connection frame budget for ALL collaboration frames, not just
 # chat.  The size cap alone allows a peer to force repeated 256 KiB reads and
@@ -166,12 +179,32 @@ _MAX_LOCAL_FRAME_BUCKETS = 4096
 # client_id → deque[(monotonic_timestamp, bytes)]
 _collab_frame_buckets: dict[str, deque[tuple[float, int]]] = {}
 _last_chat_rate_warning = float("-inf")
+# Token bucket shared by every API worker.  Redis TIME keeps the refill clock
+# consistent across processes.  ARGV: capacity, refill tokens/second, TTL.
 _CHAT_RATE_LUA = """
-local n = redis.call('INCR', KEYS[1])
-if n == 1 then
-  redis.call('EXPIRE', KEYS[1], ARGV[1])
+local capacity = tonumber(ARGV[1])
+local refill = tonumber(ARGV[2])
+local ttl = tonumber(ARGV[3])
+local clock = redis.call('TIME')
+local now = tonumber(clock[1]) + tonumber(clock[2]) / 1000000
+local state = redis.call('HMGET', KEYS[1], 'tokens', 'updated')
+local tokens = tonumber(state[1])
+local updated = tonumber(state[2])
+if tokens == nil or updated == nil then
+  tokens = capacity
+  updated = now
 end
-return n
+local elapsed = now - updated
+if elapsed < 0 then elapsed = 0 end
+tokens = math.min(capacity, tokens + elapsed * refill)
+local allowed = 0
+if tokens >= 1 then
+  tokens = tokens - 1
+  allowed = 1
+end
+redis.call('HSET', KEYS[1], 'tokens', tostring(tokens), 'updated', tostring(now))
+redis.call('EXPIRE', KEYS[1], ttl)
+return allowed
 """
 _EMAIL_LIKE_LABEL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 _BIDI_LABEL_CONTROLS = frozenset({"\u202a", "\u202b", "\u202c", "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069"})
@@ -366,11 +399,18 @@ async def _chat_user_rate_allowed(
         redis = await asyncio.wait_for(
             get_redis_client(), timeout=_CHAT_RATE_BACKEND_TIMEOUT_SECONDS
         )
-        count = await asyncio.wait_for(
-            redis.eval(_CHAT_RATE_LUA, 1, key, int(_CHAT_RATE_WINDOW_SECONDS)),
+        allowed = await asyncio.wait_for(
+            redis.eval(
+                _CHAT_RATE_LUA,
+                1,
+                key,
+                _CHAT_MESSAGES_PER_WINDOW,
+                _CHAT_TOKEN_REFILL_PER_SECOND,
+                _CHAT_RATE_KEY_TTL_SECONDS,
+            ),
             timeout=_CHAT_RATE_BACKEND_TIMEOUT_SECONDS,
         )
-        return int(count) <= _CHAT_MESSAGES_PER_WINDOW
+        return int(allowed) == 1
     except Exception as exc:
         # Redis is not required for ordinary Yjs traffic. If unavailable, use
         # a capped user/resume guard and never retain unbounded local state.
@@ -448,6 +488,9 @@ class CollabRoom:
         # Maps client_id → (websocket, user_info)
         self._clients: Dict[str, Tuple[WebSocket, dict]] = {}
         self._access_checks: Dict[str, AccessCheck] = {}
+        # client_id → (monotonic_checked_at, allowed). Populated only by
+        # bounded chat delivery; every membership change clears the entry.
+        self._access_cache: Dict[str, Tuple[float, bool]] = {}
         self._lock = asyncio.Lock()
 
     # ── Connection management ─────────────────────────────────────────────
@@ -458,6 +501,7 @@ class CollabRoom:
     ) -> None:
         async with self._lock:
             self._clients[client_id] = (ws, user_info)
+            self._access_cache.pop(client_id, None)
             if access_check is not None:
                 self._access_checks[client_id] = access_check
 
@@ -465,20 +509,37 @@ class CollabRoom:
         async with self._lock:
             self._clients.pop(client_id, None)
             self._access_checks.pop(client_id, None)
+            self._access_cache.pop(client_id, None)
 
-    async def has_access(self, client_id: str) -> bool:
+    async def invalidate_access(self, client_id: str) -> None:
+        """Drop one cached allow decision after an authorization change."""
+        self._access_cache.pop(client_id, None)
+
+    async def has_access(self, client_id: str, *, max_age: float = 0.0) -> bool:
         """Revalidate an HTTP-admitted socket before incoming or outgoing data.
 
         The transport supplies the current ACL/capability check at admission.
         Standalone internal rooms may omit it; all websocket connections install
-        one. Do not cache an allow decision across frames or Redis broadcasts.
+        one. The default (``max_age=0``) is a live check for every Yjs frame.
+        Best-effort chat paths may pass a short ``max_age`` so a burst does not
+        repeat entitlement + database work for every recipient; membership
+        changes and the revocation paths drop the cached entry immediately.
         """
+        now = time.monotonic()
+        if max_age > 0:
+            cached = self._access_cache.get(client_id)
+            if cached is not None and now - cached[0] < max_age:
+                return cached[1]
+
         async with self._lock:
             entry = self._clients.get(client_id)
             check = self._access_checks.get(client_id)
         if entry is None:
+            self._access_cache.pop(client_id, None)
             return False
         if check is None:
+            if max_age > 0:
+                self._access_cache[client_id] = (now, True)
             return True
         try:
             access = await check()
@@ -487,7 +548,14 @@ class CollabRoom:
         # Keep boolean callbacks supported, but never mistake a non-allow
         # result (including a role change) for truthy authorization.
         if access is True or access is CollabAccess.ALLOWED:
+            if max_age > 0:
+                async with self._lock:
+                    # Do not resurrect a decision for a socket that left while
+                    # the authorization check was in flight.
+                    if client_id in self._clients:
+                        self._access_cache[client_id] = (now, True)
             return True
+        self._access_cache.pop(client_id, None)
         await self.remove(client_id)
         role_changed = access is CollabAccess.ROLE_CHANGED
         reason = "Role changed" if role_changed else "Collaboration is unavailable"
@@ -574,7 +642,8 @@ class CollabRoom:
             snapshot = list(self._clients.items())
 
         if timeout is None:
-            # Preserve ordered, sequential delivery for Yjs frames.
+            # Preserve ordered, sequential delivery for Yjs frames, including
+            # a live authorization check for every recipient.
             dead: list[str] = []
             for cid, (ws, _) in snapshot:
                 if cid == exclude:
@@ -588,7 +657,14 @@ class CollabRoom:
         else:
             async def send_bounded(cid: str, ws: WebSocket) -> Optional[str]:
                 try:
-                    if not await asyncio.wait_for(self.has_access(cid), timeout=timeout):
+                    # This is the best-effort chat path. Revalidating every
+                    # recipient on every frame dominated chat latency; a short
+                    # cache keeps interactive relay fast while revocation
+                    # notifications still close sockets immediately.
+                    if not await asyncio.wait_for(
+                        self.has_access(cid, max_age=_COLLAB_ACCESS_CACHE_TTL_SECONDS),
+                        timeout=timeout,
+                    ):
                         return cid
                     await asyncio.wait_for(ws.send_bytes(data), timeout=timeout)
                 except asyncio.TimeoutError:
@@ -942,6 +1018,8 @@ async def handle_collab_message(
     chat_user_id: Optional[str] = None,
     chat_sender_label: Optional[str] = None,
     chat_access_check: Optional[Callable[[], Awaitable[bool]]] = None,
+    chat_rate_checked: bool = False,
+    chat_access_cache_ttl: float = 0.0,
     document_write_check: Optional[Callable[[], Awaitable[bool]]] = None,
 ) -> None:
     """
@@ -959,11 +1037,17 @@ async def handle_collab_message(
     invoked only after strict parsing and rate limiting. ``chat_authorized`` is
     an explicit internal/test override; ``None`` preserves the room-member
     assumption for internal callers, while ``False`` fails closed.
+    ``chat_rate_checked`` is set by the socket route when the token bucket
+    already admitted the frame at ingress, so the relay worker does not charge
+    the same message twice. ``chat_access_cache_ttl`` applies only to chat
+    frames and lets a burst reuse one authorization decision per socket.
     """
     if not data:
         return
 
-    if not await room.has_access(client_id):
+    chat_frame = is_chat_frame(data)
+    access_max_age = chat_access_cache_ttl if chat_frame and chat_access_cache_ttl > 0 else 0.0
+    if not await room.has_access(client_id, max_age=access_max_age):
         return
 
     # Bound per-frame size to prevent a single peer from flooding Redis / peers
@@ -1058,7 +1142,9 @@ async def handle_collab_message(
             # Do not echo malformed input or include it in logs.  Dropping it
             # keeps the extension safe for clients that send arbitrary frames.
             return
-        if not await _chat_user_rate_allowed(resume_id, client_id, chat_user_id):
+        if not chat_rate_checked and not await _chat_user_rate_allowed(
+            resume_id, client_id, chat_user_id
+        ):
             await room.send_to(
                 client_id,
                 _build_permission_denied(
