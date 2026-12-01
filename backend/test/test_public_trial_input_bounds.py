@@ -320,7 +320,7 @@ async def test_trial_status_rejects_unbounded_fingerprint_before_db_write(
 def test_existing_analytics_contract_rejects_the_same_untrusted_shapes() -> None:
     with pytest.raises(ValueError):
         analytics_routes.EventTrackingRequest(
-            event_type="page_view", metadata={"blob": "x" * 5_000}
+            event_type="signup", metadata={"blob": "x" * 5_000}
         )
 
     nested: dict[str, Any] = {}
@@ -331,7 +331,7 @@ def test_existing_analytics_contract_rejects_the_same_untrusted_shapes() -> None
         current = child
 
     with pytest.raises(ValueError):
-        analytics_routes.EventTrackingRequest(event_type="page_view", metadata=nested)
+        analytics_routes.EventTrackingRequest(event_type="signup", metadata=nested)
 
 
 def test_metadata_depth_size_and_unicode_boundaries_are_explicit() -> None:
@@ -339,29 +339,29 @@ def test_metadata_depth_size_and_unicode_boundaries_are_explicit() -> None:
     for _ in range(4):
         exact_depth_five = {"child": exact_depth_five}
     assert analytics_routes.EventTrackingRequest(
-        event_type="page_view", metadata=exact_depth_five
+        event_type="signup", metadata=exact_depth_five
     ).metadata == exact_depth_five
 
     too_deep: Any = "ok"
     for _ in range(5):
         too_deep = {"child": too_deep}
     with pytest.raises(ValueError, match="maximum depth"):
-        analytics_routes.EventTrackingRequest(event_type="page_view", metadata=too_deep)
+        analytics_routes.EventTrackingRequest(event_type="signup", metadata=too_deep)
 
     exact_size = {"x": "a" * 4087}
     assert len(json.dumps(exact_size).encode("utf-8")) == analytics_routes._MAX_METADATA_BYTES
     assert analytics_routes.EventTrackingRequest(
-        event_type="page_view", metadata=exact_size
+        event_type="signup", metadata=exact_size
     ).metadata == exact_size
     with pytest.raises(ValueError, match="maximum allowed size"):
         analytics_routes.EventTrackingRequest(
-            event_type="page_view", metadata={"x": "a" * 4088}
+            event_type="signup", metadata={"x": "a" * 4088}
         )
 
     unicode_payload = {"x": "é" * 682}
     assert len(json.dumps(unicode_payload).encode("utf-8")) > analytics_routes._MAX_METADATA_BYTES
     with pytest.raises(ValueError, match="maximum allowed size"):
-        analytics_routes.EventTrackingRequest(event_type="page_view", metadata=unicode_payload)
+        analytics_routes.EventTrackingRequest(event_type="signup", metadata=unicode_payload)
 
 
 def test_public_trial_serializer_recursion_is_reported_as_validation_error() -> None:
@@ -430,7 +430,7 @@ async def test_analytics_metadata_requires_finite_nested_numbers(
 ) -> None:
     status, body, db = await _post_analytics_event(
         {
-            "event_type": "page_view",
+            "event_type": "signup",
             "metadata": {
                 "nested": {"value": value},
                 "token": "synthetic-token-secret",

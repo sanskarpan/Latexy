@@ -748,6 +748,14 @@ class EntitlementService:
         return {
             "features": {f.key: self._decide(blob, f.key, plan, role) for f in FEATURE_REGISTRY},
             "available": available,
+            # The effective identity properties drive analytics segmentation.
+            # ``plan`` is the concrete SKU (or None while unavailable), while
+            # ``plan_family`` is the stable free/basic/pro/byok/team bucket the
+            # frontend and PostHog person property use. A failed lookup keeps
+            # both unset instead of inventing a plan.
+            "role": role,
+            "plan": plan,
+            "plan_family": resolve_plan_family(plan),
         }
 
     async def effective_features(self, user: Any, db: AsyncSession | None = None) -> dict[str, bool]:
