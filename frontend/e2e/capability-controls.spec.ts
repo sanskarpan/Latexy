@@ -113,28 +113,36 @@ test('admin child controls preserve inventory counts and use independent global,
   await expect(row).toContainText(`Requires: ${catalog.find(feature => feature.key === 'd14')!.label} → ai_writing`)
 })
 
-test('editor gates optional keyboard and toolbar features while preserving source and manual compile', async ({ page }, testInfo) => {
+test('editor keeps local keyboard and toolbar features always on while preserving source and manual compile', async ({ page }, testInfo) => {
   const core = { c01: true, c05: true, compile: true }
   const f = await fixture(page); f.setFeatures(core)
   await page.goto(`/workspace/${ID}/edit`)
   await expect.poll(() => page.evaluate(() => (window as any).__latexyMonacoEditor?.getValue()), { timeout: 60_000 }).toBe(SOURCE)
   await expect(page.getByRole('button', { name: 'Compile', exact: true })).toBeEnabled()
-  await expect(page.getByRole('button', { name: 'Auto-compile on change', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('combobox', { name: 'Editor keybindings' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'LaTeX search presets' })).toHaveCount(0)
+  // c03/c04/c06 are local editor state and are reviewed as always-on
+  // baselines; omitting them from the entitlement payload must not hide them.
+  await expect(page.getByRole('button', { name: 'Auto-compile on change', exact: true })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Editor keybindings' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'LaTeX search presets' })).toBeVisible()
   await page.evaluate(() => (window as any).__latexyMonacoEditor.focus()); await page.keyboard.press('Control+f')
-  await expect(page.locator('.find-widget.visible')).toHaveCount(0)
-  f.setFeatures({ ...core, c03: true, c04: true, c06: true }); await f.refresh()
+  await expect(page.locator('.find-widget.visible')).toBeVisible(); await page.keyboard.press('Escape')
+  // A stale or malformed payload that explicitly revokes a non-gateable
+  // baseline cannot remove the local controls either.
+  f.setFeatures({ ...core, c03: false, c04: false, c06: false }); await f.refresh()
   await expect(page.getByRole('button', { name: 'LaTeX search presets' })).toBeVisible()
   await expect(page.getByRole('combobox', { name: 'Editor keybindings' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Auto-compile on change', exact: true })).toBeVisible()
   await page.evaluate(() => (window as any).__latexyMonacoEditor.focus()); await page.keyboard.press('Control+f')
   await expect(page.locator('.find-widget.visible')).toBeVisible(); await page.keyboard.press('Escape')
+  // A failed entitlements fetch still fails closed for gateable compile
+  // admission while preserving the source and the always-on local controls.
   f.fail(); await f.refresh()
   await expect(page.getByRole('button', { name: 'Auto-compile on change', exact: true })).toHaveCount(0)
   expect(await page.evaluate(() => (window as any).__latexyMonacoEditor.getValue())).toBe(SOURCE)
   await expect(page.getByRole('button', { name: 'Compile', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'LaTeX search presets' })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Editor keybindings' })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('capability-editor.png'), fullPage: true })
 })
 

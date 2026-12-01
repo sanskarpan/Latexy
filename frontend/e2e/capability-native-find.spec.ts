@@ -5,9 +5,9 @@ const ID = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee'
 const SOURCE = '\\documentclass{article}\n\\begin{document}\nSearchable text. Searchable text.\n\\end{document}'
 
 test.use({ serviceWorkers: 'block' })
-test('native find palette, selection shortcuts and stale actions respect capability revocation', async ({ page }) => {
+test('native find palette and selection shortcuts stay available as always-on local editor capabilities', async ({ page }) => {
   const core = { c01: true, c05: true, compile: true }
-  let features: Record<string, boolean> = core
+  let features: Record<string, boolean> = { ...core, c03: false }
   await page.addInitScript(() => { localStorage.setItem('latexy_auto_compile', 'false'); localStorage.setItem('latexy_onboarding_completed', 'true') })
   await page.route('**/*', async route => {
     const url = new URL(route.request().url()); const path = url.pathname
@@ -30,24 +30,23 @@ test('native find palette, selection shortcuts and stale actions respect capabil
   await expect.poll(() => page.evaluate(() => (window as any).__latexyMonacoEditor?.getValue()), { timeout: 60_000 }).toBe(SOURCE)
 
   const visibleFindActions = () => page.evaluate(() => (window as any).__latexyMonacoEditor.getSupportedActions().filter((action: { id: string }) => /(?:actions\.find|MatchFindAction|SelectionMatchFindAction|startFindReplaceAction)/.test(action.id)).map((action: { id: string }) => action.id))
-  await expect.poll(visibleFindActions).toEqual([])
+  // Find/replace is local editor state and is reviewed as an always-on
+  // baseline; neither omission nor an explicit false can revoke it.
+  await expect.poll(async () => (await visibleFindActions()).length).toBeGreaterThan(0)
   await page.evaluate(() => (window as any).__latexyMonacoEditor.focus())
   await page.keyboard.press('Control+F3')
   await page.keyboard.press('F3')
-  await expect(page.locator('.find-widget.visible')).toHaveCount(0)
   await page.evaluate(() => (window as any).__latexyMonacoEditor.getAction('actions.find').run())
-  await expect(page.locator('.find-widget.visible')).toHaveCount(0)
+  await expect(page.locator('.find-widget.visible')).toBeVisible()
+  await page.keyboard.press('Escape')
 
-  features = { ...core, c03: true }
+  features = { ...core }
   await page.evaluate(() => window.dispatchEvent(new Event('latexy:entitlements-updated')))
   await expect.poll(async () => (await visibleFindActions()).length).toBeGreaterThan(0)
   await page.evaluate(() => (window as any).__latexyMonacoEditor.getAction('actions.find').run())
   await expect(page.locator('.find-widget.visible')).toBeVisible()
+  await page.keyboard.press('Escape')
 
-  features = { ...core }
-  await page.evaluate(() => window.dispatchEvent(new Event('latexy:entitlements-updated')))
-  await expect(page.locator('.find-widget.visible')).toHaveCount(0)
-  await expect.poll(visibleFindActions).toEqual([])
   expect(await page.evaluate(() => (window as any).__latexyMonacoEditor.getValue())).toBe(SOURCE)
   await expect(page.getByRole('button', { name: 'Compile', exact: true })).toBeEnabled()
 })
