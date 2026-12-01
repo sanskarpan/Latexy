@@ -253,6 +253,11 @@ export default function SubscriptionManager({ authToken, billingStatus, checkout
             which explains why paid plans are unavailable and is unrelated to
             why this user is currently on Free. */}
         <p className="mt-1 text-sm text-fg-2">You&apos;re currently on the Free plan.</p>
+        {subscription?.trial?.used && !subscription.trial.active && subscription.trial.endsAt && (
+          <p className="mt-1 text-xs text-fg-3">
+            Your trial ended on {new Date(subscription.trial.endsAt).toLocaleDateString()}.
+          </p>
+        )}
         {subscription?.trial?.conversionPrompt.visible && (
           <p role="status" className="mt-3 rounded-[var(--radius-md)] border border-warn/30 bg-warn/10 p-3 text-sm text-warn">
             {subscription.trial.conversionPrompt.message}
@@ -280,6 +285,9 @@ export default function SubscriptionManager({ authToken, billingStatus, checkout
 
   const trialActive = Boolean(subscription.trial?.active)
   const cancellationScheduled = subscription.status === 'cancel_scheduled'
+  // Trials use their own end timestamp; currentPeriodEnd can describe the
+  // first paid term after conversion or be absent on a server-granted trial.
+  const trialEndsAt = subscription.trial?.endsAt ?? subscription.currentPeriodEnd
   const statusClass =
     subscription.status === 'active' && !trialActive
       ? 'text-ok border-ok/30 bg-ok/10'
@@ -295,12 +303,12 @@ export default function SubscriptionManager({ authToken, billingStatus, checkout
       </div>
 
       <div className="mt-2 text-sm text-fg-2">
-        {subscription.currentPeriodEnd
-          ? trialActive
-            ? `Trial ends on ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`
-            : `${cancellationScheduled || ['past_due', 'on_hold'].includes(subscription.status) ? 'Access until' : 'Renews on'} ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`
-          : trialActive
-            ? 'Trial end date unavailable'
+        {trialActive
+          ? trialEndsAt
+            ? `Trial ends on ${new Date(trialEndsAt).toLocaleDateString()}`
+            : 'Trial end date unavailable'
+          : subscription.currentPeriodEnd
+            ? `${cancellationScheduled || ['past_due', 'on_hold'].includes(subscription.status) ? 'Access until' : 'Renews on'} ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`
             : 'No renewal date'}
       </div>
 

@@ -27,6 +27,19 @@ describe('end-of-cycle subscription cancellation', () => {
     expect(MANAGER_SOURCE).toContain("trialActive ? 'Trial'")
   })
 
+  test('trial dates come from trial fields and expired trials are not renewals', () => {
+    expect(MANAGER_SOURCE).toContain(
+      'const trialEndsAt = subscription.trial?.endsAt ?? subscription.currentPeriodEnd',
+    )
+    expect(MANAGER_SOURCE).toContain(
+      '`Trial ends on ${new Date(trialEndsAt).toLocaleDateString()}`',
+    )
+    expect(MANAGER_SOURCE).toContain(
+      'Your trial ended on {new Date(subscription.trial.endsAt).toLocaleDateString()}.',
+    )
+    expect(MANAGER_SOURCE).toContain('subscription?.trial?.conversionPrompt.visible')
+  })
+
   test('scheduled subscriptions cannot submit another cancel or plan change', () => {
     expect(MANAGER_SOURCE).toContain('!billingStatus?.available || cancellationScheduled')
     expect(MANAGER_SOURCE).toContain("subscription.status === 'active' && subscription.subscriptionId")

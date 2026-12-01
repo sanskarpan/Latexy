@@ -48,6 +48,16 @@ def test_plan_cutoffs_match_pricing_copy():
     assert history_retention_cutoff("team", now=now) == now - timedelta(days=365)
 
 
+def test_plan_history_purge_is_scheduled_on_the_cleanup_queue():
+    """Copy-only retention regressed once; the daily purge must stay wired."""
+    from app.core.celery_app import celery_app
+
+    entry = celery_app.conf.beat_schedule["plan-history-retention"]
+    assert entry["task"] == "app.workers.history_retention_worker.purge_plan_history_task"
+    assert entry["options"]["queue"] == "cleanup"
+    assert entry["schedule"] == 86400.0
+
+
 @pytest.mark.asyncio
 async def test_read_path_hides_rows_outside_the_effective_window(client, db_session, auth_headers):
     user_id = await _user_id(db_session, auth_headers)
@@ -116,4 +126,74 @@ async def test_purge_deletes_free_history_and_only_expired_paid_history(
     # The document source is never deleted by history retention.
     assert await db_session.scalar(
         text("SELECT count(*) FROM resumes WHERE id = :id"), {"id": free_resume}
+    ) == 1
+
+
+async def _set_trial_billing(db, user_id: str, *, trial_end):
+    subscription_id = str(uuid4())
+    await db.execute(
+        text(
+            "INSERT INTO subscriptions (id, user_id, provider, plan_id, status, current_period_end) "
+            "VALUES (:id, :user_id, 'dodo', 'pro', 'trialing', :trial_end)"
+        ),
+        {"id": subscription_id, "user_id": user_id, "trial_end": trial_end},
+    )
+    await db.execute(
+        text(
+            "UPDATE users SET subscription_plan='pro', subscription_status='trialing', "
+            "subscription_id=:sub_id, trial_used=true, trial_plan='pro', "
+            "trial_started_at=:started, trial_ends_at=:trial_end WHERE id=:id"
+        ),
+        {
+            "id": user_id, "sub_id": subscription_id,
+            "started": datetime.now(timezone.utc) - timedelta(days=2),
+            "trial_end": trial_end,
+        },
+    )
+    await db.commit()
+
+
+async def _resume_id(client, headers) -> str:
+    response = await client.post(
+        "/resumes/", headers=headers,
+        json={"title": "Trial retention resume", "latex_content": "source"},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_expired_trial_is_purged_at_free_retention(client, db_session, auth_headers):
+    user_id = await _user_id(db_session, auth_headers)
+    resume_id = await _resume_id(client, auth_headers)
+    await _set_trial_billing(
+        db_session, user_id, trial_end=datetime.now(timezone.utc) - timedelta(days=1),
+    )
+    await _optimization(db_session, user_id, resume_id, age_days=2)
+
+    result = await purge_expired_history(
+        db_session, user_limit=20, batch_limit=50, only_user_ids=[user_id],
+    )
+    assert result["deleted"] == 1
+    assert result["by_plan"]["free"] == 1
+    assert await db_session.scalar(
+        text("SELECT count(*) FROM optimizations WHERE user_id = :id"), {"id": user_id}
+    ) == 0
+
+
+@pytest.mark.asyncio
+async def test_active_trial_retains_the_paid_history_window(client, db_session, auth_headers):
+    user_id = await _user_id(db_session, auth_headers)
+    resume_id = await _resume_id(client, auth_headers)
+    await _set_trial_billing(
+        db_session, user_id, trial_end=datetime.now(timezone.utc) + timedelta(days=5),
+    )
+    await _optimization(db_session, user_id, resume_id, age_days=100)
+
+    result = await purge_expired_history(
+        db_session, user_limit=20, batch_limit=50, only_user_ids=[user_id],
+    )
+    assert result["deleted"] == 0
+    assert await db_session.scalar(
+        text("SELECT count(*) FROM optimizations WHERE user_id = :id"), {"id": user_id}
     ) == 1
