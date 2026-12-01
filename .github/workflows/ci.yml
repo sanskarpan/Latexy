@@ -336,15 +336,12 @@ jobs:
           PY
 
       - name: Run tests
-        # Starlette's synchronous TestClient portals can surface a late GC
-        # warning from an already-disposed loop. Keep unraisable warnings
-        # fatal, but ignore only that known cross-loop message.
+        # Test-portal/socket teardown warnings are filtered narrowly in
+        # backend/pytest.ini; other unraisable warnings stay fatal there.
         run: >-
           uv run pytest --tb=short -q
           -W error::ResourceWarning
           -W error::RuntimeWarning
-          -W error::pytest.PytestUnraisableExceptionWarning
-          -W "ignore:Task <Task pending name=:pytest.PytestUnraisableExceptionWarning"
 
       - name: Retain feature-control integration evidence
         if: ${{ always() }}
