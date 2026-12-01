@@ -307,6 +307,14 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
             )
         return signals
 
+    async def email_delivery() -> list[dict[str, Any]]:
+        # Reputation guardrails for the transactional stream. The service
+        # computes aggregate-only rates from signed provider events; no
+        # recipient addresses, subjects or payloads enter an alert.
+        from .email_health_service import email_alert_signals
+
+        return await email_alert_signals(db, now)
+
     async def redis_capacity() -> dict[str, Any] | None:
         # The public health snapshot is already cached (5 minutes) and returns
         # aggregate provider data only. Surface warning/critical/blind states in
@@ -343,6 +351,7 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
         ("billing.past_due", past_due),
         ("billing.dunning_recovery", dunning_recovery),
         ("billing.plan_health", plan_health),
+        ("email.delivery", email_delivery),
         ("jobs.stuck", stuck_jobs),
         ("queue.backlog", queue_backlog),
         ("spend.caps", spend_signals),
