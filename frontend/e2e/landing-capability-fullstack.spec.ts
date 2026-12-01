@@ -96,7 +96,7 @@ async function setGlobalFeature(
         `${backend}/admin/entitlements/kill-switch/${key}`,
         {
             headers,
-            data: { enabled, reason: 'Synthetic landing capability test' },
+            data: { disabled: !enabled, reason: 'Synthetic landing capability test' },
         }
     )
     expect(response.status(), await response.text()).toBe(200)

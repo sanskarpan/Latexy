@@ -47,7 +47,7 @@ async function setGlobal(
   enabled: boolean,
 ) {
   const response = await context.request.patch(`${backend}/admin/entitlements/kill-switch/${key}`, {
-    headers, data: { enabled, reason: 'Synthetic B07 export test change' },
+    headers, data: { disabled: !enabled, reason: 'Synthetic B07 export test change' },
   })
   expect(response.status(), await response.text()).toBe(200)
 }
