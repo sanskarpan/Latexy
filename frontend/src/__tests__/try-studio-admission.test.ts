@@ -310,7 +310,7 @@ describe('Studio composite admission controls', () => {
   })
 
   it.each(['handleAutoCompile', 'handleSyncToSource', 'handleSourceToPdf', 'handlePdfToSource', 'handleExplainError', 'handleScrapeUrl', 'handleTrimToOnePage', 'handleRunDeepAnalysis'])('blocks retained %s callbacks before side effects after A09 revocation', async (name) => {
-    const action = execute(initializer(name), { useCallback: (fn: unknown) => fn, canRef: { current: (key: string) => key !== 'a09' }, isDesktop: true, editorMode: 'source', jumpToSourceLine: vi.fn(), setSourceSyncLine: vi.fn(), setSourceSyncRequestId: vi.fn(), cursorLine: 4, pdfSyncReady: true, pdfSelection: { line: 4 }, handleSyncToSource: vi.fn(), isProcessing: false, isSubmitting: false, resolvedSession: null, trialStatus: {}, effectiveCanRun: true, jobUrl: 'url', isScraping: false, latexContent: 'source', jobDescription: '', TRIM_INSTRUCTION: '', trialBlocked: false, notifyTrialBlocked: vi.fn(), setExplainerLine: vi.fn() })
+    const action = execute(initializer(name), { useCallback: (fn: unknown) => fn, isAccountAdmissionCurrent: () => true, canRef: { current: (key: string) => key !== 'a09' }, isDesktop: true, editorMode: 'source', jumpToSourceLine: vi.fn(), setSourceSyncLine: vi.fn(), setSourceSyncRequestId: vi.fn(), cursorLine: 4, pdfSyncReady: true, pdfSelection: { line: 4 }, handleSyncToSource: vi.fn(), isProcessing: false, isSubmitting: false, resolvedSession: null, trialStatus: {}, effectiveCanRun: true, jobUrl: 'url', isScraping: false, latexContent: 'source', jobDescription: '', TRIM_INSTRUCTION: '', trialBlocked: false, notifyTrialBlocked: vi.fn(), setExplainerLine: vi.fn() })
     await action('source')
   })
 })

@@ -88,6 +88,7 @@ function harness() {
     recoveredDraftBaseline, resolveResumeKind,
     Error, AbortController, performance, TextEncoder, navigator: { onLine: true }, shouldSubmitInitialPreview,
     useCallback: (callback: (...args: never[]) => unknown) => callback,
+    isAccountAdmissionCurrent: () => true,
     isCurrentAcceptedPreviewRecovery, isMatchingAcceptedArtifact, resolveCurrentAcceptedPreviewRecovery, sha256Bytes,
     resumeContentRevisionRef: { current: null },
     offlinePdfIdentityRef: { current: { ownerId: 'owner-A', resumeId: 'resume-A', generation: 1 } },

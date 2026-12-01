@@ -241,15 +241,15 @@ export default function TryPage() {
   if (previewRequestIdentityRef.current.accountIdentity !== previewAccountIdentity) {
     previewRequestIdentityRef.current = { accountIdentity: previewAccountIdentity }
   }
+  const activeJobAtRenderRef = useRef(activeJobId)
+  activeJobAtRenderRef.current = activeJobId
   // AccountContentBoundary remounts children on account changes, so the local
   // ref above can be frozen in the retired component. The boundary authority
   // also retires the old admission, including A -> B -> A, before a late
   // response can mutate state or show a success toast.
-  const isPreviewAdmissionCurrent = useCallback((identityAtStart: object) =>
-    previewRequestIdentityRef.current === identityAtStart && (accountScope?.isCurrent() ?? true),
+  const isAccountAdmissionCurrent = useCallback(() =>
+    accountScope?.isCurrent() ?? true,
   [accountScope])
-  const activeJobAtRenderRef = useRef(activeJobId)
-  activeJobAtRenderRef.current = activeJobId
 
   const previewAccountRef = useRef(previewAccountIdentity)
   useEffect(() => {
@@ -562,7 +562,7 @@ export default function TryPage() {
                 optimization_level: 'balanced',
                 device_fingerprint: trialStatus.fingerprint,
               })
-        if (!isPreviewAdmissionCurrent(identityAtStart)) return null
+        if (previewRequestIdentityRef.current !== identityAtStart || !isAccountAdmissionCurrent()) return null
         if (!response.success || !response.job_id) throw new Error(response.message || 'Failed to submit job')
         if (mode === 'compile') editorRef.current?.markAutoCompileCompiled?.(currentContent)
         setActiveJobId(response.job_id)
@@ -571,11 +571,11 @@ export default function TryPage() {
         toast.success(mode === 'combined' ? 'Optimization started. Your resume stays unchanged until you apply it.' : 'Job submitted.')
         return response.job_id
       } catch (error) {
-        if (!isPreviewAdmissionCurrent(identityAtStart)) return null
+        if (previewRequestIdentityRef.current !== identityAtStart || !isAccountAdmissionCurrent()) return null
         toast.error(previewErrorMessage(error, editorMode === 'pdf'))
         return null
       } finally {
-        if (isPreviewAdmissionCurrent(identityAtStart)) setIsSubmitting(false)
+        if (previewRequestIdentityRef.current === identityAtStart && isAccountAdmissionCurrent()) setIsSubmitting(false)
       }
     })
   }
@@ -585,7 +585,7 @@ export default function TryPage() {
     const identityAtStart = previewRequestIdentityRef.current
     try {
       await apiClient.cancelJob(activeJobId)
-      if (!isPreviewAdmissionCurrent(identityAtStart)) return
+      if (previewRequestIdentityRef.current !== identityAtStart || !isAccountAdmissionCurrent()) return
       // The stream is detached below; release the scheduler only after the
       // server acknowledged cancellation, without waiting for its final event.
       setCancelledPreviewJobId(activeJobId)
@@ -595,9 +595,9 @@ export default function TryPage() {
       setActiveJobId(null)
       toast.success('Compile cancelled')
     } catch (error) {
-      if (isPreviewAdmissionCurrent(identityAtStart)) toast.error(error instanceof Error ? error.message : 'Cancel failed')
+      if (previewRequestIdentityRef.current === identityAtStart && isAccountAdmissionCurrent()) toast.error(error instanceof Error ? error.message : 'Cancel failed')
     }
-  }, [activeJobId, isPreviewAdmissionCurrent])
+  }, [activeJobId, isAccountAdmissionCurrent])
 
   const handleDownload = async () => {
     if (isProcessing || isSubmitting) { toast.error("Wait for the updated PDF to finish"); return }
@@ -614,7 +614,7 @@ export default function TryPage() {
         ? artifactPreview.verified.blob : await loadTerminalPdfBlob(downloadId, [
           { pdf_url: stream.pdfUrl, pdf_url_expires_at: stream.pdfUrlExpiresAt },
         ])
-      if (!isPreviewAdmissionCurrent(identityAtStart) || sourceAtRenderRef.current !== sourceAtStart) return
+      if (previewRequestIdentityRef.current !== identityAtStart || sourceAtRenderRef.current !== sourceAtStart || !isAccountAdmissionCurrent()) return
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
@@ -639,7 +639,7 @@ export default function TryPage() {
     try {
       // Trial usage is now enforced+counted server-side in /jobs/submit for anonymous users.
       const response = await apiClient.compileLatex({ latex_content: content, device_fingerprint: trialStatus.fingerprint })
-      if (!isPreviewAdmissionCurrent(identityAtStart)) return null
+      if (previewRequestIdentityRef.current !== identityAtStart || !isAccountAdmissionCurrent()) return null
       if (!response.success || !response.job_id) throw new Error(response.message || 'Failed')
       editorRef.current?.markAutoCompileCompiled?.(content)
       autoCompileTriggeredRef.current = true
@@ -647,7 +647,7 @@ export default function TryPage() {
       if (!resolvedSession) trialStatus.incrementUsage()
       return response.job_id
     } catch (error) {
-      if (!isPreviewAdmissionCurrent(identityAtStart)) return null
+      if (previewRequestIdentityRef.current !== identityAtStart || !isAccountAdmissionCurrent()) return null
       // Auto-compile fires on a debounce rather than a click, so a hard failure to
       // even submit (network/API error, trial exhausted, etc.) needs the same
       // toast.error runCompile's catch already gives manual compiles — deduped so a
@@ -659,9 +659,9 @@ export default function TryPage() {
         toast.error(previewErrorMessage(error, editorMode === 'pdf'))
       }
     } finally {
-      if (isPreviewAdmissionCurrent(identityAtStart)) setIsSubmitting(false)
+      if (previewRequestIdentityRef.current === identityAtStart && isAccountAdmissionCurrent()) setIsSubmitting(false)
     }
-  }, [isProcessing, isSubmitting, resolvedSession, trialStatus, effectiveCanRun, editorMode, isPreviewAdmissionCurrent])
+  }, [isProcessing, isSubmitting, resolvedSession, trialStatus, effectiveCanRun, editorMode, isAccountAdmissionCurrent])
 
   const queuePreview = usePreviewScheduler({ identity: `trial:${session?.user?.id ?? 'anonymous'}:${trialStatus.fingerprint}`, enabled: autoCompileAllowed && (autoCompile || (engineSupported && editorMode === 'pdf')),
     blocked: isProcessing || isSubmitting, jobId: activeJobId, status: stream.status,
@@ -767,18 +767,18 @@ export default function TryPage() {
         custom_instructions: TRIM_INSTRUCTION,
         device_fingerprint: trialStatus.fingerprint,
       })
-      if (!isPreviewAdmissionCurrent(identityAtStart)) return
+      if (previewRequestIdentityRef.current !== identityAtStart || !isAccountAdmissionCurrent()) return
       if (!response.success || !response.job_id) throw new Error(response.message || 'Failed to start trim')
       setActiveJobId(response.job_id)
       if (!resolvedSession) trialStatus.incrementUsage()
       toast.success('Trimming to 1 page…')
     } catch (error) {
-      if (!isPreviewAdmissionCurrent(identityAtStart)) return
+      if (previewRequestIdentityRef.current !== identityAtStart || !isAccountAdmissionCurrent()) return
       toast.error(error instanceof Error ? error.message : 'Trim failed')
     } finally {
-      if (isPreviewAdmissionCurrent(identityAtStart)) setIsSubmitting(false)
+      if (previewRequestIdentityRef.current === identityAtStart && isAccountAdmissionCurrent()) setIsSubmitting(false)
     }
-  }, [latexContent, jobDescription, resolvedSession, trialStatus, TRIM_INSTRUCTION, trialBlocked, notifyTrialBlocked, isPreviewAdmissionCurrent])
+  }, [latexContent, jobDescription, resolvedSession, trialStatus, TRIM_INSTRUCTION, trialBlocked, notifyTrialBlocked, isAccountAdmissionCurrent])
 
   const applyStagedOptimization = useCallback((reviewedLatex?: string) => {
     if (!canRef.current('c01') || !canRef.current('d03')) return false
@@ -904,7 +904,7 @@ export default function TryPage() {
     const response = await apiClient.patchGuestEngineDocument({ latex_content: latexContent,
       expected_source_sha256: engineDocument.source_sha256,
       patches: [{ node_id: node.node_id, expected_node_revision: node.node_revision, text }] })
-    if (!isPreviewAdmissionCurrent(identityAtStart)) throw new Error('Your session changed. Reopen the field before saving.')
+    if (previewRequestIdentityRef.current !== identityAtStart || !isAccountAdmissionCurrent()) throw new Error('Your session changed. Reopen the field before saving.')
     if (latexContent !== sourceAtRenderRef.current) throw new Error('Stale field')
     setLatexContent(response.latex_content); setEngineDocument(response.document)
     queuePreview(response.latex_content, actionStarted, true)

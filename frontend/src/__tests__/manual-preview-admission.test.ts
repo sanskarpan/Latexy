@@ -48,6 +48,7 @@ function harness(page: keyof typeof pages) {
     Error, performance, navigator: { onLine: true },
     queuePreview: { submitManual: scheduler.submitManual.bind(scheduler) },
     previewRequestIdentityRef: identityRef,
+    isAccountAdmissionCurrent: () => true,
     offlinePdfOwnerId: owner, offlinePdfIdentityRef: { current: { generation } },
     isCurrentOfflinePdfIdentity: (expectedOwner: string, _resume: string, expectedGeneration: number) => expectedOwner === owner && expectedGeneration === generation,
     isProcessing: false, isAnyRunning: false, isSubmitting: busy,

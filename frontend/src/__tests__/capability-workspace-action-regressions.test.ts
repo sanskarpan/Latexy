@@ -30,7 +30,7 @@ function action(source: ts.SourceFile, name: string, context: Record<string, unk
   }
   visit(source)
   expect(expression, name).toBeDefined()
-  const scope = { canRef: { current: () => false }, checkpointRecoveryPreviewRef: { current: null }, checkpointRecoveryMobileRef: { current: false }, isMobile: false, ...context }
+  const scope = { canRef: { current: () => false }, checkpointRecoveryPreviewRef: { current: null }, checkpointRecoveryMobileRef: { current: false }, isMobile: false, isAccountAdmissionCurrent: () => true, ...context }
   const js = ts.transpileModule(`const action = ${expression!.getText(source)}`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   return new Function(...Object.keys(scope), `${js}\nreturn action`)(...Object.values(scope)) as (...args: unknown[]) => Promise<unknown>
 }
