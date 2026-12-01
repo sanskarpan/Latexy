@@ -13,6 +13,8 @@ describe('admin email delivery health', () => {
         expect(component).toContain('getAdminEmailHealth')
         expect(component).toContain('bounce_rate_pct')
         expect(component).toContain('complaint_rate_pct')
+        expect(component).toContain('delay_rate_pct')
+        expect(component).toContain('match_rate_pct')
         expect(component).toContain('recent_failures')
         expect(component).toContain('active_recipients')
         expect(component).toContain('rates_withheld')

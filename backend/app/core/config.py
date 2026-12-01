@@ -269,6 +269,18 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: str = Field(default="", description="SMTP password")
     EMAIL_FROM: str = Field(default="noreply@latexy.xyz", description="From address for outgoing emails")
     EMAIL_FROM_NAME: str = Field(default="Latexy", description="From name for outgoing emails")
+    # Optional isolation for lifecycle/marketing mail. Empty values fall back to
+    # EMAIL_FROM so existing deployments keep their current sender.
+    EMAIL_MARKETING_FROM: str = Field(
+        default="", description="Optional From address for marketing/lifecycle email"
+    )
+    EMAIL_MARKETING_FROM_NAME: str = Field(
+        default="", description="Optional From name for marketing/lifecycle email"
+    )
+    RESEND_MARKETING_API_KEY: str = Field(
+        default="",
+        description="Optional separate Resend key/domain for marketing email",
+    )
 
     # LanguageTool spell/grammar check (Feature 35)
     LANGUAGETOOL_URL: str = Field(

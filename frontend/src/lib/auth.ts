@@ -184,6 +184,7 @@ export const auth = betterAuth({
         text: `Reset your password using this link: ${url}`,
         html: resetPasswordEmail(url),
         link: url,
+        category: 'auth_password_reset',
       })
     },
     // A password reset is the standard remediation after a credential leak, so
@@ -206,6 +207,7 @@ export const auth = betterAuth({
         text: `Verify your email using this link: ${link}`,
         html: verifyEmailTemplate(link),
         link,
+        category: 'auth_verification',
       })
     },
   },
