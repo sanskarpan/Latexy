@@ -844,9 +844,13 @@ def scheduled_cleanup_expired_jobs() -> None:
     _init_worker_redis()
     from app.workers.cleanup_worker import cleanup_expired_jobs_task
     from app.workers.email_worker import send_admin_digests
+    from app.workers.history_retention_worker import purge_plan_history_task
     from app.workers.retention_worker import run_due_retention_previews_task
 
     cleanup_expired_jobs_task.apply(throw=False)
+    # Plan-aware optimization/checkpoint retention is bounded and idempotent;
+    # piggybacking hourly keeps the Modal schedule budget at five.
+    purge_plan_history_task.apply(throw=False)
     # Due retention policies get a dry-run preview only; purges remain explicit
     # admin actions. Piggybacking on this schedule avoids Modal's five-schedule
     # budget while still updating next/last preview timestamps in production.

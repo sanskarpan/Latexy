@@ -885,14 +885,29 @@ class LaTeXService:
         return task
 
     async def shutdown_cleanup_tasks(self) -> None:
-        """Cancel and await every delayed cleanup still owned by this process."""
-        tasks = list(self._cleanup_tasks)
-        self._cleanup_tasks.clear()
-        for task in tasks:
+        """Cancel and await delayed cleanups owned by the running event loop.
+
+        ``latex_service`` is module-global, while every app lifespan (and every
+        ``TestClient``) may run on a different loop. A task created on another
+        loop cannot be awaited from this one: gathering it raises
+        ``RuntimeError: ... attached to a different loop`` and aborts shutdown.
+        Drain only the tasks this loop owns; foreign tasks belong to their own
+        loop, and tasks whose loop is already closed can never be awaited.
+        """
+        current_loop = asyncio.get_running_loop()
+        owned: list[asyncio.Task] = []
+        for task in list(self._cleanup_tasks):
+            loop = task.get_loop()
+            if loop is current_loop:
+                owned.append(task)
+            elif loop.is_closed():
+                self._cleanup_tasks.discard(task)
+        for task in owned:
+            self._cleanup_tasks.discard(task)
             if not task.done():
                 task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        if owned:
+            await asyncio.gather(*owned, return_exceptions=True)
 
 
 # Global service instance
