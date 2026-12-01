@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.redis import get_redis_cache_client
 from ..database.models import Tenant, TenantMember, UsageAnalytics
+from .posthog_service import posthog_service
 
 logger = logging.getLogger(__name__)
 
@@ -393,6 +394,15 @@ async def record_upgrade_intent(
     except Exception:
         await db.rollback()
         raise
+    posthog_service.capture_event(
+        user_id=actor_user_id,
+        event_type="upgrade_clicked",
+        metadata={
+            "plan_key": upgrade["target_plan_id"],
+            "utilization_percent": round(float(upgrade["utilization_percent"]), 2),
+            "surface": "tenant_billing",
+        },
+    )
     return {
         "recorded": True,
         "action": UPGRADE_INTENT_ACTION,
