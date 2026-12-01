@@ -1941,7 +1941,7 @@ async def get_job_state(
                 # the UUID exists. Log the real reason server-side.
                 logger.info(
                     "job_state_denied",
-                    extra={"job_id": job_id, "actor_id": user_id, "reason": "owner_mismatch"},
+                    extra={"job_id": sanitize_for_log(job_id), "actor_id": sanitize_for_log(user_id), "reason": "owner_mismatch"},
                 )
                 raise HTTPException(status_code=404, detail="Job not found")
 
@@ -2035,7 +2035,7 @@ async def get_job_result(
             if job_owner is not None and job_owner != user_id:
                 logger.info(
                     "job_result_denied",
-                    extra={"job_id": job_id, "actor_id": user_id, "reason": "owner_mismatch"},
+                    extra={"job_id": sanitize_for_log(job_id), "actor_id": sanitize_for_log(user_id), "reason": "owner_mismatch"},
                 )
                 raise HTTPException(status_code=404, detail="Job not found")
 
@@ -2114,7 +2114,7 @@ async def get_job_stream(
         if job_owner is not None and job_owner != user_id:
             logger.info(
                 "job_stream_denied",
-                extra={"job_id": job_id, "actor_id": user_id, "reason": "owner_mismatch"},
+                extra={"job_id": sanitize_for_log(job_id), "actor_id": sanitize_for_log(user_id), "reason": "owner_mismatch"},
             )
             raise HTTPException(status_code=404, detail="Job not found")
 
@@ -2174,7 +2174,7 @@ async def cancel_job(
         if job_owner is not None and job_owner != user_id:
             logger.info(
                 "job_cancel_denied",
-                extra={"job_id": job_id, "actor_id": user_id, "reason": "owner_mismatch"},
+                extra={"job_id": sanitize_for_log(job_id), "actor_id": sanitize_for_log(user_id), "reason": "owner_mismatch"},
             )
             raise HTTPException(status_code=404, detail="Job not found")
 
