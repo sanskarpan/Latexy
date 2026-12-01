@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Optional
 from uuid import uuid4
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,14 +33,22 @@ from ..core.config import settings
 from ..database.models import (
     DocumentEmailDelivery,
     EmailDeliveryEvent,
+    EmailOutboundMessage,
     EmailRecipientSuppression,
 )
+from .email_privacy import recipient_digest
 
 PROVIDER = "resend"
 SIGNATURE_TOLERANCE_SECONDS = 300
 MIN_RATE_SAMPLE = 5
 COMPLAINT_REVIEW_PCT = 0.1
-BOUNCE_REVIEW_PCT = 5.0
+BOUNCE_REVIEW_PCT = 2.0
+DELAY_REVIEW_PCT = 1.0
+DELIVERY_TARGET_PCT = 98.0
+ALERT_WINDOW_DAYS = 7
+ALERT_BOUNCE_PCT = 2.0
+ALERT_COMPLAINT_PCT = 0.1
+ALERT_DELAY_PCT = 1.0
 MAX_RECENT_FAILURES = 20
 
 KNOWN_EVENT_TYPES = frozenset(
@@ -57,6 +65,17 @@ KNOWN_EVENT_TYPES = frozenset(
     }
 )
 FAILURE_EVENT_TYPES = (
+    "email.bounced",
+    "email.complained",
+    "email.delivery_delayed",
+    "email.failed",
+    "email.suppressed",
+)
+# Delivery outcomes that can be attached to one outbound message id. Suppression
+# events are recipient-scoped and must not count as unmatched messages.
+RECONCILABLE_EVENT_TYPES = (
+    "email.sent",
+    "email.delivered",
     "email.bounced",
     "email.complained",
     "email.delivery_delayed",
@@ -164,14 +183,6 @@ def _parse_time(value: Any) -> Optional[datetime]:
     except (TypeError, ValueError):
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-
-
-def recipient_digest(email: str | None) -> Optional[str]:
-    """Return a one-way, normalized recipient digest; never the address."""
-    address = (email or "").strip().lower()
-    if not address or "@" not in address or len(address) > 320:
-        return None
-    return hashlib.sha256(address.encode("utf-8")).hexdigest()
 
 
 def _recipient_from_data(data: Mapping[str, Any]) -> Optional[str]:
@@ -369,6 +380,24 @@ async def ingest_resend_event(
         await db.rollback()
         return {"status": "duplicate", "event_type": None}
 
+    # Mirror the provider outcome into the operator-facing outbound ledger.
+    # A message submitted outside the backend (for example Better Auth
+    # verification/reset mail sent by the frontend) is imported here on its
+    # first event, so the ledger can no longer report zero while Resend reports
+    # real traffic.
+    from .email_ledger_service import provider_tags, reconcile_provider_event
+
+    await reconcile_provider_event(
+        db,
+        event_type=event_type,
+        provider_message_id=provider_message_id,
+        recipient_hash=recipient_hash,
+        bounce_type=bounce_type,
+        occurred_at=occurred_at,
+        tags=provider_tags(data),
+        now=now,
+    )
+
     suppression_reason = _suppression_reason(event_type, bounce_type, data)
     if recipient_hash and event_type == "suppression.removed":
         await db.execute(
@@ -435,14 +464,141 @@ async def email_health(
     ).all()
     event_counts = {str(row[0]): int(row[1]) for row in event_rows}
 
-    delivery_rows = (
+    ledger_rows = (
+        await db.execute(
+            select(
+                EmailOutboundMessage.status,
+                EmailOutboundMessage.source,
+                func.count(EmailOutboundMessage.id),
+            )
+            .where(EmailOutboundMessage.created_at >= start)
+            .group_by(EmailOutboundMessage.status, EmailOutboundMessage.source)
+        )
+    ).all()
+    ledger_counts: dict[str, int] = {}
+    ledger_local = 0
+    ledger_provider = 0
+    for status, source, count in ledger_rows:
+        ledger_counts[str(status)] = ledger_counts.get(str(status), 0) + int(count)
+        if str(source) == "provider":
+            ledger_provider += int(count)
+        else:
+            ledger_local += int(count)
+
+    # Document deliveries recorded before this ledger existed (and any row
+    # created while the ledger write was unavailable) still count once.
+    ledger_key_subquery = select(EmailOutboundMessage.idempotency_key).where(
+        EmailOutboundMessage.idempotency_key.is_not(None)
+    )
+    doc_fallback_rows = (
         await db.execute(
             select(DocumentEmailDelivery.status, func.count(DocumentEmailDelivery.id))
-            .where(DocumentEmailDelivery.created_at >= start)
+            .where(
+                DocumentEmailDelivery.created_at >= start,
+                DocumentEmailDelivery.idempotency_key.notin_(ledger_key_subquery),
+            )
             .group_by(DocumentEmailDelivery.status)
         )
     ).all()
-    delivery_counts = {str(row[0]): int(row[1]) for row in delivery_rows}
+    doc_fallback_counts = {str(row[0]): int(row[1]) for row in doc_fallback_rows}
+
+    delayed_with_message = int(
+        (
+            await db.execute(
+                select(
+                    func.count(func.distinct(EmailDeliveryEvent.provider_message_id))
+                ).where(
+                    event_at >= start,
+                    EmailDeliveryEvent.event_type == "email.delivery_delayed",
+                    EmailDeliveryEvent.provider_message_id.is_not(None),
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+    delayed_without_message = int(
+        (
+            await db.execute(
+                select(func.count(EmailDeliveryEvent.id)).where(
+                    event_at >= start,
+                    EmailDeliveryEvent.event_type == "email.delivery_delayed",
+                    EmailDeliveryEvent.provider_message_id.is_(None),
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+    delayed_messages = delayed_with_message + delayed_without_message
+
+    provider_messages = int(
+        (
+            await db.execute(
+                select(
+                    func.count(func.distinct(EmailDeliveryEvent.provider_message_id))
+                ).where(
+                    event_at >= start,
+                    EmailDeliveryEvent.provider_message_id.is_not(None),
+                    EmailDeliveryEvent.event_type.in_(RECONCILABLE_EVENT_TYPES),
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+    ledger_message_subquery = select(EmailOutboundMessage.provider_message_id).where(
+        EmailOutboundMessage.provider_message_id.is_not(None)
+    )
+    local_message_subquery = select(EmailOutboundMessage.provider_message_id).where(
+        EmailOutboundMessage.provider_message_id.is_not(None),
+        EmailOutboundMessage.source == "local",
+    )
+    document_message_subquery = select(DocumentEmailDelivery.provider_message_id).where(
+        DocumentEmailDelivery.provider_message_id.is_not(None)
+    )
+    matched_provider_messages = int(
+        (
+            await db.execute(
+                select(
+                    func.count(func.distinct(EmailDeliveryEvent.provider_message_id))
+                ).where(
+                    event_at >= start,
+                    EmailDeliveryEvent.provider_message_id.is_not(None),
+                    EmailDeliveryEvent.event_type.in_(RECONCILABLE_EVENT_TYPES),
+                    or_(
+                        EmailDeliveryEvent.provider_message_id.in_(
+                            ledger_message_subquery
+                        ),
+                        EmailDeliveryEvent.provider_message_id.in_(
+                            document_message_subquery
+                        ),
+                    ),
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+    matched_local_messages = int(
+        (
+            await db.execute(
+                select(
+                    func.count(func.distinct(EmailDeliveryEvent.provider_message_id))
+                ).where(
+                    event_at >= start,
+                    EmailDeliveryEvent.provider_message_id.is_not(None),
+                    EmailDeliveryEvent.event_type.in_(RECONCILABLE_EVENT_TYPES),
+                    or_(
+                        EmailDeliveryEvent.provider_message_id.in_(
+                            local_message_subquery
+                        ),
+                        EmailDeliveryEvent.provider_message_id.in_(
+                            document_message_subquery
+                        ),
+                    ),
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+    unmatched_provider_messages = max(provider_messages - matched_provider_messages, 0)
 
     active_suppressions = int(
         (
@@ -513,20 +669,83 @@ async def email_health(
     delivered = event_counts.get("email.delivered", 0)
     bounced = event_counts.get("email.bounced", 0)
     complained = event_counts.get("email.complained", 0)
+    delayed = event_counts.get("email.delivery_delayed", 0)
     attempted = delivered + bounced + complained
     rates_withheld = attempted < MIN_RATE_SAMPLE
     bounce_rate = None if rates_withheld else _rate(bounced, attempted)
     complaint_rate = None if rates_withheld else _rate(complained, attempted)
     delivery_rate = None if rates_withheld else _rate(delivered, attempted)
+    # Delayed messages are still in flight and may outnumber settled
+    # delivered/bounced/complaint outcomes. Bound the denominator so the rate
+    # cannot exceed 100% while still exposing a large delay backlog.
+    delay_rate = (
+        None
+        if rates_withheld
+        else _rate(delayed_messages, max(attempted, delayed_messages))
+    )
+
+    outbound_accepted = sum(
+        ledger_counts.get(status, 0)
+        for status in ("accepted", "delivered", "delayed", "bounced", "complained")
+    ) + doc_fallback_counts.get("accepted", 0)
+    outbound_failed = sum(
+        ledger_counts.get(status, 0)
+        for status in ("failed", "rejected", "suppressed")
+    ) + doc_fallback_counts.get("failed", 0)
+    outbound_pending = ledger_counts.get("queued", 0) + doc_fallback_counts.get(
+        "pending", 0
+    ) + doc_fallback_counts.get("processing", 0)
+    outbound_total = sum(ledger_counts.values()) + sum(doc_fallback_counts.values())
+
+    ledger_outcomes = {
+        status: ledger_counts.get(status, 0)
+        for status in (
+            "queued",
+            "accepted",
+            "delayed",
+            "delivered",
+            "bounced",
+            "complained",
+            "failed",
+            "rejected",
+            "suppressed",
+        )
+    }
+    provider_outcomes = {
+        "delivered": delivered,
+        "bounced": bounced,
+        "complained": complained,
+        "delayed": delayed_messages,
+        "failed": event_counts.get("email.failed", 0),
+        "suppressed": event_counts.get("email.suppressed", 0),
+    }
+    parity_pct = (
+        round(matched_provider_messages / provider_messages * 100.0, 2)
+        if provider_messages
+        else None
+    )
+    local_coverage_pct = (
+        round(matched_local_messages / provider_messages * 100.0, 2)
+        if provider_messages
+        else None
+    )
 
     signature_configured = bool(settings.RESEND_WEBHOOK_SECRET)
     if not signature_configured:
         health_status = "unconfigured"
     elif (
         complaint_rate is not None and complaint_rate >= COMPLAINT_REVIEW_PCT
-    ) or (bounce_rate is not None and bounce_rate >= BOUNCE_REVIEW_PCT):
+    ) or (bounce_rate is not None and bounce_rate >= BOUNCE_REVIEW_PCT) or (
+        delay_rate is not None and delay_rate >= DELAY_REVIEW_PCT
+    ):
         health_status = "review"
-    elif bounced or complained or event_counts.get("email.failed", 0):
+    elif (
+        bounced
+        or complained
+        or delayed
+        or event_counts.get("email.failed", 0)
+        or ledger_counts.get("rejected", 0)
+    ):
         health_status = "watch"
     else:
         health_status = "ok"
@@ -537,6 +756,8 @@ async def email_health(
         "Rates are withheld until at least five delivered/bounced/complaint outcomes exist.",
         "Hard bounces, complaints and provider suppressions block future document emails.",
         "Temporary bounces and delivery delays are retryable; permanent failures are not.",
+        "The outbound ledger records local submissions and imports provider-only messages so counts can be reconciled to signed Resend events.",
+        "Live domain/DKIM/SPF verification and delivered-rate targets still require production evidence; this view only proves ingestion and reconciliation.",
     ]
 
     return {
@@ -548,6 +769,13 @@ async def email_health(
             "end": end.isoformat(),
         },
         "minimum_rate_sample": MIN_RATE_SAMPLE,
+        "delivery_target_pct": DELIVERY_TARGET_PCT,
+        "alert_thresholds": {
+            "window_days": ALERT_WINDOW_DAYS,
+            "bounce_rate_pct": ALERT_BOUNCE_PCT,
+            "complaint_rate_pct": ALERT_COMPLAINT_PCT,
+            "delay_rate_pct": ALERT_DELAY_PCT,
+        },
         "signature_verification": {
             "configured": signature_configured,
             "scheme": "svix",
@@ -555,18 +783,18 @@ async def email_health(
         },
         "summary": {
             "outbound": {
-                "total": sum(delivery_counts.values()),
-                "accepted": delivery_counts.get("accepted", 0),
-                "failed": delivery_counts.get("failed", 0),
-                "pending": delivery_counts.get("pending", 0)
-                + delivery_counts.get("processing", 0),
+                "total": outbound_total,
+                "accepted": outbound_accepted,
+                "failed": outbound_failed,
+                "pending": outbound_pending,
             },
             "events": {
                 "sent": event_counts.get("email.sent", 0),
                 "delivered": delivered,
                 "bounced": bounced,
                 "complained": complained,
-                "delayed": event_counts.get("email.delivery_delayed", 0),
+                "delayed": delayed,
+                "delayed_messages": delayed_messages,
                 "failed": event_counts.get("email.failed", 0),
                 "suppressed": event_counts.get("email.suppressed", 0),
                 "suppression_added": event_counts.get("suppression.added", 0),
@@ -577,12 +805,29 @@ async def email_health(
             "bounce_rate_pct": bounce_rate,
             "complaint_rate_pct": complaint_rate,
             "delivery_rate_pct": delivery_rate,
+            "delay_rate_pct": delay_rate,
             # Stable aliases for dashboards that already use the shorter names.
             "bounce_rate": bounce_rate,
             "complaint_rate": complaint_rate,
             "delivery_rate": delivery_rate,
+            "delay_rate": delay_rate,
             "rates_withheld": rates_withheld,
             "sample_size": attempted,
+        },
+        "ledger": {
+            "recorded": outbound_total,
+            "local_recorded": ledger_local + sum(doc_fallback_counts.values()),
+            "provider_reconciled": ledger_provider,
+            "outcomes": ledger_outcomes,
+            "provider_outcomes": provider_outcomes,
+            "provider_messages": provider_messages,
+            "matched_provider_messages": matched_provider_messages,
+            "unmatched_provider_messages": unmatched_provider_messages,
+            "match_rate_pct": parity_pct,
+            "local_coverage_pct": local_coverage_pct,
+            "parity_ok": (
+                None if provider_messages == 0 else unmatched_provider_messages == 0
+            ),
         },
         "event_types": [
             {"event_type": event_type, "count": count}
@@ -601,6 +846,7 @@ async def email_health(
             "review_thresholds": {
                 "complaint_rate_pct": COMPLAINT_REVIEW_PCT,
                 "bounce_rate_pct": BOUNCE_REVIEW_PCT,
+                "delay_rate_pct": DELAY_REVIEW_PCT,
             },
             "policy": (
                 "Resend suppresses hard bounces and complaints on its side. "
@@ -611,3 +857,134 @@ async def email_health(
         "notes": notes,
         "generated_at": end.isoformat(),
     }
+
+
+async def email_alert_signals(
+    db: AsyncSession,
+    now: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Return durable-alert signals for the transactional email stream.
+
+    Thresholds match the issue's reputation guardrails: bounce rate at or above
+    2%, complaint rate at or above 0.1%, and delayed messages at or above 1% of
+    the attempted sample. The payload is aggregate-only and contains no
+    recipient data.
+    """
+    end = now or datetime.now(timezone.utc)
+    start = end - timedelta(days=ALERT_WINDOW_DAYS)
+    event_at = func.coalesce(
+        EmailDeliveryEvent.occurred_at, EmailDeliveryEvent.received_at
+    )
+    rows = (
+        await db.execute(
+            select(EmailDeliveryEvent.event_type, func.count(EmailDeliveryEvent.id))
+            .where(event_at >= start)
+            .group_by(EmailDeliveryEvent.event_type)
+        )
+    ).all()
+    counts = {str(row[0]): int(row[1]) for row in rows}
+    delivered = counts.get("email.delivered", 0)
+    bounced = counts.get("email.bounced", 0)
+    complained = counts.get("email.complained", 0)
+    attempted = delivered + bounced + complained
+    if attempted < MIN_RATE_SAMPLE:
+        return []
+
+    delayed_with_message = int(
+        (
+            await db.execute(
+                select(
+                    func.count(func.distinct(EmailDeliveryEvent.provider_message_id))
+                ).where(
+                    event_at >= start,
+                    EmailDeliveryEvent.event_type == "email.delivery_delayed",
+                    EmailDeliveryEvent.provider_message_id.is_not(None),
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+    delayed_without_message = int(
+        (
+            await db.execute(
+                select(func.count(EmailDeliveryEvent.id)).where(
+                    event_at >= start,
+                    EmailDeliveryEvent.event_type == "email.delivery_delayed",
+                    EmailDeliveryEvent.provider_message_id.is_(None),
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+    delayed_messages = delayed_with_message + delayed_without_message
+    bounce_rate = _rate(bounced, attempted)
+    complaint_rate = _rate(complained, attempted)
+    delay_rate = _rate(delayed_messages, max(attempted, delayed_messages))
+
+    def signal(
+        *,
+        kind: str,
+        severity: str,
+        title: str,
+        dedupe_key: str,
+        row_count: int,
+        rate: Optional[float],
+        threshold: float,
+    ) -> dict[str, Any]:
+        return {
+            "kind": kind,
+            "severity": severity,
+            "owner": "Email",
+            "title": title,
+            "dedupe_key": dedupe_key,
+            "payload": {
+                "window_days": ALERT_WINDOW_DAYS,
+                "attempted": attempted,
+                "delivered": delivered,
+                "bounced": bounced,
+                "complained": complained,
+                "delayed": delayed_messages,
+                "count": row_count,
+                "rate_pct": rate,
+                "threshold_pct": threshold,
+            },
+        }
+
+    signals: list[dict[str, Any]] = []
+    if bounce_rate is not None and bounce_rate >= ALERT_BOUNCE_PCT:
+        signals.append(
+            signal(
+                kind="email.bounce_rate",
+                severity="high",
+                title="Transactional email bounce rate is at or above 2%",
+                dedupe_key="email.bounce_rate",
+                row_count=bounced,
+                rate=bounce_rate,
+                threshold=ALERT_BOUNCE_PCT,
+            )
+        )
+    if complaint_rate is not None and complaint_rate >= ALERT_COMPLAINT_PCT:
+        signals.append(
+            signal(
+                kind="email.complaint_rate",
+                severity="critical",
+                title="Transactional email complaint rate is at or above 0.1%",
+                dedupe_key="email.complaint_rate",
+                row_count=complained,
+                rate=complaint_rate,
+                threshold=ALERT_COMPLAINT_PCT,
+            )
+        )
+    if delay_rate is not None and delay_rate >= ALERT_DELAY_PCT:
+        signals.append(
+            signal(
+                kind="email.delay_rate",
+                severity="high",
+                title="Transactional email delay rate is at or above 1%",
+                dedupe_key="email.delay_rate",
+                row_count=delayed_messages,
+                rate=delay_rate,
+                threshold=ALERT_DELAY_PCT,
+            )
+        )
+    return signals
