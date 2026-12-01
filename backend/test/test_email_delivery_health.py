@@ -27,6 +27,10 @@ SECRET = "whsec_" + base64.b64encode(
 ).decode("ascii")
 
 
+def _message_id() -> str:
+    return f"{PREFIX}re_{uuid.uuid4().hex}"
+
+
 @pytest.fixture(autouse=True)
 async def _clean_email_health_rows(db_session: AsyncSession):
     async def clean() -> None:
@@ -43,6 +47,22 @@ async def _clean_email_health_rows(db_session: AsyncSession):
         )
         await db_session.execute(
             text(
+                "DELETE FROM email_outbound_messages WHERE idempotency_key LIKE :prefix "
+                "OR provider_message_id LIKE :prefix"
+            ),
+            {"prefix": f"{PREFIX}%"},
+        )
+        await db_session.execute(
+            text(
+                "DELETE FROM email_outbound_messages WHERE provider_message_id IN "
+                "(SELECT provider_message_id FROM document_email_deliveries "
+                "WHERE provider_message_id IS NOT NULL AND user_id IN "
+                "(SELECT id FROM users WHERE email LIKE :email))"
+            ),
+            {"email": f"{PREFIX}%"},
+        )
+        await db_session.execute(
+            text(
                 "DELETE FROM document_email_deliveries WHERE user_id IN "
                 "(SELECT id FROM users WHERE email LIKE :email)"
             ),
@@ -51,6 +71,9 @@ async def _clean_email_health_rows(db_session: AsyncSession):
         await db_session.execute(
             text("DELETE FROM users WHERE email LIKE :email"),
             {"email": f"{PREFIX}%"},
+        )
+        await db_session.execute(
+            text("DELETE FROM admin_alerts WHERE dedupe_key LIKE 'email.%'")
         )
         await db_session.commit()
 
@@ -135,6 +158,29 @@ async def _delivery_with_message_id(
     return delivery
 
 
+async def _ledger_row(
+    db: AsyncSession,
+    *,
+    message_id: str,
+    recipient: str = "owner@example.com",
+    category: str = "auth_verification",
+    key: str | None = None,
+) -> models.EmailOutboundMessage:
+    from app.services.email_ledger_service import record_send_attempt
+
+    row = await record_send_attempt(
+        db,
+        category=category,
+        recipient_email=recipient,
+        accepted=True,
+        provider_message_id=message_id,
+        provider_status_code=200,
+        idempotency_key=key or f"{PREFIX}key:{uuid.uuid4().hex}",
+    )
+    assert row is not None
+    return row
+
+
 def _event_payload(
     event_type: str,
     *,
@@ -142,6 +188,7 @@ def _event_payload(
     recipient: str = "owner@example.com",
     bounce: dict[str, Any] | None = None,
     origin: str | None = None,
+    tags: list[dict[str, str]] | None = None,
 ) -> bytes:
     data: dict[str, Any] = {
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -154,6 +201,8 @@ def _event_payload(
         data["email"] = recipient
     if bounce:
         data["bounce"] = bounce
+    if tags:
+        data["tags"] = tags
     if origin:
         data["origin"] = origin
         data["id"] = str(uuid.uuid4())
@@ -249,7 +298,7 @@ class TestResendWebhook:
         monkeypatch.setattr(
             email_health_service.settings, "RESEND_WEBHOOK_SECRET", SECRET
         )
-        message_id = f"re_{uuid.uuid4().hex}"
+        message_id = _message_id()
         delivery = await _delivery_with_message_id(
             db_session, provider_message_id=message_id
         )
@@ -282,7 +331,7 @@ class TestResendWebhook:
         monkeypatch.setattr(
             email_health_service.settings, "RESEND_WEBHOOK_SECRET", SECRET
         )
-        payload = _event_payload("email.delivered", email_id=f"re_{uuid.uuid4().hex}")
+        payload = _event_payload("email.delivered", email_id=_message_id())
         headers = _signed_headers(payload)
 
         first = await _post_event(client, payload, headers)
@@ -326,7 +375,7 @@ class TestResendWebhook:
         monkeypatch.setattr(
             email_health_service.settings, "RESEND_WEBHOOK_SECRET", SECRET
         )
-        payload = _event_payload("email.delivered", email_id=f"re_{uuid.uuid4().hex}")
+        payload = _event_payload("email.delivered", email_id=_message_id())
         headers = _signed_headers(payload, timestamp=int(time.time()) - 3600)
 
         response = await _post_event(client, payload, headers)
@@ -344,7 +393,7 @@ class TestResendWebhook:
         )
         payload = _event_payload(
             "email.complained",
-            email_id=f"re_{uuid.uuid4().hex}",
+            email_id=_message_id(),
             recipient="complained@example.com",
         )
         response = await _post_event(client, payload, _signed_headers(payload))
@@ -391,6 +440,280 @@ class TestResendWebhook:
 
 
 @pytest.mark.asyncio
+class TestLedgerReconciliation:
+    async def test_delivered_event_updates_ledger_status(
+        self, client: AsyncClient, db_session: AsyncSession, monkeypatch
+    ):
+        from app.services import email_health_service
+
+        monkeypatch.setattr(
+            email_health_service.settings, "RESEND_WEBHOOK_SECRET", SECRET
+        )
+        message_id = _message_id()
+        row = await _ledger_row(db_session, message_id=message_id)
+        assert row.status == "accepted"
+
+        payload = _event_payload("email.delivered", email_id=message_id)
+        response = await _post_event(client, payload, _signed_headers(payload))
+
+        assert response.status_code == 200
+        await db_session.refresh(row)
+        assert row.status == "delivered"
+        assert row.provider_message_id == message_id
+        assert row.accepted_at is not None
+        assert row.delivered_at is not None
+        assert row.last_event_at is not None
+
+    async def test_delayed_then_delivered_does_not_downgrade(
+        self, client: AsyncClient, db_session: AsyncSession, monkeypatch
+    ):
+        from app.services import email_health_service
+
+        monkeypatch.setattr(
+            email_health_service.settings, "RESEND_WEBHOOK_SECRET", SECRET
+        )
+        message_id = _message_id()
+        row = await _ledger_row(db_session, message_id=message_id)
+        for event_type in (
+            "email.delivery_delayed",
+            "email.delivered",
+            "email.delivery_delayed",
+        ):
+            payload = _event_payload(event_type, email_id=message_id)
+            response = await _post_event(client, payload, _signed_headers(payload))
+            assert response.status_code == 200, response.text
+
+        await db_session.refresh(row)
+        assert row.status == "delivered"
+        assert row.delayed_at is not None
+        assert row.delivered_at is not None
+
+    async def test_ledger_counts_match_signed_provider_outcomes(
+        self, client: AsyncClient, db_session: AsyncSession, monkeypatch
+    ):
+        from app.services import email_health_service
+
+        monkeypatch.setattr(
+            email_health_service.settings, "RESEND_WEBHOOK_SECRET", SECRET
+        )
+        message_ids = [_message_id() for _ in range(5)]
+        for message_id in message_ids:
+            await _ledger_row(db_session, message_id=message_id)
+
+        for message_id, event_type, bounce in (
+            (message_ids[0], "email.delivered", None),
+            (message_ids[1], "email.delivered", None),
+            (message_ids[2], "email.delivered", None),
+            (message_ids[3], "email.bounced", {"type": "Permanent"}),
+            (message_ids[4], "email.complained", None),
+        ):
+            payload = _event_payload(
+                event_type,
+                email_id=message_id,
+                recipient=f"parity-{message_id[-6:]}@example.com",
+                bounce=bounce,
+            )
+            response = await _post_event(client, payload, _signed_headers(payload))
+            assert response.status_code == 200, response.text
+
+        headers = await _admin_headers(db_session)
+        response = await client.get("/admin/email/health?days=30", headers=headers)
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["summary"]["events"]["delivered"] == 3
+        assert body["summary"]["events"]["bounced"] == 1
+        assert body["summary"]["events"]["complained"] == 1
+        assert body["ledger"]["outcomes"]["delivered"] == 3
+        assert body["ledger"]["outcomes"]["bounced"] == 1
+        assert body["ledger"]["outcomes"]["complained"] == 1
+        assert body["ledger"]["provider_messages"] >= 5
+        assert body["ledger"]["unmatched_provider_messages"] == 0
+        assert body["ledger"]["match_rate_pct"] == 100.0
+        assert body["ledger"]["parity_ok"] is True
+        assert body["summary"]["outbound"]["total"] >= 5
+        assert body["summary"]["rates_withheld"] is False
+
+    async def test_unmatched_frontend_event_imports_provider_row(
+        self, client: AsyncClient, db_session: AsyncSession, monkeypatch
+    ):
+        from app.services import email_health_service
+
+        monkeypatch.setattr(
+            email_health_service.settings, "RESEND_WEBHOOK_SECRET", SECRET
+        )
+        message_id = _message_id()
+        recipient = "frontend-auth@example.com"
+        payload = _event_payload(
+            "email.delivered",
+            email_id=message_id,
+            recipient=recipient,
+            tags=[
+                {"name": "category", "value": "auth_verification"},
+                {"name": "stream", "value": "transactional"},
+            ],
+        )
+        response = await _post_event(client, payload, _signed_headers(payload))
+        assert response.status_code == 200
+
+        row = (
+            await db_session.execute(
+                select(models.EmailOutboundMessage).where(
+                    models.EmailOutboundMessage.provider_message_id == message_id
+                )
+            )
+        ).scalar_one()
+        assert row.source == "provider"
+        assert row.category == "auth_verification"
+        assert row.stream == "transactional"
+        assert row.status == "delivered"
+        assert row.recipient_hash == recipient_digest(recipient)
+        assert row.recipient_hash != recipient
+
+    async def test_failed_event_is_idempotent(
+        self, client: AsyncClient, db_session: AsyncSession, monkeypatch
+    ):
+        from app.services import email_health_service
+
+        monkeypatch.setattr(
+            email_health_service.settings, "RESEND_WEBHOOK_SECRET", SECRET
+        )
+        message_id = _message_id()
+        row = await _ledger_row(db_session, message_id=message_id)
+        payload = _event_payload("email.failed", email_id=message_id)
+        headers = _signed_headers(payload)
+
+        first = await _post_event(client, payload, headers)
+        second = await _post_event(client, payload, headers)
+
+        assert first.status_code == 200
+        assert first.json()["status"] == "processed"
+        assert second.status_code == 200
+        assert second.json()["status"] == "duplicate"
+        await db_session.refresh(row)
+        assert row.status == "failed"
+        assert row.failed_at is not None
+        rows = (
+            await db_session.execute(
+                select(func.count(models.EmailOutboundMessage.id)).where(
+                    models.EmailOutboundMessage.provider_message_id == message_id
+                )
+            )
+        ).scalar_one()
+        assert rows == 1
+
+    async def test_rejected_attempt_is_idempotent_and_retry_can_succeed(
+        self, db_session: AsyncSession
+    ):
+        from app.services.email_ledger_service import record_send_attempt
+
+        key = f"{PREFIX}rejected:{uuid.uuid4().hex}"
+        first = await record_send_attempt(
+            db_session,
+            category="auth_password_reset",
+            recipient_email="owner@example.com",
+            accepted=False,
+            transient=False,
+            provider_status_code=422,
+            idempotency_key=key,
+        )
+        second = await record_send_attempt(
+            db_session,
+            category="auth_password_reset",
+            recipient_email="owner@example.com",
+            accepted=False,
+            transient=False,
+            provider_status_code=422,
+            idempotency_key=key,
+        )
+
+        assert first is not None and second is not None
+        assert first.id == second.id
+        await db_session.refresh(first)
+        assert first.status == "rejected"
+        assert first.attempts == 2
+        assert first.failure_code == "provider_rejected"
+        assert first.provider_status_code == 422
+
+        message_id = _message_id()
+        recovered = await record_send_attempt(
+            db_session,
+            category="auth_password_reset",
+            recipient_email="owner@example.com",
+            accepted=True,
+            provider_message_id=message_id,
+            provider_status_code=200,
+            idempotency_key=key,
+        )
+        assert recovered is not None
+        await db_session.refresh(recovered)
+        assert recovered.id == first.id
+        assert recovered.status == "accepted"
+        assert recovered.attempts == 3
+        assert recovered.provider_message_id == message_id
+
+
+@pytest.mark.asyncio
+class TestEmailDeliveryAlerts:
+    async def test_threshold_alert_signals_open_on_synthetic_events(
+        self, client: AsyncClient, db_session: AsyncSession, monkeypatch
+    ):
+        from app.services import admin_alert_service, email_health_service
+
+        monkeypatch.setattr(
+            email_health_service.settings, "RESEND_WEBHOOK_SECRET", SECRET
+        )
+        events = [
+            ("email.delivered", None),
+            ("email.delivered", None),
+            ("email.delivered", None),
+            ("email.delivered", None),
+            ("email.delivered", None),
+            ("email.bounced", {"type": "Permanent"}),
+            ("email.complained", None),
+            ("email.delivery_delayed", None),
+        ]
+        for index, (event_type, bounce) in enumerate(events):
+            payload = _event_payload(
+                event_type,
+                email_id=_message_id(),
+                recipient=f"alert-{index}@example.com",
+                bounce=bounce,
+            )
+            response = await _post_event(client, payload, _signed_headers(payload))
+            assert response.status_code == 200, response.text
+
+        signals = await admin_alert_service.collect_signals(
+            db_session, datetime.now(timezone.utc)
+        )
+        by_key = {signal["dedupe_key"]: signal for signal in signals}
+        assert by_key["email.bounce_rate"]["severity"] == "high"
+        assert by_key["email.complaint_rate"]["severity"] == "critical"
+        assert by_key["email.delay_rate"]["severity"] == "high"
+        assert by_key["email.bounce_rate"]["payload"]["attempted"] == 7
+        assert by_key["email.bounce_rate"]["payload"]["rate_pct"] == pytest.approx(
+            14.29
+        )
+        assert "example.com" not in str(by_key)
+
+        result = await admin_alert_service.evaluate_alerts(
+            db_session, now=datetime.now(timezone.utc)
+        )
+        assert result["opened"] >= 3
+        keys = set(
+            (
+                await db_session.execute(
+                    select(models.AdminAlert.dedupe_key).where(
+                        models.AdminAlert.state == "open",
+                        models.AdminAlert.dedupe_key.like("email.%"),
+                    )
+                )
+            ).scalars()
+        )
+        assert {"email.bounce_rate", "email.complaint_rate", "email.delay_rate"} <= keys
+
+
+@pytest.mark.asyncio
 class TestEmailHealthAdminView:
     async def test_rates_recent_failures_and_suppression_status(
         self, client: AsyncClient, db_session: AsyncSession, monkeypatch
@@ -403,7 +726,7 @@ class TestEmailHealthAdminView:
         for index in range(5):
             payload = _event_payload(
                 "email.delivered",
-                email_id=f"re_{uuid.uuid4().hex}",
+                email_id=_message_id(),
                 recipient=f"delivered-{index}@example.com",
             )
             assert (
@@ -420,13 +743,23 @@ class TestEmailHealthAdminView:
             )
             payload = _event_payload(
                 event_type,
-                email_id=f"re_{uuid.uuid4().hex}",
+                email_id=_message_id(),
                 recipient=recipient,
                 bounce=bounce,
             )
             assert (
                 await _post_event(client, payload, _signed_headers(payload))
             ).status_code == 200
+        delayed_payload = _event_payload(
+            "email.delivery_delayed",
+            email_id=_message_id(),
+            recipient="delayed@example.com",
+        )
+        assert (
+            await _post_event(
+                client, delayed_payload, _signed_headers(delayed_payload)
+            )
+        ).status_code == 200
 
         headers = await _admin_headers(db_session)
         response = await client.get("/admin/email/health?days=30", headers=headers)
@@ -436,10 +769,16 @@ class TestEmailHealthAdminView:
         assert body["summary"]["events"]["delivered"] == 5
         assert body["summary"]["events"]["bounced"] == 1
         assert body["summary"]["events"]["complained"] == 1
+        assert body["summary"]["events"]["delayed"] == 1
+        assert body["summary"]["events"]["delayed_messages"] == 1
         assert body["summary"]["attempted"] == 7
         assert body["summary"]["bounce_rate_pct"] == pytest.approx(14.29)
         assert body["summary"]["complaint_rate_pct"] == pytest.approx(14.29)
+        assert body["summary"]["delay_rate_pct"] == pytest.approx(14.29)
         assert body["summary"]["rates_withheld"] is False
+        assert body["suppression"]["status"] == "review"
+        assert body["suppression"]["review_thresholds"]["delay_rate_pct"] == 1.0
+        assert body["ledger"]["parity_ok"] is True
         assert body["suppression"]["active_recipients"] >= 2
         assert body["suppression"]["added_in_period"] >= 2
         assert body["recent_failures"]
@@ -465,7 +804,7 @@ class TestEmailHealthAdminView:
         monkeypatch.setattr(
             email_health_service.settings, "RESEND_WEBHOOK_SECRET", SECRET
         )
-        payload = _event_payload("email.delivered", email_id=f"re_{uuid.uuid4().hex}")
+        payload = _event_payload("email.delivered", email_id=_message_id())
         assert (await _post_event(client, payload, _signed_headers(payload))).status_code == 200
 
         headers = await _admin_headers(db_session)
@@ -490,7 +829,7 @@ class TestEmailHealthAdminView:
         recipient = "private.recipient@example.com"
         payload = _event_payload(
             "email.bounced",
-            email_id=f"re_{uuid.uuid4().hex}",
+            email_id=_message_id(),
             recipient=recipient,
             bounce={"type": "Permanent", "subType": "MailboxFull"},
         )
@@ -647,7 +986,7 @@ class TestDocumentDeliveryRetryPolicy:
             ).scalar_one()
         )
         payload = _event_payload(
-            "email.complained", email_id=f"re_{uuid.uuid4().hex}", recipient=email
+            "email.complained", email_id=_message_id(), recipient=email
         )
         assert (await _post_event(client, payload, _signed_headers(payload))).status_code == 200
 
@@ -710,4 +1049,24 @@ class TestMigration:
         source = path.read_text()
         assert "email_delivery_events" in source
         assert "email_recipient_suppressions" in source
+        assert "drop_table" in source
+
+    def test_outbound_ledger_migration_is_reversible_and_chained(self) -> None:
+        path = (
+            Path(__file__).parents[1]
+            / "alembic/versions/0111_email_outbound_ledger.py"
+        )
+        spec = importlib.util.spec_from_file_location(
+            "email_outbound_ledger_migration", path
+        )
+        migration = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(migration)
+
+        assert migration.revision == "0111_email_outbound_ledger"
+        assert migration.down_revision == "0109_error_alerts"
+        source = path.read_text()
+        assert "email_outbound_messages" in source
+        assert "uq_email_outbound_messages_provider_message" in source
+        assert "uq_email_outbound_messages_provider_idempotency" in source
         assert "drop_table" in source

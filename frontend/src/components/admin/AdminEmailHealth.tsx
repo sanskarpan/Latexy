@@ -78,9 +78,9 @@ export default function AdminEmailHealth() {
                 <div>
                     <h3 className="text-sm font-semibold text-fg">Email delivery health</h3>
                     <p className="mt-1 max-w-3xl text-[11px] leading-relaxed text-fg-3">
-                        Signed Resend delivery, bounce and complaint evidence mapped to document
-                        deliveries. Counts are aggregates only; recipient addresses, subjects and
-                        provider payloads are never stored or shown.
+                        Signed Resend delivery, bounce, complaint and delay evidence reconciled
+                        into the outbound ledger. Counts are aggregates only; recipient addresses,
+                        subjects and provider payloads are never stored or shown.
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -140,7 +140,7 @@ export default function AdminEmailHealth() {
                         </span>
                     </div>
 
-                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                         <Metric
                             label="Delivered"
                             value={formatNumber(summary.events.delivered)}
@@ -175,6 +175,15 @@ export default function AdminEmailHealth() {
                             }
                         />
                         <Metric
+                            label="Delay rate"
+                            value={rate(summary.delay_rate_pct, ratesWithheld)}
+                            detail={
+                                ratesWithheld
+                                    ? `Withheld below ${data.minimum_rate_sample} outcomes`
+                                    : `${formatNumber(summary.events.delayed_messages)} delayed messages`
+                            }
+                        />
+                        <Metric
                             label="Suppressed"
                             value={formatNumber(suppression.active_recipients)}
                             detail={`${formatNumber(suppression.added_in_period)} added · ${formatNumber(suppression.removed_in_period)} removed`}
@@ -193,9 +202,13 @@ export default function AdminEmailHealth() {
                             detail={`${formatNumber(summary.events.suppression_added)} provider suppressions added`}
                         />
                         <Metric
-                            label="Unknown events"
-                            value={formatNumber(summary.events.unknown)}
-                            detail="Acknowledged without retry"
+                            label="Ledger parity"
+                            value={
+                                data.ledger.match_rate_pct == null
+                                    ? '—'
+                                    : `${data.ledger.match_rate_pct.toFixed(1)}%`
+                            }
+                            detail={`${formatNumber(data.ledger.matched_provider_messages)} matched · ${formatNumber(data.ledger.unmatched_provider_messages)} unmatched`}
                         />
                     </div>
 
@@ -204,8 +217,9 @@ export default function AdminEmailHealth() {
                             Suppression and reputation:{' '}
                         </span>
                         {suppression.policy} Review at{' '}
-                        {suppression.review_thresholds.complaint_rate_pct}% complaints or{' '}
-                        {suppression.review_thresholds.bounce_rate_pct}% bounces.
+                        {suppression.review_thresholds.complaint_rate_pct}% complaints,{' '}
+                        {suppression.review_thresholds.bounce_rate_pct}% bounces or{' '}
+                        {suppression.review_thresholds.delay_rate_pct}% delayed.
                         {ratesWithheld
                             ? ' Rates are withheld until the five-outcome minimum sample is met.'
                             : ''}

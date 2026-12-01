@@ -745,6 +745,105 @@ class EmailRecipientSuppression(Base):
     )
 
 
+class EmailOutboundMessage(Base):
+    """Unified outbound email ledger with provider reconciliation state.
+
+    One row is created for every locally submitted message that has a durable
+    provider id, and one is imported from the first signed provider event for a
+    message that was submitted outside the backend (for example Better Auth
+    verification/reset mail sent by the frontend). ``source`` distinguishes the
+    two so an operator can see local coverage separately from provider-only
+    reconciliation.
+
+    Privacy: only a one-way recipient digest is stored. Subjects, bodies,
+    headers and provider payloads are never persisted.
+    """
+
+    __tablename__ = "email_outbound_messages"
+    __table_args__ = (
+        UniqueConstraint(
+            "provider",
+            "provider_message_id",
+            name="uq_email_outbound_messages_provider_message",
+        ),
+        UniqueConstraint(
+            "provider",
+            "idempotency_key",
+            name="uq_email_outbound_messages_provider_idempotency",
+        ),
+        Index(
+            "ix_email_outbound_messages_status_created",
+            "status",
+            "created_at",
+        ),
+        Index(
+            "ix_email_outbound_messages_category_created",
+            "category",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4())
+    )
+    provider: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="resend", server_default="resend"
+    )
+    provider_message_id: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True
+    )
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    stream: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="transactional", server_default="transactional"
+    )
+    category: Mapped[str] = mapped_column(
+        String(48), nullable=False, default="transactional", server_default="transactional"
+    )
+    source: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="local", server_default="local"
+    )
+    recipient_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="queued", server_default="queued"
+    )
+    retryable: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    provider_status_code: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    failure_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    accepted_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    delivered_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    delayed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    bounced_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    complained_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    failed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_event_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
 class Optimization(Base):
     """LLM optimization history."""
 
