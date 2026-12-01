@@ -11,6 +11,8 @@ import uuid
 from typing import Iterator
 from unittest.mock import MagicMock, patch
 
+import httpx
+import openai
 import pytest
 
 import app.workers.llm_worker as lw
@@ -66,6 +68,19 @@ def _make_openai_stream(tokens: list, tokens_total: int = 100) -> Iterator:
     usage_chunk.choices = []
     chunks.append(usage_chunk)
     return iter(chunks)
+
+
+def _provider_response(status: int, *, headers: dict | None = None) -> httpx.Response:
+    request = httpx.Request("POST", "https://provider.example.test/v1/chat/completions")
+    return httpx.Response(status, request=request, headers=headers or {})
+
+
+def _status_error(cls, status: int, *, headers: dict | None = None):
+    return cls(
+        f"synthetic provider status {status}",
+        response=_provider_response(status, headers=headers),
+        body=None,
+    )
 
 
 def _mock_settings(mock_s):
@@ -286,7 +301,8 @@ class TestLLMWorkerJsonParse:
         assert result["success"] is False
         failed_calls = [c for c in mock_publish.call_args_list if c.args[1] == "job.failed"]
         assert len(failed_calls) == 1
-        assert failed_calls[0].args[2]["error_code"] == "llm_error"
+        assert failed_calls[0].args[2]["error_code"] == "llm_output_invalid"
+        assert failed_calls[0].args[2]["error_class"] == "invalid_response"
         assert failed_calls[0].args[2]["retryable"] is True
 
     def test_empty_content_reports_genuine_failure(self, mock_openai, mock_publish, mock_job_result, mock_cancelled, mock_llm_svc):
@@ -424,6 +440,321 @@ class TestLLMWorkerExceptions:
 
 
 # ── submit_resume_optimization helper ────────────────────────────────────────
+
+class TestLLMWorkerProviderFailures:
+    """#2296: typed provider errors, bounded retries and one terminal event."""
+
+    def _run(
+        self,
+        mock_openai,
+        mock_publish,
+        mock_job_result,
+        side_effect,
+        *,
+        quota_refund=None,
+        admit_side_effect=None,
+    ):
+        mock_client = MagicMock()
+        mock_openai.return_value = mock_client
+        mock_client.chat.completions.create.side_effect = side_effect
+        mock_job_result.return_value = True
+        admit = (
+            MagicMock(side_effect=admit_side_effect)
+            if admit_side_effect is not None
+            else MagicMock(return_value=True)
+        )
+        with (
+            patch.object(lw, "get_worker_redis", return_value=MagicMock()),
+            patch.object(lw, "admit_worker", admit),
+            patch.object(lw, "record_llm_attempt_best_effort"),
+            patch.object(lw.time, "sleep") as sleep,
+            patch.object(lw, "_refund_optimization_quota_once") as refund,
+            patch("app.workers.llm_worker.settings") as ms,
+        ):
+            _mock_settings(ms)
+            ms.OPENAI_BASE_URL = ""
+            result = lw.optimize_resume_task(
+                VALID_LATEX,
+                JOB_DESC,
+                job_id=str(uuid.uuid4()),
+                user_plan="pro",
+                quota_refund=quota_refund,
+            )
+        events = [(call.args[1], call.args[2]) for call in mock_publish.call_args_list]
+        return result, events, mock_client.chat.completions.create, sleep, refund
+
+    def test_success_makes_one_provider_call_and_no_refund(
+        self, mock_openai, mock_publish, mock_job_result
+    ):
+        result, events, create, sleep, refund = self._run(
+            mock_openai,
+            mock_publish,
+            mock_job_result,
+            [_make_openai_stream(list(VALID_DELIM_RESPONSE), tokens_total=120)],
+        )
+        assert result["success"] is True
+        create.assert_called_once()
+        sleep.assert_not_called()
+        refund.assert_not_called()
+        # The SDK must not silently multiply the worker's bounded retry policy.
+        assert mock_openai.call_args.kwargs["max_retries"] == 0
+        assert [kind for kind, _ in events].count("job.completed") == 1
+        assert "job.failed" not in [kind for kind, _ in events]
+
+    def test_rate_limit_is_retried_then_succeeds(
+        self, mock_openai, mock_publish, mock_job_result
+    ):
+        result, events, create, sleep, refund = self._run(
+            mock_openai,
+            mock_publish,
+            mock_job_result,
+            [
+                _status_error(openai.RateLimitError, 429, headers={"retry-after": "0"}),
+                _make_openai_stream(list(VALID_DELIM_RESPONSE), tokens_total=120),
+            ],
+        )
+        assert result["success"] is True
+        assert create.call_count == 2
+        sleep.assert_called_once()
+        refund.assert_not_called()
+        kinds = [kind for kind, _ in events]
+        assert kinds.count("job.completed") == 1
+        assert "job.failed" not in kinds
+        assert any(
+            kind == "job.progress" and "Retrying AI provider request" in payload.get("message", "")
+            for kind, payload in events
+        )
+
+    def test_server_error_is_retried_then_succeeds(
+        self, mock_openai, mock_publish, mock_job_result
+    ):
+        result, _, create, _, refund = self._run(
+            mock_openai,
+            mock_publish,
+            mock_job_result,
+            [
+                _status_error(openai.InternalServerError, 503),
+                _make_openai_stream(list(VALID_DELIM_RESPONSE), tokens_total=120),
+            ],
+        )
+        assert result["success"] is True
+        assert create.call_count == 2
+        refund.assert_not_called()
+
+    def test_timeout_is_retried_then_succeeds(
+        self, mock_openai, mock_publish, mock_job_result
+    ):
+        request = httpx.Request("POST", "https://provider.example.test/v1/chat/completions")
+        result, _, create, _, refund = self._run(
+            mock_openai,
+            mock_publish,
+            mock_job_result,
+            [
+                openai.APITimeoutError(request=request),
+                _make_openai_stream(list(VALID_DELIM_RESPONSE), tokens_total=120),
+            ],
+        )
+        assert result["success"] is True
+        assert create.call_count == 2
+        refund.assert_not_called()
+
+    def test_deterministic_4xx_is_not_retried_and_returns_typed_error(
+        self, mock_openai, mock_publish, mock_job_result
+    ):
+        quota_refund = {
+            "dimension": "optimizations",
+            "user_id": "synthetic-user",
+            "period": "202611",
+            "cost": 1,
+        }
+        result, events, create, sleep, refund = self._run(
+            mock_openai,
+            mock_publish,
+            mock_job_result,
+            [_status_error(openai.BadRequestError, 400)],
+            quota_refund=quota_refund,
+        )
+        assert result["success"] is False
+        assert result["error_code"] == "llm_invalid_request"
+        assert result["error_class"] == "invalid_request"
+        create.assert_called_once()
+        sleep.assert_not_called()
+        refund.assert_called_once()
+        failed = [payload for kind, payload in events if kind == "job.failed"]
+        assert len(failed) == 1
+        assert failed[0]["error_code"] == "llm_invalid_request"
+        assert failed[0]["error_class"] == "invalid_request"
+        assert failed[0]["retryable"] is False
+        assert "job.retrying" not in [kind for kind, _ in events]
+
+    def test_auth_4xx_is_not_retried(self, mock_openai, mock_publish, mock_job_result):
+        result, events, create, sleep, refund = self._run(
+            mock_openai,
+            mock_publish,
+            mock_job_result,
+            [_status_error(openai.AuthenticationError, 401)],
+        )
+        assert result["error_code"] == "llm_auth_error"
+        assert result["error_class"] == "auth_error"
+        create.assert_called_once()
+        sleep.assert_not_called()
+        assert [kind for kind, _ in events].count("job.failed") == 1
+        refund.assert_called_once()
+
+    def test_undelimited_provider_output_is_typed_and_refunded_once(
+        self, mock_openai, mock_publish, mock_job_result
+    ):
+        """PB-D01 repro: an OpenAI-compatible provider returns no delimiters."""
+        quota_refund = {
+            "dimension": "optimizations",
+            "user_id": "synthetic-user",
+            "period": "202611",
+            "cost": 1,
+        }
+        result, events, create, _, refund = self._run(
+            mock_openai,
+            mock_publish,
+            mock_job_result,
+            [
+                _make_openai_stream(["silent thinking output"], tokens_total=50),
+                _make_openai_stream(["silent thinking output"], tokens_total=50),
+            ],
+            quota_refund=quota_refund,
+        )
+        assert result["success"] is False
+        assert result["error_code"] == "llm_output_invalid"
+        assert result["error_class"] == "invalid_response"
+        assert create.call_count == 2
+        refund.assert_called_once()
+        failed = [payload for kind, payload in events if kind == "job.failed"]
+        assert len(failed) == 1
+        assert failed[0]["error_code"] == "llm_output_invalid"
+        assert failed[0]["error_class"] == "invalid_response"
+        assert "job.completed" not in [kind for kind, _ in events]
+
+    def test_exhausted_transient_retries_emit_exactly_one_terminal_event(
+        self, mock_openai, mock_publish, mock_job_result
+    ):
+        quota_refund = {
+            "dimension": "optimizations",
+            "user_id": "synthetic-user",
+            "period": "202611",
+            "cost": 1,
+        }
+        result, events, create, sleep, refund = self._run(
+            mock_openai,
+            mock_publish,
+            mock_job_result,
+            [
+                _status_error(openai.RateLimitError, 429, headers={"retry-after": "0"}),
+                _status_error(openai.RateLimitError, 429, headers={"retry-after": "0"}),
+                _status_error(openai.RateLimitError, 429, headers={"retry-after": "0"}),
+            ],
+            quota_refund=quota_refund,
+        )
+        assert result["success"] is False
+        assert result["error_code"] == "llm_rate_limit"
+        assert result["error_class"] == "rate_limit"
+        assert create.call_count == 3
+        assert sleep.call_count == 2
+        refund.assert_called_once()
+        failed = [payload for kind, payload in events if kind == "job.failed"]
+        assert len(failed) == 1
+        assert failed[0]["error_class"] == "rate_limit"
+        assert failed[0]["retryable"] is False
+        assert "job.completed" not in [kind for kind, _ in events]
+        assert "job.retrying" not in [kind for kind, _ in events]
+
+    def test_duplicate_delivery_cannot_emit_second_terminal_or_refund(
+        self, mock_openai, mock_publish, mock_job_result
+    ):
+        quota_refund = {
+            "dimension": "optimizations",
+            "user_id": "synthetic-user",
+            "period": "202611",
+            "cost": 1,
+        }
+        mock_client = MagicMock()
+        mock_openai.return_value = mock_client
+        mock_client.chat.completions.create.side_effect = [
+            _status_error(openai.BadRequestError, 400)
+        ]
+        mock_job_result.return_value = True
+        job_id = str(uuid.uuid4())
+        # First delivery owns the job and fails deterministically. The second
+        # delivery loses admission and must not publish or refund again.
+        with (
+            patch.object(lw, "get_worker_redis", return_value=MagicMock()),
+            patch.object(lw, "admit_worker", side_effect=[True, False]) as admit,
+            patch.object(lw, "record_llm_attempt_best_effort"),
+            patch.object(lw.time, "sleep"),
+            patch.object(lw, "_refund_optimization_quota_once") as refund,
+            patch("app.workers.llm_worker.settings") as ms,
+        ):
+            _mock_settings(ms)
+            ms.OPENAI_BASE_URL = ""
+            first = lw.optimize_resume_task(
+                VALID_LATEX,
+                JOB_DESC,
+                job_id=job_id,
+                user_plan="pro",
+                quota_refund=quota_refund,
+            )
+            second = lw.optimize_resume_task(
+                VALID_LATEX,
+                JOB_DESC,
+                job_id=job_id,
+                user_plan="pro",
+                quota_refund=quota_refund,
+            )
+        assert first["success"] is False
+        assert second["success"] is False
+        assert second["error"] == "Job ownership unavailable"
+        assert admit.call_count == 2
+        assert refund.call_count == 1
+        assert mock_job_result.call_count == 1
+        assert [c.args[1] for c in mock_publish.call_args_list].count("job.failed") == 1
+
+    def test_terminal_event_transport_failure_still_refunds_once(
+        self, mock_openai, mock_publish, mock_job_result
+    ):
+        quota_refund = {
+            "dimension": "optimizations",
+            "user_id": "synthetic-user",
+            "period": "202611",
+            "cost": 1,
+        }
+        mock_client = MagicMock()
+        mock_openai.return_value = mock_client
+        mock_client.chat.completions.create.side_effect = [
+            _status_error(openai.BadRequestError, 400)
+        ]
+        mock_job_result.return_value = True
+        mock_publish.side_effect = lambda _job_id, kind, _payload: (
+            (_ for _ in ()).throw(ConnectionError("synthetic stream outage"))
+            if kind == "job.failed"
+            else "1-0"
+        )
+        with (
+            patch.object(lw, "get_worker_redis", return_value=MagicMock()),
+            patch.object(lw, "admit_worker", return_value=True),
+            patch.object(lw, "record_llm_attempt_best_effort"),
+            patch.object(lw.time, "sleep"),
+            patch.object(lw, "_refund_optimization_quota_once") as refund,
+            patch("app.workers.llm_worker.settings") as ms,
+        ):
+            _mock_settings(ms)
+            ms.OPENAI_BASE_URL = ""
+            result = lw.optimize_resume_task(
+                VALID_LATEX,
+                JOB_DESC,
+                job_id=str(uuid.uuid4()),
+                user_plan="pro",
+                quota_refund=quota_refund,
+            )
+        assert result["success"] is False
+        refund.assert_called_once()
+
 
 class TestSubmitResumeOptimization:
 

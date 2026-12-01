@@ -535,7 +535,14 @@ class TestOnboardingReport:
 
         assert body["minimum_cohort_size"] == 5
         assert body["flow_version"] is None
-        assert body["available_flow_versions"] == [{"flow_version": "v1", "events": 65}]
+        assert body["available_flow_versions"] == [
+            {
+                "flow_version": "v1",
+                "events": 65,
+                "suppressed": False,
+                "suppressed_cells": [],
+            }
+        ]
 
         summary = body["summary"]
         assert summary["accounts"] == 15
@@ -651,6 +658,14 @@ class TestOnboardingReport:
         assert body["summary"]["accounts"] is None
         assert body["summary"]["views"] is None
         assert body["summary"]["drop_off_rate"] is None
+        assert body["available_flow_versions"] == [
+            {
+                "flow_version": "v1",
+                "events": None,
+                "suppressed": True,
+                "suppressed_cells": ["events"],
+            }
+        ]
 
         steps = {row["step_key"]: row for row in body["steps"]}
         assert steps["welcome"]["suppressed"] is True
@@ -672,6 +687,47 @@ class TestOnboardingReport:
         assert body["by_provider"][0]["suppressed"] is True
         assert body["suppressed_rows"] >= 4
         assert body["suppressed_cells"] > 0
+
+    async def test_available_flow_versions_suppress_sub_five_account_cohorts(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        onboarding_seed: OnboardingSeed,
+    ) -> None:
+        small_user = await onboarding_seed.user()
+        await onboarding_seed.event(
+            small_user, "onboarding_step_viewed", "welcome", flow_version="v1"
+        )
+        await onboarding_seed.event(
+            small_user, "onboarding_step_completed", "welcome", flow_version="v1"
+        )
+
+        for _ in range(5):
+            user_id = await onboarding_seed.user()
+            await onboarding_seed.event(
+                user_id, "onboarding_step_viewed", "welcome", flow_version="v2"
+            )
+
+        body = await _report(client, await onboarding_seed.admin_headers())
+
+        assert body["available_flow_versions"] == [
+            {
+                "flow_version": "v1",
+                "events": None,
+                "suppressed": True,
+                "suppressed_cells": ["events"],
+            },
+            {
+                "flow_version": "v2",
+                "events": 5,
+                "suppressed": False,
+                "suppressed_cells": [],
+            },
+        ]
+        # The summary is suppressed because a sub-five cohort exists, but the
+        # five-account v2 selector remains independently visible.
+        assert body["summary"]["suppressed"] is True
+        assert body["summary"]["accounts"] is None
 
     async def test_reconciliation_reports_missing_and_stale_preference(
         self,
@@ -749,8 +805,18 @@ class TestOnboardingReport:
         assert body["flow_version"] == "v2"
         assert body["summary"]["views"] == 5
         assert body["available_flow_versions"] == [
-            {"flow_version": "v1", "events": 5},
-            {"flow_version": "v2", "events": 5},
+            {
+                "flow_version": "v1",
+                "events": 5,
+                "suppressed": False,
+                "suppressed_cells": [],
+            },
+            {
+                "flow_version": "v2",
+                "events": 5,
+                "suppressed": False,
+                "suppressed_cells": [],
+            },
         ]
 
     async def test_non_admin_and_anonymous_callers_are_forbidden(

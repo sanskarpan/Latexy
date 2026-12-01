@@ -75,10 +75,29 @@ class JobFailedEvent(BaseEvent):
     error_code: str
     error_message: str
     retryable: bool
+    # Bounded telemetry class (for example ``rate_limit`` or ``timeout``).
+    # Additive: older payloads remain valid.
+    error_class: Optional[str] = None
+    provider_status: Optional[int] = None
 
 
 class JobCancelledEvent(BaseEvent):
     type: Literal["job.cancelled"] = "job.cancelled"
+
+
+class JobRetryingEvent(BaseEvent):
+    """A worker released its lease and will attempt the job again.
+
+    The event is non-terminal and is deliberately part of ``AnyEvent``: workers
+    emit it, the publisher uses it to release lifecycle ownership, and clients
+    must be able to render the retry instead of freezing on the previous stage.
+    """
+
+    type: Literal["job.retrying"] = "job.retrying"
+    worker_id: Optional[str] = None
+    stage: str
+    attempt: int = 1
+    error_message: Optional[str] = None
 
 
 class ArtifactReadyEvent(BaseEvent):
@@ -217,6 +236,7 @@ AnyEvent = Union[
     JobCompletedEvent,
     JobFailedEvent,
     JobCancelledEvent,
+    JobRetryingEvent,
     ArtifactReadyEvent,
     ContextReadyEvent,
     SectionReadyEvent,
@@ -228,7 +248,6 @@ AnyEvent = Union[
     ATSDeepCompleteEvent,
     PDFTextExtractedEvent,
     HeartbeatEvent,
-    SystemErrorEvent,
 ]
 
 
@@ -243,6 +262,7 @@ _STATUS_MAP: Dict[str, str] = {
     "job.completed": "completed",
     "job.failed": "failed",
     "job.cancelled": "cancelled",
+    "job.retrying": "processing",
     "ats.deep_complete": "completed",
     "job.pdf_extracted": "processing",
 }

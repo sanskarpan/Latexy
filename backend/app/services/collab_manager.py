@@ -1,11 +1,21 @@
 """
 Collaboration manager for Feature 40 — Real-Time Collaboration (Multi-Cursor CRDT).
 
-Implements a Y.js WebSocket relay server in Python.  The server does NOT
-interpret Y.js CRDT semantics — it merely:
+Implements a Y.js WebSocket relay server in Python.  The server does not
+interpret CRDT semantics while relaying — it merely:
 
   1. Relays binary Y.js messages between all clients in the same room.
-  2. Persists raw update bytes in Redis so late-joining clients can catch up.
+  2. Persists update bytes in Redis behind a compacted document snapshot so
+     late-joining clients can catch up without replaying the whole history.
+
+Persistence model
+─────────────────
+Every accepted update is appended to a bounded Redis list with a monotonically
+increasing sequence number.  When the tail grows past a byte/count trigger the
+list is merged with the latest snapshot into a compacted Yjs update (a real
+Yrs/Yjs merge, not base64 concatenation) and the consumed tail is dropped.  A
+SYNC_STEP1 carries the client's state vector, so catch-up sends only the
+updates that client is missing instead of every stored operation.
 
 Y.js / lib0 binary protocol summary
 ─────────────────────────────────────
@@ -43,9 +53,11 @@ import uuid
 from collections import deque
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tuple
 
 from fastapi.websockets import WebSocket
+from pycrdt import get_update as yjs_get_update
+from pycrdt import merge_updates as yjs_merge_updates
 
 from ..core.log_sanitize import sanitize_for_log
 from ..core.logging import get_logger
@@ -77,6 +89,28 @@ EDIT_ROLES = frozenset({"owner", "editor"})
 
 # Redis TTL for collaboration document state (24 h)
 _COLLAB_TTL = 86_400
+
+# Persistence bounds.  A compacted snapshot plus the unconsumed update tail may
+# never exceed this many encoded bytes; otherwise a single room could exhaust
+# the shared Redis instance.  8 MiB is also comfortably below uvicorn's 16 MiB
+# inbound websocket limit, so a full-document SYNC_STEP2 can always be sent.
+COLLAB_MAX_ROOM_BYTES = 8 * 1024 * 1024
+
+# The update tail is compacted once either trigger is crossed.  Compaction
+# rewrites the tail into the snapshot, so the tail normally stays far below
+# these limits.
+COLLAB_COMPACT_LOG_ENTRIES = 100
+COLLAB_COMPACT_LOG_BYTES = 512 * 1024
+
+# Hard cap on the uncompacted tail.  This is a safety bound, not a truncation
+# point: reaching it without a successful compaction means the room is at its
+# storage budget, so further writes are refused.  The previous code instead ran
+# LTRIM, silently dropping the oldest operations and corrupting the document.
+COLLAB_MAX_UPDATE_LOG_ENTRIES = 1_000
+
+# A compaction owns the room for at most this long.  The lock is release-by-
+# token so a slow worker cannot delete a newer worker's lock.
+_COLLAB_COMPACT_LOCK_MS = 15_000
 
 # Pub/Sub channel prefix used to bridge rooms across API worker processes.
 _COLLAB_CHANNEL_PREFIX = "latexy:collab:"
@@ -604,11 +638,13 @@ class CollabManager:
     async def maybe_cleanup(self, resume_id: str) -> None:
         """Remove the room and its Redis listener if no clients remain."""
         task: Optional[asyncio.Task] = None
+        removed = False
         async with self._lock:
             room = self._rooms.get(resume_id)
             if room is not None and room.size == 0:
                 del self._rooms[resume_id]
                 task = self._listeners.pop(resume_id, None)
+                removed = True
 
         # Await cancellation outside the manager lock.  The bridge performs
         # asynchronous Redis cleanup in ``finally``; fire-and-forget
@@ -616,6 +652,11 @@ class CollabManager:
         # tests, the event loop) that owned the room.
         if task is not None:
             await self._stop_listener(task)
+
+        if removed:
+            # Fold the last edits into the snapshot while the room is idle so
+            # the next process (or restart) can replay from a compact state.
+            await _compact_room(resume_id)
 
     async def shutdown(self) -> None:
         """Cancel and await every Redis bridge owned by this process."""
@@ -898,9 +939,13 @@ async def handle_collab_message(
             return
 
         if sync_type == SYNC_STEP1:
-            # Client requests the current document state.
-            # Respond with all stored updates as individual SYNC_STEP2 messages.
-            await _send_catchup(resume_id, client_id, room)
+            # Client requests the current document state.  Its state vector lets
+            # the server send only the operations this client is missing.
+            try:
+                state_vector, _ = _decode_varbuffer(data, pos)
+            except ValueError:
+                state_vector = b""
+            await _send_catchup(resume_id, client_id, room, state_vector)
 
         elif sync_type in (SYNC_STEP2, MSG_UPDATE):
             # Actual document update — only editors and the owner may mutate
@@ -937,7 +982,18 @@ async def handle_collab_message(
                 return
 
             if update_bytes:
-                await _persist_update(resume_id, update_bytes)
+                persisted = await _persist_update(resume_id, update_bytes)
+                if persisted is CollabPersistResult.ROOM_FULL:
+                    # Refuse the frame instead of broadcasting an edit that no
+                    # late joiner could ever reconstruct.
+                    await room.send_to(
+                        client_id,
+                        _build_permission_denied(
+                            "document_too_large",
+                            "This document has reached the collaboration size limit",
+                        ),
+                    )
+                    return
 
             await room.relay(data, exclude=client_id)
 
@@ -984,51 +1040,475 @@ async def handle_collab_message(
         )
 
 
-# ── Redis helpers ─────────────────────────────────────────────────────────────
+# ── Redis persistence, snapshots and compaction ─────────────────────────────
+#
+# A room owns four Redis keys:
+#
+#   collab:{id}:updates       list of "seq:base64" Yjs updates (the tail)
+#   collab:{id}:doc           hash: snapshot, snapshot_seq, snapshot_bytes,
+#                             log_bytes (encoded byte accounting)
+#   collab:{id}:seq           monotonic tail sequence counter
+#   collab:{id}:compact-lock  short-lived compaction lease
+#
+# Every mutation that must stay consistent with an update append or a snapshot
+# swap is a single Lua script.  In particular catch-up reads the snapshot and
+# the tail atomically, so it can never observe a snapshot written by worker A
+# while the tail entries it supersedes are still being trimmed by worker B.
 
-_MAX_UPDATES = 500  # cap per-room update list to prevent unbounded growth
 
-async def _persist_update(resume_id: str, update_bytes: bytes) -> None:
-    """Append *update_bytes* (base64-encoded) to the Redis update list."""
+class CollabPersistResult(Enum):
+    """Outcome of one accepted Yjs update."""
+
+    STORED = "stored"
+    ROOM_FULL = "room_full"
+    UNAVAILABLE = "unavailable"
+
+
+def _updates_key(resume_id: str) -> str:
+    return f"collab:{resume_id}:updates"
+
+
+def _doc_key(resume_id: str) -> str:
+    return f"collab:{resume_id}:doc"
+
+
+def _seq_key(resume_id: str) -> str:
+    return f"collab:{resume_id}:seq"
+
+
+def _lock_key(resume_id: str) -> str:
+    return f"collab:{resume_id}:compact-lock"
+
+
+# Appends one update.  Returns {status, seq, tail_count, tail_bytes}:
+#   status  1 = stored, 0 = tail entry cap reached, -1 = room byte budget hit.
+# The byte budget counts the base64 tail entries plus the current snapshot, so
+# Redis memory is bounded even while compaction is failing or contended.
+_APPEND_UPDATE_LUA = """
+local updates = KEYS[1]
+local meta = KEYS[2]
+local seq_key = KEYS[3]
+local encoded = ARGV[1]
+local max_room_bytes = tonumber(ARGV[2])
+local max_entries = tonumber(ARGV[3])
+local ttl = tonumber(ARGV[4])
+
+local seq = redis.call('INCR', seq_key)
+local entry = tostring(seq) .. ':' .. encoded
+
+local log_bytes = redis.call('HGET', meta, 'log_bytes')
+if not log_bytes then
+  local existing = redis.call('LRANGE', updates, 0, -1)
+  local total = 0
+  for i = 1, #existing do
+    total = total + string.len(existing[i])
+  end
+  log_bytes = total
+  redis.call('HSET', meta, 'log_bytes', total)
+end
+log_bytes = tonumber(log_bytes)
+local snapshot_bytes = tonumber(redis.call('HGET', meta, 'snapshot_bytes') or '0')
+local count = redis.call('LLEN', updates)
+
+if count >= max_entries then
+  return {0, seq, count, log_bytes}
+end
+if snapshot_bytes + log_bytes + string.len(entry) > max_room_bytes then
+  return {-1, seq, count, log_bytes}
+end
+
+redis.call('RPUSH', updates, entry)
+redis.call('HINCRBY', meta, 'log_bytes', string.len(entry))
+redis.call('EXPIRE', updates, ttl)
+redis.call('EXPIRE', meta, ttl)
+redis.call('EXPIRE', seq_key, ttl)
+return {1, seq, count + 1, log_bytes + string.len(entry)}
+"""
+
+
+# Atomically reads the current snapshot and the bounded tail.  This is the
+# read side of the append/compact invariant described above.
+_READ_ROOM_STATE_LUA = """
+local snapshot = redis.call('HGET', KEYS[2], 'snapshot') or ''
+local seq = redis.call('HGET', KEYS[2], 'snapshot_seq') or '0'
+local entries = redis.call('LRANGE', KEYS[1], 0, tonumber(ARGV[1]) - 1)
+return {snapshot, seq, entries}
+"""
+
+
+# Installs a newer snapshot and drops exactly the tail entries it supersedes.
+# Older snapshot writers are ignored (a concurrent compactor may already have
+# advanced further), but their trim is still safe because entry sequence
+# numbers are monotonic and the trim only removes the consumed prefix.
+_COMPACT_ROOM_LUA = """
+if redis.call('GET', KEYS[3]) ~= ARGV[1] then
+  return {0, 0, -1}
+end
+
+local snapshot = ARGV[2]
+local target_seq = tonumber(ARGV[3])
+local ttl = tonumber(ARGV[4])
+local current_seq = tonumber(redis.call('HGET', KEYS[2], 'snapshot_seq') or '0')
+local wrote = 0
+if target_seq >= current_seq then
+  redis.call('HSET', KEYS[2], 'snapshot', snapshot,
+             'snapshot_seq', target_seq,
+             'snapshot_bytes', string.len(snapshot))
+  wrote = 1
+end
+
+local entries = redis.call('LRANGE', KEYS[1], 0, -1)
+local drop = 0
+for i = 1, #entries do
+  local entry = entries[i]
+  local sep = string.find(entry, ':', 1, true)
+  local seq = 0
+  if sep then
+    seq = tonumber(string.sub(entry, 1, sep - 1)) or 0
+  end
+  if seq <= target_seq then
+    drop = drop + 1
+  else
+    break
+  end
+end
+
+local removed_bytes = 0
+for i = 1, drop do
+  removed_bytes = removed_bytes + string.len(entries[i])
+end
+if drop > 0 then
+  redis.call('LTRIM', KEYS[1], drop, -1)
+end
+local log_bytes = tonumber(redis.call('HGET', KEYS[2], 'log_bytes') or '0') - removed_bytes
+if log_bytes < 0 then
+  log_bytes = 0
+end
+redis.call('HSET', KEYS[2], 'log_bytes', log_bytes)
+redis.call('EXPIRE', KEYS[1], ttl)
+redis.call('EXPIRE', KEYS[2], ttl)
+redis.call('EXPIRE', KEYS[4], ttl)
+return {wrote, drop, log_bytes}
+"""
+
+
+_RELEASE_LOCK_LUA = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
+
+
+def _as_int(value: Any, default: int = 0) -> int:
     try:
-        r = await get_redis_client()
-        key = f"collab:{resume_id}:updates"
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _split_update_entry(entry: Any) -> Optional[Tuple[int, str]]:
+    """Split ``"<seq>:<base64>"``; unversioned legacy entries get seq 0."""
+    if isinstance(entry, bytes):
+        entry = entry.decode("ascii", errors="ignore")
+    if not isinstance(entry, str) or not entry:
+        return None
+    seq_text, sep, encoded = entry.partition(":")
+    if sep and seq_text.isdigit() and encoded:
+        return int(seq_text), encoded
+    return 0, entry
+
+
+def _decode_snapshot(value: Any) -> Optional[bytes]:
+    if isinstance(value, bytes):
+        value = value.decode("ascii", errors="ignore")
+    if not isinstance(value, str) or not value:
+        return None
+    return base64.b64decode(value, validate=True)
+
+
+def _decode_stored_updates(
+    entries: Iterable[Any],
+    *,
+    strict: bool = False,
+) -> List[Tuple[int, bytes]]:
+    """Decode stored tail entries, skipping corrupt rows unless *strict*."""
+    decoded: List[Tuple[int, bytes]] = []
+    for entry in entries:
+        split = _split_update_entry(entry)
+        if split is None:
+            if strict:
+                raise ValueError("malformed collaboration update entry")
+            continue
+        seq, encoded = split
+        try:
+            update = base64.b64decode(encoded, validate=True)
+        except Exception:
+            if strict:
+                raise ValueError("invalid base64 collaboration update") from None
+            continue
+        if update:
+            decoded.append((seq, update))
+    return decoded
+
+
+async def _read_room_state(
+    redis: Any,
+    resume_id: str,
+) -> Tuple[Optional[bytes], int, List[Any]]:
+    """Read the snapshot and the bounded tail in one atomic Redis operation."""
+    raw = await redis.eval(
+        _READ_ROOM_STATE_LUA,
+        2,
+        _updates_key(resume_id),
+        _doc_key(resume_id),
+        COLLAB_MAX_UPDATE_LOG_ENTRIES,
+    )
+    if not isinstance(raw, (list, tuple)) or len(raw) != 3:
+        raise ValueError("unexpected collaboration room state")
+    snapshot_raw, snapshot_seq, raw_entries = raw
+    if not isinstance(raw_entries, (list, tuple)):
+        raise ValueError("unexpected collaboration update list")
+    return _decode_snapshot(snapshot_raw), _as_int(snapshot_seq), list(raw_entries)
+
+
+def _merge_room_updates(snapshot: Optional[bytes], updates: List[bytes]) -> bytes:
+    """Merge every stored update into one Yjs update.
+
+    ``merge_updates`` is deliberately used instead of applying the tail to a
+    Y.Doc: two concurrent appends can land in Redis in an order where a
+    dependent struct precedes the struct it references.  A Y.Doc holds such
+    structs as pending and ``encodeStateAsUpdate`` omits them, so a snapshot
+    taken mid-flight could silently lose them.  The raw merge keeps every
+    struct (Yjs resolves dependencies when a client applies the update) and is
+    idempotent, which is what the append-only log compaction requires.
+    """
+    parts = ([snapshot] if snapshot else []) + updates
+    if not parts:
+        return _EMPTY_YJS_UPDATE
+    if len(parts) == 1:
+        return parts[0]
+    return yjs_merge_updates(*parts)
+
+
+def _build_replay_update(
+    snapshot: Optional[bytes],
+    updates: List[bytes],
+    state_vector: bytes,
+) -> bytes:
+    """Return only the operations *state_vector* has not seen yet."""
+    full = _merge_room_updates(snapshot, updates)
+    if not state_vector:
+        return full
+    return yjs_get_update(full, state_vector)
+
+
+async def _persist_update(resume_id: str, update_bytes: bytes) -> CollabPersistResult:
+    """Append *update_bytes* to the bounded tail and compact when needed."""
+    try:
+        redis = await get_redis_client()
         encoded = base64.b64encode(update_bytes).decode("ascii")
-        await r.rpush(key, encoded)
-        await r.ltrim(key, -_MAX_UPDATES, -1)
-        await r.expire(key, _COLLAB_TTL)
+        raw = await redis.eval(
+            _APPEND_UPDATE_LUA,
+            3,
+            _updates_key(resume_id),
+            _doc_key(resume_id),
+            _seq_key(resume_id),
+            encoded,
+            COLLAB_MAX_ROOM_BYTES,
+            COLLAB_MAX_UPDATE_LOG_ENTRIES,
+            _COLLAB_TTL,
+        )
+        if not isinstance(raw, (list, tuple)) or len(raw) != 4:
+            raise ValueError("unexpected collaboration append result")
+        status = _as_int(raw[0], -1)
+        tail_count = _as_int(raw[2], 0)
+        tail_bytes = _as_int(raw[3], 0)
     except Exception as exc:
         logger.warning(
             "Collab: Redis write failed for %s",
             sanitize_for_log(resume_id[:8]),
             extra={"error_type": type(exc).__name__},
         )
+        return CollabPersistResult.UNAVAILABLE
+
+    if status == -1:
+        logger.warning(
+            "Collab: room %s reached the document size limit",
+            sanitize_for_log(resume_id[:8]),
+        )
+        return CollabPersistResult.ROOM_FULL
+
+    if status == 0:
+        # The tail hit its hard cap without a successful compaction.  Try once
+        # in-band; if the lease is held elsewhere the caller gets a refusal
+        # instead of silently losing the oldest operations.
+        await _compact_room(resume_id)
+        try:
+            redis = await get_redis_client()
+            raw = await redis.eval(
+                _APPEND_UPDATE_LUA,
+                3,
+                _updates_key(resume_id),
+                _doc_key(resume_id),
+                _seq_key(resume_id),
+                encoded,
+                COLLAB_MAX_ROOM_BYTES,
+                COLLAB_MAX_UPDATE_LOG_ENTRIES,
+                _COLLAB_TTL,
+            )
+            status = _as_int(raw[0], -1) if isinstance(raw, (list, tuple)) else -1
+            tail_count = _as_int(raw[2], 0) if isinstance(raw, (list, tuple)) else 0
+            tail_bytes = _as_int(raw[3], 0) if isinstance(raw, (list, tuple)) else 0
+        except Exception as exc:
+            logger.warning(
+                "Collab: Redis write retry failed for %s",
+                sanitize_for_log(resume_id[:8]),
+                extra={"error_type": type(exc).__name__},
+            )
+            return CollabPersistResult.UNAVAILABLE
+        if status != 1:
+            return CollabPersistResult.ROOM_FULL
+
+    if status != 1:
+        return CollabPersistResult.UNAVAILABLE
+
+    if (
+        tail_count >= COLLAB_COMPACT_LOG_ENTRIES
+        or tail_bytes >= COLLAB_COMPACT_LOG_BYTES
+    ):
+        await _compact_room(resume_id)
+    return CollabPersistResult.STORED
 
 
-async def _send_catchup(resume_id: str, client_id: str, room: CollabRoom) -> None:
-    """
-    Respond to a client's SYNC_STEP1 by replaying all stored updates
-    as SYNC_STEP2 messages.  If nothing is stored, send an empty-doc update.
-    """
+async def _compact_room(resume_id: str) -> bool:
+    """Merge the tail into the room snapshot and trim the consumed entries."""
     try:
-        r = await get_redis_client()
-        stored: list[str] = await r.lrange(f"collab:{resume_id}:updates", 0, -1)
+        redis = await get_redis_client()
+    except Exception as exc:
+        logger.warning(
+            "Collab: compaction unavailable for %s",
+            sanitize_for_log(resume_id[:8]),
+            extra={"error_type": type(exc).__name__},
+        )
+        return False
+
+    token = uuid.uuid4().hex
+    lock_key = _lock_key(resume_id)
+    try:
+        acquired = await redis.set(
+            lock_key,
+            token,
+            nx=True,
+            px=_COLLAB_COMPACT_LOCK_MS,
+        )
+    except Exception as exc:
+        logger.warning(
+            "Collab: compaction lock failed for %s",
+            sanitize_for_log(resume_id[:8]),
+            extra={"error_type": type(exc).__name__},
+        )
+        return False
+    if not acquired:
+        return False
+
+    try:
+        snapshot, snapshot_seq, raw_entries = await _read_room_state(redis, resume_id)
+        if not raw_entries:
+            return True
+        entries = _decode_stored_updates(raw_entries, strict=True)
+        if not entries:
+            return True
+        updates = [update for _, update in entries]
+        target_seq = max([snapshot_seq] + [seq for seq, _ in entries])
+        merged = await asyncio.to_thread(_merge_room_updates, snapshot, updates)
+        merged_b64 = base64.b64encode(merged).decode("ascii")
+        if len(merged_b64) > COLLAB_MAX_ROOM_BYTES:
+            logger.warning(
+                "Collab: room %s exceeds the snapshot budget (%d encoded bytes); "
+                "refusing to compact",
+                sanitize_for_log(resume_id[:8]),
+                len(merged_b64),
+            )
+            return False
+        await redis.eval(
+            _COMPACT_ROOM_LUA,
+            4,
+            _updates_key(resume_id),
+            _doc_key(resume_id),
+            lock_key,
+            _seq_key(resume_id),
+            token,
+            merged_b64,
+            target_seq,
+            _COLLAB_TTL,
+        )
+        return True
+    except Exception as exc:
+        logger.warning(
+            "Collab: compaction failed for %s",
+            sanitize_for_log(resume_id[:8]),
+            extra={"error_type": type(exc).__name__},
+        )
+        return False
+    finally:
+        try:
+            await redis.eval(_RELEASE_LOCK_LUA, 1, lock_key, token)
+        except Exception:
+            pass
+
+
+async def _send_catchup(
+    resume_id: str,
+    client_id: str,
+    room: CollabRoom,
+    state_vector: bytes = b"",
+) -> None:
+    """Answer SYNC_STEP1 with the updates missing from *state_vector*.
+
+    The snapshot plus bounded tail reconstructs the full document; a client
+    that already applied part of it receives only the delta.  If a corrupt
+    stored update prevents a single merged replay, fall back to the previous
+    snapshot-then-tail delivery so healthy operations still arrive.
+    """
+    snapshot: Optional[bytes] = None
+    updates: List[bytes] = []
+    try:
+        redis = await get_redis_client()
+        snapshot, _, raw_entries = await _read_room_state(redis, resume_id)
+        updates = [update for _, update in _decode_stored_updates(raw_entries)]
     except Exception as exc:
         logger.warning(
             "Collab: Redis read failed for %s",
             sanitize_for_log(resume_id[:8]),
             extra={"error_type": type(exc).__name__},
         )
-        stored = []
 
-    if stored:
-        for encoded in stored:
-            try:
-                update_bytes = base64.b64decode(encoded)
-                msg = _build_sync_step2(update_bytes)
-                await room.send_to(client_id, msg)
-            except Exception:
-                continue
-    else:
-        # Empty document — send a no-op update so the client completes sync.
-        await room.send_to(client_id, _build_sync_step2(_EMPTY_YJS_UPDATE))
+    frames: List[bytes] = []
+    if snapshot or updates:
+        try:
+            diff = await asyncio.to_thread(
+                _build_replay_update,
+                snapshot,
+                updates,
+                state_vector,
+            )
+            frames.append(_build_sync_step2(diff or _EMPTY_YJS_UPDATE))
+        except Exception as exc:
+            logger.warning(
+                "Collab: state-vector replay failed for %s; "
+                "falling back to snapshot/tail replay",
+                sanitize_for_log(resume_id[:8]),
+                extra={"error_type": type(exc).__name__},
+            )
+            if snapshot:
+                frames.append(_build_sync_step2(snapshot))
+            frames.extend(_build_sync_step2(update) for update in updates)
+
+    if not frames:
+        # Empty document (or Redis unavailable) — send a no-op update so the
+        # client completes its sync handshake.
+        frames.append(_build_sync_step2(_EMPTY_YJS_UPDATE))
+
+    for frame in frames:
+        await room.send_to(client_id, frame)

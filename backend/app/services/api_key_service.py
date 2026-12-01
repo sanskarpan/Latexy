@@ -89,6 +89,7 @@ class APIKeyService:
             if provider not in self.provider_classes:
                 return {
                     "success": False,
+                    "message": "Unsupported provider.",
                     "error": f"Unsupported provider: {provider}",
                     "supported_providers": list(self.provider_classes.keys())
                 }
@@ -97,9 +98,11 @@ class APIKeyService:
             if validate_key:
                 validation_result = await self.validate_api_key(provider, api_key)
                 if not validation_result["valid"]:
+                    message = validation_result.get("error") or "The provider rejected this API key."
                     return {
                         "success": False,
-                        "error": f"API key validation failed: {validation_result.get('error', 'Invalid key')}",
+                        "message": message,
+                        "error": message,
                         "validation_details": validation_result
                     }
 
@@ -165,6 +168,7 @@ class APIKeyService:
             await db.rollback()
             return {
                 "success": False,
+                "message": "Failed to add API key. Please try again.",
                 "error": "Failed to add API key. Please try again."
             }
 

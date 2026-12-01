@@ -9,7 +9,9 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pycrdt import Doc, Text
 
+from app.services import collab_manager as collab_module
 from app.services.collab_manager import (
     MSG_AWARENESS,
     MSG_PERMISSION_DENIED,
@@ -270,7 +272,7 @@ class TestRoleEnforcement:
         with patch("app.services.collab_manager.get_redis_client", return_value=mock_redis):
             await handle_collab_message("r1", "cv", _make_sync_update(b"\x01\x02"), room)
 
-        mock_redis.rpush.assert_not_called()
+        mock_redis.eval.assert_not_called()
         mock_redis.publish.assert_not_called()
         ws_editor.send_bytes.assert_not_called()
 
@@ -305,7 +307,7 @@ class TestRoleEnforcement:
         await room.add("cv", ws, {"role": "viewer"})
 
         mock_redis = AsyncMock()
-        mock_redis.lrange.return_value = []
+        mock_redis.eval.return_value = ["", "0", []]
         with patch("app.services.collab_manager.get_redis_client", return_value=mock_redis):
             await handle_collab_message("r1", "cv", _make_sync_step1(), room)
 
@@ -386,6 +388,7 @@ class TestCrossProcessFanout:
 
         msg = _make_sync_update(b"\xaa")
         mock_redis = AsyncMock()
+        mock_redis.eval.return_value = [1, 1, 1, 100]
         with patch("app.services.collab_manager.get_redis_client", return_value=mock_redis):
             await handle_collab_message("r1", "ce", msg, room)
 
@@ -597,13 +600,25 @@ class TestCollaboratorRoutesRevokeLiveSessions:
     async def test_remove_collaborator_revokes_access(self) -> None:
         from app.api import resume_routes
 
-        db = _QueuedDB(MagicMock(id="11111111-1111-4111-8111-111111111111", user_id="alice"), MagicMock(role="editor"))
+        shared = MagicMock(
+            id="11111111-1111-4111-8111-111111111111",
+            user_id="alice",
+            share_token="leaked-share-token",
+            share_token_created_at=None,
+        )
+        db = _QueuedDB(
+            MagicMock(id="11111111-1111-4111-8111-111111111111", user_id="alice"),
+            MagicMock(role="editor"),
+            shared,
+        )
         spy = AsyncMock(return_value=1)
 
         with patch.object(resume_routes.collab_manager, "revoke_access", spy):
             await resume_routes.remove_collaborator("11111111-1111-4111-8111-111111111111", "bob", db=db, user_id="alice")
 
         assert db.commits == 1
+        assert shared.share_token != "leaked-share-token"
+        assert shared.share_token_created_at is not None
         spy.assert_awaited_once_with("11111111-1111-4111-8111-111111111111", "bob", reason="Access removed")
 
     @pytest.mark.asyncio
@@ -654,6 +669,19 @@ def _make_awareness(payload: bytes) -> bytes:
     return _encode_varuint(MSG_AWARENESS) + _encode_varbuffer(payload)
 
 
+def _scripted_redis_eval(script, *args):
+    """Answer the collaboration Lua scripts for AsyncMock Redis clients."""
+    if script == collab_module._APPEND_UPDATE_LUA:
+        return [1, 1, 1, 100]
+    if script == collab_module._READ_ROOM_STATE_LUA:
+        return ["", "0", []]
+    if script == collab_module._COMPACT_ROOM_LUA:
+        return [1, 0, 0]
+    if script == collab_module._RELEASE_LOCK_LUA:
+        return 1
+    raise AssertionError(f"unexpected collaboration script: {script[:40]!r}")
+
+
 class TestHandleCollabMessage:
     """Integration tests for the per-message handler."""
 
@@ -665,7 +693,7 @@ class TestHandleCollabMessage:
         await room.add("c1", ws, {})
 
         mock_redis = AsyncMock()
-        mock_redis.lrange.return_value = []
+        mock_redis.eval.return_value = ["", "0", []]
 
         with patch("app.services.collab_manager.get_redis_client", return_value=mock_redis):
             await handle_collab_message("r1", "c1", _make_sync_step1(), room)
@@ -677,27 +705,36 @@ class TestHandleCollabMessage:
         assert sent[1] == SYNC_STEP2
 
     @pytest.mark.asyncio
-    async def test_sync_step1_sends_stored_updates(self) -> None:
-        """SYNC_STEP1 with stored updates → one SYNC_STEP2 message per stored update."""
+    async def test_sync_step1_sends_merged_snapshot_and_tail(self) -> None:
+        """Stored updates are merged into one bounded SYNC_STEP2 replay."""
         room = CollabRoom("r1")
         ws = AsyncMock()
         await room.add("c1", ws, {})
 
-        update1 = b"\x01\x02\x03"
-        update2 = b"\x04\x05\x06"
-        stored = [base64.b64encode(update1).decode(), base64.b64encode(update2).decode()]
+        doc = Doc()
+        text = doc.get("text", type=Text)
+        previous = doc.get_state()
+        text.insert(0, "hello")
+        update1 = doc.get_update(previous)
+        previous = doc.get_state()
+        text.insert(5, " world")
+        update2 = doc.get_update(previous)
+        stored = [
+            f"1:{base64.b64encode(update1).decode()}",
+            f"2:{base64.b64encode(update2).decode()}",
+        ]
 
         mock_redis = AsyncMock()
-        mock_redis.lrange.return_value = stored
+        mock_redis.eval.return_value = ["", "0", stored]
 
         with patch("app.services.collab_manager.get_redis_client", return_value=mock_redis):
             await handle_collab_message("r1", "c1", _make_sync_step1(), room)
 
-        assert ws.send_bytes.call_count == 2
-        # Verify first message wraps update1
-        first_call = ws.send_bytes.call_args_list[0][0][0]
-        payload, _ = _decode_varbuffer(first_call, 2)
-        assert payload == update1
+        assert ws.send_bytes.call_count == 1
+        replay, _ = _decode_varbuffer(ws.send_bytes.call_args[0][0], 2)
+        client = Doc()
+        client.apply_update(replay)
+        assert client.get("text", type=Text).to_py() == "hello world"
 
     @pytest.mark.asyncio
     async def test_sync_update_persisted_and_relayed(self) -> None:
@@ -712,14 +749,16 @@ class TestHandleCollabMessage:
         msg = _make_sync_update(update)
 
         mock_redis = AsyncMock()
+        mock_redis.eval.return_value = [1, 1, 1, 100]
 
         with patch("app.services.collab_manager.get_redis_client", return_value=mock_redis):
             await handle_collab_message("r1", "ca", msg, room)
 
-        # Stored in Redis
-        mock_redis.rpush.assert_called_once()
-        stored_b64 = mock_redis.rpush.call_args[0][1]
-        assert base64.b64decode(stored_b64) == update
+        # Stored in the bounded Redis tail by the atomic append script.
+        mock_redis.eval.assert_awaited_once()
+        append_args = mock_redis.eval.call_args[0]
+        assert base64.b64decode(append_args[5]) == update
+        assert append_args[1:4] == (3, "collab:r1:updates", "collab:r1:doc")
 
         # Relayed to peer, not sender
         ws_a.send_bytes.assert_not_called()
@@ -741,7 +780,7 @@ class TestHandleCollabMessage:
         with patch("app.services.collab_manager.get_redis_client", return_value=mock_redis):
             await handle_collab_message("r1", "ca", msg, room)
 
-        mock_redis.rpush.assert_not_called()
+        mock_redis.eval.assert_not_called()
         ws_a.send_bytes.assert_not_called()
         ws_b.send_bytes.assert_called_once_with(msg)
 
@@ -761,7 +800,7 @@ class TestHandleCollabMessage:
         with patch("app.services.collab_manager.get_redis_client", return_value=mock_redis):
             await handle_collab_message("r1", "ca", oversized, room)
 
-        mock_redis.rpush.assert_not_called()
+        mock_redis.eval.assert_not_called()
         ws_b.send_bytes.assert_not_called()
 
     @pytest.mark.asyncio
@@ -1212,7 +1251,7 @@ class TestCollabWebSocket:
         db = self._db_returning(resume, collab, None)
 
         mock_redis = AsyncMock()
-        mock_redis.lrange.return_value = []
+        mock_redis.eval.return_value = ["", "0", []]
 
         with (
             patch(
@@ -1245,8 +1284,11 @@ class TestCollabWebSocket:
         assert notice[0] == MSG_PERMISSION_DENIED
         payload, _ = _decode_varbuffer(notice, 1)
         assert json.loads(payload)["code"] == "read_only"
-        # Nothing was written to the shared document.
-        mock_redis.rpush.assert_not_called()
+        # Nothing was appended to the shared document.  (Teardown compaction
+        # reads the room, but must never run the append script.)
+        assert collab_module._APPEND_UPDATE_LUA not in [
+            call.args[0] for call in mock_redis.eval.call_args_list
+        ]
 
     def test_active_editor_is_closed_when_capability_changes(self) -> None:
         from starlette.websockets import WebSocketDisconnect
@@ -1289,7 +1331,7 @@ class TestCollabWebSocket:
         db = self._db_returning(resume, collab, None)
 
         mock_redis = AsyncMock()
-        mock_redis.lrange.return_value = []
+        mock_redis.eval.side_effect = _scripted_redis_eval
 
         with (
             patch(
@@ -1322,4 +1364,5 @@ class TestCollabWebSocket:
                 client.close()
 
         assert reply[0] == MSG_SYNC
-        mock_redis.rpush.assert_called_once()
+        scripts = [call.args[0] for call in mock_redis.eval.call_args_list]
+        assert scripts.count(collab_module._APPEND_UPDATE_LUA) == 1

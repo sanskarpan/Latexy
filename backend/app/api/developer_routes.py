@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import List, Optional
 
 from fastapi import Depends, HTTPException, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,11 +15,18 @@ from ..database.models import DeveloperAPIKey, User
 from ..middleware.auth_middleware import get_current_user_required
 from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..middleware.entitlements import require_feature
-from ..services.developer_key_service import developer_key_service
+from ..services.developer_key_service import developer_key_service, rate_limit_headers
 
 router = APIRouter(prefix="/developer", tags=["developer"])
 
 VALID_SCOPES = {"compile", "optimize", "ats", "export"}
+
+
+def _normalize_name(value: str) -> str:
+    name = value.strip()
+    if not name:
+        raise ValueError("Key name must contain at least one visible character")
+    return name
 
 
 class DeveloperKeyResponse(BaseModel):
@@ -37,6 +44,26 @@ class DeveloperKeyCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     scopes: Optional[List[str]] = None
 
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        return _normalize_name(value)
+
+    @field_validator("scopes")
+    @classmethod
+    def validate_scopes(cls, value: Optional[List[str]]) -> Optional[List[str]]:
+        # Omitted means "use the documented default"; an explicitly empty list
+        # must never silently grant every scope.
+        if value is None:
+            return None
+        cleaned = list(dict.fromkeys(scope.strip() for scope in value if scope.strip()))
+        if not cleaned:
+            raise ValueError(f"At least one scope is required; choose from {sorted(VALID_SCOPES)}")
+        invalid = sorted(set(cleaned) - VALID_SCOPES)
+        if invalid:
+            raise ValueError(f"Invalid scopes: {invalid}. Choose from {sorted(VALID_SCOPES)}")
+        return cleaned
+
 
 class DeveloperKeyCreateResponse(DeveloperKeyResponse):
     full_key: str
@@ -44,6 +71,11 @@ class DeveloperKeyCreateResponse(DeveloperKeyResponse):
 
 class DeveloperKeyRenameRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        return _normalize_name(value)
 
 
 class DeveloperUsagePoint(BaseModel):
@@ -77,9 +109,13 @@ async def _get_user_plan(db: AsyncSession, user_id: str) -> str:
 
 @router.get("/keys", response_model=List[DeveloperKeyResponse])
 async def list_developer_keys(
+    response: Response,
     user_id: str = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ):
+    plan_id = await _get_user_plan(db, user_id)
+    snapshot = await developer_key_service.get_usage_snapshot(user_id, plan_id)
+    response.headers.update(rate_limit_headers(snapshot["limit"], snapshot["count"]))
     result = await db.execute(
         select(DeveloperAPIKey)
         .where(DeveloperAPIKey.user_id == user_id)
@@ -90,14 +126,18 @@ async def list_developer_keys(
 
 @router.get("/usage", response_model=DeveloperUsageResponse)
 async def get_developer_usage(
+    response: Response,
     user_id: str = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ):
     plan_id = await _get_user_plan(db, user_id)
+    limit = get_developer_api_daily_limit(plan_id)
     history = await developer_key_service.get_usage_history(user_id)
+    used_today = history[-1]["count"] if history else 0
+    response.headers.update(rate_limit_headers(limit, used_today))
     return DeveloperUsageResponse(
         plan_id=plan_id,
-        daily_limit=get_developer_api_daily_limit(plan_id),
+        daily_limit=limit,
         history=[DeveloperUsagePoint(**point) for point in history],
     )
 
@@ -129,7 +169,7 @@ async def create_developer_key(
     if int(count_result.scalar_one() or 0) >= developer_key_service.MAX_KEYS_PER_USER:
         raise HTTPException(status_code=400, detail="Maximum of 5 active developer API keys reached")
 
-    scopes = list(dict.fromkeys(body.scopes or developer_key_service.DEFAULT_SCOPES))
+    scopes = body.scopes if body.scopes is not None else list(developer_key_service.DEFAULT_SCOPES)
     if not scopes or any(scope not in VALID_SCOPES for scope in scopes):
         raise HTTPException(status_code=422, detail=f"Scopes must be drawn from {sorted(VALID_SCOPES)}")
 
@@ -138,7 +178,7 @@ async def create_developer_key(
         user_id=user_id,
         key_hash=key_hash,
         key_prefix=key_prefix,
-        name=body.name.strip(),
+        name=body.name,
         scopes=scopes,
     )
     db.add(key)
@@ -166,7 +206,7 @@ async def rename_developer_key(
     if not key:
         raise HTTPException(status_code=404, detail="Developer API key not found")
 
-    key.name = body.name.strip()
+    key.name = body.name
     await db.commit()
     await db.refresh(key)
     return _key_to_response(key)

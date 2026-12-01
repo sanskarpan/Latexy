@@ -753,6 +753,9 @@ export default function WorkspacePage() {
             <Link href={`/workspace/${resume.id}/cover-letter`} onClick={() => setOpenCardMenu(null)} className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-fg-2 transition hover:bg-surface-2 hover:text-fg">
               <FileText size={13} className="text-fg-3" /> Cover letter
             </Link>
+            <CapabilityGate feature="d05"><Link href={`/workspace/${resume.id}/batch-tailor`} onClick={() => setOpenCardMenu(null)} className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-fg-2 transition hover:bg-surface-2 hover:text-fg">
+              <Zap size={13} className="text-fg-3" /> Batch tailor
+            </Link></CapabilityGate>
             {canCreateNewDocument && can('b11') && <CapabilityGate feature="b11"><button onClick={() => { if (!canRef.current('b01') || !canRef.current('c01') || !canRef.current('b11')) return; setOpenCardMenu(null); openForkModal(resume.id, resume.title) }} className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs text-fg-2 transition hover:bg-surface-2 hover:text-fg">
               <GitFork size={13} className="text-fg-3" /> Fork a variant
             </button></CapabilityGate>}
@@ -958,6 +961,9 @@ export default function WorkspacePage() {
           <Link href="/workspace/history" className="rounded-[var(--radius-md)] border border-line-2 text-fg hover:bg-surface-2 px-4 py-2 text-xs">
             {t('workspace.runHistory')}
           </Link>
+          <CapabilityGate feature="e01"><Link href="/workspace/cover-letters" className="rounded-[var(--radius-md)] border border-line-2 text-fg hover:bg-surface-2 px-4 py-2 text-xs">
+            Cover letters
+          </Link></CapabilityGate>
           <CapabilityGate feature="d21"><button
             onClick={() => setMatchModalOpen(true)}
             className="rounded-[var(--radius-md)] border border-accent bg-accent-soft px-4 py-2 text-xs font-semibold text-accent-strong transition hover:brightness-110"

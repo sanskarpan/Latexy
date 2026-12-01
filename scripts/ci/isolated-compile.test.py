@@ -55,7 +55,8 @@ def compile_fixture():
     result = {'success': True, 'job_id': job_id, 'pdf_job_id': job_id, 'compilation_time': 1.23,
         'pdf_size': len(pdf), 'page_count': 1, 'slide_count': None, 'is_beamer': False,
         'extracted_text': 'Local real worker smoke produced a verified artifact.', 'artifact': artifact}
-    envelope = {'success': True, 'job_id': job_id, 'result': result, 'error': None}
+    envelope = {'success': True, 'job_id': job_id, 'result': result, 'error': None,
+        'error_code': None, 'error_class': None}
     geometry = {'schema_version': 1, 'coordinate_system': 'pdf_points_top_left',
         'source_sha256': artifact['source_sha256'], 'pdf_sha256': artifact['pdf_sha256'],
         'document_id': 'guest', 'content_revision': 1, 'branch': 'draft', 'artifact_id': artifact['artifact_id'],
@@ -921,7 +922,8 @@ class HarnessGuards(unittest.TestCase):
         route = ast.parse((HERE.parents[1] / 'backend/app/api/job_routes.py').read_text())
         model = next(node for node in route.body if isinstance(node, ast.ClassDef) and node.name == 'JobResultResponse')
         fields = {node.target.id for node in model.body if isinstance(node, ast.AnnAssign)}
-        self.assertEqual(fields, {'success', 'job_id', 'result', 'error'})
+        self.assertEqual(fields, {
+            'success', 'job_id', 'result', 'error', 'error_code', 'error_class'})
 
     def test_compile_result_rejects_failure_delivery_failure_and_success_disagreement(self):
         job_id, envelope, _, _ = compile_fixture()

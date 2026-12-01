@@ -17,6 +17,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import settings
+from app.services.admin_audit_service import AdminActor
+from app.services.admin_billing_service import admin_billing_service
 from app.services.payment_service import PaymentService
 
 
@@ -535,3 +537,74 @@ async def test_missing_checkout_subscription_can_be_backfilled_then_replayed(
     ).one()
     assert row.status == "active"
     assert row.current_period_end is not None
+
+@pytest.mark.asyncio
+async def test_unlinked_failed_webhooks_can_be_dry_run_and_acknowledged(
+    db_session: AsyncSession,
+) -> None:
+    """DODO-01: an orphaned deterministic mismatch can be cleared safely."""
+    event_id = f"evt_test_orphan_{uuid.uuid4().hex}"
+    row_id = str(uuid.uuid4())
+    provider = f"dodo_test_{uuid.uuid4().hex[:8]}"
+    await db_session.execute(
+        text(
+            "INSERT INTO billing_webhook_events "
+            "(id, provider, event_id, event_type, payload_sha256, status, attempts, "
+            "received_at) VALUES (:id, :provider, :event_id, 'payment.succeeded', "
+            ":digest, 'failed', 1, NOW() - INTERVAL '8 days')"
+        ),
+        {"id": row_id, "provider": provider, "event_id": event_id, "digest": "0" * 64},
+    )
+    await db_session.commit()
+
+    actor = AdminActor(user_id=str(uuid.uuid4()), email="admin@example.test", role="admin")
+    dry = await admin_billing_service.acknowledge_unlinked_webhooks(
+        db_session,
+        actor=actor,
+        note="Clearing legacy test-mode checkout event",
+        older_than_hours=168,
+        dry_run=True,
+        provider=provider,
+    )
+    assert dry["dry_run"] is True
+    assert dry["candidates"] == 1
+    assert dry["acknowledged"] == 0
+    assert dry["event_ids"] == [row_id]
+
+    applied = await admin_billing_service.acknowledge_unlinked_webhooks(
+        db_session,
+        actor=actor,
+        note="Clearing legacy test-mode checkout event",
+        older_than_hours=168,
+        dry_run=False,
+        provider=provider,
+    )
+    assert applied["acknowledged"] == 1
+
+    acknowledged = (
+        await db_session.execute(
+            text(
+                "SELECT acknowledged_at, acknowledged_by, acknowledgement_note "
+                "FROM billing_webhook_events WHERE id=:id"
+            ),
+            {"id": row_id},
+        )
+    ).one()
+    assert acknowledged.acknowledged_at is not None
+    assert acknowledged.acknowledged_by == actor.user_id[:36]
+    assert "legacy" in acknowledged.acknowledgement_note
+
+    repeat = await admin_billing_service.acknowledge_unlinked_webhooks(
+        db_session,
+        actor=actor,
+        note="Second pass",
+        older_than_hours=168,
+        dry_run=False,
+        provider=provider,
+    )
+    assert repeat["candidates"] == 0
+
+    await db_session.execute(
+        text("DELETE FROM billing_webhook_events WHERE id=:id"), {"id": row_id}
+    )
+    await db_session.commit()

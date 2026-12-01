@@ -29,6 +29,9 @@ SERIES_LIMIT = 180
 # Stale/backlogged thresholds shared by the admin endpoint and the alert rule.
 BACKLOG_DEPTH_THRESHOLD = 100
 STALE_AGE_THRESHOLD_SECONDS = 600  # 10 minutes
+# The production sampler runs every minute. A snapshot older than three
+# intervals means /jobs/health cannot truthfully claim the queue is fresh.
+SNAPSHOT_FRESHNESS_SECONDS = 180
 
 
 def compute_oldest_age(
@@ -161,6 +164,45 @@ async def latest_depths(db: AsyncSession) -> dict[str, int]:
     return {queue: row.depth for queue, row in (await latest_snapshot_map(db)).items()}
 
 
+async def latest_snapshot_health(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Latest depth plus per-queue freshness for ``/jobs/health``.
+
+    Depth alone cannot distinguish an idle queue from a stopped sampler. Every
+    row therefore carries its ``sampled_at`` and age, and the aggregate marks
+    itself stale when the newest sample is older than three sampler intervals.
+    """
+    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    latest_map = await latest_snapshot_map(db)
+    queues: dict[str, dict[str, Any]] = {}
+    newest: datetime | None = None
+    for queue, row in latest_map.items():
+        sampled_at = _normalize_ts(row.sampled_at)
+        age_seconds = max(0, int((current - sampled_at).total_seconds()))
+        queues[queue] = {
+            "depth": row.depth,
+            "oldest_age_seconds": row.oldest_age_seconds,
+            "sampled_at": sampled_at.isoformat(),
+            "age_seconds": age_seconds,
+            "fresh": age_seconds <= SNAPSHOT_FRESHNESS_SECONDS,
+            "status": queue_status(row.depth, row.oldest_age_seconds),
+        }
+        if newest is None or sampled_at > newest:
+            newest = sampled_at
+
+    newest_age = max(0, int((current - newest).total_seconds())) if newest else None
+    return {
+        "sampled_at": newest.isoformat() if newest else None,
+        "age_seconds": newest_age,
+        "fresh": bool(newest_age is not None and newest_age <= SNAPSHOT_FRESHNESS_SECONDS),
+        "freshness_threshold_seconds": SNAPSHOT_FRESHNESS_SECONDS,
+        "queues": queues,
+    }
+
+
 async def _recent_series(
     db: AsyncSession, queue: str, limit: int
 ) -> list[models.CeleryQueueSnapshot]:
@@ -190,6 +232,10 @@ async def get_queue_metrics(db: AsyncSession) -> dict[str, Any]:
         throughput[queue] = series[-SERIES_LIMIT:]
 
         latest_rate = series[-1] if series else None
+        sampled_at = _normalize_ts(latest.sampled_at)
+        snapshot_age = max(
+            0, int((datetime.now(timezone.utc) - sampled_at).total_seconds())
+        )
         queues.append(
             {
                 "queue": queue,
@@ -201,7 +247,9 @@ async def get_queue_metrics(db: AsyncSession) -> dict[str, Any]:
                 "completion_rate_per_minute": (
                     latest_rate["completion_rate_per_minute"] if latest_rate else None
                 ),
-                "sampled_at": _normalize_ts(latest.sampled_at).isoformat(),
+                "sampled_at": sampled_at.isoformat(),
+                "snapshot_age_seconds": snapshot_age,
+                "fresh": snapshot_age <= SNAPSHOT_FRESHNESS_SECONDS,
                 "status": queue_status(latest.depth, latest.oldest_age_seconds),
             }
         )

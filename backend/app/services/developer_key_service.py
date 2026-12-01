@@ -18,6 +18,22 @@ from ..database.models import DeveloperAPIKey
 logger = get_logger(__name__)
 
 
+def rate_limit_headers(limit: int, count: int) -> dict[str, str]:
+    """Return both conventional and IETF-style developer budget headers."""
+    remaining = max(0, int(limit) - int(count))
+    now = datetime.now(timezone.utc)
+    reset_at = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    reset_seconds = max(1, int((reset_at - now).total_seconds()))
+    return {
+        "X-RateLimit-Limit": str(int(limit)),
+        "X-RateLimit-Remaining": str(remaining),
+        "X-RateLimit-Reset": str(reset_seconds),
+        "RateLimit-Limit": str(int(limit)),
+        "RateLimit-Remaining": str(remaining),
+        "RateLimit-Reset": str(reset_seconds),
+    }
+
+
 class DeveloperKeyService:
     """Helpers for generating, verifying, and metering developer API keys."""
 
@@ -88,16 +104,41 @@ class DeveloperKeyService:
             redis = None
 
         today = datetime.now(timezone.utc).date()
-        for offset in range(days - 1, -1, -1):
-            day = today - timedelta(days=offset)
-            count = 0
-            if redis is not None:
-                key = f"developer_api:usage:{user_id}:{day.strftime('%Y%m%d')}"
-                raw = await redis.get(key)
-                count = int(raw or 0)
+        day_values = [today - timedelta(days=offset) for offset in range(days - 1, -1, -1)]
+        counts: list[int] = [0] * days
+        if redis is not None:
+            keys = [f"developer_api:usage:{user_id}:{day.strftime('%Y%m%d')}" for day in day_values]
+            try:
+                # One MGET replaces seven sequential GETs. This endpoint is on the
+                # developer dashboard's hot path and a per-day loop added a full
+                # Redis round trip per point.
+                raw_values = await redis.mget(keys)
+                counts = [int(raw or 0) for raw in (raw_values or [])]
+                if len(counts) < days:
+                    counts.extend([0] * (days - len(counts)))
+            except Exception as exc:
+                logger.warning(
+                    "Developer API usage history read unavailable (%s)", type(exc).__name__
+                )
+                counts = [0] * days
+
+        for day, count in zip(day_values, counts, strict=False):
             history.append({"date": day.isoformat(), "count": count})
 
         return history
+
+    async def get_usage_snapshot(self, user_id: str, plan_id: str) -> Dict[str, Any]:
+        """Return today's used/remaining budget without consuming a request."""
+        limit = get_developer_api_daily_limit(plan_id)
+        today = datetime.now(timezone.utc).strftime("%Y%m%d")
+        count = 0
+        try:
+            redis = await get_redis_cache_client()
+            raw = await redis.get(f"developer_api:usage:{user_id}:{today}")
+            count = int(raw or 0)
+        except Exception as exc:
+            logger.warning("Developer API usage snapshot unavailable", extra={"error_type": type(exc).__name__})
+        return {"limit": limit, "count": count, "remaining": max(0, limit - count)}
 
 
 developer_key_service = DeveloperKeyService()

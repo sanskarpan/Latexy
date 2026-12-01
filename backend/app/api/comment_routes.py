@@ -141,9 +141,18 @@ async def _assert_workspace_access(
 
 
 async def _assert_can_comment(
-    resume: Resume, workspace_id: Optional[str], user_id: str, db: AsyncSession
+    resume: Resume,
+    workspace_id: Optional[str],
+    user_id: str,
+    db: AsyncSession,
+    *,
+    missing_detail: str = "Resume not found",
 ) -> None:
-    """Require write access to the selected personal/workspace comment thread."""
+    """Require write access to the selected personal/workspace comment thread.
+
+    ``missing_detail`` lets comment-specific routes return the same not-found
+    body as a missing comment while resume-level routes use a missing resume.
+    """
     if workspace_id:
         member = await _check_workspace_membership(workspace_id, user_id, db)
         if member.role not in {"owner", "editor"}:
@@ -151,6 +160,10 @@ async def _assert_can_comment(
         await _assert_resume_in_workspace(resume.id, workspace_id, db)
     elif resume.user_id != user_id:
         role = await _personal_collaborator_role(resume.id, user_id, db)
+        if role is None:
+            # No relationship: do not distinguish "exists but not yours" from
+            # "does not exist". A known viewer still gets the specific 403.
+            raise HTTPException(status_code=404, detail=missing_detail)
         if role not in {"editor", "commenter"}:
             raise HTTPException(status_code=403, detail="You cannot comment on this resume")
 
@@ -172,11 +185,10 @@ async def _assert_can_view_personal_comments(
 ) -> None:
     if resume.user_id == user_id:
         return
-    if await _personal_collaborator_role(resume.id, user_id, db) not in {
-        "editor",
-        "commenter",
-        "viewer",
-    }:
+    role = await _personal_collaborator_role(resume.id, user_id, db)
+    if role is None:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    if role not in {"editor", "commenter", "viewer"}:
         raise HTTPException(status_code=403, detail="You do not have access to this resume")
     await enforce_capabilities(("f04", "f06"), user_id)
     await enforce_capabilities(("f04", "f06"), resume.user_id)
@@ -202,11 +214,15 @@ async def _assert_current_comment_access(
     """Recheck live access before mutating an existing comment."""
     if comment.workspace_id:
         resume = await _get_resume_or_404(comment.resume_id, db)
-        await _assert_can_comment(resume, comment.workspace_id, user_id, db)
+        await _assert_can_comment(
+            resume, comment.workspace_id, user_id, db, missing_detail="Comment not found"
+        )
         return
 
     resume = await _get_resume_or_404(comment.resume_id, db)
-    await _assert_can_comment(resume, None, user_id, db)
+    await _assert_can_comment(
+        resume, None, user_id, db, missing_detail="Comment not found"
+    )
 
 
 def _comment_to_response(

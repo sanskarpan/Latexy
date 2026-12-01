@@ -435,7 +435,20 @@ _operations_secrets = [*_base_secrets, _redis_secret, _operation_authorization_s
 # ---------------------------------------------------------------------------
 # Helper — initialise sync Redis for event publishing inside a worker fn
 # ---------------------------------------------------------------------------
-def _init_worker_redis() -> None:
+# Every job worker gets one explicit, bounded retry for transient container
+# startup/platform failures. The retry is short and the durable lifecycle fence
+# still decides whether the new invocation may run, so a retry can never
+# double-publish a terminal result or refund twice. Email senders deliberately
+# do not use this policy because re-running them can duplicate a delivery.
+_JOB_WORKER_RETRY_POLICY = modal.Retries(
+    max_retries=1,
+    initial_delay=5.0,
+    backoff_coefficient=1.0,
+    max_delay=10.0,
+)
+
+
+def _init_worker_redis(job_id: str | None = None) -> None:
     from app.core.config import settings
     from app.core.worker_runtime import prepare_worker_logging, prepare_worker_runtime
     from app.workers.event_publisher import initialize_worker_redis
@@ -445,6 +458,15 @@ def _init_worker_redis() -> None:
     # scoped clients and durable owner/epoch checks remain per invocation.
     prepare_worker_runtime(settings.RESUME_SEMANTIC_ENGINE_ENABLED is True)
     initialize_worker_redis(settings.REDIS_URL, password=settings.REDIS_PASSWORD or None)
+    if job_id:
+        try:
+            # Remove this job from the Modal pending-spawn backlog so
+            # /jobs/health measures work that has not started, not total work.
+            from app.core.modal_job_state import mark_started
+
+            mark_started(job_id)
+        except Exception:
+            pass
     try:
         # Every Modal worker invocation and scheduled maintenance run publishes
         # an aggregate heartbeat for the admin operations view. It never raises.
@@ -467,6 +489,7 @@ def _init_worker_redis() -> None:
     image=latex_image,
     secrets=_secrets,
     timeout=300,
+    retries=_JOB_WORKER_RETRY_POLICY,
     # Explicit compile-worker warm pool (#2337 decision 4): min=2, buffer=2 and
     # a bounded max=10 by default. The texlive image cold-starts in ~40-45s, so
     # the warm minimum covers the common path and buffer keeps a burst warm.
@@ -479,11 +502,12 @@ def run_latex_task(payload: dict) -> None:
     """Compile LaTeX to PDF (texlive installed in image; no Docker needed)."""
     # throw=False: prevents Celery's self.retry() Retry exception from propagating
     # to Modal (which would cause a double-execution via Modal's retry mechanism).
-    # The Celery task publishes its own error events; Modal must not independently retry.
+    # The Celery task publishes its own error events; the short Modal retry only
+    # covers a container that died before the task could claim its lifecycle.
     from app.core.tracing import worker_trace
     task_payload = dict(payload)
     with worker_trace(task_payload.pop("_trace_context", None)):
-        _init_worker_redis()
+        _init_worker_redis(task_payload.get("job_id"))
         from app.workers.latex_worker import compile_latex_task
         compile_latex_task.apply(kwargs=task_payload, throw=False)
 
@@ -495,6 +519,7 @@ def run_latex_task(payload: dict) -> None:
     image=latex_image,
     secrets=_secrets,
     timeout=600,
+    retries=_JOB_WORKER_RETRY_POLICY,
     # Keep one orchestrator warm: the texlive image cold-starts in ~2min, which
     # made the flagship "Optimize + Compile" flow take ~230s. Warm it so combined
     # jobs are ~40-50s (LLM-bound) instead. scaledown_window keeps burst
@@ -507,7 +532,7 @@ def run_orchestrator_task(payload: dict) -> None:
     from app.core.tracing import worker_trace
     task_payload = dict(payload)
     with worker_trace(task_payload.pop("_trace_context", None)):
-        _init_worker_redis()
+        _init_worker_redis(task_payload.get("job_id"))
         from app.workers.orchestrator import optimize_and_compile_task
         optimize_and_compile_task.apply(kwargs=task_payload, throw=False)
 
@@ -516,6 +541,7 @@ def run_orchestrator_task(payload: dict) -> None:
     image=worker_image,
     secrets=_secrets,
     timeout=300,
+    retries=_JOB_WORKER_RETRY_POLICY,
     **capacity_options("LLM"),
 )
 @_require_worker_dispatch
@@ -524,7 +550,7 @@ def run_llm_task(payload: dict) -> None:
     from app.core.tracing import worker_trace
     task_payload = dict(payload)
     with worker_trace(task_payload.pop("_trace_context", None)):
-        _init_worker_redis()
+        _init_worker_redis(task_payload.get("job_id"))
         from app.workers.llm_worker import optimize_resume_task
         optimize_resume_task.apply(kwargs=task_payload, throw=False)
 
@@ -534,11 +560,12 @@ def run_llm_task(payload: dict) -> None:
     secrets=_secrets,
     timeout=120,
     scaledown_window=60,
+    retries=_JOB_WORKER_RETRY_POLICY,
 )
 @_require_worker_dispatch
 def run_ats_task(payload: dict) -> None:
     """ATS resume scoring."""
-    _init_worker_redis()
+    _init_worker_redis(payload.get("job_id"))
     from app.workers.ats_worker import score_resume_ats_task
 
     score_resume_ats_task.apply(kwargs=payload, throw=False)
@@ -549,11 +576,12 @@ def run_ats_task(payload: dict) -> None:
     secrets=_secrets,
     timeout=60,
     scaledown_window=60,
+    retries=_JOB_WORKER_RETRY_POLICY,
 )
 @_require_worker_dispatch
 def run_jd_analysis_task(payload: dict) -> None:
     """Job-description keyword analysis."""
-    _init_worker_redis()
+    _init_worker_redis(payload.get("job_id"))
     from app.workers.ats_worker import analyze_job_description_ats_task
 
     analyze_job_description_ats_task.apply(kwargs=payload, throw=False)
@@ -564,11 +592,12 @@ def run_jd_analysis_task(payload: dict) -> None:
     secrets=_secrets,
     timeout=120,
     scaledown_window=300,
+    retries=_JOB_WORKER_RETRY_POLICY,
 )
 @_require_worker_dispatch
 def run_deep_analyze_task(payload: dict) -> None:
     """Deep LLM-powered ATS analysis."""
-    _init_worker_redis()
+    _init_worker_redis(payload.get("job_id"))
     from app.workers.ats_worker import deep_analyze_ats_task
 
     deep_analyze_ats_task.apply(kwargs=payload, throw=False)
@@ -579,10 +608,12 @@ def run_deep_analyze_task(payload: dict) -> None:
     secrets=_secrets,
     timeout=60,
     scaledown_window=600,
+    retries=_JOB_WORKER_RETRY_POLICY,
 )
 @_require_worker_dispatch
 def run_embed_resume_task(payload: dict) -> None:
     """Compute and store resume embedding (low-priority background task)."""
+    _init_worker_redis(payload.get("job_id"))
     from app.workers.ats_worker import embed_resume_task
 
     embed_resume_task.apply(kwargs=payload, throw=False)
@@ -593,10 +624,15 @@ def run_embed_resume_task(payload: dict) -> None:
     secrets=_secrets,
     timeout=120,
     scaledown_window=600,
+    retries=_JOB_WORKER_RETRY_POLICY,
 )
 @_require_worker_dispatch
 def run_cleanup_task(payload: dict) -> None:
     """Temp-file and expired-job cleanup (fire-and-forget maintenance tasks)."""
+    # Both cleanup tasks publish job.started as their first action, so the
+    # admin-triggered path must initialize worker Redis just like the scheduled
+    # path. Without this the task aborts before the reaper/pruner runs.
+    _init_worker_redis()
     task_type = payload.pop("task_type", "temp_files")
     if task_type == "expired_jobs":
         from app.workers.cleanup_worker import cleanup_expired_jobs_task
@@ -613,11 +649,12 @@ def run_cleanup_task(payload: dict) -> None:
     secrets=_secrets,
     timeout=300,
     scaledown_window=60,
+    retries=_JOB_WORKER_RETRY_POLICY,
 )
 @_require_worker_dispatch
 def run_cover_letter_task(payload: dict) -> None:
     """LLM cover-letter generation."""
-    _init_worker_redis()
+    _init_worker_redis(payload.get("job_id"))
     from app.workers.cover_letter_worker import generate_cover_letter_task
 
     resume_latex = payload.pop("resume_latex")
@@ -630,11 +667,12 @@ def run_cover_letter_task(payload: dict) -> None:
     secrets=_secrets,
     timeout=300,
     scaledown_window=60,
+    retries=_JOB_WORKER_RETRY_POLICY,
 )
 @_require_worker_dispatch
 def run_interview_prep_task(payload: dict) -> None:
     """LLM interview-prep generation."""
-    _init_worker_redis()
+    _init_worker_redis(payload.get("job_id"))
     from app.workers.interview_prep_worker import generate_interview_prep_task
 
     resume_latex = payload.pop("resume_latex")
@@ -647,11 +685,12 @@ def run_interview_prep_task(payload: dict) -> None:
     secrets=_secrets,
     timeout=300,
     scaledown_window=60,
+    retries=_JOB_WORKER_RETRY_POLICY,
 )
 @_require_worker_dispatch
 def run_github_import_task(payload: dict) -> None:
     """Import + summarize a user's top public GitHub projects."""
-    _init_worker_redis()
+    _init_worker_redis(payload.get("job_id"))
     from app.workers.github_import_worker import import_github_projects_task
 
     import_github_projects_task.apply(kwargs=payload, throw=False)
@@ -662,11 +701,12 @@ def run_github_import_task(payload: dict) -> None:
     secrets=_secrets,
     timeout=300,
     scaledown_window=60,
+    retries=_JOB_WORKER_RETRY_POLICY,
 )
 @_require_worker_dispatch
 def run_document_conversion_task(payload: dict) -> None:
     """LLM document conversion (imported resume -> LaTeX)."""
-    _init_worker_redis()
+    _init_worker_redis(payload.get("job_id"))
     from app.workers.converter_worker import convert_document_task
 
     convert_document_task.apply(kwargs=payload, throw=False)
@@ -677,10 +717,12 @@ def run_document_conversion_task(payload: dict) -> None:
     secrets=_secrets,
     timeout=120,
     scaledown_window=300,
+    retries=_JOB_WORKER_RETRY_POLICY,
 )
 @_require_worker_dispatch
 def run_auto_save_task(payload: dict) -> None:
     """Auto-save checkpoint recorded after a successful compile."""
+    _init_worker_redis(payload.get("job_id"))
     from app.workers.auto_save_worker import record_auto_save_checkpoint
 
     record_auto_save_checkpoint.apply(kwargs=payload, throw=False)
@@ -936,6 +978,26 @@ def scheduled_document_email_recovery() -> None:
     image=worker_image,
     secrets=_secrets,
     timeout=300,
+    retries=_JOB_WORKER_RETRY_POLICY,
+)
+@_require_worker_dispatch
+def run_scheduled_job_reaper() -> None:
+    """Terminalize crashed workers within the five-minute recovery SLO.
+
+    The hourly cleanup sweep still owns retention, MinIO pruning and admin
+    digests. This runner is deliberately narrow and idempotent so it can run
+    every minute without repeating those expensive operations.
+    """
+    _init_worker_redis()
+    from app.workers.cleanup_worker import reap_stuck_jobs_task
+
+    reap_stuck_jobs_task.apply(throw=False)
+
+
+@app.function(
+    image=worker_image,
+    secrets=_secrets,
+    timeout=300,
 )
 @_require_worker_dispatch
 def run_scheduled_admin_alert_evaluation() -> None:
@@ -1016,10 +1078,22 @@ def scheduled_minute_recovery() -> None:
     spawn_failures = []
 
     # The sampler catches Redis/DB failures internally; let an import error fail
-    # the run loudly rather than hiding it as a spawn failure.
-    from app.core.celery_app import sample_queue_depths
+    # the run loudly rather than hiding it as a spawn failure. Recovery must
+    # still be attempted when sampling fails, so the reaper is spawned first.
+    try:
+        run_scheduled_job_reaper.spawn()
+    except Exception as exc:
+        print(f"scheduled job-reaper spawn failed: {type(exc).__name__}")
+        spawn_failures.append("run_scheduled_job_reaper")
 
-    sample_queue_depths()
+    try:
+        from app.core.celery_app import sample_queue_depths
+
+        sample_queue_depths()
+    except Exception as exc:
+        # A stale sampler must not suppress worker recovery.
+        print(f"scheduled queue sampling failed: {type(exc).__name__}")
+        spawn_failures.append("sample_queue_depths")
 
     try:
         scheduled_comment_mention_recovery.spawn()

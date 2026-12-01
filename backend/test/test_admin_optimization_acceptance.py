@@ -229,7 +229,9 @@ class TestOptimizationAcceptanceEndpoint:
     async def test_rates_reconcile_and_duplicate_decisions_do_not_double_count(
         self, client: AsyncClient, db_session: AsyncSession
     ):
-        now = datetime.now(timezone.utc) - timedelta(hours=2)
+        now = datetime.now(timezone.utc).replace(
+            hour=12, minute=0, second=0, microsecond=0
+        ) - timedelta(days=1)
         users = await _seed_five_run_users(db_session, plan="pro", persona="startup", updated_at=now)
 
         # Five accepted, three rejected and two conflicted suggestion decisions.

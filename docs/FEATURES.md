@@ -2,7 +2,7 @@
 
 > **Purpose.** The complete inventory: what Latexy already ships, what every competitor ships, and what nobody ships. Priority-ordered, but **exhaustive** — features are listed even where the recommendation is *don't build this*, because knowing a competitor has it is the point.
 >
-> **Supersedes** the previous version of this file, archived intact at **`docs/FEATURES-2026-07-legacy.md`** — its per-feature "What to build" prose remains useful for unshipped items even though its status claims are void. That version (92 entries, no status tracking) had gone materially stale — its first entry read *"Latexy currently ships with exactly 2 resume templates"* against **63 genuine templates** in production today, and it listed Zotero, Dropbox, GitHub, the job tracker and cover letters as work to do when all five are shipped. Every entry below carries a verified status.
+> **Supersedes** the previous version of this file, archived intact at **`docs/FEATURES-2026-07-legacy.md`** — its per-feature "What to build" prose remains useful for unshipped items even though its status claims are void. That version (92 entries, no status tracking) had gone materially stale — its first entry read *"Latexy currently ships with exactly 2 resume templates"* against **61 genuine templates** in production today, and it listed Zotero, Dropbox, GitHub, the job tracker and cover letters as work to do when all five are shipped. Every entry below carries a verified status.
 >
 > **Companion document:** `research/COMPETITIVE-ANALYSIS.md` — pricing, positioning, performance measurements and the strategic argument. This file is the feature inventory; that one is the reasoning.
 
@@ -166,7 +166,7 @@ Redis was migrated from the Asia endpoint to Upstash AWS `us-east-1`, colocated 
 Basic now enforces and advertises **400 compiles/month**, above Free's worst-case monthly equivalent. The fix and regression coverage shipped through PR #1549; the issue is closed.
 
 ### B4. Template gallery cleanup · **S** · status ✅ · [#1147](https://github.com/sanskarpan/Latexy/issues/1147)
-The 84 test fixtures are no longer active, and `Clean Simple` compiles successfully with working PNG/PDF assets after the direct `cm-super` dependency fix. The source-owned catalog now contains 56 templates (51 résumé/academic templates plus five Beamer presentations); #1687 added automatic production synchronization and asset backfill so the source inventory cannot silently drift from the live gallery again.
+The 84 test fixtures are no longer active, and `Clean Simple` compiles successfully with working PNG/PDF assets after the direct `cm-super` dependency fix. The source-owned catalog now contains 61 templates (56 résumé/academic templates plus five Beamer presentations); #1687 added automatic production synchronization and asset backfill so the source inventory cannot silently drift from the live gallery again.
 
 ### B5. Deploy the storage fix · **S** · status ✅ · [#1284](https://github.com/sanskarpan/Latexy/issues/1284)
 The R2 wiring from PR #1146 is deployed. Production verification on 2026-08-24 confirmed thumbnail and preview-PDF redirects resolve to real R2 assets with HTTP 200; the issue is closed.
@@ -265,7 +265,7 @@ pdftotext → 314 words extracted (Affinda OCRs below 25)
 **Latexy's output satisfies the contract.** That is a checkable, demonstrable claim — and unlike an ATS score, a user can verify it themselves. This is the honest version of "ATS-friendly."
 
 The 2026-09-08 source-wide verification supersedes the single-template sample as
-the release gate: all **60 canonical seeded templates** compile with the default
+the release gate: all **61 canonical seeded templates** compile with the default
 LuaLaTeX engine, every embedded font reports `uni=yes`, every output extracts at
 least 25 words, and no extracted line begins with a stray contact separator. The
 matrix found one real wrap defect in `software_engineering/swe_clean.tex`; the
@@ -297,7 +297,7 @@ replace conflicting pdfLaTeX encoding/language declarations and persist
 `compiler=lualatex`; incomplete model output is rejected before a variant is
 created. The workspace explains the compiler choice when Hindi is selected.
 
-The production-parity 2026-09-08 matrix discovered and compiled all **60** seeded
+The production-parity 2026-09-08 matrix discovered and compiled all **61** seeded
 templates in the exact Modal worker image. Every font reported `uni=yes`, every
 document extracted at least 25 words, no line began with a stray separator, and
 the Hindi name, section heading, and work phrase round-tripped exactly through
@@ -365,7 +365,7 @@ available as an official reusable snippet; both copies prominently require the
 employer and position placeholders to be replaced and cite current Polish UODO
 workplace guidance, which says the old blanket-CV-consent practice is not
 routinely appropriate. Sensitive-data and future-recruitment consent are not
-silently bundled into it. The exact Modal extraction matrix compiles all 60
+silently bundled into it. The exact Modal extraction matrix compiles all 61
 templates after these additions with Unicode maps and readable text.
 
 ### B10c. Model the resume on the convergent ATS field set · **M** · status ✅ · **implemented** · [#1293](https://github.com/sanskarpan/Latexy/issues/1293)
