@@ -403,7 +403,13 @@ export default function AdminGdpr() {
                               {row.error_code ? ` (${row.error_code})` : ''}
                             </span>
                           </td>
-                          <td className="px-2 py-1 text-fg-3">{row.rows_affected}</td>
+                          <td className="px-2 py-1 text-fg-3">
+                            {row.rows_affected === null
+                              ? row.count_status === 'count_failed'
+                                ? 'count failed'
+                                : 'not counted'
+                              : row.rows_affected}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

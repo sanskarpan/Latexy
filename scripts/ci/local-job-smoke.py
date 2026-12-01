@@ -68,9 +68,13 @@ def unwrap_compile_result(envelope: object, job_id: str) -> dict:
     compile evidence. Do not fall back to the obsolete flattened shape.
     """
     if (not isinstance(envelope, dict)
-            or set(envelope) != {"success", "job_id", "result", "error"}
+            or set(envelope) != {
+                "success", "job_id", "result", "error", "error_code", "error_class",
+            }
             or envelope.get("job_id") != job_id or envelope.get("success") is not True
-            or envelope.get("error") is not None):
+            or envelope.get("error") is not None
+            or envelope.get("error_code") is not None
+            or envelope.get("error_class") is not None):
         raise RuntimeError("Compilation result envelope failed or did not match this job")
     result = envelope.get("result")
     if (not isinstance(result, dict) or result.get("success") is not True

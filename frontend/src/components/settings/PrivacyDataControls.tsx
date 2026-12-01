@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import {
   apiClient,
+  type GdprDeletionPreview,
   type GdprPolicy,
   type GdprRequestSummary,
 } from '@/lib/api-client'
@@ -47,6 +48,10 @@ function statusLabel(status: GdprRequestSummary['status']): string {
   }
 }
 
+function previewCount(value: number | null): string {
+  return value === null ? 'not counted' : value.toLocaleString()
+}
+
 function statusTone(status: GdprRequestSummary['status']): string {
   if (status === 'completed') return 'bg-ok/10 text-ok ring-ok/20'
   if (status === 'failed' || status === 'blocked' || status === 'rejected') {
@@ -66,6 +71,8 @@ export default function PrivacyDataControls() {
   const [notice, setNotice] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [previewing, setPreviewing] = useState(false)
+  const [preview, setPreview] = useState<GdprDeletionPreview | null>(null)
   const [cancellingId, setCancellingId] = useState<string | null>(null)
   const [confirmation, setConfirmation] = useState('')
   const [deletionReason, setDeletionReason] = useState('')
@@ -140,6 +147,20 @@ export default function PrivacyDataControls() {
     }
   }
 
+  const handlePreview = async () => {
+    setPreviewing(true)
+    setError(null)
+    setNotice(null)
+    try {
+      setPreview(await apiClient.previewGdprDeletion())
+    } catch (err) {
+      setPreview(null)
+      setError(err instanceof Error ? err.message : 'Could not preview the deletion')
+    } finally {
+      setPreviewing(false)
+    }
+  }
+
   const handleDeletionRequest = async () => {
     if (!confirmationMatches) return
     setDeleting(true)
@@ -152,6 +173,7 @@ export default function PrivacyDataControls() {
       })
       setConfirmation('')
       setDeletionReason('')
+      setPreview(null)
       setNotice(
         result.created
           ? 'Deletion request submitted. An administrator must complete legal review before anything is erased.'
@@ -268,6 +290,98 @@ export default function PrivacyDataControls() {
               </li>
             ))}
           </ul>
+        </div>
+
+        <div className="space-y-3 rounded-[var(--radius-md)] border border-line bg-surface-2 p-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-semibold text-fg">Preview deletion</p>
+              <p className="text-fg-3">
+                Shows what would be erased and retained. This does not create a deletion request.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handlePreview()}
+              disabled={previewing || loading}
+              className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] border border-line bg-surface px-3 py-1.5 font-semibold text-fg-2 transition hover:border-accent disabled:opacity-60"
+            >
+              {previewing ? <Loader2 size={12} className="animate-spin" /> : <ShieldCheck size={12} />}
+              {previewing ? 'Counting…' : preview ? 'Refresh preview' : 'Preview what will be deleted'}
+            </button>
+          </div>
+          {preview && (
+            <div className="space-y-3">
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div className="rounded-[var(--radius-md)] border border-line bg-bg p-2">
+                  <p className="font-semibold text-fg">Erase</p>
+                  <p className="text-lg font-semibold text-fg">
+                    {preview.totals.erase_rows.toLocaleString()} rows
+                  </p>
+                  <p className="text-fg-3">
+                    across {preview.totals.erase_tables} table steps
+                    {preview.totals.erase_counted_tables < preview.totals.erase_tables
+                      ? ` (${preview.totals.erase_tables - preview.totals.erase_counted_tables} not counted)`
+                      : ''}
+                  </p>
+                </div>
+                <div className="rounded-[var(--radius-md)] border border-line bg-bg p-2">
+                  <p className="font-semibold text-fg">Retain</p>
+                  <p className="text-lg font-semibold text-fg">
+                    {preview.totals.retain_rows.toLocaleString()} rows
+                  </p>
+                  <p className="text-fg-3">
+                    across {preview.totals.retain_tables} retained tables
+                    {preview.totals.retain_counted_tables < preview.totals.retain_tables
+                      ? ` (${preview.totals.retain_tables - preview.totals.retain_counted_tables} not counted)`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+              <div className="grid gap-2 lg:grid-cols-2">
+                <div className="max-h-48 overflow-auto rounded-[var(--radius-md)] border border-line bg-bg">
+                  <p className="sticky top-0 bg-bg px-2 py-1 font-semibold text-fg">Erase by table</p>
+                  <ul className="divide-y divide-line">
+                    {preview.erase.map((row) => (
+                      <li
+                        key={`${row.step}-${row.table}`}
+                        className="flex items-center justify-between gap-2 px-2 py-1"
+                      >
+                        <span className="font-mono text-[11px] text-fg-2">{row.table}</span>
+                        <span className="text-fg-3">{previewCount(row.rows)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div className="max-h-48 overflow-auto rounded-[var(--radius-md)] border border-line bg-bg">
+                  <p className="sticky top-0 bg-bg px-2 py-1 font-semibold text-fg">Retain by table</p>
+                  <ul className="divide-y divide-line">
+                    {preview.retain.map((row) => (
+                      <li key={`${row.step}-${row.table}`} className="px-2 py-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] text-fg-2">{row.table}</span>
+                          <span className="text-fg-3">{previewCount(row.rows)}</span>
+                        </div>
+                        <p className="text-[10px] text-fg-3">
+                          {row.category?.replace(/_/g, ' ')}: {row.reason}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+              {preview.existing_request && (
+                <p className="text-fg-3">
+                  An existing deletion request is already open ({preview.existing_request.status}); this preview
+                  did not modify it.
+                </p>
+              )}
+              <p className="text-[10px] text-fg-3">
+                Counts are a read-only snapshot. An administrator must approve a typed deletion request before
+                anything is erased.
+              </p>
+            </div>
+          )}
         </div>
 
         {latestDeletion && (

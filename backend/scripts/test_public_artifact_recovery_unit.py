@@ -62,6 +62,7 @@ fake_config = _ConfigModule("app.core.config")
 fake_config.settings = _FakeSettings()
 sys.modules["app.core.config"] = fake_config
 
+from fastapi import Response
 from sqlalchemy.dialects import postgresql  # noqa: E402
 
 from app.api import public_api_routes  # noqa: E402
@@ -235,6 +236,17 @@ class PublicArtifactRouteTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.api_key = SimpleNamespace(user_id=USER_ID, scopes=["export"])
         self.db = _RecoverySession(None, None)
+        for patcher in (
+            patch.object(public_api_routes, "_get_plan_id", new=AsyncMock(return_value="free")),
+            patch.object(public_api_routes, "_apply_usage_headers", new=AsyncMock()),
+            patch.object(
+                public_api_routes.developer_key_service,
+                "get_usage_snapshot",
+                new=AsyncMock(return_value={"limit": 100, "count": 0}),
+            ),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     async def test_compile_admission_binds_accepted_compilation_for_durable_recovery(self):
         db = _AdmissionSession()
@@ -261,6 +273,7 @@ class PublicArtifactRouteTests(unittest.IsolatedAsyncioTestCase):
         ):
             queued = await public_api_routes.compile_v1(
                 public_api_routes.V1CompileRequest(latex_content="\\documentclass{article}"),
+                Response(),
                 api_key,
                 db,
             )
@@ -298,7 +311,7 @@ class PublicArtifactRouteTests(unittest.IsolatedAsyncioTestCase):
                 new=AsyncMock(return_value={"state": "completed", "payload": {"success": True}, "pdf_path": None}),
             ),
         ):
-            result = await public_api_routes.get_job_v1(JOB_ID, self.api_key, self.db)
+            result = await public_api_routes.get_job_v1(JOB_ID, Response(), self.api_key, self.db)
         self.assertIsNone(result.pdf_url)
         redis.exists.assert_not_awaited()
 
@@ -314,7 +327,7 @@ class PublicArtifactRouteTests(unittest.IsolatedAsyncioTestCase):
             ),
         ):
             with self.assertRaises(public_api_routes.HTTPException) as caught:
-                await public_api_routes.download_job_pdf_v1(JOB_ID, self.api_key, self.db)
+                await public_api_routes.download_job_pdf_v1(JOB_ID, Response(), self.api_key, self.db)
         self.assertEqual(caught.exception.status_code, 404)
         redis.get.assert_not_awaited()
 
@@ -324,7 +337,7 @@ class PublicArtifactRouteTests(unittest.IsolatedAsyncioTestCase):
             patch.object(public_api_routes, "get_redis_client", new=AsyncMock(return_value=redis)),
             patch.object(job_result_recovery, "recover_terminal_job", new=AsyncMock(return_value=None)),
         ):
-            response = await public_api_routes.download_job_pdf_v1(JOB_ID, self.api_key, self.db)
+            response = await public_api_routes.download_job_pdf_v1(JOB_ID, Response(), self.api_key, self.db)
         self.assertEqual(response.body, b"%PDF-1.7 legacy")
 
     async def test_nonterminal_durable_authority_blocks_redis_and_local_pdf(self):
@@ -346,11 +359,11 @@ class PublicArtifactRouteTests(unittest.IsolatedAsyncioTestCase):
                     patch.object(public_api_routes, "get_redis_client", new=AsyncMock(return_value=redis)),
                     patch.object(public_api_routes, "get_job_files", side_effect=AssertionError("local fallback reached")),
                 ):
-                    status = await public_api_routes.get_job_v1(JOB_ID, self.api_key, session)
+                    status = await public_api_routes.get_job_v1(JOB_ID, Response(), self.api_key, session)
                     self.assertIsNone(status.pdf_url)
                     redis.exists.assert_not_awaited()
                     with self.assertRaises(public_api_routes.HTTPException) as caught:
-                        await public_api_routes.download_job_pdf_v1(JOB_ID, self.api_key, session)
+                        await public_api_routes.download_job_pdf_v1(JOB_ID, Response(), self.api_key, session)
                 self.assertEqual(caught.exception.status_code, 404)
                 self.assertEqual(redis.get.await_count, 2)  # status/result only, never PDF bytes
 
@@ -365,7 +378,7 @@ class PublicArtifactRouteTests(unittest.IsolatedAsyncioTestCase):
             patch.object(public_api_routes, "get_redis_client", new=AsyncMock(return_value=redis)),
         ):
             with self.assertRaises(public_api_routes.HTTPException) as caught:
-                await public_api_routes.download_job_pdf_v1(JOB_ID, self.api_key, session)
+                await public_api_routes.download_job_pdf_v1(JOB_ID, Response(), self.api_key, session)
         self.assertEqual(caught.exception.status_code, 404)
         redis.get.assert_not_awaited()
 
@@ -373,7 +386,7 @@ class PublicArtifactRouteTests(unittest.IsolatedAsyncioTestCase):
         session = _RecoverySession(_finalization(state="pending"), None)
         without_export = SimpleNamespace(user_id=USER_ID, scopes=[])
         with self.assertRaises(public_api_routes.HTTPException) as no_scope:
-            await public_api_routes.download_job_pdf_v1(JOB_ID, without_export, session)
+            await public_api_routes.download_job_pdf_v1(JOB_ID, Response(), without_export, session)
         self.assertEqual(no_scope.exception.status_code, 403)
         self.assertEqual(session.statements, [])
 
@@ -381,7 +394,7 @@ class PublicArtifactRouteTests(unittest.IsolatedAsyncioTestCase):
             side_effect=public_api_routes.HTTPException(status_code=404, detail="Job not found")
         )):
             with self.assertRaises(public_api_routes.HTTPException) as no_owner:
-                await public_api_routes.download_job_pdf_v1(JOB_ID, self.api_key, session)
+                await public_api_routes.download_job_pdf_v1(JOB_ID, Response(), self.api_key, session)
         self.assertEqual(no_owner.exception.status_code, 404)
         self.assertEqual(session.statements, [])
 
@@ -394,7 +407,7 @@ class PublicArtifactRouteTests(unittest.IsolatedAsyncioTestCase):
             patch.object(job_result_recovery, "recover_terminal_job", new=AsyncMock(return_value=None)),
         ):
             with self.assertRaises(public_api_routes.HTTPException) as caught:
-                await public_api_routes.download_job_pdf_v1(JOB_ID, self.api_key, broken_db)
+                await public_api_routes.download_job_pdf_v1(JOB_ID, Response(), self.api_key, broken_db)
         self.assertEqual(caught.exception.status_code, 503)
         redis.get.assert_not_awaited()
 

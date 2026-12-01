@@ -23,6 +23,8 @@ import pytest
 
 from app.core.celery_app import celery_app
 from app.workers.cleanup_worker import (
+    FAST_REAPER_STALE_SECONDS,
+    _reap_stuck_jobs,
     _reconcile_orphaned_compilations,
     _reconcile_receipts_without_compilation_rows,
     cleanup_expired_jobs_task,
@@ -690,17 +692,18 @@ class TestCleanupExpiredJobsTask:
     def test_recent_processing_heartbeat_is_not_timed_out(self, mock_jsm):
         self._set_jobs(mock_jsm, {"job-running": ("processing", time.time())})
 
-        with patch.object(celery_app.control, "revoke") as revoke:
+        with patch("app.workers.cleanup_worker._cancel_stuck_job_modal_call") as cancel:
             result = self._run(mock_jsm)
 
         assert result["jobs_timed_out"] == 0
-        revoke.assert_not_called()
+        cancel.assert_not_called()
 
-    def test_stale_processing_job_is_revoked_before_failure(self, mock_jsm):
+    def test_stale_processing_job_cancels_modal_call_before_failure(self, mock_jsm):
         self._set_jobs(mock_jsm, {"job-stale": ("processing", self._OLD)})
 
         with (
             patch.object(celery_app.control, "revoke") as revoke,
+            patch("app.workers.cleanup_worker._cancel_stuck_job_modal_call") as cancel,
             patch("app.workers.cleanup_worker.lifecycle_status", return_value="running"),
             patch("app.workers.cleanup_worker.fence_job", return_value=True),
             patch("app.workers.cleanup_worker._fence_database_before_timeout", return_value="legacy"),
@@ -708,17 +711,19 @@ class TestCleanupExpiredJobsTask:
             result = self._run(mock_jsm)
 
         assert result["jobs_timed_out"] == 1
-        revoke.assert_called_once_with("job-stale", terminate=True, signal="SIGTERM")
+        cancel.assert_called_once_with("job-stale")
+        # The old Celery revoke had no consumer in Modal production.
+        revoke.assert_not_called()
 
     def test_processing_job_with_result_is_not_timed_out(self, mock_jsm):
         self._set_jobs(mock_jsm, {"job-finished": ("processing", self._OLD)})
         mock_jsm._mock_redis.exists.return_value = 1
 
-        with patch.object(celery_app.control, "revoke") as revoke:
+        with patch("app.workers.cleanup_worker._cancel_stuck_job_modal_call") as cancel:
             result = self._run(mock_jsm)
 
         assert result["jobs_timed_out"] == 0
-        revoke.assert_not_called()
+        cancel.assert_not_called()
 
     # ── recent terminal jobs preserved ────────────────────────────────────────
 
@@ -788,6 +793,117 @@ class TestCleanupExpiredJobsTask:
         result = self._run(mock_jsm)
         assert result["jobs_cleaned"] == 1   # "good" was still cleaned
         assert result["error_count"] == 1    # "bad" produced one error
+
+
+# ── Fast reaper (#2299) ───────────────────────────────────────────────────────
+
+
+class TestFastReaper:
+
+    @staticmethod
+    def _configure(mock_jsm, *, last_updated: float, result: str | None = None):
+        job_id = "job-stuck"
+        state_key = f"latexy:job:{job_id}:state"
+        mock_jsm._mock_redis.scan.return_value = (0, [state_key])
+        mock_jsm._mock_redis.time.return_value = (int(time.time()), 0)
+
+        def _get(key):
+            if key == state_key:
+                return json.dumps({"status": "processing", "last_updated": last_updated})
+            if key == f"latexy:job:{job_id}:result":
+                return result
+            return None
+
+        mock_jsm._mock_redis.get.side_effect = _get
+        return job_id
+
+    def test_stale_processing_job_terminalizes_and_refunds_once(self, mock_jsm):
+        job_id = self._configure(mock_jsm, last_updated=time.time() - FAST_REAPER_STALE_SECONDS - 5)
+
+        with (
+            patch("app.workers.cleanup_worker._reconcile_receipts_without_compilation_rows", return_value=0),
+            patch("app.workers.cleanup_worker._read_finalization_outcome", return_value=(None, None, None)),
+            patch("app.workers.cleanup_worker.lifecycle_status", return_value="running"),
+            patch("app.workers.cleanup_worker._fence_database_before_timeout", return_value="legacy"),
+            patch("app.workers.cleanup_worker.fence_job", return_value=True) as fence,
+            patch("app.workers.cleanup_worker._cancel_stuck_job_modal_call") as cancel,
+            patch("app.workers.cleanup_worker._terminalize_timeout") as terminalize,
+            patch("app.workers.cleanup_worker._refund_pending_quota_receipt", return_value=True) as refund,
+        ):
+            result = _reap_stuck_jobs(mock_jsm._mock_redis, mock_jsm._mock_cache)
+
+        assert result["terminalized_jobs"] == 1
+        assert result["refunded_receipts"] == 1
+        assert result["errors"] == []
+        fence.assert_called_once_with(mock_jsm._mock_redis, job_id, "stuck_timeout")
+        cancel.assert_called_once_with(job_id)
+        terminalize.assert_called_once_with(job_id, reason="stuck_timeout")
+        refund.assert_called_once_with(mock_jsm._mock_cache, job_id)
+
+    def test_duplicate_reaper_run_cannot_terminalize_or_refund_twice(self, mock_jsm):
+        job_id = self._configure(mock_jsm, last_updated=time.time() - FAST_REAPER_STALE_SECONDS - 5)
+
+        with (
+            patch("app.workers.cleanup_worker._reconcile_receipts_without_compilation_rows", return_value=0),
+            patch("app.workers.cleanup_worker._read_finalization_outcome", return_value=(None, None, None)),
+            patch("app.workers.cleanup_worker.lifecycle_status", return_value="running"),
+            patch("app.workers.cleanup_worker._fence_database_before_timeout", return_value="legacy"),
+            # The second run loses the lifecycle fence to the first reaper.
+            patch("app.workers.cleanup_worker.fence_job", side_effect=[True, False]),
+            patch("app.workers.cleanup_worker._cancel_stuck_job_modal_call"),
+            patch("app.workers.cleanup_worker._terminalize_timeout") as terminalize,
+            patch("app.workers.cleanup_worker._refund_pending_quota_receipt", return_value=True) as refund,
+        ):
+            first = _reap_stuck_jobs(mock_jsm._mock_redis, mock_jsm._mock_cache)
+            second = _reap_stuck_jobs(mock_jsm._mock_redis, mock_jsm._mock_cache)
+
+        assert first["terminalized_jobs"] == 1
+        assert second["terminalized_jobs"] == 0
+        assert terminalize.call_count == 1
+        assert refund.call_count == 1
+        assert job_id == "job-stuck"
+
+    def test_recent_processing_job_is_not_reaped(self, mock_jsm):
+        self._configure(mock_jsm, last_updated=time.time() - 30)
+
+        with (
+            patch("app.workers.cleanup_worker._reconcile_receipts_without_compilation_rows", return_value=0),
+            patch("app.workers.cleanup_worker._read_finalization_outcome", return_value=(None, None, None)),
+            patch("app.workers.cleanup_worker._terminalize_timeout") as terminalize,
+        ):
+            result = _reap_stuck_jobs(mock_jsm._mock_redis, mock_jsm._mock_cache)
+
+        assert result["terminalized_jobs"] == 0
+        terminalize.assert_not_called()
+
+    def test_success_result_is_reconciled_instead_of_timed_out(self, mock_jsm):
+        job_id = self._configure(
+            mock_jsm,
+            last_updated=time.time() - FAST_REAPER_STALE_SECONDS - 5,
+            result=json.dumps({"success": True, "compilation_time": 1.2}),
+        )
+
+        with (
+            patch("app.workers.cleanup_worker._reconcile_receipts_without_compilation_rows", return_value=0),
+            patch("app.workers.cleanup_worker._read_finalization_outcome", return_value=(None, None, None)),
+            patch("app.workers.cleanup_worker.lifecycle_status", return_value="running"),
+            patch("app.workers.latex_worker.reconcile_compilation_record") as reconcile,
+            patch("app.workers.cleanup_worker._terminalize_timeout") as terminalize,
+        ):
+            result = _reap_stuck_jobs(mock_jsm._mock_redis, mock_jsm._mock_cache)
+
+        assert result["terminalized_jobs"] == 0
+        terminalize.assert_not_called()
+        reconcile.assert_called_once_with(job_id, success=True, compilation_time=1.2)
+
+    def test_recovery_budget_stays_inside_five_minutes(self):
+        from app.workers import job_lifecycle
+
+        # Killed worker stops renewing, lease expires, then at most one reaper
+        # interval elapses before terminalization.
+        assert job_lifecycle.WORKER_LEASE_SECONDS <= 4 * 60
+        assert job_lifecycle.WORKER_LEASE_SECONDS + 60 <= 5 * 60
+        assert FAST_REAPER_STALE_SECONDS <= 5 * 60
 
 
 # ── health_check_task ─────────────────────────────────────────────────────────
@@ -1022,7 +1138,7 @@ class TestPruneOrphanedCompilationObjects:
             "app.services.storage_service.list_objects", side_effect=RuntimeError("minio down")
         ):
             stats = cw._prune_orphaned_compilation_objects()
-        assert stats == {"scanned": 0, "deleted": 0}
+        assert stats == {"scanned": 0, "deleted": 0, "bytes_reclaimed": 0}
 
     def test_task_reports_prune_counters(self, mock_jsm):
         orphan = str(uuid.uuid4())

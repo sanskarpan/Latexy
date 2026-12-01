@@ -361,7 +361,7 @@ is not the required held-rollout recovery image.
   stopped at renderer input validation before billing preflight/migrations/deploy.
   These are dated results, not a statement about future heads or manual changes.
 - The source inventory contains **129 product IDs**: 113 gateable and 16 immutable
-  baselines; 31 coarse parents make 160 registry entries / 144 switches. All 129
+  baselines; 31 coarse parents make 165 registry entries / 149 switches. All 129
   product entries are listed in the companion matrix. Product controls are not
   the separate six operational flags.
 - Inventory at this source: 345 backend test modules, 262 frontend unit files,

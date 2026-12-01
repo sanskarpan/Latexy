@@ -73,5 +73,16 @@ def spawn(function_name: str, payload: dict) -> None:
         safe_carrier = {key: value for key, value in carrier.items() if key in {"traceparent", "tracestate"}}
         if safe_carrier:
             payload = {**payload, "_trace_context": safe_carrier}
-    fn.spawn(payload)
+    call = fn.spawn(payload)
+    # Record the accepted spawn before the request returns. The worker removes
+    # it on start; recovery can then cancel the abandoned Modal call instead of
+    # issuing a Celery revoke that has no consumer in production.
+    try:
+        from .modal_job_state import record_spawn
+
+        job_id = payload.get("job_id") if isinstance(payload, dict) else None
+        if isinstance(job_id, str) and job_id:
+            record_spawn(job_id, function_name, getattr(call, "object_id", None))
+    except Exception:  # noqa: BLE001 - telemetry must never fail a spawn
+        logger.debug("Modal spawn telemetry unavailable", exc_info=True)
     logger.debug("Modal spawn: %s", function_name)

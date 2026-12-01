@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import Response
 from httpx import AsyncClient
 
 from app.api.public_api_routes import V1CompileRequest, compile_v1
@@ -305,7 +306,7 @@ class TestMeteredCompileSurfaces:
             patch("app.api.public_api_routes.submit_latex_compilation") as submit,
         ):
             response = await compile_v1(
-                V1CompileRequest(latex_content=VALID_LATEX), api_key=api_key, db=db
+                V1CompileRequest(latex_content=VALID_LATEX), Response(), api_key=api_key, db=db
             )
         assert response.status == "queued"
         assert submit.call_args.kwargs["quota_refund"] == ticket.refund_payload()

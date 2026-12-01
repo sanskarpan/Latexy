@@ -436,6 +436,17 @@ async def test_jobs_health_reports_real_depths_and_worker_count(
         sampled_at=now,
     )
     monkeypatch.setattr(job_routes, "_count_workers", AsyncMock(return_value=2))
+    monkeypatch.setattr(
+        "app.core.modal_job_state.spawn_snapshot",
+        lambda: {
+            "sampled_at": now.isoformat(),
+            "pending_spawns": 3,
+            "oldest_pending_age_seconds": 12,
+            "stale_pending_spawns": 0,
+            "spawned_total": 9,
+            "started_total": 6,
+        },
+    )
 
     response = await client.get("/jobs/health")
 
@@ -443,6 +454,12 @@ async def test_jobs_health_reports_real_depths_and_worker_count(
     body = response.json()
     assert body["queue_depths"][queue] == 7
     assert body["worker_count"] == 2
+    assert body["queue_sampled_at"] == now.isoformat()
+    assert body["queue_snapshot_fresh"] is True
+    assert body["queue_snapshots"][queue]["depth"] == 7
+    assert body["queue_snapshots"][queue]["fresh"] is True
+    assert body["modal_spawns"]["pending_spawns"] == 3
+    assert body["sampled_at"]
     assert "redis://" not in response.text
 
 
@@ -452,14 +469,47 @@ async def test_jobs_health_empty_broker_does_not_degrade(
     clean_queue_snapshots,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    monkeypatch.setattr(job_routes, "_count_workers", AsyncMock(return_value=None))
+    monkeypatch.setattr(job_routes, "_count_workers", AsyncMock(return_value=0))
 
     response = await client.get("/jobs/health")
 
     assert response.status_code == 200
     body = response.json()
     assert body["queue_depths"] == {}
-    assert "worker_count" not in body
+    assert body["worker_count"] == 0
+    assert body["queue_snapshot_fresh"] is False
+
+
+async def test_jobs_health_exposes_stale_queue_sample_freshness(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    clean_queue_snapshots,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    now = datetime.now(timezone.utc)
+    queue = f"test-health-stale-{uuid.uuid4().hex[:8]}"
+    sampled_at = now - timedelta(minutes=20)
+    await _insert_snapshot(
+        db_session,
+        queue=queue,
+        depth=0,
+        oldest_age_seconds=None,
+        enqueued_total=1,
+        completed_total=1,
+        sampled_at=sampled_at,
+    )
+    monkeypatch.setattr(job_routes, "_count_workers", AsyncMock(return_value=0))
+
+    response = await client.get("/jobs/health")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["queue_snapshot_fresh"] is False
+    assert body["queue_snapshot_age_seconds"] >= 20 * 60
+    snapshot = body["queue_snapshots"][queue]
+    assert snapshot["sampled_at"] == sampled_at.isoformat()
+    assert snapshot["age_seconds"] >= 20 * 60
+    assert snapshot["fresh"] is False
 
 
 # ── Backlog alert rule ────────────────────────────────────────────────────────

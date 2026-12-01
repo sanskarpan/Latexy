@@ -5,7 +5,7 @@
 import { useEffect, useReducer, useCallback, useRef } from 'react'
 import { wsClient } from '@/lib/ws-client'
 import { apiClient } from '@/lib/api-client'
-import type { AnyEvent } from '@/lib/event-types'
+import type { AnyEvent, JobRetryingEvent } from '@/lib/event-types'
 import {
   jobStreamReducer,
   initialState,
@@ -26,20 +26,8 @@ export { jobStreamReducer, initialState } from './useJobStream.reducer'
 //  job.retrying                                                       //
 // ------------------------------------------------------------------ //
 
-/**
- * Transient event published by latex_worker/orchestrator when Celery
- * reschedules an attempt. It is not part of AnyEvent because it carries no
- * outcome — but without handling it the UI freezes on the previous stage for
- * the whole retry backoff (up to ~10 minutes).
- */
-export interface JobRetryingEvent {
-  type: 'job.retrying'
-  job_id: string
-  worker_id: string
-  stage: string
-  attempt: number
-}
-
+// JobRetryingEvent lives in the shared event contract (event-types.ts) so the
+// backend union, generated clients and this reducer cannot drift.
 export type StreamAction = ReducerAction | JobRetryingEvent | {
   type: '__recovery_unavailable__'
   job_id: string

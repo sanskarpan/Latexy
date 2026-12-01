@@ -49,13 +49,13 @@ async def _report(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.get("/admin/billing/dunning-recovery")
-@router.get("/admin/billing/dunning/recovery", include_in_schema=False)
-@router.get("/admin/billing/dunning", include_in_schema=False)
-@router.get("/admin/subscriptions/dunning", include_in_schema=False)
-@router.get("/admin/analytics/dunning-recovery", include_in_schema=False)
-@router.get("/admin/dunning/recovery", include_in_schema=False)
-@router.get("/admin/dunning", include_in_schema=False)
+@router.get("/admin/billing/dunning-recovery", operation_id="get_admin_billing_dunning_recovery")
+@router.get("/admin/billing/dunning/recovery", include_in_schema=False, operation_id="get_admin_billing_dunning_recovery_alias")
+@router.get("/admin/billing/dunning", include_in_schema=False, operation_id="get_admin_billing_dunning_alias")
+@router.get("/admin/subscriptions/dunning", include_in_schema=False, operation_id="get_admin_subscriptions_dunning_alias")
+@router.get("/admin/analytics/dunning-recovery", include_in_schema=False, operation_id="get_admin_analytics_dunning_recovery_alias")
+@router.get("/admin/dunning/recovery", include_in_schema=False, operation_id="get_admin_dunning_recovery_alias")
+@router.get("/admin/dunning", include_in_schema=False, operation_id="get_admin_dunning_alias")
 async def get_admin_dunning_recovery(
     days: int = Query(30, ge=1, le=365),
     start: Optional[datetime] = Query(None),

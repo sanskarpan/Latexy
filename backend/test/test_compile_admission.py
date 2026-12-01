@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 import redis
+from fastapi import Response
 from pydantic import ValidationError
 
 from app.api import job_routes
@@ -475,12 +476,14 @@ async def test_public_api_compile_replays_an_idempotency_key_without_redispatch(
     ):
         first = await compile_v1(
             V1CompileRequest(latex_content=r"\documentclass{article}\begin{document}Example\end{document}"),
+            Response(),
             api_key=api_key,
             db=db,
             idempotency_key_header="developer-compile-1",
         )
         second = await compile_v1(
             V1CompileRequest(latex_content=r"\documentclass{article}\begin{document}Example\end{document}"),
+            Response(),
             api_key=api_key,
             db=db,
             idempotency_key_header="developer-compile-1",
@@ -498,7 +501,7 @@ async def test_jobs_health_reports_compile_capacity_without_source_or_user_data(
 ):
     _set_pool(monkeypatch, 2)
     monkeypatch.setattr(settings, "COMPILE_ADMISSION_ENABLED", True)
-    monkeypatch.setattr(job_routes, "_count_workers", AsyncMock(return_value=None))
+    monkeypatch.setattr(job_routes, "_count_workers", AsyncMock(return_value=0))
     redis_client = await get_redis_client()
     now = time.time()
     await redis_client.zadd(
