@@ -51,6 +51,7 @@ from ..services.collab_manager import CLOSE_ROLE_CHANGED, collab_manager
 from ..services.entitlement_service import entitlement_service
 from ..services.format_detection import ResumeFormat, format_detection_service
 from ..services.json_resume_interchange_service import json_resume_interchange_service
+from ..services.posthog_service import posthog_service
 from ..services.resume_builder_service import (
     SUPPORTED_BUILDER_CATEGORIES,
     StructuredResume,
@@ -1531,6 +1532,15 @@ async def fork_resume(
 
     await db.commit()
     await db.refresh(variant)
+    posthog_service.capture_event(
+        user_id=user_id,
+        event_type="resume_forked",
+        metadata={
+            "parent_resume_id": parent.id,
+            "variant_resume_id": variant.id,
+            "surface": "resume",
+        },
+    )
 
     # Fire-and-forget embedding task
     if settings.OPENAI_API_KEY and await entitlement_service.has_feature("d21", user=user_id):
@@ -1827,6 +1837,17 @@ async def convert_academic_cv(
     except Exception:
         await db.rollback()
         raise
+    posthog_service.capture_event(
+        user_id=user_id,
+        event_type="academic_cv_converted",
+        metadata={
+            "parent_resume_id": parent.id,
+            "variant_resume_id": variant.id,
+            "target_industry": body.target_industry,
+            "confidence": round(float(report.confidence), 4),
+            "surface": "resume",
+        },
+    )
 
     # Queue a real LLM run with a job-scoped receipt so DB/dispatch crashes
     # remain recoverable.

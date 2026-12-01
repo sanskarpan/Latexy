@@ -3042,6 +3042,11 @@ export interface AdminOptimizationAcceptanceResponse {
 /** Per-user effective feature map from GET /config/entitlements. */
 export interface EntitlementsResponse {
   features: Record<string, boolean>
+  /** Effective plan family (free/basic/pro/byok/team) for analytics. */
+  plan?: string
+  plan_family?: string
+  /** Concrete billing SKU, authenticated callers only. */
+  plan_sku?: string | null
 }
 
 /** A single toggleable product feature from the code-defined registry. */
@@ -10171,17 +10176,16 @@ class ApiClient {
   // ── Analytics tracking ────────────────────────────────────────────
 
   async trackEvent(eventType: string, metadata?: Record<string, unknown>): Promise<void> {
-    captureAnalyticsEvent('product_event', {
-      event_type: eventType,
-      ...(metadata as Record<string, string | number | boolean | null | undefined> | undefined),
-    })
+    // The generic event name is no longer mirrored as the dead `product_event`
+    // (#2308). The server enforces the client vocabulary; a caller can only
+    // send an allowlisted action.
     try {
       await this.request<{ message: string }>('/analytics/track', {
         method: 'POST',
         body: JSON.stringify({ event_type: eventType, metadata }),
       })
     } catch {
-      // Non-critical — don't disrupt user flow
+      // Non-critical - don't disrupt user flow
     }
   }
 

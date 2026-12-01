@@ -32,6 +32,7 @@ from ..services.ats_scoring_service import ats_scoring_service
 from ..services.ats_simulator_service import ATS_PROFILES, ats_simulator_service
 from ..services.entitlement_service import entitlement_service
 from ..services.industry_ats_profiles import INDUSTRY_PROFILES, detect_industry
+from ..services.posthog_service import posthog_service
 from ..workers.ats_worker import submit_ats_scoring, submit_deep_analyze_ats, submit_job_description_analysis
 from ..workers.job_lifecycle import lifecycle_key
 from .job_routes import (
@@ -329,6 +330,17 @@ async def score_resume_ats(
             )
 
             processing_time = asyncio.get_event_loop().time() - start_time
+
+            posthog_service.capture_event(
+                user_id=str(user_id) if user_id else None,
+                event_type="ats_score",
+                metadata={
+                    "ats_score": round(float(result.overall_score), 2),
+                    "industry": result.industry_key,
+                    "locale": result.locale_key,
+                    "surface": "ats",
+                },
+            )
 
             return ATSScoreResponse(
                 success=True,
