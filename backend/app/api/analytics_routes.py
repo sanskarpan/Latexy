@@ -3,7 +3,7 @@ Analytics API routes for tracking and retrieving usage data.
 """
 
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID
 
@@ -118,6 +118,7 @@ class UserAnalyticsResponse(BaseModel):
 
 class SystemAnalyticsResponse(BaseModel):
     period_days: int
+    window: Optional[Dict[str, Any]] = None
     total_users: int
     new_users: int
     total_compilations: int
@@ -140,6 +141,7 @@ class SystemAnalyticsResponse(BaseModel):
 
 class ConversionFunnelResponse(BaseModel):
     period_days: int
+    window: Optional[Dict[str, Any]] = None
     funnel_steps: Dict[str, int]
     conversion_rates: Dict[str, float]
     paid_conversions: int = 0
@@ -678,17 +680,18 @@ async def get_admin_analytics_overview(
         pass  # Redis unavailable or malformed entry — fall through to the database
 
     try:
+        window_now = datetime.now(timezone.utc)
         system = await analytics_service.get_system_analytics(
-            db=db, days=days, include_internal=include_internal
+            db=db, days=days, include_internal=include_internal, now=window_now
         )
         funnel = await analytics_service.get_conversion_funnel(
-            db=db, days=days, include_internal=include_internal
+            db=db, days=days, include_internal=include_internal, now=window_now
         )
         timeseries, metrics_freshness = await admin_daily_series(
-            db=db, days=days, include_internal=include_internal
+            db=db, days=days, include_internal=include_internal, now=window_now
         )
         top_features = await analytics_service.get_admin_top_features(
-            db=db, days=days, include_internal=include_internal
+            db=db, days=days, include_internal=include_internal, now=window_now
         )
         recent_events = await analytics_service.get_admin_recent_events(db=db)
         operations = await analytics_service.get_admin_operations(
@@ -700,6 +703,7 @@ async def get_admin_analytics_overview(
             system=system,
             timeseries=timeseries,
             include_internal=include_internal,
+            now=window_now,
         )
         response = AdminAnalyticsOverviewResponse(
             period_days=days,
@@ -743,11 +747,12 @@ async def get_analytics_dashboard(
     """Get comprehensive analytics dashboard data."""
     try:
         # Get all analytics data
+        window_now = datetime.now(timezone.utc)
         system_analytics = await analytics_service.get_system_analytics(
-            db, days, include_internal=include_internal
+            db, days, include_internal=include_internal, now=window_now
         )
         conversion_funnel = await analytics_service.get_conversion_funnel(
-            db, days, include_internal=include_internal
+            db, days, include_internal=include_internal, now=window_now
         )
 
         return {

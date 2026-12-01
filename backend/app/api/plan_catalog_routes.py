@@ -1,4 +1,6 @@
 """Admin-only catalog edits. Commercial identities remain operator-managed."""
+import time
+from copy import deepcopy
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -19,6 +21,23 @@ from ..services.quota_policy_service import MAX_QUOTA_LIMIT, QuotaPolicyConflict
 router = APIRouter()
 logger = get_logger(__name__)
 
+# The catalog payload is constant between admin edits, so a short TTL cache
+# removes repeated DB/entitlement work from the 1.5 s p95 target. It is keyed by
+# the admin identity (capabilities/overrides can differ per account) and billing
+# availability. Mutations below invalidate it explicitly; the TTL bounds any
+# change made through another process.
+_CATALOG_CACHE_TTL_SECONDS = 30.0
+_catalog_cache: dict[tuple[str, bool], tuple[float, dict]] = {}
+
+
+def reset_plan_catalog_cache() -> None:
+    """Test/operator seam: discard the in-process admin catalog cache."""
+    _catalog_cache.clear()
+
+
+def _invalidate_catalog_cache() -> None:
+    _catalog_cache.clear()
+
 
 class PlanCatalogUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -34,12 +53,21 @@ class PlanCatalogUpdate(BaseModel):
 @router.get("/admin/plan-catalog")
 async def get_plan_catalog(db: AsyncSession = Depends(get_db), _: str = Depends(require_admin)) -> dict:
     billing_enabled = await feature_flag_service.get_flag("billing", db)
-    return {
+    cache_key = (str(_), bool(billing_enabled))
+    cached = _catalog_cache.get(cache_key)
+    if cached is not None and time.monotonic() < cached[0]:
+        return deepcopy(cached[1])
+    payload = {
         "plans": await plan_catalog_service.list_plans(db, provider_available=payment_service.is_available() and billing_enabled, public=False, user_id=_),
         "editable_fields": sorted(["name", "description", "visible", "purchase_enabled", "display_order"]),
         "pricing_policy": "Prices, currency, billing intervals, provider IDs and SKU families are immutable here. Price changes require an operator-reviewed new configured SKU/version. Existing subscriptions, renewals and refunds are unchanged.",
         "quota_policy": "Compile, optimization and AI-assist limits apply to new admissions for everyone on this exact SKU, including existing subscribers. Changes keep the current usage and reset window; they never reset counters or refunds. Developer API daily limits remain operator-configured. Boolean capability access is managed in the entitlement matrix.",
     }
+    _catalog_cache[cache_key] = (
+        time.monotonic() + _CATALOG_CACHE_TTL_SECONDS,
+        deepcopy(payload),
+    )
+    return payload
 
 
 @router.patch("/admin/plan-catalog/{sku}")
@@ -90,6 +118,7 @@ async def update_plan_catalog(
     except Exception:
         await db.rollback()
         raise HTTPException(status_code=500, detail="The change could not be audited, so it was not applied")
+    _invalidate_catalog_cache()
     return await get_plan_catalog(db, actor.user_id)
 
 
@@ -135,4 +164,5 @@ async def update_plan_quota(
     except Exception:
         await db.rollback()
         raise HTTPException(status_code=500, detail="The change could not be audited, so it was not applied")
+    _invalidate_catalog_cache()
     return await get_plan_catalog(db, actor.user_id)

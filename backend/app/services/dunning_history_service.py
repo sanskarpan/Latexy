@@ -463,8 +463,15 @@ async def dunning_recovery_analytics(
 
     days = max(1, min(int(days), MAX_PERIOD_DAYS))
     now = _utc(now)
-    period_end = _as_utc(end) or now
-    period_start = _as_utc(start) or (period_end - timedelta(days=days))
+    if start is None and end is None:
+        from .analytics_definitions import utc_day_window
+
+        _start_day, _end_day, period_start, period_end, days = utc_day_window(
+            days, now=now
+        )
+    else:
+        period_end = _as_utc(end) or now
+        period_start = _as_utc(start) or (period_end - timedelta(days=days))
     if period_start > period_end:
         raise ValueError("The period start must not be after the end")
     plan = (plan or "").strip().lower()[:50] or None

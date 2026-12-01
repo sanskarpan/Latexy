@@ -910,10 +910,6 @@ SCHEDULE_WAIVERS = {
     # cost more than the metric is worth; queue depth is meaningless there anyway,
     # since Modal does not use the Celery broker to dispatch.
     "sample-queue-depths": "Celery-broker-specific metric; no broker on Modal",
-    # The daily metrics rollup is a read optimisation only. The admin payload
-    # falls back to base tables and labels itself when the rollup is stale, so
-    # Modal needs no extra scheduled function (and its schedule budget is full).
-    "refresh-daily-metrics": "Read optimisation with base-table fallback; no Celery beat on Modal",
 }
 
 
@@ -1192,6 +1188,7 @@ def test_modal_scheduled_fanouts_attempt_both_children_and_signal_spawn_failures
     expected = {
         "scheduled_five_minute_maintenance": (
             "run_scheduled_health_check",
+            "run_scheduled_daily_metrics_refresh",
             "scheduled_tracker_notifications",
             "run_scheduled_admin_alert_evaluation",
         ),
@@ -1230,6 +1227,7 @@ def test_modal_scheduled_fanouts_isolate_each_child_spawn():
     expected = {
         "scheduled_five_minute_maintenance": (
             "run_scheduled_health_check",
+            "run_scheduled_daily_metrics_refresh",
             "scheduled_tracker_notifications",
             "run_scheduled_admin_alert_evaluation",
         ),
@@ -1240,7 +1238,7 @@ def test_modal_scheduled_fanouts_isolate_each_child_spawn():
         ),
     }
     expected_try_counts = {
-        "scheduled_five_minute_maintenance": 3,
+        "scheduled_five_minute_maintenance": 4,
         "scheduled_minute_recovery": 4,  # reaper + three recovery/sampling branches
     }
     for wrapper_name, children in expected.items():

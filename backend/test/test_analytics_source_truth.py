@@ -292,7 +292,9 @@ class TestDirectCompileTruth:
             ).all()
             assert len(events) == 1
             assert events[0].event_metadata["status"] == "completed"
-            assert events[0].event_metadata["event_id"] == f"compile:{job_id}:completed"
+            # One event per job: admission, worker and client callbacks all use
+            # the same id, so a retry cannot inflate the compile count.
+            assert events[0].event_metadata["event_id"] == f"compile:{job_id}"
 
             # Replaying the same terminal result must not duplicate either row.
             await api_routes._record_direct_compile(
@@ -380,7 +382,7 @@ class TestDirectCompileTruth:
                 )
             ).scalar_one()
             assert event["status"] == "failed"
-            assert event["event_id"] == f"compile:{job_id}:failed"
+            assert event["event_id"] == f"compile:{job_id}"
         finally:
             await _cleanup(db_session, [user_id])
 

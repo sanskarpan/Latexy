@@ -250,7 +250,9 @@ class AdminGrowthService:
         days = max(1, min(days, 365))
         activation_window_days = max(1, min(activation_window_days, 365))
         now = datetime.now(timezone.utc)
-        start = now - timedelta(days=days)
+        from .analytics_definitions import utc_day_window
+
+        _start_day, _end_day, start, _end_at, days = utc_day_window(days, now=now)
         stmt = select(
             User.id, User.subscription_plan, User.created_at, User.auth_provider
         ).where(User.created_at >= start)

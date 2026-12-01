@@ -1044,6 +1044,40 @@ def reconcile_compilation_record(
     )
 
 
+async def _record_compile_usage_event(
+    session,
+    *,
+    job_id: str,
+    user_id: Optional[str],
+    status: str,
+    compilation_time: Optional[float] = None,
+) -> None:
+    """Update the job's single compile event after a durable terminal commit.
+
+    The admission path already wrote ``compile:<job_id>``; this makes the
+    status/template/plan metadata terminal without creating a second event. It
+    runs in the caller's post-commit session and is best-effort: analytics can
+    never turn an accepted compile into a failure.
+    """
+    try:
+        from ..services.analytics_service import analytics_service
+
+        await analytics_service.track_compilation_event(
+            db=session,
+            user_id=user_id,
+            device_fingerprint=None,
+            compilation_id=job_id,
+            status=status,
+            compilation_time=compilation_time,
+        )
+    except Exception as exc:  # pragma: no cover - analytics is best effort
+        logger.warning(
+            "Compile terminal event failed for %s (%s)",
+            job_id,
+            type(exc).__name__,
+        )
+
+
 def commit_latex_finalization(
     job_id: str,
     lifecycle_owner: str,
@@ -1220,6 +1254,17 @@ def commit_latex_finalization(
                             compilation.error_class = "storage"
                         with compile_spans.span("finalize_storage_failure"):
                             await session.commit()
+                        if (
+                            compilation is not None
+                            and compilation.status == "failed"
+                        ):
+                            await _record_compile_usage_event(
+                                session,
+                                job_id=job_id,
+                                user_id=getattr(compilation, "user_id", None),
+                                status="failed",
+                                compilation_time=compilation_time,
+                            )
                     else:
                         await session.rollback()
                     return LatexFinalizationResult(False, canonical, terminal_status=terminal_status)
@@ -1304,7 +1349,7 @@ def commit_latex_finalization(
                 committed_compilation = None
                 if outcome in {FinalizationOutcome.ACCEPTED, FinalizationOutcome.ALREADY_COMPLETED} and pdf_path is not None:
                     committed_compilation = await session.scalar(
-                        select(Compilation.id).where(
+                        select(Compilation).where(
                             Compilation.job_id == job_id,
                             Compilation.status == "completed",
                             Compilation.pdf_path == pdf_path,
@@ -1333,6 +1378,13 @@ def commit_latex_finalization(
                             job_id,
                             extra={"error_type": type(exc).__name__},
                         )
+                    await _record_compile_usage_event(
+                        session,
+                        job_id=job_id,
+                        user_id=committed_compilation.user_id,
+                        status="completed",
+                        compilation_time=compilation_time,
+                    )
                 return LatexFinalizationResult(
                     outcome in {FinalizationOutcome.ACCEPTED, FinalizationOutcome.ALREADY_COMPLETED},
                     canonical,
@@ -1569,6 +1621,14 @@ async def _update_compilation_record(
                     )
                 )
                 await session.commit()
+                if durable_terminal_status == "failed":
+                    await _record_compile_usage_event(
+                        session,
+                        job_id=job_id,
+                        user_id=getattr(compilation, "user_id", None),
+                        status="failed",
+                        compilation_time=compilation_time,
+                    )
                 return (
                     CompilationPersistenceOutcome.SUCCESS
                     if terminal_update.rowcount
@@ -1647,6 +1707,14 @@ async def _update_compilation_record(
                         )
                     )
                     await session.commit()
+                    if failure_update.rowcount:
+                        await _record_compile_usage_event(
+                            session,
+                            job_id=job_id,
+                            user_id=getattr(compilation, "user_id", None),
+                            status="failed",
+                            compilation_time=compilation_time,
+                        )
                     return (
                         CompilationPersistenceOutcome.STORAGE_FAILURE
                         if failure_update.rowcount
@@ -1688,6 +1756,14 @@ async def _update_compilation_record(
                         )
                     )
                     await session.commit()
+                    if failure_update.rowcount:
+                        await _record_compile_usage_event(
+                            session,
+                            job_id=job_id,
+                            user_id=getattr(compilation, "user_id", None),
+                            status="failed",
+                            compilation_time=compilation_time,
+                        )
                     return (
                         CompilationPersistenceOutcome.STORAGE_FAILURE
                         if failure_update.rowcount
@@ -1721,6 +1797,13 @@ async def _update_compilation_record(
                     await session.rollback()
                     return CompilationPersistenceOutcome.STORAGE_FAILURE
 
+                await _record_compile_usage_event(
+                    session,
+                    job_id=job_id,
+                    user_id=getattr(compilation, "user_id", None),
+                    status="completed",
+                    compilation_time=compilation_time,
+                )
                 logger.info(f"Compilation record for job {job_id} reconciled to completed")
                 if db_identity:
                     try:
@@ -1751,6 +1834,14 @@ async def _update_compilation_record(
                 )
             )
             await session.commit()
+            if result.rowcount:
+                await _record_compile_usage_event(
+                    session,
+                    job_id=job_id,
+                    user_id=getattr(compilation, "user_id", None),
+                    status=str(status),
+                    compilation_time=compilation_time,
+                )
             return (
                 CompilationPersistenceOutcome.SUCCESS
                 if result.rowcount

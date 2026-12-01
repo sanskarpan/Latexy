@@ -1031,12 +1031,31 @@ def run_scheduled_admin_alert_evaluation() -> None:
 @app.function(
     image=worker_image,
     secrets=_secrets,
+    timeout=300,
+)
+@_require_worker_dispatch
+def run_scheduled_daily_metrics_refresh() -> None:
+    """Refresh the bounded admin daily-metrics rollup (beat: every 600s).
+
+    The cadence is owned by ``scheduled_five_minute_maintenance``. Every tick
+    recomputes the same trailing window, so a missed tick self-heals and the
+    five-minute cadence stays inside the 5-15 minute freshness target.
+    """
+    _init_worker_redis()
+    from app.workers.cleanup_worker import refresh_daily_metrics_task
+
+    refresh_daily_metrics_task.apply(throw=False)
+
+
+@app.function(
+    image=worker_image,
+    secrets=_secrets,
     timeout=120,
     schedule=None if _DEPLOYMENT_TRAFFIC_HELD else modal.Period(minutes=5),
 )
 @_require_worker_dispatch
 def scheduled_five_minute_maintenance() -> None:
-    """Fan out the two five-minute maintenance runners independently."""
+    """Fan out the five-minute maintenance runners independently."""
     _init_worker_redis()
     spawn_failures = []
 
@@ -1045,6 +1064,12 @@ def scheduled_five_minute_maintenance() -> None:
     except Exception as exc:
         print(f"scheduled health-check spawn failed: {type(exc).__name__}")
         spawn_failures.append("run_scheduled_health_check")
+
+    try:
+        run_scheduled_daily_metrics_refresh.spawn()
+    except Exception as exc:
+        print(f"scheduled daily-metrics spawn failed: {type(exc).__name__}")
+        spawn_failures.append("run_scheduled_daily_metrics_refresh")
 
     try:
         scheduled_tracker_notifications.spawn()

@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping
 
 from sqlalchemy import func, select
@@ -47,6 +47,7 @@ from .analytics_definitions import (
     exclude_internal_event,
     exclude_internal_trial,
     exclude_internal_user,
+    utc_day_window,
 )
 
 User = models.User
@@ -451,7 +452,7 @@ class LandingConversionService:
     ) -> dict[str, Any]:
         days = max(1, min(int(days), 365))
         now = datetime.now(timezone.utc)
-        start = now - timedelta(days=days)
+        _start_day, _end_day, start, end, days = utc_day_window(days, now=now)
         cohort = await cohort_context(db, include_internal=include_internal)
         event_filter = exclude_internal_event(include_internal=include_internal)
 
@@ -464,7 +465,7 @@ class LandingConversionService:
         visit_conditions = [
             UsageAnalytics.action == "page_view",
             UsageAnalytics.created_at >= start,
-            UsageAnalytics.created_at <= now,
+            UsageAnalytics.created_at < end,
             metadata["page"].as_string() == "landing",
         ]
         if event_filter is not None:
@@ -493,7 +494,7 @@ class LandingConversionService:
         device_first_conditions = [
             UsageAnalytics.action == "page_view",
             UsageAnalytics.created_at >= start,
-            UsageAnalytics.created_at <= now,
+            UsageAnalytics.created_at < end,
             metadata["page"].as_string() == "landing",
             UsageAnalytics.device_fingerprint.is_not(None),
         ]
@@ -522,7 +523,7 @@ class LandingConversionService:
         user_first_conditions = [
             UsageAnalytics.action == "page_view",
             UsageAnalytics.created_at >= start,
-            UsageAnalytics.created_at <= now,
+            UsageAnalytics.created_at < end,
             metadata["page"].as_string() == "landing",
             UsageAnalytics.device_fingerprint.is_(None),
             UsageAnalytics.user_id.is_not(None),
@@ -554,7 +555,7 @@ class LandingConversionService:
         link_conditions = [
             UsageAnalytics.action == "page_view",
             UsageAnalytics.created_at >= start,
-            UsageAnalytics.created_at <= now,
+            UsageAnalytics.created_at < end,
             UsageAnalytics.device_fingerprint.is_not(None),
             UsageAnalytics.user_id.is_not(None),
         ]
@@ -572,7 +573,7 @@ class LandingConversionService:
             if fingerprint and user_id:
                 device_users[str(fingerprint)].add(str(user_id))
 
-        user_conditions = [User.created_at >= start, User.created_at <= now]
+        user_conditions = [User.created_at >= start, User.created_at < end]
         user_filter = exclude_internal_user(User.id, include_internal=include_internal)
         if user_filter is not None:
             user_conditions.append(user_filter)
@@ -583,7 +584,7 @@ class LandingConversionService:
         ).all()
         user_signup = {str(user_id): created_at for user_id, created_at in user_rows if user_id}
 
-        trial_conditions = [DeviceTrial.created_at >= start, DeviceTrial.created_at <= now]
+        trial_conditions = [DeviceTrial.created_at >= start, DeviceTrial.created_at < end]
         trial_filter = exclude_internal_trial(include_internal=include_internal)
         if trial_filter is not None:
             trial_conditions.append(trial_filter)
@@ -653,7 +654,7 @@ class LandingConversionService:
                     select(Payment.user_id)
                     .where(
                         Payment.created_at >= start,
-                        Payment.created_at <= now,
+                        Payment.created_at < end,
                         Payment.status.in_(PAID_CONVERSION_PAYMENT_STATUSES),
                         Payment.user_id.in_(list(attributed_users)),
                     )
@@ -702,7 +703,7 @@ class LandingConversionService:
         by_page_variant_device = visible_cells[:MAX_BREAKDOWN_ROWS]
 
         summary = await _overall_summary(
-            db, start, now, include_internal=include_internal
+            db, start, end, include_internal=include_internal
         )
         summary["period_days"] = days
         attributed_trials = sum(trial_starts.values())
@@ -728,8 +729,9 @@ class LandingConversionService:
             "cohort": cohort,
             "period": {
                 "start": start.isoformat(),
-                "end": now.isoformat(),
+                "end": end.isoformat(),
                 "timezone": "UTC",
+                "definition": "inclusive UTC calendar days",
             },
             "minimum_segment_size": MIN_SEGMENT_SIZE,
             "summary": summary,

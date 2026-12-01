@@ -345,6 +345,38 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
             },
         )
 
+    async def analytics_rollup_freshness() -> dict[str, Any] | None:
+        # The daily rollup is read-only optimisation, but a missing/stale
+        # snapshot silently forces every dashboard back to base tables. This
+        # signal makes that operational failure page-visible. Payload is
+        # aggregate-only: no user ids, content or query text.
+        from .admin_daily_metrics_service import daily_metrics_freshness
+
+        freshness = await daily_metrics_freshness(db, now=now)
+        if freshness["fresh"]:
+            return None
+        reason = str(freshness.get("reason") or "unknown")
+        return _signal(
+            kind="analytics.rollup_stale",
+            severity="high" if reason != "stale" else "medium",
+            owner="Analytics",
+            title=(
+                "Daily analytics rollup has never been populated"
+                if reason == "no_rollup"
+                else "Daily analytics rollup is stale"
+            ),
+            dedupe_key="analytics.rollup_stale",
+            payload={
+                "reason": reason,
+                "last_refreshed_at": freshness.get("last_refreshed_at"),
+                "age_seconds": freshness.get("age_seconds"),
+                "stale_after_seconds": freshness.get("stale_after_seconds"),
+                "rollup_rows": freshness.get("rollup_rows", 0),
+                "coverage_start": freshness.get("coverage_start"),
+                "coverage_end": freshness.get("coverage_end"),
+            },
+        )
+
     rules = (
         ("billing.webhook_failures", webhook_failures),
         ("billing.failed_payments", failed_payments),
@@ -357,6 +389,7 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
         ("spend.caps", spend_signals),
         ("domains.unverified", unverified_domains),
         ("capacity.redis", redis_capacity),
+        ("analytics.rollup_stale", analytics_rollup_freshness),
     )
     for rule_name, rule in rules:
         try:

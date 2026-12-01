@@ -75,6 +75,13 @@ def _resolve_period(
     """Return the UTC [start, end) bounds for a relative or explicit range."""
 
     current = now or datetime.now(timezone.utc)
+    if start_date is None and end_date is None:
+        from .analytics_definitions import utc_day_window
+
+        _start_day, _end_day, start_at, end_at, _period_days = utc_day_window(
+            days, now=current
+        )
+        return start_at, end_at
     if end_date is not None:
         end_at = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=timezone.utc)
     else:

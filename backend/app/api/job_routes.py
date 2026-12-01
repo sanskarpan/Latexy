@@ -1286,6 +1286,26 @@ async def submit_job(
             await _mark_dispatch_accepted(job_id)
         dispatched = True
 
+        # One compile event per durable Compilation row, written server-side so
+        # a browser callback (or its absence) cannot decide whether the compile
+        # is counted. The row already carries the admission template/plan
+        # attribution, and terminal worker updates reuse the same event id.
+        if compilation_record is not None:
+            try:
+                from ..services.analytics_service import analytics_service
+
+                await analytics_service.track_compilation_event(
+                    db=db,
+                    user_id=user_id,
+                    device_fingerprint=request.device_fingerprint,
+                    compilation_id=job_id,
+                    status="processing",
+                )
+            except Exception as exc:  # analytics never fails an accepted job
+                logger.warning(
+                    "Compile admission event failed (%s)", type(exc).__name__
+                )
+
         record_job_submitted(request.job_type, authenticated=user_id is not None)
         posthog_service.capture(
             user_id,

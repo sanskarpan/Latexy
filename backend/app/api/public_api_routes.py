@@ -348,6 +348,20 @@ async def compile_v1(
             quota_refund=quota_ticket.refund_payload() if quota_ticket else None,
         )
         await _mark_dispatch_accepted(job_id)
+        try:
+            from ..services.analytics_service import analytics_service
+
+            await analytics_service.track_compilation_event(
+                db=db,
+                user_id=api_key.user_id,
+                device_fingerprint=None,
+                compilation_id=job_id,
+                status="processing",
+            )
+        except Exception as exc:  # analytics never fails an accepted job
+            logger.warning(
+                "Public compile admission event failed (%s)", type(exc).__name__
+            )
     except BoundedReadError:
         if not dispatch_attempted:
             await _release_public_idempotency(job_id, idempotency_scope, idempotency_key)

@@ -451,8 +451,12 @@ async def email_health(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Return aggregate delivery health, recent failures and suppression state."""
-    end = now or datetime.now(timezone.utc)
-    start = end - timedelta(days=days)
+    current = now or datetime.now(timezone.utc)
+    from .analytics_definitions import utc_day_window
+
+    _start_day, _end_day, start, end, days = utc_day_window(
+        days, now=current
+    )
     event_at = func.coalesce(EmailDeliveryEvent.occurred_at, EmailDeliveryEvent.received_at)
 
     event_rows = (
@@ -855,7 +859,7 @@ async def email_health(
             ),
         },
         "notes": notes,
-        "generated_at": end.isoformat(),
+        "generated_at": current.isoformat(),
     }
 
 
