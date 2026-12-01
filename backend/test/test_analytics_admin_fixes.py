@@ -27,16 +27,16 @@ class TestMetadataValidation:
     """EventTrackingRequest.metadata must reject oversized / deeply-nested blobs."""
 
     def test_small_metadata_ok(self):
-        req = EventTrackingRequest(event_type="page_view", metadata={"page": "landing"})
+        req = EventTrackingRequest(event_type="signup", metadata={"page": "landing"})
         assert req.metadata == {"page": "landing"}
 
     def test_none_metadata_ok(self):
-        req = EventTrackingRequest(event_type="page_view")
+        req = EventTrackingRequest(event_type="signup")
         assert req.metadata is None
 
     def test_oversized_metadata_rejected(self):
         with pytest.raises(ValueError):
-            EventTrackingRequest(event_type="x", metadata={"blob": "a" * 5000})
+            EventTrackingRequest(event_type="signup", metadata={"blob": "a" * 5000})
 
     def test_deeply_nested_metadata_rejected(self):
         nested = current = {}
@@ -45,7 +45,7 @@ class TestMetadataValidation:
             current["child"] = child
             current = child
         with pytest.raises(ValueError):
-            EventTrackingRequest(event_type="x", metadata=nested)
+            EventTrackingRequest(event_type="signup", metadata=nested)
 
     def test_sensitive_substring_keys_redacted(self):
         redacted = validate_metadata({
@@ -99,7 +99,7 @@ class TestTrackReturnValues:
     async def test_track_user_journey_event_returns_true(self, db_session: AsyncSession):
         result = await analytics_service.track_user_journey_event(
             db=db_session,
-            event_type="page_view",
+            event_type="signup",
             device_fingerprint=f"fp_{uuid4().hex[:8]}",
             page="landing",
         )
@@ -274,7 +274,7 @@ class TestTrackEndpointAuth:
             "/analytics/track",
             headers=auth_headers,
             json={
-                "event_type": f"test_evt_{uuid4().hex[:8]}",
+                "event_type": "signup",
                 "user_id": forged,
                 "metadata": {"page": "landing"},
             },
@@ -292,7 +292,7 @@ class TestTrackEndpointAuth:
     async def test_track_anonymous_allowed(self, client: AsyncClient):
         resp = await client.post(
             "/analytics/track",
-            json={"event_type": f"anon_{uuid4().hex[:8]}", "device_fingerprint": "fp-anon"},
+            json={"event_type": "signup", "device_fingerprint": "fp-anon"},
         )
         assert resp.status_code == 201
 

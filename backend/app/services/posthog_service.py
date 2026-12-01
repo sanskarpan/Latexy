@@ -65,10 +65,13 @@ _SAFE_KEY_ALLOWLIST = frozenset(
         "landing_path",
     }
 )
-# Client-originated events may only mirror a finite vocabulary. Without this,
-# any authenticated caller could create unlimited PostHog event names (data
-# poisoning / billable cardinality) through one generic tracking endpoint.
-_MIRRORED_EVENT_TYPES = frozenset(
+# Client-originated and service-mirrored events may only use a finite
+# vocabulary. Without this, any authenticated caller could create unlimited
+# PostHog event names (data poisoning / billable cardinality) through one
+# generic tracking endpoint. Every member must have at least one live writer;
+# `backend/test/test_analytics_funnel_contract.py` scans the backend for one and
+# fails CI when a name has no emitter.
+MIRRORED_EVENT_TYPES = frozenset(
     {
         "page_view",
         "feature_usage",
@@ -79,16 +82,19 @@ _MIRRORED_EVENT_TYPES = frozenset(
         "academic_cv_converted",
         "export",
         "signup",
-        "login",
         "share_viewed",
         "checkout_started",
         "upgrade_clicked",
         "ats_score",
-        "cover_letter",
-        "interview_prep",
-        "error",
+        # Career generations are persisted as ``*_generated`` actions by
+        # ``career_feature_events``; the legacy short aliases never had a writer.
+        "cover_letter_generated",
+        "interview_prep_generated",
+        "career_analysis_generated",
     }
 )
+# Backwards-compatible private alias for existing tests and operator tooling.
+_MIRRORED_EVENT_TYPES = MIRRORED_EVENT_TYPES
 
 
 def sanitize_posthog_properties(properties: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -195,11 +201,11 @@ class PostHogService:
         client = self._get_client()
         if client is None:
             return
-        payload = sanitize_posthog_properties(properties)
-        payload["service"] = "backend"
-        payload["environment"] = settings.ENVIRONMENT
-        payload["$geoip_disable"] = True
         try:
+            payload = sanitize_posthog_properties(properties)
+            payload["service"] = "backend"
+            payload["environment"] = settings.ENVIRONMENT
+            payload["$geoip_disable"] = True
             client.capture(event, distinct_id=str(distinct_id), properties=payload, groups=groups)
         except Exception as exc:  # pragma: no cover - network/SDK failure
             logger.warning("PostHog capture failed (%s)", type(exc).__name__)

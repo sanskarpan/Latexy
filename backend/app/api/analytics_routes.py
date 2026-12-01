@@ -31,6 +31,11 @@ from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..middleware.entitlements import require_feature
 from ..services.admin_daily_metrics_service import daily_series as admin_daily_series
 from ..services.analytics_service import analytics_service
+from ..services.analytics_vocabulary import (
+    CLIENT_EVENT_ACTIONS,
+    is_allowed_client_event,
+    is_allowed_feature_label,
+)
 from ..services.client_environment import country_from_request, with_server_country
 from ..services.landing_conversion_service import classify_device_class
 
@@ -80,6 +85,16 @@ class EventTrackingRequest(BaseModel):
     )
     device_fingerprint: Optional[str] = Field(None, min_length=1, max_length=255, description="Device fingerprint for anonymous users")
     metadata: Optional[Dict[str, Any]] = Field(None, description="Additional event metadata")
+
+    @field_validator("event_type")
+    @classmethod
+    def _validate_event_type(cls, value: str) -> str:
+        """Reject actions outside the shared client vocabulary (AS-09)."""
+        if not is_allowed_client_event(value):
+            raise ValueError(
+                f"event_type must be one of: {', '.join(sorted(CLIENT_EVENT_ACTIONS))}"
+            )
+        return value
 
     @field_validator("metadata")
     @classmethod
@@ -566,7 +581,16 @@ async def track_feature_usage(
     db: AsyncSession = Depends(get_db),
     user_id: Optional[str] = Depends(get_current_user_optional),
 ):
-    """Track feature usage events. Attribution comes from the session."""
+    """Track feature usage events. Attribution comes from the session.
+
+    The feature label is validated against the server vocabulary so a caller
+    cannot create unbounded top-feature rows (AS-09).
+    """
+    if not is_allowed_feature_label(feature):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Unknown feature label",
+        )
     try:
         ip_address = http_request.client.host if http_request and http_request.client else None
         user_agent = http_request.headers.get("user-agent") if http_request else None
