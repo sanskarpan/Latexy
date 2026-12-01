@@ -63,7 +63,9 @@ test('managed PDF edits headings and moves stable sections, entries and bullets 
     await route.fallback()
   })
   await mockEngineRoute(page, '**/macros', route => fulfillEngineResponse(route, { json: [] }))
-  await mockEngineRoute(page, `**/resumes/${resumeId}`, route => fulfillEngineResponse(route, { json: { id: resumeId, user_id: 'structure-owner', title: 'Structured resume', latex_content: source(), document_type: 'resume', metadata: {}, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z' } }))
+  await mockEngineRoute(page, `**/resumes/${resumeId}`, route => fulfillEngineResponse(route, { json: { id: resumeId, user_id: 'structure-owner', title: 'Structured resume', latex_content: source(),
+    content_source: 'builder', builder_status: 'active', selected_template_id: 'managed', structured_content: { version: 1 },
+    document_type: 'resume', metadata: {}, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z' } }))
   await mockEngineRoute(page, `**/resumes/${resumeId}/engine/import`, route => fulfillEngineResponse(route, { status: 404, json: { detail: 'No original upload' } }))
   await mockEngineRoute(page, `**/resumes/${resumeId}/engine/document`, async route => {
     if (route.request().method() === 'PATCH') {
