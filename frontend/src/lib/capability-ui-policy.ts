@@ -58,18 +58,32 @@ export const CLIENT_CAPABILITY_CONTROLS = {
   d23: ['app/workspace/[resumeId]/optimize/page.tsx'],
 } as const
 
+export type CapabilityRoutePolicy = {
+  pattern: string
+  feature: string
+  /** Render the page shell while availability resolves instead of a blank gate. */
+  shellWhileLoading?: boolean
+}
+
 export const CAPABILITY_ROUTES = [
   { pattern: '^/templates(?:/|$)', feature: 'b04' },
   { pattern: '^/workspace/builder(?:/|$)', feature: 'b08' },
   { pattern: '^/workspace/variant(?:/|$)', feature: 'b12' },
   { pattern: '^/workspace/merge/?$', feature: 'b13' },
-  { pattern: '^/workspace/[^/]+/optimize/?$', feature: 'd01' },
+  // The optimization suite is source-editor first and can render its shell
+  // before grants resolve. The actions inside remain capability-gated and the
+  // server stays authoritative; only the blocking UX changes.
+  { pattern: '^/workspace/[^/]+/optimize/?$', feature: 'd01', shellWhileLoading: true },
   { pattern: '^/workspace/[^/]+/batch-tailor/?$', feature: 'd05' },
   { pattern: '^/workspace/[^/]+/career/?$', feature: 'e04' },
-] as const
+] as const satisfies readonly CapabilityRoutePolicy[]
+
+export function capabilityRouteFor(pathname: string): CapabilityRoutePolicy | null {
+  return CAPABILITY_ROUTES.find(({ pattern }) => new RegExp(pattern).test(pathname)) ?? null
+}
 
 export function capabilityForRoute(pathname: string): string | null {
-  return CAPABILITY_ROUTES.find(({ pattern }) => new RegExp(pattern).test(pathname))?.feature ?? null
+  return capabilityRouteFor(pathname)?.feature ?? null
 }
 
 /** PDF and source are data-access escapes, even when conversion is disabled. */

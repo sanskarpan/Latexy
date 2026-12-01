@@ -33,11 +33,12 @@ function EditableField({ node, onSave, disabled }: {
 }
 
 /** Plain fields only. Unsupported source is preserved without exposing code. */
-export default function ResumeFieldsEditor({ document, currentSourceHash, selectedNode, onSelect, onSave, onReorder, readOnly, error }: {
+export default function ResumeFieldsEditor({ document, currentSourceHash, selectedNode, onSelect, onSave, onReorder, readOnly, error, onOpenSource }: {
   document: ResumeEngineDocument | null; currentSourceHash: string | null; selectedNode: string | null
   onSelect: (nodeId: string) => void; onSave: (node: ResumeEngineNode, text: string) => Promise<void>
   onReorder?: (containerId: string, orderedIds: string[]) => Promise<void>
   readOnly: boolean; error: string | null
+  onOpenSource?: () => void
 }) {
   const eligible = document?.source_sha256 === currentSourceHash && !readOnly
   const nodes = document?.nodes.filter((node) => node.editable) ?? []
@@ -95,6 +96,11 @@ export default function ResumeFieldsEditor({ document, currentSourceHash, select
       <span className="block text-[10px] font-medium uppercase tracking-wide text-fg-3">{node.section} · {node.kind.replace(/_/g, ' ')}</span>
       <span className="mt-1 block text-xs leading-relaxed text-fg-2">{node.text || 'Add text'}</span>
     </button>)}</div>
-    {document && !nodes.length && <p className="text-sm leading-relaxed text-fg-3">This document uses a layout that cannot be edited safely through fields yet. Your original document and PDF remain intact.</p>}
+    {document && !nodes.length && <div role="status" className="space-y-3 rounded-lg border border-line bg-surface-2 p-3">
+      <p className="text-sm leading-relaxed text-fg-3">This document uses a layout that cannot be edited safely through fields yet. Your original document and PDF remain intact.</p>
+      {onOpenSource && <button type="button" onClick={onOpenSource} className="rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white">
+        Edit LaTeX source
+      </button>}
+    </div>}
   </div>
 }

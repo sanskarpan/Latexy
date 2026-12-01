@@ -1258,7 +1258,8 @@ export default function TryPage() {
       <div className="ph-no-capture relative min-h-0 flex-1" data-ph-no-capture>
         {editorMode === 'pdf' ? <ResumeFieldsEditor document={engineDocument} currentSourceHash={sourceHash}
           selectedNode={selectedNode} onSelect={setSelectedNode} onSave={saveGuestField}
-          readOnly={!engineSupported || !visualModeAvailable} error={engineCapability.status === 'error' ? 'Resume fields are unavailable. Check the message above, or choose Source.' : engineError} /> : <LaTeXEditor
+          readOnly={!engineSupported || !visualModeAvailable} error={engineCapability.status === 'error' ? 'Resume fields are unavailable. Check the message above, or choose Source.' : engineError}
+          onOpenSource={() => handleToggleEditorMode('source')} /> : <LaTeXEditor
           editorRef={editorRef}
           value={latexContent}
           onChange={changeContent}

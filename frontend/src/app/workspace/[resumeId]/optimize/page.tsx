@@ -10,7 +10,10 @@ import { useParams, useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'framer-motion'
 import { GitFork, History, Link2, Loader2, Zap } from 'lucide-react'
 import { toast } from 'sonner'
-import { apiClient, type AcademicCVReport, type CheckpointEntry, type DiffWithParentResponse, type ExplainErrorResponse, type LatexCompiler, type ScrapeJobResponse } from '@/lib/api-client'
+import { apiClient, type AcademicCVReport, type CheckpointEntry, type DiffWithParentResponse, type ExplainErrorResponse, type LatexCompiler, type ResumeResponse, type ScrapeJobResponse } from '@/lib/api-client'
+import OptimizeLoadState from '@/components/optimize/OptimizeLoadState'
+import { createBootstrapDeadline } from '@/lib/optimize-bootstrap'
+import { resolveResumeKind } from '@/lib/resume-kind'
 import CompilerSelector from '@/components/CompilerSelector'
 import VersionHistoryPanel from '@/components/VersionHistoryPanel'
 import { useJobStream } from '@/hooks/useJobStream'
@@ -26,7 +29,6 @@ import ATSScoreCard from '@/components/ATSScoreCard'
 import DiffViewerModal from '@/components/DiffViewerModal'
 import CompareModal from '@/components/CompareModal'
 import ChangeReviewModal from '@/components/ChangeReviewModal'
-import LoadingSpinner from '@/components/LoadingSpinner'
 import ErrorExplainerPanel from '@/components/ErrorExplainerPanel'
 import { usePushNotifications } from '@/hooks/usePushNotifications'
 import AtsSimulatorPanel from '@/components/ats/AtsSimulatorPanel'
@@ -57,9 +59,12 @@ export default function OptimizationSuitePage() {
   const router = useRouter()
   const resumeId = params.resumeId as string
 
-  const [resume, setResume] = useState<{ title: string; latex_content: string } | null>(null)
+  const [resume, setResume] = useState<ResumeResponse | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
+  // The shell renders immediately; a stuck bootstrap becomes an actionable
+  // timeout instead of an unbounded "Checking availability" spinner.
+  const [loadTimedOut, setLoadTimedOut] = useState(false)
   // Live editor content — kept in sync with the editor (manual edits + optimize
   // stream) so the quick ATS badge tracks the current document, not the loaded one.
   const [editorContent, setEditorContent] = useState('')
@@ -193,6 +198,18 @@ export default function OptimizationSuitePage() {
   const { requestPermission, notify } = usePushNotifications()
 
   useEffect(() => {
+    if (!isLoading) return
+    const deadline = createBootstrapDeadline(() => setLoadTimedOut(true))
+    deadline.start()
+    return () => deadline.cancel()
+  }, [isLoading, loadAttempt])
+
+  const retryLoad = useCallback(() => {
+    setLoadTimedOut(false)
+    setLoadAttempt((value) => value + 1)
+  }, [])
+
+  useEffect(() => {
     if (sessionLoading) return
     if (!session) {
       setIsLoading(false)
@@ -203,6 +220,7 @@ export default function OptimizationSuitePage() {
     const fetchResume = async () => {
       setIsLoading(true)
       setLoadError(null)
+      setLoadTimedOut(false)
       try {
         const data = await apiClient.getResume(resumeId)
         if (cancelled) return
@@ -707,11 +725,7 @@ export default function OptimizationSuitePage() {
 
 
   if (isLoading) {
-    return (
-      <div className="flex h-screen items-center justify-center">
-        <LoadingSpinner />
-      </div>
-    )
+    return <OptimizeLoadState state={loadTimedOut ? 'timeout' : 'loading'} resumeId={resumeId} onRetry={retryLoad} />
   }
 
   if (sessionError && !session) {
@@ -719,21 +733,12 @@ export default function OptimizationSuitePage() {
   }
 
   if (loadError) {
-    return (
-      <div className="flex min-h-[70vh] items-center justify-center px-6">
-        <div role="alert" className="max-w-md rounded-[var(--radius-lg)] border border-err/20 bg-err/10 p-6 text-center">
-          <h1 className="text-lg font-semibold text-fg">Optimization workspace could not be loaded</h1>
-          <p className="mt-2 text-sm text-fg-2">{loadError}</p>
-          <div className="mt-5 flex justify-center gap-2">
-            <Link href="/workspace" className="rounded-[var(--radius-md)] border border-line px-4 py-2 text-sm text-fg-2">Back to workspace</Link>
-            <button type="button" onClick={() => setLoadAttempt(value => value + 1)} className="rounded-[var(--radius-md)] bg-accent px-4 py-2 text-sm font-medium text-accent-fg">Retry</button>
-          </div>
-        </div>
-      </div>
-    )
+    return <OptimizeLoadState state="error" resumeId={resumeId} message={loadError} onRetry={retryLoad} />
   }
 
   if (!session) return null
+
+  const resumeKind = resume ? resolveResumeKind(resume) : null
 
   return (
     <div className="content-shell min-h-screen space-y-6 pb-12">
@@ -791,6 +796,18 @@ export default function OptimizationSuitePage() {
           </span>
         </div>
       </header>
+
+      {resumeKind === 'legacy' && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-line bg-surface px-4 py-3">
+          <p className="text-xs text-fg-2">
+            <span className="font-semibold text-fg">Imported LaTeX resume.</span>{' '}
+            This document has no Builder fields, so it is optimized from its LaTeX source. You can optimize, compile, and export it here.
+          </p>
+          <Link href={`/workspace/${resumeId}/edit`} className="text-xs font-semibold text-accent-strong hover:underline">
+            Open source editor →
+          </Link>
+        </div>
+      )}
 
       {/* Variant banner */}
       {parentResumeId && parentTitle && (
