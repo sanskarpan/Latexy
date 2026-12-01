@@ -24,7 +24,7 @@ def state():
     keys = [feature.key for feature in FEATURE_REGISTRY if feature.gateable]
     return {
         "registry": [{"key": feature.key, "label": feature.label, "gateable": feature.gateable} for feature in FEATURE_REGISTRY],
-        "kill_switches": dict.fromkeys(keys, True),
+        "global_disabled": dict.fromkeys(keys, False),
         "matrix": {family: dict.fromkeys(keys, True) for family in PLAN_MATRIX_KEYS},
         "role_matrix": {role: dict.fromkeys(keys, True) for role in CAPABILITY_ROLES},
     }
@@ -74,7 +74,7 @@ async def test_catalog_honors_sku_and_parent_restrictions(monkeypatch):
     service = PlanCatalogService()
     entitlements = state()
     entitlements["matrix"]["pro_annual"]["developer_api"] = False
-    entitlements["kill_switches"]["byok"] = False
+    entitlements["global_disabled"]["byok"] = True
     monkeypatch.setattr(service, "_rows", AsyncMock(return_value={}))
     with patch("app.services.plan_catalog_service.entitlement_service.get_state", AsyncMock(return_value=entitlements)):
         plans = await service.list_plans(MagicMock(), provider_available=True)
@@ -329,7 +329,7 @@ async def test_new_purchase_switch_blocks_paid_offer(monkeypatch):
 @pytest.mark.asyncio
 async def test_purchase_capability_disables_new_checkout_without_hiding_billing_recovery(monkeypatch):
     entitlements = state()
-    entitlements["kill_switches"]["i01"] = False
+    entitlements["global_disabled"]["i01"] = True
     monkeypatch.setattr(
         "app.services.plan_catalog_service.entitlement_service.get_state",
         AsyncMock(return_value=entitlements),

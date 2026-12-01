@@ -9,6 +9,8 @@ security baselines remain available. Numeric quota accounting stays independent.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import time
 import uuid
@@ -40,6 +42,10 @@ from ..core.feature_registry import (
 )
 from ..core.log_sanitize import sanitize_for_log
 from ..core.logging import get_logger
+from ..core.plan_capability_matrix import (
+    baseline_allows,
+    require_baseline_allows,
+)
 from ..database.models import FeatureFlag, PlanFeature, RoleFeature, Subscription, TeamSeat, User
 
 logger = get_logger(__name__)
@@ -237,6 +243,76 @@ class QuotaTicket:
             "cost": cost,
             "receipt_id": self.receipt_id,
         }
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    """Normalize database timestamps so comparisons never depend on tzinfo shape."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+@dataclass(frozen=True)
+class EffectivePlanState:
+    """One billing authority shared by enforcement, quotas, display and copy.
+
+    ``stored_plan`` is what billing history keeps. ``effective_plan`` is what the
+    entitlement resolver actually grants. A trialing subscription grants its paid
+    plan only until ``trial_ends_at``; past-due/cancelled/lapsed subscriptions
+    grant Free even while ``stored_plan`` still names the old SKU.
+    """
+
+    stored_plan: str
+    effective_plan: str
+    subscription_status: str
+    provider_status: Optional[str] = None
+    provider_plan: Optional[str] = None
+    current_period_end: Optional[datetime] = None
+    in_grace: bool = False
+    grace_ends_at: Optional[datetime] = None
+    is_trialing: bool = False
+    trial_plan: Optional[str] = None
+    trial_started_at: Optional[datetime] = None
+    trial_ends_at: Optional[datetime] = None
+    trial_used: bool = False
+    trial_eligible: bool = False
+    reason: str = "free"
+
+    @property
+    def display_status(self) -> str:
+        if self.is_trialing:
+            return "trialing"
+        if self.subscription_status:
+            return self.subscription_status
+        return "active" if self.effective_plan != "free" else "inactive"
+
+    @property
+    def trial_days_remaining(self) -> Optional[int]:
+        if not self.is_trialing or self.trial_ends_at is None:
+            return None
+        seconds = (self.trial_ends_at - datetime.now(timezone.utc)).total_seconds()
+        return max(0, int((seconds + 86399) // 86400))
+
+
+def _effective_state(
+    *, stored_plan: str, effective_plan: str, status: str = "inactive", **kwargs,
+) -> EffectivePlanState:
+    return EffectivePlanState(
+        stored_plan=stored_plan, effective_plan=effective_plan,
+        subscription_status=status, **kwargs,
+    )
+
+
+def _snapshot_hash(snapshot: dict) -> str:
+    """Canonical SHA-256 of entitlement state, excluding capture metadata."""
+    payload = {
+        key: value for key, value in snapshot.items()
+        if key not in {"sha256", "exported_at"}
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def _current_period(window: str = "month") -> str:
@@ -448,6 +524,12 @@ class EntitlementService:
                     return False
                 if override is True:
                     continue
+                # The reviewed launch baseline is a lower bound: a database
+                # cell may narrow a plan, but a missing/stale cell or an admin
+                # typo may never widen it. Audited per-user overrides above are
+                # the only way to grant beyond the baseline.
+                if not baseline_allows(sku, item.key):
+                    return False
                 if blob["matrix"].get(family, {}).get(item.key) is not True:
                     return False
                 if sku != family and blob["matrix"].get(sku, {}).get(item.key) is not True:
@@ -502,6 +584,164 @@ class EntitlementService:
 
         raise TypeError("Unsupported entitlement owner")
 
+    async def resolve_effective_plan_state(
+        self,
+        user_id: str,
+        plan: Optional[str],
+        *,
+        subscription_status: str | None = None,
+        subscription_id: str | None = None,
+        product_capability: bool = False,
+    ) -> EffectivePlanState:
+        """Resolve one effective plan for enforcement, quotas, display and copy.
+
+        This is the single documented billing authority. The stored plan is kept
+        for history; a trialing subscription grants its paid plan only through
+        ``trial_ends_at``; a past-due or scheduled-cancellation subscription
+        keeps its paid plan only inside its paid term; every other suspended,
+        cancelled, lapsed or unverifiable state resolves to Free. Team members
+        inherit the owner's currently paid team term instead of their own row.
+        """
+        stored_plan = (plan or "free").strip().lower() or "free"
+        if stored_plan == "team_member":
+            return await self._effective_team_member_state(user_id)
+        now = datetime.now(timezone.utc)
+        suspended_statuses = {
+            "on_hold", "paused", "checkout_pending", "checkout_unknown", "created", "pending",
+            "inactive", "failed", "cancelled", "expired", "refunded",
+        }
+        try:
+            from ..database.connection import get_async_db_session
+
+            async with get_async_db_session() as db:
+                row = (await db.execute(select(
+                    User.role, User.subscription_plan, User.subscription_status, User.subscription_id,
+                    User.trial_used, User.trial_started_at, User.trial_ends_at, User.trial_plan,
+                ).where(User.id == user_id))).first()
+                if row:
+                    if row.role in _ADMIN_ROLES and not product_capability:
+                        return _effective_state(
+                            stored_plan=stored_plan, effective_plan=stored_plan,
+                            status=row.subscription_status or "inactive", reason="admin_role",
+                        )
+                    stored_plan = (row.subscription_plan or stored_plan).strip().lower() or "free"
+                    subscription_status = row.subscription_status or subscription_status
+                    subscription_id = row.subscription_id or subscription_id
+                    trial_used = bool(row.trial_used)
+                    trial_started_at = _as_utc(row.trial_started_at)
+                    trial_ends_at = _as_utc(row.trial_ends_at)
+                    trial_plan = (row.trial_plan or "").strip().lower() or None
+                else:
+                    # No account row: there is no authenticated subject to
+                    # resolve. Preserve the caller-supplied server plan for
+                    # quota/worker compatibility only when its status is not a
+                    # suspended/cancelled state; capability lookups never take
+                    # this path because they require an existing owner.
+                    unverified_status = str(subscription_status or "inactive").strip().lower() or "inactive"
+                    if unverified_status in suspended_statuses:
+                        return _effective_state(
+                            stored_plan=stored_plan, effective_plan="free",
+                            status=unverified_status, reason="unverified_suspended",
+                        )
+                    return _effective_state(
+                        stored_plan=stored_plan, effective_plan=stored_plan,
+                        status=unverified_status, reason="unverified_plan",
+                    )
+                status = str(subscription_status or "inactive").strip().lower() or "inactive"
+
+                provider_plan = provider_status = None
+                period_end = None
+                if subscription_id:
+                    provider_state = (await db.execute(select(
+                        Subscription.plan_id, Subscription.status, Subscription.current_period_end,
+                    ).where(
+                        Subscription.id == subscription_id,
+                        Subscription.user_id == user_id,
+                        Subscription.provider == "dodo",
+                    ))).first()
+                    if provider_state:
+                        provider_plan, raw_provider_status, period_end = provider_state
+                        provider_status = str(raw_provider_status or "").lower() or None
+                        period_end = _as_utc(period_end)
+
+                def state(effective_plan: str, reason: str, **overrides) -> EffectivePlanState:
+                    values = {
+                        "stored_plan": stored_plan,
+                        "effective_plan": effective_plan,
+                        "status": status,
+                        "provider_status": provider_status,
+                        "provider_plan": provider_plan,
+                        "current_period_end": period_end,
+                        "trial_plan": trial_plan or (stored_plan if effective_plan != "free" else None),
+                        "trial_started_at": trial_started_at,
+                        "trial_ends_at": trial_ends_at,
+                        "trial_used": trial_used,
+                        "trial_eligible": not trial_used,
+                        "reason": reason,
+                    }
+                    values.update(overrides)
+                    return _effective_state(**values)
+
+                if provider_status == "trialing":
+                    trial_end = period_end or trial_ends_at
+                    if trial_end is not None and trial_end > now:
+                        return state(
+                            stored_plan, "trial_active", is_trialing=True,
+                            trial_ends_at=trial_end,
+                        )
+                    return state("free", "trial_expired", trial_ends_at=trial_end)
+
+                if provider_plan is not None:
+                    # A linked paid user plan proves this is an established
+                    # entitlement. The subscription row is authoritative when
+                    # its event was newer than the denormalized User fields.
+                    if (
+                        not stored_plan
+                        or resolve_plan_family(stored_plan) == "free"
+                        or resolve_plan_family(stored_plan) != resolve_plan_family(provider_plan)
+                    ):
+                        return state("free", "plan_mismatch")
+                    if provider_status in suspended_statuses:
+                        return state("free", f"provider_{provider_status}")
+                    if provider_status in {"past_due", "cancel_scheduled"}:
+                        # Scheduled cancellation ends access at the paid term
+                        # even when its final provider webhook is delayed.
+                        if period_end is None:
+                            return state("free", "grace_without_term")
+                        if period_end > now:
+                            return state(
+                                stored_plan, "past_due_grace" if provider_status == "past_due"
+                                else "cancellation_scheduled",
+                                in_grace=True, grace_ends_at=period_end,
+                            )
+                        return state("free", f"provider_{provider_status}_expired")
+                    if provider_status != "active":
+                        return state("free", f"provider_{provider_status or 'unknown'}")
+                    return state(stored_plan, "active")
+
+                if status == "trialing":
+                    if trial_ends_at is not None and trial_ends_at > now:
+                        return state(
+                            stored_plan, "trial_active", is_trialing=True,
+                            trial_ends_at=trial_ends_at,
+                        )
+                    return state("free", "trial_expired", trial_ends_at=trial_ends_at)
+
+                # Preserve an active server-owned legacy plan when it has no
+                # linked Dodo row. Explicit suspended states fail closed because
+                # no local billing term can establish a grace period.
+                if status in suspended_statuses | {"past_due", "cancel_scheduled"}:
+                    return state("free", f"status_{status}")
+                return state(stored_plan, "active" if stored_plan != "free" else "free")
+        except Exception as exc:
+            # An inability to verify a suspended/grace-period subscription must
+            # not continue granting its paid quota or feature family.
+            logger.warning("Billing status lookup failed for entitlement", extra={"error_type": type(exc).__name__})
+            return _effective_state(
+                stored_plan=stored_plan, effective_plan="free",
+                status=str(subscription_status or "inactive"), reason="lookup_failed",
+            )
+
     async def _effective_plan_for_billing_status(
         self,
         user_id: str,
@@ -511,86 +751,14 @@ class EntitlementService:
         subscription_id: str | None = None,
         product_capability: bool = False,
     ) -> Optional[str]:
-        """Resolve paid access without changing the plan stored for billing history."""
-        if plan == "team_member":
-            return await self._effective_team_member_plan(user_id)
-        suspended_statuses = {
-            "on_hold", "paused", "checkout_pending", "checkout_unknown", "created", "pending",
-            "inactive", "failed", "cancelled", "expired", "refunded",
-        }
-        try:
-            from ..database.connection import get_async_db_session
+        """Compatibility shim; every caller now uses the shared resolver above."""
+        state = await self.resolve_effective_plan_state(
+            user_id, plan, subscription_status=subscription_status,
+            subscription_id=subscription_id, product_capability=product_capability,
+        )
+        return state.effective_plan
 
-            async with get_async_db_session() as db:
-                if subscription_status is None:
-                    user_state = await db.execute(select(
-                        User.role, User.subscription_plan, User.subscription_status, User.subscription_id,
-                    ).where(User.id == user_id))
-                    row = user_state.first()
-                    if row:
-                        if row.role in _ADMIN_ROLES and not product_capability:
-                            return plan
-                        plan = row.subscription_plan or plan
-                        subscription_status = row.subscription_status
-                        subscription_id = row.subscription_id
-                    else:
-                        return plan
-                # User billing fields are denormalized for API convenience and
-                # can lag a newer subscription.updated event. When a local Dodo
-                # intent is linked, its status is authoritative for gating.
-                provider_state = None
-                if subscription_id:
-                    provider_state = await db.execute(select(
-                        Subscription.plan_id, Subscription.status, Subscription.current_period_end,
-                    ).where(
-                        Subscription.id == subscription_id,
-                        Subscription.user_id == user_id,
-                        Subscription.provider == "dodo",
-                    ))
-                    provider_state = provider_state.first()
-                if provider_state:
-                    provider_plan, raw_provider_status, period_end = provider_state
-                    # A linked paid user plan proves this is an established
-                    # entitlement. The subscription row is authoritative when
-                    # its event was newer than the denormalized User fields.
-                    if (
-                        not plan
-                        or resolve_plan_family(plan) == "free"
-                        or resolve_plan_family(plan) != resolve_plan_family(provider_plan)
-                    ):
-                        return "free"
-                    provider_status = str(raw_provider_status or "").lower()
-                    if provider_status in suspended_statuses:
-                        return "free"
-                    if provider_status in {"past_due", "cancel_scheduled"}:
-                        # Scheduled cancellation ends access at the paid term
-                        # even when its final provider webhook is delayed.
-                        if period_end is None:
-                            return "free"
-                        if period_end.tzinfo is None:
-                            period_end = period_end.replace(tzinfo=timezone.utc)
-                        return plan if period_end > datetime.now(timezone.utc) else "free"
-                    if provider_status != "active":
-                        return "free"
-                    return plan
-                # Preserve an active server-owned legacy plan when it has no
-                # linked Dodo row. The global, role, family, and SKU policy
-                # axes still apply; product capabilities do not grandfather
-                # around those controls.
-                if subscription_status in suspended_statuses | {"past_due", "cancel_scheduled"}:
-                    # Grace cannot be established without a matching local
-                    # subscription record and its billing period end; explicit
-                    # suspended user state also fails closed when no linked
-                    # Dodo intent exists.
-                    return "free"
-        except Exception as exc:
-            # An inability to verify a suspended/grace-period subscription
-            # must not continue granting its paid quota or feature family.
-            logger.warning("Billing status lookup failed for entitlement", extra={"error_type": type(exc).__name__})
-            return "free"
-        return plan
-
-    async def _effective_team_member_plan(self, member_user_id: str) -> str:
+    async def _effective_team_member_state(self, member_user_id: str) -> EffectivePlanState:
         """Grant team access only while an active seat has a paid team owner."""
         try:
             from ..database.connection import get_async_db_session
@@ -624,19 +792,47 @@ class EntitlementService:
                     ):
                         continue
                     status = str(raw_status or "").lower()
+                    period_end = _as_utc(period_end)
                     if status == "active":
-                        return "team"
-                    if status in {"past_due", "cancel_scheduled"} and period_end is not None:
-                        if period_end.tzinfo is None:
-                            period_end = period_end.replace(tzinfo=timezone.utc)
-                        if period_end > now:
-                            return "team"
+                        return _effective_state(
+                            stored_plan="team_member", effective_plan="team",
+                            status=status, provider_status=status, provider_plan=subscription_plan,
+                            current_period_end=period_end, reason="team_seat_active",
+                        )
+                    if status == "trialing" and period_end is not None and period_end > now:
+                        return _effective_state(
+                            stored_plan="team_member", effective_plan="team",
+                            status=status, provider_status=status, provider_plan=subscription_plan,
+                            current_period_end=period_end, is_trialing=True,
+                            trial_ends_at=period_end, reason="team_trial_active",
+                        )
+                    if status in {"past_due", "cancel_scheduled"} and period_end is not None and period_end > now:
+                        return _effective_state(
+                            stored_plan="team_member", effective_plan="team",
+                            status=status, provider_status=status, provider_plan=subscription_plan,
+                            current_period_end=period_end, in_grace=True, grace_ends_at=period_end,
+                            reason="team_owner_grace",
+                        )
         except Exception as exc:
             logger.warning("Team member entitlement lookup failed", extra={"error_type": type(exc).__name__})
-        return "free"
+        return _effective_state(
+            stored_plan="team_member", effective_plan="free",
+            status="team_seat_inactive", reason="team_seat_inactive",
+        )
+
+    async def _effective_team_member_plan(self, member_user_id: str) -> str:
+        """Compatibility shim for callers that only need the effective SKU."""
+        return (await self._effective_team_member_state(member_user_id)).effective_plan
+
 
     async def get_state(self, db: AsyncSession | None = None) -> dict:
-        """Return the complete inventory and explicit family/SKU grant matrix."""
+        """Return the inventory and the effective family/SKU grant matrix.
+
+        ``global_disabled`` is the canonical kill-switch representation: ``true``
+        means the capability is killed. The legacy ``enabled`` database column is
+        inverted by this projection so an operator can never read a live feature
+        as "on" while intending a kill.
+        """
         blob = await self._get_blob()
         registry = [
             {"key": f.key, "label": f.label, "category": f.category,
@@ -647,11 +843,21 @@ class EntitlementService:
             for f in FEATURE_REGISTRY
         ]
         keys = [f.key for f in FEATURE_REGISTRY if f.gateable]
+        baseline = {
+            p: {k: baseline_allows(p, k) for k in keys}
+            for p in PLAN_MATRIX_KEYS
+        }
         return {
             "registry": registry,
-            "kill_switches": {k: blob["kill"].get(k) is True for k in keys},
-            "matrix": {p: {k: blob["matrix"].get(p, {}).get(k) is True for k in keys}
-                       for p in PLAN_MATRIX_KEYS},
+            "global_disabled": {k: blob["kill"].get(k) is not True for k in keys},
+            "matrix": {
+                p: {
+                    k: baseline[p][k] and blob["matrix"].get(p, {}).get(k) is True
+                    for k in keys
+                }
+                for p in PLAN_MATRIX_KEYS
+            },
+            "matrix_baseline": baseline,
             "roles": list(CAPABILITY_ROLES),
             "role_matrix": {r: {k: blob["roles"].get(r, {}).get(k) is True for k in keys}
                             for r in CAPABILITY_ROLES},
@@ -695,18 +901,34 @@ class EntitlementService:
             await db.commit()
         _clear_cache()
 
-    async def set_kill_switch(
-        self, key: str, enabled: bool, db: AsyncSession, *, expected_enabled: bool | None = None,
+    async def set_global_disabled(
+        self, key: str, disabled: bool, db: AsyncSession, *, expected_disabled: bool | None = None,
         commit: bool = True,
     ) -> None:
-        """Atomically upsert an explicit product switch in the shared source."""
+        """Kill or restore one capability globally.
+
+        ``disabled=True`` means killed. The database keeps the compatible
+        ``enabled`` boolean, inverted exactly once at this boundary.
+        """
         feature = get_feature(key)
         if feature is None or not feature.gateable:
             raise KeyError(f"Unknown or non-gateable feature: {key!r}")
         await self._write_cell(
             FeatureFlag, {"key": key},
-            {"enabled": enabled, "label": feature.label, "description": feature.description}, db,
-            expected_enabled=expected_enabled, commit=commit,
+            {"enabled": not disabled, "label": feature.label, "description": feature.description}, db,
+            expected_enabled=(not expected_disabled) if expected_disabled is not None else None,
+            commit=commit,
+        )
+
+    async def set_kill_switch(
+        self, key: str, enabled: bool, db: AsyncSession, *, expected_enabled: bool | None = None,
+        commit: bool = True,
+    ) -> None:
+        """Deprecated enabled-semantics shim; prefer :meth:`set_global_disabled`."""
+        await self.set_global_disabled(
+            key, not enabled, db,
+            expected_disabled=(not expected_enabled) if expected_enabled is not None else None,
+            commit=commit,
         )
 
     async def set_matrix_cell(
@@ -718,6 +940,11 @@ class EntitlementService:
             raise KeyError(f"Unknown plan family or SKU: {family!r}")
         if not is_gateable(key):
             raise KeyError(f"Unknown or non-gateable feature: {key!r}")
+        if enabled:
+            # A reviewed-baseline denial is a product decision, not an admin
+            # typo. Reject it here so the state response never claims a grant
+            # the resolver will refuse to enforce.
+            require_baseline_allows(family, key)
         await self._write_cell(
             PlanFeature, {"plan_family": family, "feature_key": key}, {"enabled": enabled}, db,
             expected_enabled=expected_enabled, commit=commit,
@@ -736,6 +963,88 @@ class EntitlementService:
             RoleFeature, {"role": role, "feature_key": key}, {"enabled": enabled}, db,
             expected_enabled=expected_enabled, commit=commit,
         )
+
+    async def export_snapshot(self, db: AsyncSession | None = None) -> dict:
+        """Return a complete, hash-verified entitlement snapshot for backup/CI."""
+        state = await self.get_state(db)
+        snapshot = {
+            "schema_version": 1,
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "global_disabled": state["global_disabled"],
+            "matrix": state["matrix"],
+            "role_matrix": state["role_matrix"],
+        }
+        snapshot["sha256"] = _snapshot_hash(snapshot)
+        return snapshot
+
+    async def restore_snapshot(
+        self,
+        snapshot: dict,
+        db: AsyncSession,
+        *,
+        expected_hash: str | None = None,
+        commit: bool = True,
+    ) -> dict:
+        """Restore an exported snapshot exactly, refusing partial or widening data.
+
+        The caller must supply every gateable key for the global, plan and role
+        sections. Missing keys deny; this method treats an incomplete snapshot as
+        malformed instead of silently applying a partial rollback. ``expected_hash``
+        makes a stale or tampered backup a conflict rather than a surprise.
+        """
+        if not isinstance(snapshot, dict) or snapshot.get("schema_version") != 1:
+            raise ValueError("Unsupported entitlement snapshot schema")
+        keys = {f.key for f in FEATURE_REGISTRY if f.gateable}
+        expected_sections = {
+            "global_disabled": keys,
+            "matrix": set(PLAN_MATRIX_KEYS),
+            "role_matrix": set(CAPABILITY_ROLES),
+        }
+        for section, required in expected_sections.items():
+            values = snapshot.get(section)
+            if not isinstance(values, dict) or set(values) != required:
+                raise ValueError(f"Entitlement snapshot section {section!r} is incomplete")
+        if any(not isinstance(value, bool) for value in snapshot["global_disabled"].values()):
+            raise ValueError("Entitlement snapshot global_disabled values must be booleans")
+        for plan_key in PLAN_MATRIX_KEYS:
+            cells = snapshot["matrix"][plan_key]
+            if not isinstance(cells, dict) or set(cells) != keys:
+                raise ValueError(f"Entitlement snapshot matrix row {plan_key!r} is incomplete")
+            for feature_key, enabled in cells.items():
+                if not isinstance(enabled, bool):
+                    raise ValueError("Entitlement snapshot matrix values must be booleans")
+                if enabled:
+                    require_baseline_allows(plan_key, feature_key)
+        for role in CAPABILITY_ROLES:
+            cells = snapshot["role_matrix"][role]
+            if not isinstance(cells, dict) or set(cells) != keys:
+                raise ValueError(f"Entitlement snapshot role row {role!r} is incomplete")
+            if any(not isinstance(value, bool) for value in cells.values()):
+                raise ValueError("Entitlement snapshot role values must be booleans")
+
+        actual_hash = _snapshot_hash(snapshot)
+        supplied_hash = snapshot.get("sha256")
+        if supplied_hash is not None and not hmac.compare_digest(str(supplied_hash), actual_hash):
+            raise ValueError("Entitlement snapshot hash does not match its contents")
+        if expected_hash is not None and not hmac.compare_digest(str(expected_hash), actual_hash):
+            raise ValueError("Entitlement snapshot does not match the expected state hash")
+
+        cells = 0
+        for key, disabled in snapshot["global_disabled"].items():
+            await self.set_global_disabled(key, disabled, db, commit=False)
+            cells += 1
+        for plan_key, plan_cells in snapshot["matrix"].items():
+            for feature_key, enabled in plan_cells.items():
+                await self.set_matrix_cell(plan_key, feature_key, enabled, db, commit=False)
+                cells += 1
+        for role, role_cells in snapshot["role_matrix"].items():
+            for feature_key, enabled in role_cells.items():
+                await self.set_role_cell(role, feature_key, enabled, db, commit=False)
+                cells += 1
+        if commit:
+            await db.commit()
+        _clear_cache()
+        return {"restored": True, "cells": cells, "sha256": actual_hash}
 
     async def effective_snapshot(self, user: Any, db: AsyncSession | None = None) -> dict:
         """Return grants plus availability without disguising an outage as a plan limit."""

@@ -10,7 +10,8 @@ function state(): AdminEntitlementsState {
   const product: EntitlementFeatureDef = { key: 'd14', label: 'LaTeX generator', category: 'editor', gateable: true, control_kind: 'product', inventory_id: 'D14', product_inventory_id: 'D14', parent_key: parent.key }
   const registry = [parent, product, ...leaves.map((key) => ({ key, label: key, category: 'editor', gateable: true, control_kind: 'subfeature' as const, inventory_id: null, product_inventory_id: 'D14', parent_key: product.key }))]
   const enabled = () => Object.fromEntries(registry.map(({ key }) => [key, true]))
-  return { registry, kill_switches: enabled(), matrix: { pro: enabled(), pro_annual: enabled() }, plan_families: ['pro'], plan_keys: ['pro', 'pro_annual'], plan_family_by_key: { pro: 'pro', pro_annual: 'pro' }, roles: ['anonymous', 'user', 'support', 'admin'], role_matrix: Object.fromEntries(['anonymous', 'user', 'support', 'admin'].map((role) => [role, enabled()])) }
+  const disabled = () => Object.fromEntries(registry.map(({ key }) => [key, false]))
+  return { registry, global_disabled: disabled(), matrix: { pro: enabled(), pro_annual: enabled() }, plan_families: ['pro'], plan_keys: ['pro', 'pro_annual'], plan_family_by_key: { pro: 'pro', pro_annual: 'pro' }, roles: ['anonymous', 'user', 'support', 'admin'], role_matrix: Object.fromEntries(['anonymous', 'user', 'support', 'admin'].map((role) => [role, enabled()])) }
 }
 
 function realGrouped(data: AdminEntitlementsState, kindFilter: string, query = '') {
@@ -40,15 +41,15 @@ describe('real admin D14 child inventory filtering', () => {
     const registry = [...products.map((feature) => ({ ...feature, control_kind: 'product' as const })), ...children]
     expect(registryControlCounts(registry)).toEqual({ parent: 0, product: 129, subfeature: 5 })
     expect(children.map(({ key }) => key)).toEqual(leaves)
-    expect(products.filter(({ gateable }) => !gateable)).toHaveLength(16)
+    expect(products.filter(({ gateable }) => !gateable)).toHaveLength(29)
   })
   it('shows full ancestry and identifies outer, product and leaf blockers', () => {
     const data = state(); const child = data.registry[2]
     expect(entitlementAncestryLabels(data, child)).toBe('LaTeX generator → AI Writing Tools')
     for (const key of ['d14_latex', 'd14', 'ai_writing']) {
-      data.kill_switches[key] = false
+      data.global_disabled[key] = true
       expect(entitlementBlocker(data, child)).toContain(`${data.registry.find((feature) => feature.key === key)!.label}: globally disabled`)
-      data.kill_switches[key] = true
+      data.global_disabled[key] = false
       data.role_matrix!.admin[key] = false
       expect(entitlementBlocker(data, child, undefined, 'admin')).toContain('disabled for role admin')
       data.role_matrix!.admin[key] = true
@@ -59,7 +60,7 @@ describe('real admin D14 child inventory filtering', () => {
       expect(entitlementBlocker(data, child, 'pro_annual')).toContain('disabled for pro_annual')
       data.matrix.pro_annual[key] = true
     }
-    data.kill_switches.d14_latex = false
+    data.global_disabled.d14_latex = false
     expect(entitlementBlocker(data, data.registry[3], 'pro_annual', 'admin')).toBeNull()
   })
   it('rejects missing and cyclic ancestors without hiding configuration errors', () => {

@@ -8,7 +8,7 @@ The Admin Control Plane has GLOBAL mutable state that leaks across tests:
   * the Redis JSON blob ``latexy:entitlements``.
 
 Any test that disables a feature MUST rely on the reset performed here so the
-rest of the suite always starts from a clean, all-enabled baseline. Mutations
+rest of the suite always starts from the documented launch baseline. Mutations
 in the service go through a DEDICATED session (``get_async_db_session`` on the
 app's real SessionLocal — NOT the overridden ``db_session`` fixture), so the
 reset must likewise commit through a real session and delete the Redis key on
@@ -23,16 +23,17 @@ from app.core.feature_registry import gateable_keys
 
 
 async def reset_entitlements_baseline() -> None:
-    """Restore the all-enabled baseline for every entitlement axis.
+    """Restore the documented launch baseline for every entitlement axis.
 
-    * ``plan_features.enabled = true`` for all rows.
-    * gateable ``feature_flags.enabled = true`` (kill-switches re-enabled).
-    * clears the in-process ``entitlement_service`` cache.
-    * deletes the Redis ``latexy:entitlements`` blob.
+    All matrix/role cells return to their reviewed defaults: every role row is
+    enabled, every plan row is enabled except the denials in
+    ``plan_capability_matrix.json``. Gateable kill-switches are re-enabled. The
+    in-process cache and Redis compatibility blob are cleared.
 
     Uses a real committed session (the app SessionLocal via
     ``get_async_db_session``) so reads across the suite see committed data.
     """
+    from app.core.plan_capability_matrix import denied_by_family, sku_families
     from app.database.connection import get_async_db_session
     from app.services.entitlement_service import (
         REDIS_BLOB_KEY,
@@ -41,11 +42,24 @@ async def reset_entitlements_baseline() -> None:
     )
 
     gateable = list(gateable_keys())
+    matrix_denials = {
+        plan: sorted(denied_by_family().get(family, frozenset()))
+        for plan, family in sku_families().items()
+    }
 
-    # 1. DB: reset the matrix + gateable kill-switches to enabled, committed.
+    # 1. DB: restore the reviewed launch baseline, then re-enable kill switches.
     async with get_async_db_session() as db:
         await db.execute(text("UPDATE role_features SET enabled = true WHERE enabled = false"))
         await db.execute(text("UPDATE plan_features SET enabled = true WHERE enabled = false"))
+        for plan, denied in matrix_denials.items():
+            if denied:
+                await db.execute(
+                    text(
+                        "UPDATE plan_features SET enabled = false "
+                        "WHERE plan_family = :plan AND feature_key = ANY(:keys)"
+                    ),
+                    {"plan": plan, "keys": denied},
+                )
         if gateable:
             await db.execute(
                 text(

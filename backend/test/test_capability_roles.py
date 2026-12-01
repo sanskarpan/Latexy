@@ -14,10 +14,14 @@ from test.test_capability_resolution import allowed_blob
 @pytest.mark.parametrize("feature", FEATURE_REGISTRY, ids=lambda feature: feature.key)
 def test_role_feature_plan_cross_product(feature, role):
     """Every registered capability and concrete SKU obeys each account role."""
+    from app.core.plan_capability_matrix import baseline_allows
+
     service = EntitlementService()
     blob = allowed_blob()
     for plan in PLAN_KEYS:
-        assert service._decide(blob, feature.key, plan, role)
+        assert service._decide(blob, feature.key, plan, role) is (
+            True if not feature.gateable else baseline_allows(plan, feature.key)
+        )
     if not feature.gateable:
         return
     blob["roles"][role][feature.key] = False
@@ -25,10 +29,10 @@ def test_role_feature_plan_cross_product(feature, role):
         assert not service._decide(blob, feature.key, plan, role)
         for other in CAPABILITY_ROLES:
             if other != role:
-                assert service._decide(blob, feature.key, plan, other)
+                assert service._decide(blob, feature.key, plan, other) is baseline_allows(plan, feature.key)
     blob["roles"][role][feature.key] = True
     for plan in PLAN_KEYS:
-        assert service._decide(blob, feature.key, plan, role)
+        assert service._decide(blob, feature.key, plan, role) is baseline_allows(plan, feature.key)
 
 
 @pytest.mark.parametrize("role", CAPABILITY_ROLES)

@@ -103,8 +103,6 @@ from app.api.zotero_routes import ZoteroImportRequest, clear_bibtex, zotero_impo
         lambda db: install_snippet("not-a-uuid", db=db, user_id="user"),
         lambda db: uninstall_snippet("not-a-uuid", db=db, user_id="user"),
         lambda db: toggle_upvote("not-a-uuid", db=db, user_id="user"),
-        lambda db: _require_tenant_owner_or_admin("not-a-uuid", "user", db),
-        lambda db: list_members("not-a-uuid", db=db, user_id="user"),
         lambda db: get_application("not-a-uuid", db=db, user_id="user"),
         lambda db: update_application(
             "not-a-uuid", UpdateApplicationRequest(), db=db, user_id="user"
@@ -124,3 +122,18 @@ async def test_malformed_uuid_is_404_before_database_access(call):
 
     assert exc_info.value.status_code == 404
     db.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_malformed_tenant_uuid_is_non_disclosing_403_before_database_access():
+    """Tenant probes cannot distinguish invalid/missing from unauthorized."""
+    for call in (
+        lambda db: _require_tenant_owner_or_admin("not-a-uuid", "user", db),
+        lambda db: list_members("not-a-uuid", db=db, user_id="user"),
+    ):
+        db = AsyncMock()
+        with pytest.raises(HTTPException) as exc_info:
+            await call(db)
+        assert exc_info.value.status_code == 403
+        assert "owner or admin required" in str(exc_info.value.detail)
+        db.execute.assert_not_awaited()

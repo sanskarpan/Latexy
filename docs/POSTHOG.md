@@ -140,7 +140,7 @@ Explicit lifecycle events:
 | `backend_subscription_status_changed` | `plan_key`, `status`, `provider` |
 | `backend_refund_status_changed` | `status`, `amount`, `currency`, `provider` |
 | `backend_admin_flag_changed` | `feature_key`, `enabled` |
-| `backend_admin_kill_switch_changed` | `feature_key`, `enabled` |
+| `backend_admin_kill_switch_changed` | `feature_key`, `disabled` |
 | `backend_admin_entitlement_changed` | `plan_key`, `feature_key`, `enabled` |
 | `backend_admin_role_matrix_changed` | `role`, `feature_key`, `enabled` |
 | `backend_admin_user_role_changed` | `target_user_id`, `previous_role`, `new_role` |

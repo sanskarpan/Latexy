@@ -50,6 +50,9 @@ async def _setup(client, headers, db, *, variant=False):
 
 async def _mutate(writer, original, content, client, headers, db, factory, *, token=None):
     if writer == "restore":
+        user = await db.get(User, original["user_id"])
+        user.subscription_plan = "pro"
+        user.subscription_status = "active"
         opt = Optimization(
             id=str(uuid4()), user_id=original["user_id"], resume_id=original["id"],
             original_latex=original["latex_content"], optimized_latex=content,

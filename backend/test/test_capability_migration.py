@@ -45,7 +45,11 @@ async def test_capability_upgrade_preserves_denials_and_baselines(db_session):
         assert set(grants) == {(plan, key) for plan in PLAN_MATRIX_KEYS for key in migration.KEYS}
         assert not switches["llm_optimize"] and not grants["free", "llm_optimize"]
         assert not switches["b01"] and not grants["pro", "c01"]
-        assert all(feature.key not in switches for feature in FEATURE_REGISTRY if not feature.gateable)
+        assert all(
+            feature.key not in switches
+            for feature in FEATURE_REGISTRY
+            if not feature.gateable and feature.key not in set(migration.KEYS)
+        )
         assert await db_session.scalar(select(FeatureFlag.label).where(FeatureFlag.key == "llm_optimize")) == "Existing admin label"
         assert not await entitlement_service.has_feature("d01", user=None)
         assert await entitlement_service.has_feature("compile", user=None)
@@ -79,7 +83,7 @@ def test_alembic_revision_chain_follows_main_and_has_one_head():
     config = Config()
     config.set_main_option("script_location", str(backend / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["0112_analytics_cohort"]
+    assert scripts.get_heads() == ["0113_entitlement_matrix"]
     expected = {
         "0069_capability_catalog": "0068",
         "0070_plan_catalog": "0069_capability_catalog",
@@ -120,6 +124,7 @@ def test_alembic_revision_chain_follows_main_and_has_one_head():
         "0109_error_alerts": "0108_cohort_sync",
         "0111_email_outbound_ledger": "0109_error_alerts",
         "0112_analytics_cohort": "0111_email_outbound_ledger",
+        "0113_entitlement_matrix": "0112_analytics_cohort",
     }
     for revision, parent in expected.items():
         assert scripts.get_revision(revision).down_revision == parent

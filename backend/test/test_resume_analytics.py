@@ -22,7 +22,7 @@ Hello world.
 
 async def _create_resume_and_share(
     client: AsyncClient,
-    auth_headers: dict,
+    pro_auth_headers: dict,
     anonymous: bool = False,
 ) -> dict:
     """Create a resume and create a share link.
@@ -31,7 +31,7 @@ async def _create_resume_and_share(
     resp = await client.post(
         "/resumes/",
         json={"title": "Analytics Test Resume", "latex_content": SIMPLE_LATEX},
-        headers=auth_headers,
+        headers=pro_auth_headers,
     )
     assert resp.status_code == 201, resp.text
     resume_id = resp.json()["id"]
@@ -39,7 +39,7 @@ async def _create_resume_and_share(
     resp = await client.post(
         f"/resumes/{resume_id}/share",
         json={"anonymous": anonymous},
-        headers=auth_headers,
+        headers=pro_auth_headers,
     )
     assert resp.status_code == 200, resp.text
     data = resp.json()
@@ -107,10 +107,10 @@ class TestResumeViewRecording:
 
     @patch("app.api.routes._record_resume_view", new_callable=AsyncMock)
     async def test_share_page_calls_record_view(
-        self, mock_record, client: AsyncClient, auth_headers: dict, db_session: AsyncSession
+        self, mock_record, client: AsyncClient, pro_auth_headers: dict, db_session: AsyncSession
     ):
         """GET /share/{token} calls _record_resume_view once when a PDF is served."""
-        info = await _create_resume_and_share(client, auth_headers)
+        info = await _create_resume_and_share(client, pro_auth_headers)
         share_token = info["share_token"]
 
         # Need a completed compilation so the normal share path resolves a PDF
@@ -251,11 +251,11 @@ class TestResumeViewRecording:
 
     @patch("app.api.routes._record_resume_view", new_callable=AsyncMock)
     async def test_record_view_error_does_not_break_share_page(
-        self, mock_record, client: AsyncClient, auth_headers: dict, db_session: AsyncSession
+        self, mock_record, client: AsyncClient, pro_auth_headers: dict, db_session: AsyncSession
     ):
         """If _record_resume_view raises on success path, page still returns 200 (not 500)."""
         mock_record.side_effect = Exception("Redis down")
-        info = await _create_resume_and_share(client, auth_headers)
+        info = await _create_resume_and_share(client, pro_auth_headers)
         user_id = (await db_session.execute(
             _text("SELECT id FROM users WHERE email LIKE 'test_%@example.com' ORDER BY created_at DESC LIMIT 1")
         )).scalar_one()
@@ -269,20 +269,20 @@ class TestResumeViewRecording:
 class TestResumeAnalyticsEndpoint:
     """Test GET /resumes/{resume_id}/analytics."""
 
-    async def test_analytics_requires_auth(self, client: AsyncClient, auth_headers: dict):
+    async def test_analytics_requires_auth(self, client: AsyncClient, pro_auth_headers: dict):
         """Without auth → 401 or 403."""
-        info = await _create_resume_and_share(client, auth_headers)
+        info = await _create_resume_and_share(client, pro_auth_headers)
         resp = await client.get(f"/resumes/{info['resume_id']}/analytics")
         assert resp.status_code in (401, 403)
 
     async def test_analytics_returns_correct_shape(
-        self, client: AsyncClient, auth_headers: dict
+        self, client: AsyncClient, pro_auth_headers: dict
     ):
         """Owner sees correct JSON shape with all required keys."""
-        info = await _create_resume_and_share(client, auth_headers)
+        info = await _create_resume_and_share(client, pro_auth_headers)
         resp = await client.get(
             f"/resumes/{info['resume_id']}/analytics",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert resp.status_code == 200, resp.text
         data = resp.json()
@@ -297,13 +297,13 @@ class TestResumeAnalyticsEndpoint:
         assert isinstance(data["views_by_referrer"], list)
 
     async def test_analytics_initial_zero_views(
-        self, client: AsyncClient, auth_headers: dict
+        self, client: AsyncClient, pro_auth_headers: dict
     ):
         """Fresh resume with no views → total_views == 0."""
-        info = await _create_resume_and_share(client, auth_headers)
+        info = await _create_resume_and_share(client, pro_auth_headers)
         resp = await client.get(
             f"/resumes/{info['resume_id']}/analytics",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -314,12 +314,12 @@ class TestResumeAnalyticsEndpoint:
         assert data["last_viewed_at"] is None
 
     async def test_analytics_non_owner_returns_403_or_404(
-        self, client: AsyncClient, auth_headers: dict, db_session: AsyncSession
+        self, client: AsyncClient, pro_auth_headers: dict, db_session: AsyncSession
     ):
         """Non-owner of the resume → 403 or 404 (ownership check uses 404 for security)."""
         from .conftest import _insert_session
 
-        info = await _create_resume_and_share(client, auth_headers)
+        info = await _create_resume_and_share(client, pro_auth_headers)
 
         # Create a second user + valid session
         user2_id = str(_uuid.uuid4())
@@ -341,22 +341,22 @@ class TestResumeAnalyticsEndpoint:
         assert resp.status_code in (403, 404)  # ownership check returns 404 for non-owners
 
     async def test_analytics_unknown_resume_returns_404(
-        self, client: AsyncClient, auth_headers: dict
+        self, client: AsyncClient, pro_auth_headers: dict
     ):
         """Non-existent resume_id → 403 or 404."""
         resp = await client.get(
             "/resumes/00000000-0000-0000-0000-000000000000/analytics",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert resp.status_code in (403, 404)
 
     async def test_view_counted_in_analytics(
-        self, client: AsyncClient, auth_headers: dict, db_session: AsyncSession
+        self, client: AsyncClient, pro_auth_headers: dict, db_session: AsyncSession
     ):
         """After inserting a view row directly, analytics total_views increases."""
         from app.database.models import ResumeView
 
-        info = await _create_resume_and_share(client, auth_headers)
+        info = await _create_resume_and_share(client, pro_auth_headers)
         resume_id = info["resume_id"]
         share_token = info["share_token"]
 
@@ -371,7 +371,7 @@ class TestResumeAnalyticsEndpoint:
 
         resp = await client.get(
             f"/resumes/{resume_id}/analytics",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -382,12 +382,12 @@ class TestResumeAnalyticsEndpoint:
         assert data["last_viewed_at"] is not None
 
     async def test_views_by_country_grouped_correctly(
-        self, client: AsyncClient, auth_headers: dict, db_session: AsyncSession
+        self, client: AsyncClient, pro_auth_headers: dict, db_session: AsyncSession
     ):
         """Two views from US + one from UK → views_by_country reflects grouping."""
         from app.database.models import ResumeView
 
-        info = await _create_resume_and_share(client, auth_headers)
+        info = await _create_resume_and_share(client, pro_auth_headers)
         resume_id = info["resume_id"]
         share_token = info["share_token"]
 
@@ -403,7 +403,7 @@ class TestResumeAnalyticsEndpoint:
 
         resp = await client.get(
             f"/resumes/{resume_id}/analytics",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -413,12 +413,12 @@ class TestResumeAnalyticsEndpoint:
         assert data["total_views"] == 3
 
     async def test_views_by_referrer_grouped(
-        self, client: AsyncClient, auth_headers: dict, db_session: AsyncSession
+        self, client: AsyncClient, pro_auth_headers: dict, db_session: AsyncSession
     ):
         """Views from same referrer are grouped."""
         from app.database.models import ResumeView
 
-        info = await _create_resume_and_share(client, auth_headers)
+        info = await _create_resume_and_share(client, pro_auth_headers)
         resume_id = info["resume_id"]
         share_token = info["share_token"]
 
@@ -433,7 +433,7 @@ class TestResumeAnalyticsEndpoint:
 
         resp = await client.get(
             f"/resumes/{resume_id}/analytics",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -451,7 +451,7 @@ class TestRedisDebounce:
 
     @patch("app.services.storage_service.generate_presigned_url", return_value="https://ex.com/pdf")
     async def test_same_session_skipped_when_redis_key_exists(
-        self, mock_url, client: AsyncClient, auth_headers: dict, db_session: AsyncSession
+        self, mock_url, client: AsyncClient, pro_auth_headers: dict, db_session: AsyncSession
     ):
         """When SET NX fails (key exists), no DB row is inserted."""
         from app.database.models import ResumeView
@@ -460,7 +460,7 @@ class TestRedisDebounce:
         # SET NX returns None/falsy when key already exists
         mock_redis.set = AsyncMock(return_value=None)
 
-        info = await _create_resume_and_share(client, auth_headers)
+        info = await _create_resume_and_share(client, pro_auth_headers)
         resume_id = info["resume_id"]
         user_id = (await db_session.execute(
             _text("SELECT id FROM users WHERE email LIKE 'test_%@example.com' ORDER BY created_at DESC LIMIT 1")
@@ -489,7 +489,7 @@ class TestRedisDebounce:
 
     @patch("app.services.storage_service.generate_presigned_url", return_value="https://ex.com/pdf")
     async def test_new_session_claims_slot_and_inserts_row(
-        self, mock_url, client: AsyncClient, auth_headers: dict, db_session: AsyncSession
+        self, mock_url, client: AsyncClient, pro_auth_headers: dict, db_session: AsyncSession
     ):
         """When SET NX succeeds (new session), a DB row IS inserted."""
         from app.database.models import ResumeView
@@ -498,7 +498,7 @@ class TestRedisDebounce:
         # SET NX returns True when key was set (new slot claimed)
         mock_redis.set = AsyncMock(return_value=True)
 
-        info = await _create_resume_and_share(client, auth_headers)
+        info = await _create_resume_and_share(client, pro_auth_headers)
         resume_id = info["resume_id"]
         user_id = (await db_session.execute(
             _text("SELECT id FROM users WHERE email LIKE 'test_%@example.com' ORDER BY created_at DESC LIMIT 1")

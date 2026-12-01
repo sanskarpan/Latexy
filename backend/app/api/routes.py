@@ -1743,6 +1743,13 @@ class UserSubscriptionResponse(BaseModel):
     features: dict
     subscriptionId: Optional[str] = None
     currentPeriodEnd: Optional[str] = None
+    # Effective-vs-stored plan and trial/dunning copy share the same resolver as
+    # quotas and capability enforcement, so the client cannot display a paid
+    # plan while the server meters Free.
+    storedPlanId: Optional[str] = None
+    effectivePlanId: Optional[str] = None
+    trial: Optional[dict] = None
+    dunning: Optional[dict] = None
 
 
 class CancelSubscriptionResponse(BaseModel):
@@ -1925,6 +1932,10 @@ async def get_current_subscription(
             features=subscription["features"],
             subscriptionId=subscription["subscription_id"],
             currentPeriodEnd=subscription["current_period_end"],
+            storedPlanId=subscription.get("stored_plan_id"),
+            effectivePlanId=subscription.get("effective_plan_id"),
+            trial=subscription.get("trial"),
+            dunning=subscription.get("dunning"),
         )
 
     except HTTPException:

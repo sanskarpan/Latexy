@@ -32,20 +32,20 @@ _LATEX = r"\documentclass{article}\begin{document}Hello\end{document}"
 _LATEX_V2 = r"\documentclass{article}\begin{document}Updated\end{document}"
 
 
-async def _create_resume(client: AsyncClient, auth_headers: dict) -> str:
+async def _create_resume(client: AsyncClient, pro_auth_headers: dict) -> str:
     """Create a resume via the API and return its id."""
     resp = await client.post(
         "/resumes/",
-        headers=auth_headers,
+        headers=pro_auth_headers,
         json={"title": "Checkpoint Test", "latex_content": _LATEX},
     )
     assert resp.status_code == 201, resp.text
     return resp.json()["id"]
 
 
-async def _get_user_id(db_session: AsyncSession, auth_headers: dict) -> str:
-    """Extract user_id from the session token in auth_headers."""
-    token = auth_headers["Authorization"].replace("Bearer ", "")
+async def _get_user_id(db_session: AsyncSession, pro_auth_headers: dict) -> str:
+    """Extract user_id from the session token in pro_auth_headers."""
+    token = pro_auth_headers["Authorization"].replace("Bearer ", "")
     result = await db_session.execute(
         text('SELECT "userId" FROM session WHERE token = :tok'),
         {"tok": token},
@@ -62,12 +62,12 @@ async def _get_user_id(db_session: AsyncSession, auth_headers: dict) -> str:
 @pytest.mark.asyncio
 class TestCreateCheckpoint:
     async def test_create_returns_201(
-        self, client: AsyncClient, auth_headers: dict
+        self, client: AsyncClient, pro_auth_headers: dict
     ):
-        resume_id = await _create_resume(client, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
         resp = await client.post(
             f"/resumes/{resume_id}/checkpoints",
-            headers=auth_headers,
+            headers=pro_auth_headers,
             json={"label": "Before rewrite"},
         )
         assert resp.status_code == 201
@@ -77,12 +77,12 @@ class TestCreateCheckpoint:
         assert "created_at" in data
 
     async def test_create_stores_current_latex(
-        self, client: AsyncClient, auth_headers: dict, db_session: AsyncSession
+        self, client: AsyncClient, pro_auth_headers: dict, db_session: AsyncSession
     ):
-        resume_id = await _create_resume(client, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
         resp = await client.post(
             f"/resumes/{resume_id}/checkpoints",
-            headers=auth_headers,
+            headers=pro_auth_headers,
             json={"label": "Snapshot"},
         )
         cp_id = resp.json()["id"]
@@ -90,7 +90,7 @@ class TestCreateCheckpoint:
         # Fetch content via API
         content_resp = await client.get(
             f"/resumes/{resume_id}/checkpoints/{cp_id}/content",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert content_resp.status_code == 200
         data = content_resp.json()
@@ -98,23 +98,23 @@ class TestCreateCheckpoint:
         assert data["checkpoint_label"] == "Snapshot"
 
     async def test_create_empty_label_rejected(
-        self, client: AsyncClient, auth_headers: dict
+        self, client: AsyncClient, pro_auth_headers: dict
     ):
-        resume_id = await _create_resume(client, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
         resp = await client.post(
             f"/resumes/{resume_id}/checkpoints",
-            headers=auth_headers,
+            headers=pro_auth_headers,
             json={"label": ""},
         )
         assert resp.status_code == 422  # validation error
 
     async def test_create_label_too_long_rejected(
-        self, client: AsyncClient, auth_headers: dict
+        self, client: AsyncClient, pro_auth_headers: dict
     ):
-        resume_id = await _create_resume(client, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
         resp = await client.post(
             f"/resumes/{resume_id}/checkpoints",
-            headers=auth_headers,
+            headers=pro_auth_headers,
             json={"label": "X" * 101},
         )
         assert resp.status_code == 422
@@ -127,24 +127,24 @@ class TestCreateCheckpoint:
         assert resp.status_code == 401
 
     async def test_create_wrong_resume_404(
-        self, client: AsyncClient, auth_headers: dict
+        self, client: AsyncClient, pro_auth_headers: dict
     ):
         resp = await client.post(
             f"/resumes/{uuid.uuid4()}/checkpoints",
-            headers=auth_headers,
+            headers=pro_auth_headers,
             json={"label": "Ghost"},
         )
         assert resp.status_code == 404
 
     async def test_max_20_manual_checkpoints(
-        self, client: AsyncClient, auth_headers: dict
+        self, client: AsyncClient, pro_auth_headers: dict
     ):
-        resume_id = await _create_resume(client, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
         # Create 20 manual checkpoints
         for i in range(20):
             resp = await client.post(
                 f"/resumes/{resume_id}/checkpoints",
-                headers=auth_headers,
+                headers=pro_auth_headers,
                 json={"label": f"CP {i}"},
             )
             assert resp.status_code == 201, f"Failed on checkpoint {i}: {resp.text}"
@@ -152,7 +152,7 @@ class TestCreateCheckpoint:
         # 21st should fail
         resp = await client.post(
             f"/resumes/{resume_id}/checkpoints",
-            headers=auth_headers,
+            headers=pro_auth_headers,
             json={"label": "One too many"},
         )
         assert resp.status_code == 400
@@ -166,34 +166,34 @@ class TestCreateCheckpoint:
 
 @pytest.mark.asyncio
 class TestListCheckpoints:
-    async def test_list_empty(self, client: AsyncClient, auth_headers: dict):
-        resume_id = await _create_resume(client, auth_headers)
+    async def test_list_empty(self, client: AsyncClient, pro_auth_headers: dict):
+        resume_id = await _create_resume(client, pro_auth_headers)
         resp = await client.get(
-            f"/resumes/{resume_id}/checkpoints", headers=auth_headers
+            f"/resumes/{resume_id}/checkpoints", headers=pro_auth_headers
         )
         assert resp.status_code == 200
         assert resp.json() == []
 
     async def test_list_after_create(
-        self, client: AsyncClient, auth_headers: dict
+        self, client: AsyncClient, pro_auth_headers: dict
     ):
         import asyncio
 
-        resume_id = await _create_resume(client, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
         await client.post(
             f"/resumes/{resume_id}/checkpoints",
-            headers=auth_headers,
+            headers=pro_auth_headers,
             json={"label": "Alpha"},
         )
         await asyncio.sleep(0.05)  # ensure distinct created_at timestamps
         await client.post(
             f"/resumes/{resume_id}/checkpoints",
-            headers=auth_headers,
+            headers=pro_auth_headers,
             json={"label": "Beta"},
         )
 
         resp = await client.get(
-            f"/resumes/{resume_id}/checkpoints", headers=auth_headers
+            f"/resumes/{resume_id}/checkpoints", headers=pro_auth_headers
         )
         assert resp.status_code == 200
         entries = resp.json()
@@ -207,11 +207,11 @@ class TestListCheckpoints:
         assert "changes_count" in entries[0]
 
     async def test_list_includes_optimizations(
-        self, client: AsyncClient, auth_headers: dict, db_session: AsyncSession
+        self, client: AsyncClient, pro_auth_headers: dict, db_session: AsyncSession
     ):
         """List should include regular optimization records (not just checkpoints)."""
-        resume_id = await _create_resume(client, auth_headers)
-        user_id = await _get_user_id(db_session, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
+        user_id = await _get_user_id(db_session, pro_auth_headers)
 
         # Insert a regular optimization record directly
         opt = Optimization(
@@ -231,7 +231,7 @@ class TestListCheckpoints:
         await db_session.commit()
 
         resp = await client.get(
-            f"/resumes/{resume_id}/checkpoints", headers=auth_headers
+            f"/resumes/{resume_id}/checkpoints", headers=pro_auth_headers
         )
         entries = resp.json()
         assert len(entries) == 1
@@ -239,39 +239,39 @@ class TestListCheckpoints:
         assert entries[0]["ats_score"] == 82.5
 
     async def test_list_pagination(
-        self, client: AsyncClient, auth_headers: dict
+        self, client: AsyncClient, pro_auth_headers: dict
     ):
-        resume_id = await _create_resume(client, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
         for i in range(5):
             await client.post(
                 f"/resumes/{resume_id}/checkpoints",
-                headers=auth_headers,
+                headers=pro_auth_headers,
                 json={"label": f"P{i}"},
             )
 
         resp = await client.get(
             f"/resumes/{resume_id}/checkpoints?limit=2&offset=0",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert len(resp.json()) == 2
 
         resp2 = await client.get(
             f"/resumes/{resume_id}/checkpoints?limit=2&offset=2",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert len(resp2.json()) == 2
 
         resp3 = await client.get(
             f"/resumes/{resume_id}/checkpoints?limit=2&offset=4",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert len(resp3.json()) == 1
 
     async def test_list_wrong_resume_404(
-        self, client: AsyncClient, auth_headers: dict
+        self, client: AsyncClient, pro_auth_headers: dict
     ):
         resp = await client.get(
-            f"/resumes/{uuid.uuid4()}/checkpoints", headers=auth_headers
+            f"/resumes/{uuid.uuid4()}/checkpoints", headers=pro_auth_headers
         )
         assert resp.status_code == 404
 
@@ -288,19 +288,19 @@ class TestListCheckpoints:
 @pytest.mark.asyncio
 class TestGetCheckpointContent:
     async def test_get_content(
-        self, client: AsyncClient, auth_headers: dict
+        self, client: AsyncClient, pro_auth_headers: dict
     ):
-        resume_id = await _create_resume(client, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
         create_resp = await client.post(
             f"/resumes/{resume_id}/checkpoints",
-            headers=auth_headers,
+            headers=pro_auth_headers,
             json={"label": "Content test"},
         )
         cp_id = create_resp.json()["id"]
 
         resp = await client.get(
             f"/resumes/{resume_id}/checkpoints/{cp_id}/content",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -309,23 +309,23 @@ class TestGetCheckpointContent:
         assert data["checkpoint_label"] == "Content test"
 
     async def test_content_nonexistent_404(
-        self, client: AsyncClient, auth_headers: dict
+        self, client: AsyncClient, pro_auth_headers: dict
     ):
-        resume_id = await _create_resume(client, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
         resp = await client.get(
             f"/resumes/{resume_id}/checkpoints/{uuid.uuid4()}/content",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert resp.status_code == 404
 
     async def test_content_wrong_resume_404(
-        self, client: AsyncClient, auth_headers: dict, db_session: AsyncSession
+        self, client: AsyncClient, pro_auth_headers: dict, db_session: AsyncSession
     ):
         """Checkpoint exists but resume_id doesn't match."""
-        resume_id = await _create_resume(client, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
         create_resp = await client.post(
             f"/resumes/{resume_id}/checkpoints",
-            headers=auth_headers,
+            headers=pro_auth_headers,
             json={"label": "Mismatch"},
         )
         cp_id = create_resp.json()["id"]
@@ -333,7 +333,7 @@ class TestGetCheckpointContent:
         # Use a different (non-existent) resume_id
         resp = await client.get(
             f"/resumes/{uuid.uuid4()}/checkpoints/{cp_id}/content",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert resp.status_code == 404
 
@@ -346,45 +346,45 @@ class TestGetCheckpointContent:
 @pytest.mark.asyncio
 class TestDeleteCheckpoint:
     async def test_delete_checkpoint(
-        self, client: AsyncClient, auth_headers: dict
+        self, client: AsyncClient, pro_auth_headers: dict
     ):
-        resume_id = await _create_resume(client, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
         create_resp = await client.post(
             f"/resumes/{resume_id}/checkpoints",
-            headers=auth_headers,
+            headers=pro_auth_headers,
             json={"label": "To delete"},
         )
         cp_id = create_resp.json()["id"]
 
         resp = await client.delete(
             f"/resumes/{resume_id}/checkpoints/{cp_id}",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert resp.status_code == 204
 
         # Verify it's gone
         get_resp = await client.get(
             f"/resumes/{resume_id}/checkpoints/{cp_id}/content",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert get_resp.status_code == 404
 
     async def test_delete_nonexistent_404(
-        self, client: AsyncClient, auth_headers: dict
+        self, client: AsyncClient, pro_auth_headers: dict
     ):
-        resume_id = await _create_resume(client, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
         resp = await client.delete(
             f"/resumes/{resume_id}/checkpoints/{uuid.uuid4()}",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert resp.status_code == 404
 
     async def test_cannot_delete_non_checkpoint_optimization(
-        self, client: AsyncClient, auth_headers: dict, db_session: AsyncSession
+        self, client: AsyncClient, pro_auth_headers: dict, db_session: AsyncSession
     ):
         """Regular optimization records (is_checkpoint=False) cannot be deleted."""
-        resume_id = await _create_resume(client, auth_headers)
-        user_id = await _get_user_id(db_session, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
+        user_id = await _get_user_id(db_session, pro_auth_headers)
 
         opt = Optimization(
             id=str(uuid.uuid4()),
@@ -403,17 +403,17 @@ class TestDeleteCheckpoint:
 
         resp = await client.delete(
             f"/resumes/{resume_id}/checkpoints/{opt.id}",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert resp.status_code == 400
         assert "manual checkpoint" in resp.json()["detail"].lower()
 
     async def test_cannot_delete_auto_save_checkpoint(
-        self, client: AsyncClient, auth_headers: dict, db_session: AsyncSession
+        self, client: AsyncClient, pro_auth_headers: dict, db_session: AsyncSession
     ):
         """Auto-save checkpoints (is_checkpoint=True, is_auto_save=True) cannot be deleted."""
-        resume_id = await _create_resume(client, auth_headers)
-        user_id = await _get_user_id(db_session, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
+        user_id = await _get_user_id(db_session, pro_auth_headers)
 
         auto_cp = Optimization(
             id=str(uuid.uuid4()),
@@ -433,7 +433,7 @@ class TestDeleteCheckpoint:
 
         resp = await client.delete(
             f"/resumes/{resume_id}/checkpoints/{auto_cp.id}",
-            headers=auth_headers,
+            headers=pro_auth_headers,
         )
         assert resp.status_code == 400
         assert "manual checkpoint" in resp.json()["detail"].lower()
@@ -455,14 +455,14 @@ class TestOwnershipEnforcement:
     async def test_other_user_cannot_see_checkpoints(
         self,
         client: AsyncClient,
-        auth_headers: dict,
+        pro_auth_headers: dict,
         db_session: AsyncSession,
     ):
         """A second user cannot list or access another user's checkpoints."""
-        resume_id = await _create_resume(client, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
         await client.post(
             f"/resumes/{resume_id}/checkpoints",
-            headers=auth_headers,
+            headers=pro_auth_headers,
             json={"label": "Private"},
         )
 
@@ -499,10 +499,10 @@ class TestAutoSaveWorker:
     """Test the _do_auto_save function directly (no Celery broker needed)."""
 
     async def test_auto_save_creates_record(
-        self, db_session: AsyncSession, db_session_factory, auth_headers: dict, client: AsyncClient
+        self, db_session: AsyncSession, db_session_factory, pro_auth_headers: dict, client: AsyncClient
     ):
-        resume_id = await _create_resume(client, auth_headers)
-        user_id = await _get_user_id(db_session, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
+        user_id = await _get_user_id(db_session, pro_auth_headers)
 
         from app.workers.auto_save_worker import _do_auto_save
 
@@ -521,10 +521,10 @@ class TestAutoSaveWorker:
         assert rows[0].optimized_latex == _LATEX
 
     async def test_generated_content_persistence_is_owner_scoped(
-        self, db_session: AsyncSession, db_session_factory, auth_headers: dict, client: AsyncClient
+        self, db_session: AsyncSession, db_session_factory, pro_auth_headers: dict, client: AsyncClient
     ):
-        resume_id = await _create_resume(client, auth_headers)
-        owner_id = await _get_user_id(db_session, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
+        owner_id = await _get_user_id(db_session, pro_auth_headers)
 
         from app.workers.auto_save_worker import _persist_resume_content
 
@@ -542,11 +542,11 @@ class TestAutoSaveWorker:
         assert resume.latex_content == _LATEX_V2
 
     async def test_generated_content_does_not_overwrite_edit_after_dispatch(
-        self, db_session: AsyncSession, db_session_factory, auth_headers: dict, client: AsyncClient
+        self, db_session: AsyncSession, db_session_factory, pro_auth_headers: dict, client: AsyncClient
     ):
         """A worker completion with an old dispatch snapshot becomes a recoverable conflict."""
-        resume_id = await _create_resume(client, auth_headers)
-        owner_id = await _get_user_id(db_session, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
+        owner_id = await _get_user_id(db_session, pro_auth_headers)
 
         from app.workers.auto_save_worker import ResumePersistenceConflict, _persist_resume_content
 
@@ -554,7 +554,7 @@ class TestAutoSaveWorker:
         dispatched_source = _LATEX
         edited = await client.put(
             f"/resumes/{resume_id}",
-            headers=auth_headers,
+            headers=pro_auth_headers,
             json={"latex_content": _LATEX_V2, "expected_latex_content": dispatched_source},
         )
         assert edited.status_code == 200, edited.text
@@ -571,9 +571,9 @@ class TestAutoSaveWorker:
         assert resume.latex_content == _LATEX_V2
 
     async def test_generated_content_requires_dispatch_snapshot(
-        self, auth_headers: dict, client: AsyncClient
+        self, pro_auth_headers: dict, client: AsyncClient
     ):
-        resume_id = await _create_resume(client, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
         # The synchronous worker boundary fails closed before opening a DB
         # session when a caller omits the immutable dispatch snapshot.
         from app.workers.auto_save_worker import persist_resume_content
@@ -582,10 +582,10 @@ class TestAutoSaveWorker:
             persist_resume_content(resume_id, str(uuid.uuid4()), _LATEX, None)
 
     async def test_generated_content_replay_is_idempotent(
-        self, db_session: AsyncSession, db_session_factory, auth_headers: dict, client: AsyncClient
+        self, db_session: AsyncSession, db_session_factory, pro_auth_headers: dict, client: AsyncClient
     ):
-        resume_id = await _create_resume(client, auth_headers)
-        owner_id = await _get_user_id(db_session, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
+        owner_id = await _get_user_id(db_session, pro_auth_headers)
         from app.workers.auto_save_worker import _persist_resume_content
 
         assert await _persist_resume_content(
@@ -598,11 +598,11 @@ class TestAutoSaveWorker:
         ) is True
 
     async def test_auto_save_dedup_within_5_min(
-        self, db_session: AsyncSession, db_session_factory, auth_headers: dict, client: AsyncClient
+        self, db_session: AsyncSession, db_session_factory, pro_auth_headers: dict, client: AsyncClient
     ):
         """Second auto-save within 5 minutes should be skipped."""
-        resume_id = await _create_resume(client, auth_headers)
-        user_id = await _get_user_id(db_session, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
+        user_id = await _get_user_id(db_session, pro_auth_headers)
 
         from app.workers.auto_save_worker import _do_auto_save
 
@@ -619,11 +619,11 @@ class TestAutoSaveWorker:
         assert len(rows) == 1  # only first was saved
 
     async def test_auto_save_pruning(
-        self, db_session: AsyncSession, db_session_factory, auth_headers: dict, client: AsyncClient
+        self, db_session: AsyncSession, db_session_factory, pro_auth_headers: dict, client: AsyncClient
     ):
         """Auto-save should prune to keep only 20 records."""
-        resume_id = await _create_resume(client, auth_headers)
-        user_id = await _get_user_id(db_session, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
+        user_id = await _get_user_id(db_session, pro_auth_headers)
 
         # Manually insert 21 auto-save records with timestamps > 5 min apart
         now = datetime.now(timezone.utc)
@@ -661,11 +661,11 @@ class TestAutoSaveWorker:
         assert len(rows) == 20
 
     async def test_auto_save_uses_current_resume_owner_when_queued_user_is_stale(
-        self, db_session: AsyncSession, db_session_factory, auth_headers: dict, client: AsyncClient
+        self, db_session: AsyncSession, db_session_factory, pro_auth_headers: dict, client: AsyncClient
     ):
         """Worker should resolve ownership at execution time instead of trusting queued user_id."""
-        resume_id = await _create_resume(client, auth_headers)
-        owner_id = await _get_user_id(db_session, auth_headers)
+        resume_id = await _create_resume(client, pro_auth_headers)
+        owner_id = await _get_user_id(db_session, pro_auth_headers)
         stale_user_id = str(uuid.uuid4())
 
         from app.workers.auto_save_worker import _do_auto_save

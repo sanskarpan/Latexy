@@ -17,13 +17,12 @@ async def test_timeseries_respects_analytics_feature_gate(
 ):
     """The richer analytics endpoint must not bypass the dashboard entitlement."""
 
-    await entitlement_service.set_matrix_cell("free", "analytics", False, db_session)
+    await entitlement_service.set_global_disabled("analytics", True, db_session)
     try:
         response = await client.get("/analytics/me/timeseries?days=7", headers=auth_headers)
     finally:
-        # Keep the shared entitlement blob at the all-enabled baseline for the
-        # rest of the test suite.
-        await entitlement_service.set_matrix_cell("free", "analytics", True, db_session)
+        # Restore the documented baseline for the rest of the suite.
+        await entitlement_service.set_global_disabled("analytics", False, db_session)
 
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "feature_disabled"

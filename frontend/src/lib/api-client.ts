@@ -275,6 +275,31 @@ export interface CurrentSubscriptionResponse {
   }
   subscriptionId?: string
   currentPeriodEnd?: string
+  storedPlanId?: string
+  effectivePlanId?: string
+  trial?: {
+    active: boolean
+    used: boolean
+    eligible: boolean
+    planId?: string | null
+    startedAt?: string | null
+    endsAt?: string | null
+    daysRemaining?: number | null
+    conversionPrompt: {
+      visible: boolean
+      reason?: string | null
+      message: string
+      cta: string
+    }
+  }
+  dunning?: {
+    visible: boolean
+    reason?: string | null
+    inGrace?: boolean
+    graceEndsAt?: string | null
+    message: string
+    cta: string
+  }
 }
 
 export interface SubscriptionReconciliationResponse {
@@ -3085,8 +3110,10 @@ export interface EntitlementFeatureDef {
 /** Full admin entitlements state from GET /admin/entitlements. */
 export interface AdminEntitlementsState {
   registry: EntitlementFeatureDef[]
-  kill_switches: Record<string, boolean>
+  /** Canonical kill-switch map: true means killed/disabled. */
+  global_disabled: Record<string, boolean>
   matrix: Record<string, Record<string, boolean>>
+  matrix_baseline?: Record<string, Record<string, boolean>>
   plan_families: string[]
   plan_keys?: string[]
   plan_family_by_key?: Record<string, string>
@@ -4330,7 +4357,10 @@ export interface AdminBulkEntitlementChange {
   plan_family?: string
   role?: string
   feature_key: string
-  enabled: boolean
+  /** Required for plan/role cells. */
+  enabled?: boolean
+  /** Required for kill-switch cells; true means killed/disabled. */
+  disabled?: boolean
 }
 
 export interface AdminUserTimelineItem {
@@ -10785,18 +10815,18 @@ class ApiClient {
     return this.request<AdminEntitlementsState>('/admin/entitlements')
   }
 
-  /** Toggle a feature's global kill-switch. Returns fresh state. */
+  /** Kill or restore a feature globally. ``disabled=true`` means killed. */
   async updateKillSwitch(
     key: string,
-    enabled: boolean,
+    disabled: boolean,
     reason: string,
-    expectedEnabled?: boolean,
+    expectedDisabled?: boolean,
   ): Promise<AdminEntitlementsState> {
     return this.request<AdminEntitlementsState>(
       `/admin/entitlements/kill-switch/${encodeURIComponent(key)}`,
       {
         method: 'PATCH',
-        body: JSON.stringify({ enabled, reason, expected_enabled: expectedEnabled }),
+        body: JSON.stringify({ disabled, reason, expected_disabled: expectedDisabled }),
       },
     )
   }

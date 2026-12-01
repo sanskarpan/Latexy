@@ -424,6 +424,12 @@ class Settings(BaseSettings):
         description="Billing mode: disabled | auto | required",
     )
     TEAM_PLAN_MAX_SEATS: int = 5
+    PLAN_TRIAL_DAYS: int = Field(
+        default=14,
+        ge=0,
+        le=90,
+        description="Default explicit trial length when an admin grants a trialing plan",
+    )
     STUDENT_EMAIL_ALLOWED_SUFFIXES: List[str] = Field(
         default=[".edu", ".edu.in", ".ac.in"],
         description="Allowed student email suffixes for discounted student plans",
@@ -1135,6 +1141,29 @@ def is_b57_sku_configured(plan_id: str | None) -> bool:
 def get_dodo_product_id(plan_id: str | None) -> str:
     """Resolve the server-controlled Dodo catalog product for a concrete SKU."""
     return settings.dodo_product_id(plan_id)
+
+
+def get_history_retention_days(plan_id: str | None) -> int:
+    """Return the advertised and enforced history-retention window in days.
+
+    ``0`` means no retained optimization/checkpoint history for the plan. Unknown
+    plans fall back to Free's value so a typo can never extend retention.
+    """
+    try:
+        plan = get_plan_config(plan_id)
+        raw = (plan.get("features") or {}).get("historyRetention", 0)
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+            return 0
+        return raw
+    except Exception:
+        return 0
+
+
+def get_plan_trial_days(plan_id: str | None) -> int:
+    """Return the configured explicit trial length for a plan grant."""
+    if resolve_plan_family(plan_id) == "free":
+        return 0
+    return int(settings.PLAN_TRIAL_DAYS)
 
 
 def get_developer_api_daily_limit(plan_id: str | None) -> int:

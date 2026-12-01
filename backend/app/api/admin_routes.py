@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.errors import error_body
 from ..core.log_sanitize import sanitize_for_log
 from ..core.logging import get_logger
+from ..core.plan_capability_matrix import CapabilityBaselineDenied
 from ..database.connection import get_db
 from ..database.models import (
     AdminRefundRequest,
@@ -36,7 +37,7 @@ from ..services.admin_audit_service import AdminActor, record_admin_audit
 from ..services.admin_user_service import mask_email, mask_name
 from ..services.cohort_sync_service import cohort_sync_service
 from ..services.entitlement_service import entitlement_service
-from ..services.feature_flag_service import feature_flag_service
+from ..services.feature_flag_service import OPERATIONAL_FLAGS, feature_flag_service
 from ..services.posthog_service import posthog_service
 
 router = APIRouter()
@@ -106,7 +107,7 @@ async def get_admin_feature_flags(
     db: AsyncSession = Depends(get_db),
     _: str = Depends(require_admin),
 ):
-    """Return full flag objects (label, description, updated_at). Admin only."""
+    """Return operational flag objects only. Product capabilities use entitlements. Admin only."""
     flags = await feature_flag_service.get_all_flags(db)
     return [
         FlagDetail(
@@ -117,6 +118,7 @@ async def get_admin_feature_flags(
             updated_at=f.updated_at,
         )
         for f in flags
+        if f.key in OPERATIONAL_FLAGS
     ]
 
 
@@ -128,7 +130,16 @@ async def update_feature_flag(
     db: AsyncSession = Depends(get_db),
     actor: AdminActor = Depends(require_admin_actor),
 ):
-    """Toggle a feature flag. Admin only."""
+    """Toggle an operational flag. Product capabilities use the entitlements API."""
+    if key not in OPERATIONAL_FLAGS:
+        raise HTTPException(
+            status_code=400,
+            detail=error_body(
+                "capability_control_moved",
+                "Product capabilities use /admin/entitlements/global/{key} with disabled=true semantics.",
+                None,
+            ),
+        )
     try:
         before_enabled = await feature_flag_service.get_flag(key, db)
         flag = await feature_flag_service.update_flag(key, body.enabled, db, commit=False)
@@ -179,8 +190,16 @@ async def update_feature_flag(
 # ------------------------------------------------------------------ #
 
 class KillSwitchUpdateRequest(BaseModel):
-    enabled: bool
-    expected_enabled: bool | None = None
+    # Canonical semantics: true means killed/disabled. The legacy ``enabled``
+    # field is intentionally not accepted so an operator cannot invert a kill.
+    disabled: bool
+    expected_disabled: bool | None = None
+    reason: Reason
+
+
+class EntitlementRestoreRequest(BaseModel):
+    snapshot: dict
+    expected_hash: str | None = None
     reason: Reason
 
 
@@ -205,11 +224,60 @@ async def get_entitlements(
     db: AsyncSession = Depends(get_db),
     _: str = Depends(require_admin),
 ) -> dict:
-    """Return full entitlement state (registry + kill_switches + matrix + plan_families). Admin only."""
+    """Return full entitlement state (registry + global_disabled + matrix). Admin only."""
     return await entitlement_service.get_state(db)
 
 
+@router.get("/admin/entitlements/export")
+async def export_entitlements(
+    db: AsyncSession = Depends(get_db),
+    _: str = Depends(require_admin),
+) -> dict:
+    """Hash-verified full entitlement snapshot for backup and CI diffing."""
+    return await entitlement_service.export_snapshot(db)
+
+
+@router.post("/admin/entitlements/restore")
+async def restore_entitlements(
+    body: EntitlementRestoreRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    actor: AdminActor = Depends(require_admin_actor),
+) -> dict:
+    """Atomically restore a complete snapshot; incomplete snapshots are rejected."""
+    try:
+        result = await entitlement_service.restore_snapshot(
+            body.snapshot, db, expected_hash=body.expected_hash, commit=False,
+        )
+    except ValueError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=422,
+            detail=error_body("invalid_entitlement_snapshot", str(exc), None),
+        ) from exc
+    try:
+        await record_admin_audit(
+            db,
+            actor=actor,
+            action="entitlement.restore",
+            target_type="entitlement_snapshot",
+            target_id=result["sha256"][:16],
+            reason=body.reason,
+            before={"sha256": body.expected_hash},
+            after={"sha256": result["sha256"], "cells": result["cells"]},
+            request=request,
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise HTTPException(status_code=500, detail="The restore could not be audited, so it was not applied")
+    logger.info("admin_entitlement_snapshot_restored")
+    return {"restored": True, "sha256": result["sha256"], "cells": result["cells"],
+            "state": await entitlement_service.get_state(db)}
+
+
 @router.patch("/admin/entitlements/kill-switch/{key}")
+@router.patch("/admin/entitlements/global/{key}")
 async def update_kill_switch(
     key: str,
     body: KillSwitchUpdateRequest,
@@ -217,11 +285,12 @@ async def update_kill_switch(
     db: AsyncSession = Depends(get_db),
     actor: AdminActor = Depends(require_admin_actor),
 ) -> dict:
-    """Toggle a global feature kill-switch. Admin only. 404 if the key is not gateable."""
+    """Kill or restore a global feature. ``disabled=true`` means killed."""
     before_state = await entitlement_service.get_state(db)
     try:
-        await entitlement_service.set_kill_switch(
-            key, body.enabled, db, expected_enabled=body.expected_enabled, commit=False
+        await entitlement_service.set_global_disabled(
+            key, body.disabled, db,
+            expected_disabled=body.expected_disabled, commit=False,
         )
     except KeyError:
         raise HTTPException(
@@ -240,8 +309,8 @@ async def update_kill_switch(
             target_type="feature_key",
             target_id=key,
             reason=body.reason,
-            before={"enabled": before_state["kill_switches"].get(key)},
-            after={"enabled": body.enabled},
+            before={"disabled": before_state["global_disabled"].get(key)},
+            after={"disabled": body.disabled},
             request=request,
         )
         await db.commit()
@@ -252,7 +321,7 @@ async def update_kill_switch(
     posthog_service.capture(
         actor.user_id,
         "backend_admin_kill_switch_changed",
-        {"feature_key": key, "enabled": body.enabled, "surface": "admin"},
+        {"feature_key": key, "disabled": body.disabled, "surface": "admin"},
     )
     return await entitlement_service.get_state(db)
 
@@ -289,10 +358,17 @@ async def update_matrix_cell(
             ),
         )
     before_state = await entitlement_service.get_state(db)
-    await entitlement_service.set_matrix_cell(
-        body.plan_family, body.feature_key, body.enabled, db,
-        expected_enabled=body.expected_enabled, commit=False,
-    )
+    try:
+        await entitlement_service.set_matrix_cell(
+            body.plan_family, body.feature_key, body.enabled, db,
+            expected_enabled=body.expected_enabled, commit=False,
+        )
+    except CapabilityBaselineDenied as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail=error_body("capability_baseline_denied", str(exc), None),
+        ) from exc
     try:
         await record_admin_audit(
             db,

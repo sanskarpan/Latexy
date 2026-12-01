@@ -131,7 +131,7 @@ async def test_d14_upgrade_preserves_each_ancestor_denial_and_unrelated_rows(ori
         assert entitlement_service._decide(state, child, "pro_annual", "admin") is False
     assert entitlement_service._decide(state, "c03", "pro_annual", "admin") is True
     baselines = [feature for feature in FEATURE_REGISTRY if not feature.gateable]
-    assert len(baselines) == 16
+    assert len(baselines) == 29
     assert all(entitlement_service._decide(state, feature.key, "pro_annual", "admin") for feature in baselines)
 
 

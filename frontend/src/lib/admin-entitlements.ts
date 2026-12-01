@@ -15,7 +15,7 @@ export function entitlementBlocker(
     if (seen.has(current.key)) return 'Invalid parent configuration'
     seen.add(current.key)
     if (current.gateable) {
-      if (state.kill_switches[current.key] !== true) return `${current.label}: globally disabled`
+      if (state.global_disabled[current.key] === true) return `${current.label}: globally disabled`
       if (role && state.role_matrix?.[role]?.[current.key] !== true) return `${current.label}: disabled for role ${role}`
       const family = plan ? state.plan_family_by_key?.[plan] : undefined
       if (family && family !== plan && state.matrix[family]?.[current.key] !== true) {
@@ -43,7 +43,7 @@ export function patchEntitlementCell(state: AdminEntitlementsState | null, scope
     const role = scope.slice(5)
     return { ...state, role_matrix: { ...state.role_matrix, [role]: { ...state.role_matrix?.[role], [key]: enabled } } }
   }
-  if (scope === 'global') return { ...state, kill_switches: { ...state.kill_switches, [key]: enabled } }
+  if (scope === 'global') return { ...state, global_disabled: { ...state.global_disabled, [key]: !enabled } }
   return { ...state, matrix: { ...state.matrix, [scope]: { ...state.matrix[scope], [key]: enabled } } }
 }
 

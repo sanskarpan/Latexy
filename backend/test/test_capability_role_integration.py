@@ -135,8 +135,12 @@ async def test_concurrent_same_cell_has_one_winner_and_distinct_cells_survive(db
     assert sorted(await asyncio.gather(write("b03"), write("b03"))) == [200, 409]
     assert await write("b06") == 200
     state = await entitlement_service.get_state()
-    cells = state["role_matrix"]["user"] if axis == "role" else state["matrix"]["pro"] if axis == "plan" else state["kill_switches"]
-    assert cells["b03"] is False and cells["b06"] is False
+    if axis == "global":
+        assert state["global_disabled"]["b03"] is True
+        assert state["global_disabled"]["b06"] is True
+    else:
+        cells = state["role_matrix"]["user"] if axis == "role" else state["matrix"]["pro"]
+        assert cells["b03"] is False and cells["b06"] is False
 
 
 async def test_role_migration_preserves_denials_and_reupgrade(db_session):

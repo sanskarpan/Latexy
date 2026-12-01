@@ -178,8 +178,8 @@ test('real sharing child gates honor role, family, SKU and parent while ordinary
     const controlState = await adminContext.request.get(`${backend}/admin/entitlements`, { headers: admin.headers })
     expect(controlState.status()).toBe(200)
     const stored = await controlState.json()
-    expect(stored.kill_switches.collaboration).toBe(false)
-    expect(stored.kill_switches.f01).toBe(true)
+    expect(stored.global_disabled.collaboration).toBe(true)
+    expect(stored.global_disabled.f01).toBe(false)
     const refresh = ownerPage.waitForResponse((response) =>
       new URL(response.url()).pathname === '/config/entitlements'
         && new URL(response.url()).searchParams.get('include_quotas') === 'false'

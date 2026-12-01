@@ -12,10 +12,10 @@
   "inventoryCount": 129,
   "subfeatureSource": "backend/app/core/capability_subfeature_catalog.json",
   "subfeatureCount": 5,
-  "gateableCount": 113,
-  "alwaysOnCount": 16,
+  "gateableCount": 100,
+  "alwaysOnCount": 29,
   "runtimeRegistryCount": 165,
-  "runtimeGateableCount": 149,
+  "runtimeGateableCount": 136,
   "semantics": "Stop new admissions and external actions. Already admitted jobs retain existing completion/finalization/refund behavior; owners retain source/results/recovery/deletion/revocation. Previously issued presigned URLs last until expiry.",
   "verificationScope": "Automated policy, selected real-infrastructure admission/refund and existing regression coverage. Not a claim that all 129 features were manually QA-tested or that live providers/payments were exercised.",
   "features": [
@@ -317,8 +317,8 @@
       "key": "a06",
       "label": "Onboarding tour and replay",
       "parentKey": null,
-      "gateable": true,
-      "baselineReason": null,
+      "gateable": false,
+      "baselineReason": "Onboarding tour and replay are local UI state; hiding the control is the only possible enforcement.",
       "controlKind": "product",
       "productInventoryId": "A06",
       "operationCapabilities": [
@@ -333,35 +333,35 @@
         "frontend/src/components/onboarding/OnboardingFlow.tsx"
       ],
       "verification": {
-        "status": "client_control_wiring; per-capability behavior not exhaustively tested",
+        "status": "deliberate_always_on_baseline",
         "automatedBackendEvidence": [],
         "catalogCoverage": "backend/test/test_entitlement_wiring.py",
         "rolePolicyEvidence": "backend/test/test_capability_roles.py::test_role_feature_plan_cross_product (all four account contexts and eleven concrete SKUs; pure policy, not UI/API workflow)",
         "roleCoverage": [
           {
             "role": "anonymous",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "user",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "support",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "admin",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
@@ -1690,8 +1690,8 @@
       "key": "c02",
       "label": "Completions and navigation",
       "parentKey": null,
-      "gateable": true,
-      "baselineReason": null,
+      "gateable": false,
+      "baselineReason": "Completions and navigation are client editor features with no server admission.",
       "controlKind": "product",
       "productInventoryId": "C02",
       "operationCapabilities": [
@@ -1704,35 +1704,35 @@
         "frontend/src/components/LaTeXEditor.tsx"
       ],
       "verification": {
-        "status": "client_control_wiring; per-capability behavior not exhaustively tested",
+        "status": "deliberate_always_on_baseline",
         "automatedBackendEvidence": [],
         "catalogCoverage": "backend/test/test_entitlement_wiring.py",
         "rolePolicyEvidence": "backend/test/test_capability_roles.py::test_role_feature_plan_cross_product (all four account contexts and eleven concrete SKUs; pure policy, not UI/API workflow)",
         "roleCoverage": [
           {
             "role": "anonymous",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "user",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "support",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "admin",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
@@ -1750,8 +1750,8 @@
       "key": "c03",
       "label": "Find and replace",
       "parentKey": null,
-      "gateable": true,
-      "baselineReason": null,
+      "gateable": false,
+      "baselineReason": "Find and replace is local editor state.",
       "controlKind": "product",
       "productInventoryId": "C03",
       "operationCapabilities": [
@@ -1763,35 +1763,35 @@
         "frontend/src/components/LaTeXEditor.tsx"
       ],
       "verification": {
-        "status": "client_control_wiring; per-capability behavior not exhaustively tested",
+        "status": "deliberate_always_on_baseline",
         "automatedBackendEvidence": [],
         "catalogCoverage": "backend/test/test_entitlement_wiring.py",
         "rolePolicyEvidence": "backend/test/test_capability_roles.py::test_role_feature_plan_cross_product (all four account contexts and eleven concrete SKUs; pure policy, not UI/API workflow)",
         "roleCoverage": [
           {
             "role": "anonymous",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "user",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "support",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "admin",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
@@ -1817,8 +1817,8 @@
       "key": "c04",
       "label": "Keyboard modes and shortcuts",
       "parentKey": null,
-      "gateable": true,
-      "baselineReason": null,
+      "gateable": false,
+      "baselineReason": "Keyboard modes and shortcuts are local client preferences.",
       "controlKind": "product",
       "productInventoryId": "C04",
       "operationCapabilities": [
@@ -1831,35 +1831,35 @@
         "frontend/src/components/LaTeXEditor.tsx"
       ],
       "verification": {
-        "status": "client_control_wiring; per-capability behavior not exhaustively tested",
+        "status": "deliberate_always_on_baseline",
         "automatedBackendEvidence": [],
         "catalogCoverage": "backend/test/test_entitlement_wiring.py",
         "rolePolicyEvidence": "backend/test/test_capability_roles.py::test_role_feature_plan_cross_product (all four account contexts and eleven concrete SKUs; pure policy, not UI/API workflow)",
         "roleCoverage": [
           {
             "role": "anonymous",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "user",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "support",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "admin",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
@@ -1968,8 +1968,8 @@
       "key": "c06",
       "label": "Automatic compilation",
       "parentKey": null,
-      "gateable": true,
-      "baselineReason": null,
+      "gateable": false,
+      "baselineReason": "Automatic compilation invokes the already-gated compile capability; the scheduler itself is client-side.",
       "controlKind": "product",
       "productInventoryId": "C06",
       "operationCapabilities": [
@@ -1985,35 +1985,35 @@
         "frontend/src/components/LaTeXEditor.tsx"
       ],
       "verification": {
-        "status": "client_control_wiring; per-capability behavior not exhaustively tested",
+        "status": "deliberate_always_on_baseline",
         "automatedBackendEvidence": [],
         "catalogCoverage": "backend/test/test_entitlement_wiring.py",
         "rolePolicyEvidence": "backend/test/test_capability_roles.py::test_role_feature_plan_cross_product (all four account contexts and eleven concrete SKUs; pure policy, not UI/API workflow)",
         "roleCoverage": [
           {
             "role": "anonymous",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "user",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "support",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "admin",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
@@ -2216,8 +2216,8 @@
       "key": "c10",
       "label": "SyncTeX source\u2194PDF",
       "parentKey": null,
-      "gateable": true,
-      "baselineReason": null,
+      "gateable": false,
+      "baselineReason": "SyncTeX source-to-PDF navigation is local viewer behavior; artifact reads remain access-controlled.",
       "controlKind": "product",
       "productInventoryId": "C10",
       "operationCapabilities": [
@@ -2232,35 +2232,35 @@
         "frontend/src/components/PDFPreview.tsx"
       ],
       "verification": {
-        "status": "client_control_wiring; per-capability behavior not exhaustively tested",
+        "status": "deliberate_always_on_baseline",
         "automatedBackendEvidence": [],
         "catalogCoverage": "backend/test/test_entitlement_wiring.py",
         "rolePolicyEvidence": "backend/test/test_capability_roles.py::test_role_feature_plan_cross_product (all four account contexts and eleven concrete SKUs; pure policy, not UI/API workflow)",
         "roleCoverage": [
           {
             "role": "anonymous",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "user",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "support",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "admin",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
@@ -2278,8 +2278,8 @@
       "key": "c11",
       "label": "PDF visual inspection tools",
       "parentKey": null,
-      "gateable": true,
-      "baselineReason": null,
+      "gateable": false,
+      "baselineReason": "PDF visual inspection is local viewer behavior; artifact reads remain access-controlled.",
       "controlKind": "product",
       "productInventoryId": "C11",
       "operationCapabilities": [
@@ -2291,35 +2291,35 @@
         "frontend/src/components/PDFPreview.tsx"
       ],
       "verification": {
-        "status": "client_control_wiring; per-capability behavior not exhaustively tested",
+        "status": "deliberate_always_on_baseline",
         "automatedBackendEvidence": [],
         "catalogCoverage": "backend/test/test_entitlement_wiring.py",
         "rolePolicyEvidence": "backend/test/test_capability_roles.py::test_role_feature_plan_cross_product (all four account contexts and eleven concrete SKUs; pure policy, not UI/API workflow)",
         "roleCoverage": [
           {
             "role": "anonymous",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "user",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "support",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "admin",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
@@ -2528,8 +2528,8 @@
       "key": "c15",
       "label": "LaTeX lint and quick fixes",
       "parentKey": null,
-      "gateable": true,
-      "baselineReason": null,
+      "gateable": false,
+      "baselineReason": "LaTeX lint and quick fixes run locally; compilation remains gated.",
       "controlKind": "product",
       "productInventoryId": "C15",
       "operationCapabilities": [
@@ -2541,35 +2541,35 @@
         "frontend/src/app/workspace/[resumeId]/edit/page.tsx"
       ],
       "verification": {
-        "status": "client_control_wiring; per-capability behavior not exhaustively tested",
+        "status": "deliberate_always_on_baseline",
         "automatedBackendEvidence": [],
         "catalogCoverage": "backend/test/test_entitlement_wiring.py",
         "rolePolicyEvidence": "backend/test/test_capability_roles.py::test_role_feature_plan_cross_product (all four account contexts and eleven concrete SKUs; pure policy, not UI/API workflow)",
         "roleCoverage": [
           {
             "role": "anonymous",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "user",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "support",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "admin",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
@@ -2655,8 +2655,8 @@
       "key": "c17",
       "label": "Package management and documentation",
       "parentKey": null,
-      "gateable": true,
-      "baselineReason": null,
+      "gateable": false,
+      "baselineReason": "Package management and documentation are client-side reference data; compilation remains gated.",
       "controlKind": "product",
       "productInventoryId": "C17",
       "operationCapabilities": [
@@ -2669,35 +2669,35 @@
         "frontend/src/components/LaTeXEditor.tsx"
       ],
       "verification": {
-        "status": "client_control_wiring; per-capability behavior not exhaustively tested",
+        "status": "deliberate_always_on_baseline",
         "automatedBackendEvidence": [],
         "catalogCoverage": "backend/test/test_entitlement_wiring.py",
         "rolePolicyEvidence": "backend/test/test_capability_roles.py::test_role_feature_plan_cross_product (all four account contexts and eleven concrete SKUs; pure policy, not UI/API workflow)",
         "roleCoverage": [
           {
             "role": "anonymous",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "user",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "support",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "admin",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
@@ -2715,8 +2715,8 @@
       "key": "c18",
       "label": "Symbols, QR and TikZ",
       "parentKey": null,
-      "gateable": true,
-      "baselineReason": null,
+      "gateable": false,
+      "baselineReason": "Symbols, QR and TikZ insertion are local editor controls.",
       "controlKind": "product",
       "productInventoryId": "C18",
       "operationCapabilities": [
@@ -2728,35 +2728,35 @@
         "frontend/src/app/workspace/[resumeId]/edit/page.tsx"
       ],
       "verification": {
-        "status": "client_control_wiring; per-capability behavior not exhaustively tested",
+        "status": "deliberate_always_on_baseline",
         "automatedBackendEvidence": [],
         "catalogCoverage": "backend/test/test_entitlement_wiring.py",
         "rolePolicyEvidence": "backend/test/test_capability_roles.py::test_role_feature_plan_cross_product (all four account contexts and eleven concrete SKUs; pure policy, not UI/API workflow)",
         "roleCoverage": [
           {
             "role": "anonymous",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "user",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "support",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "admin",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
@@ -2774,8 +2774,8 @@
       "key": "c19",
       "label": "Design and template customisation",
       "parentKey": null,
-      "gateable": true,
-      "baselineReason": null,
+      "gateable": false,
+      "baselineReason": "Design and template customisation are local editor state; template use remains gated.",
       "controlKind": "product",
       "productInventoryId": "C19",
       "operationCapabilities": [
@@ -2787,35 +2787,35 @@
         "frontend/src/app/workspace/[resumeId]/edit/page.tsx"
       ],
       "verification": {
-        "status": "client_control_wiring; per-capability behavior not exhaustively tested",
+        "status": "deliberate_always_on_baseline",
         "automatedBackendEvidence": [],
         "catalogCoverage": "backend/test/test_entitlement_wiring.py",
         "rolePolicyEvidence": "backend/test/test_capability_roles.py::test_role_feature_plan_cross_product (all four account contexts and eleven concrete SKUs; pure policy, not UI/API workflow)",
         "roleCoverage": [
           {
             "role": "anonymous",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "user",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "support",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "admin",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
@@ -3093,8 +3093,8 @@
       "key": "c24",
       "label": "Compile error history",
       "parentKey": null,
-      "gateable": true,
-      "baselineReason": null,
+      "gateable": false,
+      "baselineReason": "Compile error history reads already-authorized job data; there is no separate server action.",
       "controlKind": "product",
       "productInventoryId": "C24",
       "operationCapabilities": [
@@ -3106,35 +3106,35 @@
         "frontend/src/app/workspace/[resumeId]/edit/page.tsx"
       ],
       "verification": {
-        "status": "client_control_wiring; per-capability behavior not exhaustively tested",
+        "status": "deliberate_always_on_baseline",
         "automatedBackendEvidence": [],
         "catalogCoverage": "backend/test/test_entitlement_wiring.py",
         "rolePolicyEvidence": "backend/test/test_capability_roles.py::test_role_feature_plan_cross_product (all four account contexts and eleven concrete SKUs; pure policy, not UI/API workflow)",
         "roleCoverage": [
           {
             "role": "anonymous",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "user",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "support",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "admin",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
@@ -6088,8 +6088,8 @@
       "key": "e13",
       "label": "Browser Job Companion extension",
       "parentKey": "application_tracker",
-      "gateable": true,
-      "baselineReason": null,
+      "gateable": false,
+      "baselineReason": "Browser extension capture uses the existing gated tracker/application endpoints; the extension surface is client-only.",
       "controlKind": "product",
       "productInventoryId": "E13",
       "operationCapabilities": [
@@ -6105,35 +6105,35 @@
         "packages/browser-extension/popup.js"
       ],
       "verification": {
-        "status": "client_control_wiring; per-capability behavior not exhaustively tested",
+        "status": "deliberate_always_on_baseline",
         "automatedBackendEvidence": [],
         "catalogCoverage": "backend/test/test_entitlement_wiring.py",
         "rolePolicyEvidence": "backend/test/test_capability_roles.py::test_role_feature_plan_cross_product (all four account contexts and eleven concrete SKUs; pure policy, not UI/API workflow)",
         "roleCoverage": [
           {
             "role": "anonymous",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "user",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "support",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."
           },
           {
             "role": "admin",
-            "effectivePolicy": "tested_off_on_and_cross_role_isolation",
+            "effectivePolicy": "tested_immutable_baseline",
             "ui": "not individually browser-tested for this role",
             "api": "client-only or baseline; ordinary endpoint ACLs remain",
             "authorization": "Restricts product use only; authentication, document/workspace/tenant ACLs, quotas and provider constraints remain independent."

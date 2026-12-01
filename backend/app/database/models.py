@@ -145,6 +145,13 @@ class User(Base):
         String(20), default="unknown", server_default="unknown", nullable=False
     )
     trial_used: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Explicit plan-trial state (migration 0113). ``trial_used`` remains the
+    # eligibility latch; these fields describe the currently granted trial and
+    # are never inferred from the provider billing period for display copy.
+    trial_started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    trial_ends_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    trial_plan: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    trial_converted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     # Explicit internal/test cohort flag (Migration 0112). Admin KPIs exclude
     # these accounts by default; an admin can include them with a visible label.
     is_test_account: Mapped[bool] = mapped_column(

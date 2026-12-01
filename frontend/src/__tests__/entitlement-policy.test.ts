@@ -9,7 +9,7 @@ import type { AdminEntitlementsState, EntitlementFeatureDef } from '@/lib/api-cl
 const parent: EntitlementFeatureDef = { key: 'editor_ai', label: 'Editor AI', category: 'editor', gateable: true }
 const child: EntitlementFeatureDef = { key: 'd06', label: 'Writing assistant', category: 'editor', gateable: true, parent_key: 'editor_ai', inventory_id: 'D06', description: 'Improve selected text' }
 function state(): AdminEntitlementsState {
-  return { registry: [parent, child], kill_switches: { editor_ai: true, d06: true }, matrix: { pro: { editor_ai: true, d06: true }, pro_annual: { editor_ai: true, d06: true } }, plan_families: ['pro'], plan_keys: ['pro', 'pro_annual'], plan_family_by_key: { pro: 'pro', pro_annual: 'pro' } }
+  return { registry: [parent, child], global_disabled: { editor_ai: false, d06: false }, matrix: { pro: { editor_ai: true, d06: true }, pro_annual: { editor_ai: true, d06: true } }, plan_families: ['pro'], plan_keys: ['pro', 'pro_annual'], plan_family_by_key: { pro: 'pro', pro_annual: 'pro' } }
 }
 
 describe('effective capability policy', () => {
@@ -33,7 +33,8 @@ describe('effective capability policy', () => {
       expect(isFeatureAllowed({ [key]: false }, key)).toBe(false)
       expect(isFeatureAllowed({ [key]: true }, key)).toBe(true)
     }
-    for (const key of ['a06', 'b08', 'b09', 'c02', 'c03', 'c06', 'c22', 'd01', 'f01']) expect(isFeatureAllowed({}, key)).toBe(false)
+    for (const key of ['b08', 'b09', 'c22', 'd01', 'f01']) expect(isFeatureAllowed({}, key)).toBe(false)
+    for (const key of ['c02', 'c03', 'c06', 'c10', 'c17', 'e13']) expect(isFeatureAllowed({}, key)).toBe(true)
   })
   it('validates responses rather than coercing malformed grants', () => {
     expect(parseEffectiveFeatures({ d06: true, c06: false })).toEqual({ d06: true, c06: false })
@@ -54,7 +55,7 @@ describe('admin effective permission explanations', () => {
     expect(matchesFeatureSearch(child, 'unrelated')).toBe(false)
   })
   it('explains global parent blocks even if child switches are on', () => {
-    const data = state(); data.kill_switches.editor_ai = false
+    const data = state(); data.global_disabled.editor_ai = true
     expect(entitlementBlocker(data, child, 'pro_annual')).toBe('Editor AI: globally disabled')
   })
   it('combines family, SKU and ancestor restrictions', () => {
@@ -65,7 +66,7 @@ describe('admin effective permission explanations', () => {
     expect(entitlementBlocker(data, child, 'pro')).toBeNull()
   })
   it('does not display immutable capabilities as disabled', () => {
-    const data = state(); data.kill_switches.d06 = false
+    const data = state(); data.global_disabled.d06 = true
     expect(entitlementBlocker(data, { ...child, gateable: false }, 'pro')).toBeNull()
   })
   it('fails closed on invalid graph data', () => {
@@ -83,7 +84,7 @@ describe('admin writes and recovery exports', () => {
     current = patchEntitlementCell(current, 'pro', 'editor_ai', false)!
     current = patchEntitlementCell(current, 'pro', 'editor_ai', false)!
     current = patchEntitlementCell(current, 'global', 'd06', false)!
-    expect(current.kill_switches.d06).toBe(false)
+    expect(current.global_disabled.d06).toBe(true)
     expect(current.matrix.pro.editor_ai).toBe(false)
     expect(current.matrix.pro_annual.editor_ai).toBe(true)
     // A failed first edit rolls back only its own cell.
@@ -132,7 +133,7 @@ describe('account role matrix', () => {
     data = patchEntitlementCell(data, 'role:user', 'd06', true)!
     expect(data.role_matrix?.admin.d06).toBe(false)
     expect(data.role_matrix?.user.d06).toBe(true)
-    expect(data.kill_switches.d06).toBe(true)
+    expect(data.global_disabled.d06).toBe(false)
     expect(data.matrix.pro.d06).toBe(false)
     expect(data.matrix['role:admin']).toBeUndefined()
   })

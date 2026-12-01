@@ -21,7 +21,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_HEAD = "0112_analytics_cohort"
+EXPECTED_HEAD = "0113_entitlement_matrix"
 # Oldest first. Column checks use the current-head snapshot, so a revision that
 # predates a later billing-column addition must subtract that addition below.
 DODO_MAINLINE_REVISIONS_ORDERED = (
@@ -39,7 +39,7 @@ DODO_MAINLINE_REVISIONS_ORDERED = (
     "0100_daily_metrics", "0101_view_as_user", "0102_admin_user_notes",
     "0103_abuse_review", "0104_refund_requests", "0106_admin_experiments",
     "0108_cohort_sync", "0109_error_alerts", "0111_email_outbound_ledger",
-    "0112_analytics_cohort",
+    "0112_analytics_cohort", "0113_entitlement_matrix",
 )
 DODO_MAINLINE_REVISIONS = set(DODO_MAINLINE_REVISIONS_ORDERED)
 BILLING_COLUMNS_ADDED_BY_REVISION = {
@@ -64,6 +64,9 @@ BILLING_COLUMNS_ADDED_BY_REVISION = {
         },
     },
     "0092_document_complexity": {},
+    "0113_entitlement_matrix": {
+        "users": {"trial_started_at", "trial_ends_at", "trial_plan", "trial_converted_at"},
+    },
 }
 # Diagnostic-only ISO 4217 current-code snapshot, published 2026-09-17 by
 # SIX (the ISO maintenance agency). This does not alter runtime sale settings.
@@ -446,6 +449,7 @@ CAPABILITY_SCHEMA_COLUMNS = {
         "users": {"is_test_account"},
         "usage_analytics": {"is_test_event"},
     },
+    "0113_entitlement_matrix": {},
 }
 
 

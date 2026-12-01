@@ -15,8 +15,16 @@ const BILLING_PAGE_SOURCE = readFileSync(
 describe('end-of-cycle subscription cancellation', () => {
   test('scheduled cancellation is presented as continued paid access', () => {
     expect(MANAGER_SOURCE).toContain("subscription.status === 'cancel_scheduled'")
-    expect(MANAGER_SOURCE).toContain("cancellationScheduled ? 'Access until' : 'Renews on'")
+    expect(MANAGER_SOURCE).toContain(
+      "cancellationScheduled || ['past_due', 'on_hold'].includes(subscription.status) ? 'Access until' : 'Renews on'",
+    )
     expect(MANAGER_SOURCE).toContain("'Cancellation scheduled'")
+  })
+
+  test('an active trial never renders as a renewal', () => {
+    expect(MANAGER_SOURCE).toContain('const trialActive = Boolean(subscription.trial?.active)')
+    expect(MANAGER_SOURCE).toContain('Trial ends on')
+    expect(MANAGER_SOURCE).toContain("trialActive ? 'Trial'")
   })
 
   test('scheduled subscriptions cannot submit another cancel or plan change', () => {

@@ -333,7 +333,7 @@ function MatrixTab() {
     const cellId = `${scope}:${featureKey}`
     if (!pendingRef.current.acquire(cellId)) return
     const readCell = (fresh: AdminEntitlementsState) => scope === 'global'
-      ? fresh.kill_switches[featureKey]
+      ? fresh.global_disabled[featureKey] !== true
       : scope.startsWith('role:') ? fresh.role_matrix?.[scope.slice(5)]?.[featureKey]
         : fresh.matrix[scope]?.[featureKey]
     let previous: boolean | undefined
@@ -345,7 +345,7 @@ function MatrixTab() {
     markBusy(cellId)
     try {
       const fresh = scope === 'global'
-        ? await apiClient.updateKillSwitch(featureKey, next, cleanedReason, !next)
+        ? await apiClient.updateKillSwitch(featureKey, !next, cleanedReason, next)
         : scope.startsWith('role:')
           ? await apiClient.updateRoleCell(scope.slice(5) as EntitlementRole, featureKey, next, cleanedReason, !next)
           : await apiClient.updateMatrixCell(scope, featureKey, next, cleanedReason, !next)
@@ -533,7 +533,7 @@ function FragmentGroup({
         </th>
       </tr>
       {features.map((feat, idx) => {
-        const globalOn = state.kill_switches[feat.key] === true
+        const globalOn = state.global_disabled[feat.key] !== true
         const globalBlocker = entitlementBlocker(state, feat)
         const rowDisabled = feat.gateable && Boolean(globalBlocker)
         return (
