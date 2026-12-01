@@ -37,7 +37,9 @@ from ..core.logging import get_logger
 from ..core.redis import get_redis_client
 from ..middleware.auth_middleware import get_current_user_required
 from ..middleware.capability_router import CapabilityRouter as APIRouter
+from ..services import collab_manager as collab_service
 from ..services.collab_manager import (
+    _COLLAB_ACCESS_CACHE_TTL_SECONDS,
     MAX_CHAT_FRAME_BYTES,
     CollabAccess,
     _build_permission_denied,
@@ -499,7 +501,10 @@ async def _collab_chat_access_ok(resume_id: str, user_id: str) -> bool:
     Collaboration sockets intentionally remain open across collaborator
     changes. Chat therefore must not rely only on the role captured at join;
     this check fails closed on a database error and logs only exception type.
+    Owner and collaborator membership are read in one statement so the
+    interactive path pays a single database round trip.
     """
+    from sqlalchemy import and_
     from sqlalchemy import select as sa_select
 
     from ..database.connection import get_async_db_session
@@ -507,17 +512,23 @@ async def _collab_chat_access_ok(resume_id: str, user_id: str) -> bool:
 
     try:
         async with get_async_db_session() as db:
-            result = await db.execute(sa_select(Resume).where(Resume.id == resume_id))
-            resume = result.scalar_one_or_none()
-            if resume is None or resume.user_id == user_id:
-                return resume is not None
             result = await db.execute(
-                sa_select(ResumeCollaborator).where(
-                    ResumeCollaborator.resume_id == resume_id,
-                    ResumeCollaborator.user_id == user_id,
+                sa_select(Resume.user_id, ResumeCollaborator.user_id)
+                .select_from(Resume)
+                .outerjoin(
+                    ResumeCollaborator,
+                    and_(
+                        ResumeCollaborator.resume_id == Resume.id,
+                        ResumeCollaborator.user_id == user_id,
+                    ),
                 )
+                .where(Resume.id == resume_id)
             )
-            return result.scalar_one_or_none() is not None
+            row = result.one_or_none()
+            if row is None:
+                return False
+            owner_id, collaborator_id = row[0], row[1]
+            return owner_id == user_id or collaborator_id is not None
     except Exception as exc:
         logger.debug("Collab chat authorization check failed: %s", type(exc).__name__)
         return False
@@ -562,6 +573,121 @@ def _collab_live_access_callback(resume_id: str, user_id: str, owner_id: str, ro
                 return CollabAccess.ROLE_CHANGED
             return CollabAccess.ALLOWED
     return check
+
+
+# Bounded handoff between the socket read loop and frame-relay work.  Ingress
+# decisions (frame budget, chat token bucket) happen in the read loop as frames
+# arrive, so a slow relay can neither stretch a burst past its rate window nor
+# grow the backlog without bound.
+_COLLAB_INGRESS_QUEUE_MAX_FRAMES = 64
+_COLLAB_INGRESS_QUEUE_MAX_BYTES = 4 * 1024 * 1024
+
+
+class CollabFrameIngress:
+    """Bounded, single-consumer queue owned by one collaboration socket."""
+
+    def __init__(
+        self,
+        *,
+        max_frames: int = _COLLAB_INGRESS_QUEUE_MAX_FRAMES,
+        max_bytes: int = _COLLAB_INGRESS_QUEUE_MAX_BYTES,
+    ) -> None:
+        self._queue: asyncio.Queue[Optional[tuple[bytes, bool]]] = asyncio.Queue()
+        self._max_frames = max_frames
+        self._max_bytes = max_bytes
+        self._pending_bytes = 0
+        self._closed = False
+
+    @property
+    def pending_frames(self) -> int:
+        return self._queue.qsize()
+
+    @property
+    def pending_bytes(self) -> int:
+        return self._pending_bytes
+
+    def try_put(self, data: bytes, *, chat_rate_checked: bool = False) -> bool:
+        """Queue one admitted frame, or report that the bounded backlog is full."""
+        if self._closed:
+            return False
+        if (
+            self._queue.qsize() >= self._max_frames
+            or self._pending_bytes + len(data) > self._max_bytes
+        ):
+            return False
+        self._pending_bytes += len(data)
+        self._queue.put_nowait((data, chat_rate_checked))
+        return True
+
+    async def get(self) -> Optional[tuple[bytes, bool]]:
+        item = await self._queue.get()
+        if item is not None:
+            self._pending_bytes -= len(item[0])
+        return item
+
+    def close(self) -> None:
+        """Wake the consumer so it can exit as soon as its current frame ends."""
+        if not self._closed:
+            self._closed = True
+            self._queue.put_nowait(None)
+
+
+async def _send_collab_denial(
+    websocket: WebSocket,
+    code: str,
+    message: str,
+) -> None:
+    """Reject an ingress frame without running entitlement/database work."""
+    try:
+        await websocket.send_bytes(_build_permission_denied(code, message))
+    except Exception:
+        pass
+
+
+async def _collab_frame_worker(
+    ingress: CollabFrameIngress,
+    *,
+    resume_id: str,
+    client_id: str,
+    room,
+    user_id: str,
+    owner_id: str,
+    chat_label: str,
+) -> None:
+    """Serially process admitted frames, preserving relay ordering."""
+    while True:
+        item = await ingress.get()
+        if item is None:
+            return
+        data, chat_rate_checked = item
+        try:
+            chat_frame = is_chat_frame(data) and len(data) <= MAX_CHAT_FRAME_BYTES
+            chat_access_check = (
+                _collab_chat_access_callback(resume_id, user_id) if chat_frame else None
+            )
+            await handle_collab_message(
+                resume_id,
+                client_id,
+                data,
+                room,
+                chat_access_check=chat_access_check,
+                chat_user_id=user_id,
+                chat_sender_label=chat_label,
+                chat_rate_checked=chat_rate_checked,
+                chat_access_cache_ttl=(
+                    _COLLAB_ACCESS_CACHE_TTL_SECONDS if chat_frame else 0.0
+                ),
+                document_write_check=lambda: _collab_source_write_available(
+                    user_id, owner_id
+                ),
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.error(
+                "Collab: frame worker error",
+                extra={"error_type": type(exc).__name__},
+            )
 
 
 @ws_router.websocket("/ws/collab/{resume_id}")
@@ -691,6 +817,19 @@ async def collab_websocket(websocket: WebSocket, resume_id: str) -> None:
     )
 
     heartbeat_task = asyncio.create_task(_collab_heartbeat(websocket, user_id, owner_id))
+    ingress = CollabFrameIngress()
+    frame_worker = asyncio.create_task(
+        _collab_frame_worker(
+            ingress,
+            resume_id=resume_id,
+            client_id=client_id,
+            room=room,
+            user_id=user_id,
+            owner_id=owner_id,
+            chat_label=user_info["chat_label"],
+        ),
+        name=f"collab-frames:{client_id}",
+    )
 
     try:
         while True:
@@ -709,39 +848,53 @@ async def collab_websocket(websocket: WebSocket, resume_id: str) -> None:
             # Bound every collaboration frame before entitlement/DB/ACL work.
             # This is the general ingress budget, not the chat-specific limit.
             if not collab_frame_budget_allowed(client_id, len(data)):
-                await room.send_to(
-                    client_id,
-                    _build_permission_denied(
-                        "frame_rate_limited",
-                        "Too many collaboration frames",
-                    ),
+                await _send_collab_denial(
+                    websocket,
+                    "frame_rate_limited",
+                    "Too many collaboration frames",
                 )
                 continue
 
-            # An established room is not a permanent entitlement. Recheck
-            # before processing any update/chat frame after a plan change.
-            if not await _collab_capabilities_available(user_id, owner_id):
+            chat_frame = is_chat_frame(data) and len(data) <= MAX_CHAT_FRAME_BYTES
+            chat_rate_checked = False
+            if chat_frame:
+                # Charge the chat token bucket when the frame arrives, not when
+                # the relay worker eventually processes it. A burst therefore
+                # cannot outlive the configured window just because fan-out is
+                # slow.
+                if not await collab_service._chat_user_rate_allowed(
+                    resume_id, client_id, user_id
+                ):
+                    await _send_collab_denial(
+                        websocket,
+                        "chat_rate_limited",
+                        "Too many chat messages",
+                    )
+                    continue
+                chat_rate_checked = True
+            elif not await _collab_capabilities_available(user_id, owner_id):
+                # An established room is not a permanent entitlement. Recheck
+                # before processing a Yjs frame after a plan change. Chat
+                # frames reuse the socket's short-lived authorization cache and
+                # are additionally rechecked by the periodic heartbeat.
                 await websocket.close(code=4003, reason="Collaboration is unavailable")
                 break
-            chat_access_check = None
-            if is_chat_frame(data) and len(data) <= MAX_CHAT_FRAME_BYTES:
-                chat_access_check = _collab_chat_access_callback(resume_id, user_id)
-            await handle_collab_message(
-                resume_id,
-                client_id,
-                data,
-                room,
-                chat_access_check=chat_access_check,
-                chat_user_id=user_id,
-                chat_sender_label=user_info["chat_label"],
-                document_write_check=lambda: _collab_source_write_available(user_id, owner_id),
-            )
+
+            if not ingress.try_put(data, chat_rate_checked=chat_rate_checked):
+                await _send_collab_denial(
+                    websocket,
+                    "frame_rate_limited",
+                    "Too many queued collaboration frames",
+                )
+                continue
 
     except WebSocketDisconnect:
         pass
     except Exception as exc:
         logger.error("Collab: handler error", extra={"error_type": type(exc).__name__})
     finally:
+        ingress.close()
+        await _stop_background_task(frame_worker, "collaboration frame worker")
         await _stop_background_task(heartbeat_task, "collaboration heartbeat")
         reset_chat_rate_limit(client_id)
         reset_collab_frame_budget(client_id)
