@@ -109,7 +109,36 @@ Purpose: release the merged audit remediation and canonical-CI recovery, then fi
 - Follow-up #2393 (main `ef09f28d`) fixes the deploy catalog gate; it is tooling-only and does not change the serving backend.
 - Branch protection restored to `strict=true` with `Vercel` + `Required Gate`.
 
+## Audit remediation integration release (2026-12-01/02)
+
+Purpose: deploy the seven-lane audit remediation (#2312, #2314, #2317, #2318, #2319, #2320, #2323) and the production-only developer rate-header follow-up.
+
+### `036f48e5` - integration release
+
+- Integration PR #2404 (squash) merged the seven lane branches; lane PRs #2397-#2403 were closed as superseded.
+- Canonical CI: run `46695077882`, success (Backend Tests, Isolated Real Compile, Full-Stack Smoke, Required Gate).
+- Drain: stopped `ap-Mb6SjkUGlT9DJ0rq5Pz08U` at `2026-12-01T17:50:09Z` after `/health` on `12906b58` was healthy, `/readyz` 200, and `/jobs/health` had zero queues, in-flight jobs and pending spawns; product unused.
+- Held deploy `46707810611` success (3m33s); release `46708691726` success (3m5s).
+- Post-release `/health`: `status:"healthy"`, `commit_sha:"036f48e55e3343d8e987d45689558ca121a4e2b2"`, hold false; `/readyz` 200; `/jobs/health` healthy with all queues 0, in-flight 0, healthy worker heartbeat and a fresh queue snapshot. Frontend Vercel identity: `036f48e5`.
+- Real `/try` compile: job `829cb513-e16b-40e1-8660-7fc0e8be4dfd`; submit 200, completed, PDF 200 `application/pdf`, 107,783 bytes.
+- Warm/burst (anonymous `/try`, one-page pdflatex): first 5-burst 5/5 accepted and completed, submit p50 13.74s / p95 13.92s, total p50 43.75s / p95 49.90s, acquisitions 3 warm + 5 cold to 4 warm + 9 cold. Second 5-burst 5/5 accepted and completed, submit p50 12.70s / p95 12.84s, total p50 32.46s / p95 53.78s, all 5 acquisitions warm; no 429s and zero spawn backlog.
+- Client paint: `/try` "Update PDF" submit 200; the PDF canvas became visible 47.8s after click (55.2s after navigation), with no page errors.
+- `/developer/usage` exposed a production-only defect: the generic request limiter overwrote the daily budget headers with the 60/minute transport headers (`Limit: 60`, `Remaining: 29`, `Window: 60`). Fixed by #2405.
+- SHA-scoped approval variables moved to `036f48e5`; rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
+
+### `c9df9973` - developer rate-header follow-up
+
+- PR #2405 preserves endpoint-specific headers with `setdefault` and adds `X-RateLimit-Window: 86400`.
+- Canonical CI `46714955553`: the first Backend Tests run flaked on `test_quick_score_performance` (0.503s against a 0.5s bound); rerunning the failed jobs passed. Required Gate passed.
+- Drain: stopped `ap-dwowpj8z5HTcWvDhIf9Sin` at `2026-12-01T19:01:26Z` after the health/readiness/zero-work precheck; the drain verifier passed.
+- Held deploy `46721576182` success (4m6s); release `46722489530` success (3m21s).
+- Post-release `/health`: `status:"healthy"`, `commit_sha:"c9df997355de3d2c2843656241a35cc02fd86da9"`, hold false; `/readyz` 200; `/jobs/health` healthy with queues 0, in-flight 0, healthy worker and fresh snapshot.
+- `/developer/usage` now returns `X-RateLimit-Limit: 1000`, `X-RateLimit-Remaining: 1000`, `X-RateLimit-Window: 86400` and the matching `RateLimit-*` headers.
+- Latency: `/developer/usage` was 2.99s cold and 2.10s warm from IST; `/health` p95 was about 1.54s on the same keep-alive path, so the incremental handler cost is about 0.49s at p95. The absolute <500ms target is not met from this client because the audit's documented IST-to-us-east-1 edge floor dominates; recorded as a residual, not a code regression.
+- SHA-scoped approval variables moved to `c9df9973`.
+
 ## Cleanup
 
-- No plan catalog, pricing, role grant or deployment was changed.
-- Test identities and their artifacts are deleted by `audit/scripts/cleanup_identities.py` after evidence capture; see `audit/cleanup.md`.
+- Plan catalog, pricing, role grants and deployment configuration were unchanged by this record.
+- Audit users and sessions were deleted; 13 `audit-*` device-trial rows were deleted after verification. Terminal anonymous compile jobs from the performance probes remain as audit artifacts.
+
