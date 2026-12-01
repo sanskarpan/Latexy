@@ -460,6 +460,12 @@ async def test_jobs_health_reports_real_depths_and_worker_count(
     assert body["queue_snapshots"][queue]["fresh"] is True
     assert body["modal_spawns"]["pending_spawns"] == 3
     assert body["sampled_at"]
+    assert body["backlog_source"] == "celery"
+    assert body["backlog_status"] == "healthy"
+    assert body["backlog"]["pending"] == 7
+    assert body["freshness"]["source"] == "celery"
+    assert body["freshness"]["queue_snapshot"]["fresh"] is True
+    assert body["freshness"]["modal_spawns"]["available"] is True
     assert "redis://" not in response.text
 
 
@@ -510,6 +516,81 @@ async def test_jobs_health_exposes_stale_queue_sample_freshness(
     assert snapshot["sampled_at"] == sampled_at.isoformat()
     assert snapshot["age_seconds"] >= 20 * 60
     assert snapshot["fresh"] is False
+    assert body["backlog_status"] == "stale"
+    assert body["freshness"]["queue_snapshot"]["fresh"] is False
+
+
+async def test_jobs_health_uses_modal_spawn_backlog_and_freshness(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    clean_queue_snapshots,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(job_routes.settings, "DEPLOY_TARGET", "modal")
+    monkeypatch.setattr(job_routes, "_count_workers", AsyncMock(return_value=0))
+    monkeypatch.setattr(
+        "app.core.modal_job_state.spawn_snapshot",
+        lambda: {
+            "sampled_at": now.isoformat(),
+            "pending_spawns": 12,
+            "oldest_pending_age_seconds": 240,
+            "stale_pending_spawns": 2,
+            "spawned_total": 40,
+            "started_total": 28,
+        },
+    )
+
+    response = await client.get("/jobs/health")
+
+    assert response.status_code == 200
+    body = response.json()
+    # A fresh empty Celery snapshot is expected on Modal and must not hide the
+    # real Modal spawn backlog.
+    assert body["queue_depths"] == {}
+    assert body["backlog_source"] == "modal"
+    assert body["backlog_status"] == "backlogged"
+    assert body["backlog_fresh"] is True
+    assert body["backlog"] == {
+        "source": "modal",
+        "status": "backlogged",
+        "fresh": True,
+        "pending": 12,
+        "stale": 2,
+        "oldest_age_seconds": 240,
+        "threshold": queue_snapshot_service.BACKLOG_DEPTH_THRESHOLD,
+    }
+    assert body["freshness"]["source"] == "modal"
+    assert body["freshness"]["modal_spawns"] == {
+        "sampled_at": now.isoformat(),
+        "available": True,
+        "fresh": True,
+    }
+
+
+async def test_jobs_health_modal_spawn_outage_is_not_reported_fresh(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    clean_queue_snapshots,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(job_routes.settings, "DEPLOY_TARGET", "modal")
+    monkeypatch.setattr(job_routes, "_count_workers", AsyncMock(return_value=0))
+    monkeypatch.setattr(
+        "app.core.modal_job_state.spawn_snapshot",
+        lambda: {"error": "spawn_state_unavailable"},
+    )
+
+    response = await client.get("/jobs/health")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["backlog_source"] == "modal"
+    assert body["backlog_status"] == "unavailable"
+    assert body["backlog_fresh"] is False
+    assert body["backlog"]["pending"] is None
+    assert body["freshness"]["modal_spawns"]["available"] is False
+    assert body["freshness"]["fresh"] is False
 
 
 # ── Backlog alert rule ────────────────────────────────────────────────────────

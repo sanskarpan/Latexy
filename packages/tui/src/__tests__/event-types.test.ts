@@ -29,13 +29,13 @@ describe('event-types', () => {
     expect(ev.level).toBe('error')
   })
 
-  it('AnyEvent union covers all 14 types', () => {
+  it('AnyEvent union matches the emitted event contract', () => {
     const types: AnyEvent['type'][] = [
       'job.queued', 'job.started', 'job.progress', 'job.completed',
-      'job.failed', 'job.cancelled', 'job.pdf_extracted',
+      'job.failed', 'job.cancelled', 'job.retrying', 'job.pdf_extracted',
       'llm.token', 'llm.complete', 'log.line', 'ats.deep_complete',
-      'sys.heartbeat', 'sys.error', 'document.convert_complete',
+      'sys.heartbeat',
     ]
-    expect(types).toHaveLength(14)
+    expect(types).toHaveLength(13)
   })
 })

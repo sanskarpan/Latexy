@@ -220,11 +220,6 @@ class HeartbeatEvent(BaseEvent):
     server_time: float = Field(default_factory=time.time)
 
 
-class SystemErrorEvent(BaseEvent):
-    type: Literal["sys.error"] = "sys.error"
-    message: str
-
-
 # ------------------------------------------------------------------ #
 #  Discriminated union for deserialization                            #
 # ------------------------------------------------------------------ #

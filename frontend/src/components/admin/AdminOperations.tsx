@@ -13,6 +13,7 @@ import {
   type AdminQueueStatus,
   type AdminQueueThroughputPoint,
 } from '@/lib/api-client'
+import AdminDeadLetters from '@/components/admin/AdminDeadLetters'
 import AdminStuckJobs from '@/components/admin/AdminStuckJobs'
 
 const SEVERITY_TONE: Record<AdminAttentionItem['severity'], string> = {
@@ -704,6 +705,7 @@ export default function AdminOperations() {
       <AttentionStrip refreshKey={refreshKey} />
       <AdminStuckJobs refreshKey={refreshKey} />
       <QueueStrip refreshKey={refreshKey} />
+      <AdminDeadLetters refreshKey={refreshKey} />
       <AdminOperationsHealth refreshKey={refreshKey} />
     </div>
   )

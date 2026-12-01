@@ -62,8 +62,26 @@ _WS_TICKET_TTL_SECONDS = 60
 _WS_TICKET_KEY_PREFIX = "latexy:ws_ticket:"
 _MAX_JOB_WS_MESSAGE_BYTES = 64 * 1024
 
-# Per-connection message rate limiting
+# Message rate limiting is shared through Redis so every API process enforces
+# one budget per authenticated user. Anonymous sockets have no stable identity
+# across processes, so their fallback bucket is the single connection.
+_WS_MESSAGES_PER_SECOND = 20
+_WS_RATE_WINDOW_SECONDS = 1
+_WS_RATE_BACKEND_TIMEOUT_SECONDS = 1.0
+_WS_RATE_WARNING_INTERVAL_SECONDS = 60.0
+_WS_RATE_KEY_PREFIX = "latexy:ws:jobs-rate:"
+_WS_RATE_LUA = """
+local n = redis.call('INCR', KEYS[1])
+if n == 1 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+return n
+"""
+_last_ws_rate_warning = float("-inf")
+
+# Bounded local fallback; Redis is the shared limiter whenever it is reachable.
 _ws_message_counts: dict = {}  # {connection_id: [timestamp, ...]}
+_MAX_LOCAL_WS_RATE_BUCKETS = 4096
 
 
 class WebSocketTicketRequest(BaseModel):
@@ -154,10 +172,18 @@ async def create_websocket_ticket(
 
 
 def _check_rate_limit(connection_id: str, max_per_second: int = 20) -> bool:
-    """Return True if within rate limit, False if exceeded."""
+    """Return True if within the local fallback rate limit, False if exceeded."""
     now = time.time()
+    if connection_id not in _ws_message_counts:
+        if len(_ws_message_counts) >= _MAX_LOCAL_WS_RATE_BUCKETS:
+            cutoff = now - 1.0
+            for stale_key, stale in list(_ws_message_counts.items()):
+                if not stale or stale[-1] <= cutoff:
+                    _ws_message_counts.pop(stale_key, None)
+            if len(_ws_message_counts) >= _MAX_LOCAL_WS_RATE_BUCKETS:
+                return False
     timestamps = _ws_message_counts.get(connection_id, [])
-    # Keep only timestamps within the last second
+    # Keep only timestamps within the last second.
     timestamps = [t for t in timestamps if now - t < 1.0]
     if len(timestamps) >= max_per_second:
         # Do not append rejected frames: a flood must not turn this per-socket
@@ -167,6 +193,54 @@ def _check_rate_limit(connection_id: str, max_per_second: int = 20) -> bool:
     timestamps.append(now)
     _ws_message_counts[connection_id] = timestamps
     return True
+
+
+def _ws_rate_limit_key(identity: str) -> str:
+    """Return a non-reversible Redis key for one rate-limit identity."""
+    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+    return f"{_WS_RATE_KEY_PREFIX}{digest}"
+
+
+def _warn_ws_rate_backend_unavailable(exc: Exception) -> None:
+    """Emit at most one metadata-only outage warning per interval."""
+    global _last_ws_rate_warning
+    now = time.monotonic()
+    if now - _last_ws_rate_warning >= _WS_RATE_WARNING_INTERVAL_SECONDS:
+        _last_ws_rate_warning = now
+        logger.warning("Jobs WebSocket rate backend unavailable (%s)", type(exc).__name__)
+
+
+async def _check_jobs_rate_limit(
+    connection_id: str,
+    user_id: Optional[str],
+    max_per_second: int = _WS_MESSAGES_PER_SECOND,
+) -> bool:
+    """Admit one jobs frame against the cross-process user budget.
+
+    Authenticated sockets share one fixed-window counter per user, so opening
+    more sockets or reaching another API replica cannot multiply the allowance.
+    Anonymous sockets remain per-connection because they have no identity that
+    is safe to share across processes. A Redis outage degrades to the existing
+    capped local limiter rather than closing every live socket.
+    """
+    identity = f"user:{user_id}" if user_id else f"connection:{connection_id}"
+    try:
+        redis = await asyncio.wait_for(
+            get_redis_client(), timeout=_WS_RATE_BACKEND_TIMEOUT_SECONDS
+        )
+        count = await asyncio.wait_for(
+            redis.eval(
+                _WS_RATE_LUA,
+                1,
+                _ws_rate_limit_key(identity),
+                _WS_RATE_WINDOW_SECONDS,
+            ),
+            timeout=_WS_RATE_BACKEND_TIMEOUT_SECONDS,
+        )
+        return int(count) <= max_per_second
+    except Exception as exc:  # noqa: BLE001 - Redis is a hardening layer only
+        _warn_ws_rate_backend_unavailable(exc)
+        return _check_rate_limit(connection_id, max_per_second=max_per_second)
 
 
 @ws_router.websocket("/ws/jobs")
@@ -205,7 +279,7 @@ async def jobs_websocket(websocket: WebSocket) -> None:
                 # Count every received frame, including malformed and
                 # oversized frames, so the size guard cannot be used to
                 # bypass the per-connection rate limit.
-                if not _check_rate_limit(connection_id):
+                if not await _check_jobs_rate_limit(connection_id, ws_user_id):
                     await _send_error(websocket, "rate_limited", "Too many messages")
                     continue
                 data = _decode_job_ws_message(message)

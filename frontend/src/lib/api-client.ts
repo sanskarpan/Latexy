@@ -1183,6 +1183,43 @@ export interface AdminQueueMetricsResponse {
   throughput: Record<string, AdminQueueThroughputPoint[]>
 }
 
+export interface AdminDlqEntry {
+  task_name: string
+  task_id: string | null
+  job_id: string | null
+  retries: number | null
+  max_retries: number | null
+  exception_type: string | null
+  error: string
+  timestamp: number | null
+  args: string | null
+  kwargs: string | null
+  retryable: boolean
+  retry_kwargs?: Record<string, string | number>
+}
+
+export interface AdminDlqTask {
+  task_name: string
+  depth: number
+  retryable_entries: number
+}
+
+export interface AdminDlqResponse {
+  sampled_at: string
+  entries: AdminDlqEntry[]
+  tasks: AdminDlqTask[]
+  total_tasks: number
+  total_entries: number
+}
+
+export interface AdminDlqMutationResponse {
+  success: boolean
+  retried?: boolean
+  resolved: boolean
+  task_name: string
+  task_id: string
+}
+
 export type AdminStuckJobAction = 'retry' | 'cancel' | 'fence'
 
 export interface AdminStuckJobItem {
@@ -11836,6 +11873,28 @@ class ApiClient {
 
   async getAdminOperationsQueues(): Promise<AdminQueueMetricsResponse> {
     return this.request<AdminQueueMetricsResponse>('/admin/operations/queues')
+  }
+
+  async getAdminOperationsDlq(params: { taskName?: string; limit?: number } = {}): Promise<AdminDlqResponse> {
+    const qs = new URLSearchParams()
+    if (params.taskName) qs.set('task_name', params.taskName)
+    if (params.limit) qs.set('limit', String(params.limit))
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminDlqResponse>(`/admin/operations/dlq${suffix}`)
+  }
+
+  async retryAdminDlqEntry(taskName: string, taskId: string): Promise<AdminDlqMutationResponse> {
+    return this.request<AdminDlqMutationResponse>(
+      `/admin/operations/dlq/${encodeURIComponent(taskName)}/${encodeURIComponent(taskId)}/retry`,
+      { method: 'POST' },
+    )
+  }
+
+  async resolveAdminDlqEntry(taskName: string, taskId: string): Promise<AdminDlqMutationResponse> {
+    return this.request<AdminDlqMutationResponse>(
+      `/admin/operations/dlq/${encodeURIComponent(taskName)}/${encodeURIComponent(taskId)}/resolve`,
+      { method: 'POST' },
+    )
   }
 
   async getAdminArtifactLifecycle(): Promise<AdminArtifactLifecycleReport> {
