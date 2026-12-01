@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "description": "Canonical activation milestones shared by the first-party admin funnel (backend/app/services/admin_growth_service.py) and the PostHog saved funnel (frontend/src/lib/analytics/saved-insights.ts). Every PostHog event below must have a live server-side writer; backend/test/test_analytics_funnel_contract.py fails CI otherwise.",
+  "milestones": [
+    {
+      "key": "signup",
+      "label": "Signup",
+      "event": "backend_signup",
+      "writer": "app/services/signup_funnel_service.py"
+    },
+    {
+      "key": "first_resume",
+      "label": "First résumé",
+      "event": "backend_resume_created",
+      "writer": "app/api/resume_routes.py"
+    },
+    {
+      "key": "first_compile",
+      "label": "First compile",
+      "event": "backend_compile",
+      "writer": "app/services/analytics_service.py"
+    },
+    {
+      "key": "first_export",
+      "label": "First export",
+      "event": "backend_export",
+      "writer": "app/api/export_routes.py"
+    },
+    {
+      "key": "first_optimize",
+      "label": "First AI optimize",
+      "event": "backend_optimize",
+      "writer": "app/services/analytics_service.py"
+    },
+    {
+      "key": "first_paid",
+      "label": "First paid",
+      "event": "backend_payment_succeeded",
+      "writer": "app/services/payment_service.py"
+    }
+  ]
+}
