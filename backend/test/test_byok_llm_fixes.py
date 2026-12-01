@@ -372,6 +372,61 @@ class TestBYOKAddKeyRejection:
         assert "rejected" in exc.value.detail["error"]["message"].lower()
         assert exc.value.detail["error"]["details"]["error_kind"] == "rejected"
 
+    async def test_storage_failure_is_a_typed_500_not_a_key_rejection(self):
+        from app.api import byok_routes
+
+        result = {
+            "success": False,
+            "message": "Failed to add API key. Please try again.",
+            "error": "Failed to add API key. Please try again.",
+            "error_kind": "storage",
+        }
+        request = byok_routes.AddAPIKeyRequest(
+            provider="openai", api_key="sk-valid-looking", validate_key=False
+        )
+
+        with patch.object(
+            byok_routes.api_key_service,
+            "add_api_key",
+            new=AsyncMock(return_value=result),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                await byok_routes.add_api_key(
+                    request=request, db=AsyncMock(), user_id="user-1"
+                )
+
+        assert exc.value.status_code == 500
+        assert exc.value.detail["error"]["code"] == "byok_key_store_failed"
+        assert "rejected" not in exc.value.detail["error"]["message"].lower()
+
+    async def test_provider_outage_is_retryable_not_a_key_rejection(self):
+        from app.api import byok_routes
+
+        result = {
+            "success": False,
+            "message": "The provider could not be reached to validate this key.",
+            "error": "The provider could not be reached to validate this key.",
+            "error_kind": "network",
+            "validation_details": {"valid": False, "error_kind": "network"},
+        }
+        request = byok_routes.AddAPIKeyRequest(
+            provider="openai", api_key="sk-valid-looking", validate_key=True
+        )
+
+        with patch.object(
+            byok_routes.api_key_service,
+            "add_api_key",
+            new=AsyncMock(return_value=result),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                await byok_routes.add_api_key(
+                    request=request, db=AsyncMock(), user_id="user-1"
+                )
+
+        assert exc.value.status_code == 503
+        assert exc.value.detail["error"]["code"] == "byok_validation_unavailable"
+        assert exc.value.headers == {"Retry-After": "5"}
+
     async def test_stored_key_failure_result_includes_message_contract(self):
         """Service failures satisfy AddAPIKeyResponse without raising ValidationError."""
         from app.api.byok_routes import AddAPIKeyResponse

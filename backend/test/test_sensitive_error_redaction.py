@@ -71,6 +71,7 @@ async def test_validation_error_uses_safe_provider_independent_message():
     result = await service.validate_api_key("openai", "sk-test")
 
     assert result["error"] == "The provider rejected this API key."
+    assert result["error_kind"] == "rejected"
     assert SECRET not in result["error"]
 
 
@@ -92,6 +93,7 @@ async def test_add_key_storage_error_uses_safe_message():
     )
 
     assert result["error"] == "Failed to add API key. Please try again."
+    assert result["error_kind"] == "storage"
     assert SECRET not in result["error"]
 
 

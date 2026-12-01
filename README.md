@@ -269,10 +269,16 @@ Production startup is fail-fast:
 | `POST` | `/ats/semantic-match` | Rank resumes by cosine similarity to a JD |
 | `GET/POST` | `/resumes/` | Resume CRUD |
 | `GET` | `/resumes/{id}/optimization-history` | Past optimization records |
-| `POST` | `/byok/keys` | Add / validate a BYOK API key |
+| `POST` | `/byok/api-keys` | Add / validate a BYOK API key |
 | `POST` | `/formats/upload` | Upload PDF/Word/Markdown for conversion to LaTeX |
 | `GET` | `/export/{resumeId}/{format}` | Export resume in various formats |
 | `GET` | `/health` | Health check |
+
+Interactive `/docs`, `/redoc` and `/openapi.json` are disabled in
+staging/production so the full route surface is not publicly enumerable. The
+generated [API surface inventory](docs/API_SURFACE.md) lists every registered
+operation, including admin-only and probe routes omitted from the public schema,
+plus deliberate route aliases.
 
 WebSocket event types: `job.queued` · `job.started` · `job.progress` · `job.pdf_extracted` · `job.completed` · `job.failed` · `job.cancelled` · `log.line` · `llm.token` · `llm.complete` · `ats.complete` · `ats.deep_complete`
 

@@ -17,6 +17,23 @@ from ..database.models import DeveloperAPIKey
 
 logger = get_logger(__name__)
 
+# The daily counter is also the source for the 7-day usage history. A plain
+# 24-hour TTL expires a day's counter 24 hours after its first request, so the
+# history silently lost the previous day at the same time of day. Keep counters
+# for the whole history window plus one day of clock skew.
+USAGE_RETENTION_DAYS = 8
+USAGE_KEY_TTL_SECONDS = USAGE_RETENTION_DAYS * 86400
+
+# INCR and EXPIRE must apply together: a process that dies between them leaves a
+# counter with no expiry, which then resets the developer's daily budget at a
+# random time. Expire on every increment so a counter repaired from the legacy
+# 24-hour TTL also gains the full retention window.
+_CONSUME_DAILY_USAGE = """
+local count = redis.call('INCR', KEYS[1])
+redis.call('EXPIRE', KEYS[1], ARGV[1])
+return count
+"""
+
 
 def rate_limit_headers(limit: int, count: int) -> dict[str, str]:
     """Return both conventional and IETF-style developer budget headers."""
@@ -80,10 +97,10 @@ class DeveloperKeyService:
             redis = await get_redis_cache_client()
             today = datetime.now(timezone.utc).strftime("%Y%m%d")
             key = f"developer_api:usage:{user_id}:{today}"
-            count = await redis.incr(key)
-            if count == 1:
-                await redis.expire(key, 86400)
-            return {"allowed": count <= limit, "count": int(count), "limit": limit}
+            count = int(
+                await redis.eval(_CONSUME_DAILY_USAGE, 1, key, USAGE_KEY_TTL_SECONDS)
+            )
+            return {"allowed": count <= limit, "count": count, "limit": limit}
         except Exception as exc:
             # Fail CLOSED: if we cannot account for usage (Redis down), deny the
             # request rather than granting unmetered access to metered endpoints.

@@ -92,6 +92,50 @@ class TestRateLimitFailClosed:
         assert result["allowed"] is False
         assert result.get("unavailable") is True
 
+    async def test_daily_counter_retains_the_full_usage_history_window(self):
+        """A 24h TTL expired yesterday's counter before the 7-day history read it."""
+        from app.services import developer_key_service as service_module
+
+        fake_redis = AsyncMock()
+        fake_redis.eval = AsyncMock(return_value=3)
+
+        with patch.object(
+            service_module,
+            "get_redis_cache_client",
+            new=AsyncMock(return_value=fake_redis),
+        ):
+            result = await service_module.developer_key_service.consume_rate_limit(
+                "user-1", "pro"
+            )
+
+        assert result == {
+            "allowed": True,
+            "count": 3,
+            "limit": get_developer_api_daily_limit("pro"),
+        }
+        args = fake_redis.eval.await_args.args
+        assert args[0] == service_module._CONSUME_DAILY_USAGE
+        assert args[1] == 1
+        assert args[2].startswith("developer_api:usage:user-1:")
+        assert args[3] == service_module.USAGE_KEY_TTL_SECONDS
+        # The history reads today plus the previous six days.
+        assert service_module.USAGE_KEY_TTL_SECONDS >= 8 * 86400
+
+    async def test_consume_rate_limit_fails_closed_when_script_fails(self):
+        from app.services.developer_key_service import developer_key_service
+
+        failing_redis = AsyncMock()
+        failing_redis.eval = AsyncMock(side_effect=RuntimeError("script disabled"))
+
+        with patch(
+            "app.services.developer_key_service.get_redis_cache_client",
+            new=AsyncMock(return_value=failing_redis),
+        ):
+            result = await developer_key_service.consume_rate_limit("user-1", "free")
+
+        assert result["allowed"] is False
+        assert result.get("unavailable") is True
+
 
 class TestDeveloperAPI:
     @pytest.mark.parametrize("terminal_state", ["completed", "failed", "cancelled"])
@@ -759,6 +803,37 @@ class TestDeveloperAPI:
         fake_redis.mget.assert_awaited_once()
         keys = fake_redis.mget.await_args.args[0]
         assert len(keys) == 7
+
+    async def test_pdf_download_reads_usage_snapshot_once(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+    ):
+        """The PDF route used to read the usage counter twice per download."""
+        await _ensure_developer_api_schema(db_session)
+        user_id, _ = await _create_user(db_session, plan="pro")
+        session_token = await _create_session(db_session, user_id)
+        created = await _create_key(client, session_token, name="Snapshot key")
+        job_id = str(uuid.uuid4())
+        snapshot = AsyncMock(
+            return_value={
+                "limit": get_developer_api_daily_limit("pro"),
+                "count": 1,
+                "remaining": get_developer_api_daily_limit("pro") - 1,
+            }
+        )
+
+        with patch(
+            "app.api.public_api_routes.developer_key_service.get_usage_snapshot",
+            new=snapshot,
+        ):
+            response = await client.get(
+                f"/api/v1/jobs/{job_id}/pdf",
+                headers={"Authorization": f"Bearer {created['full_key']}"},
+            )
+
+        assert response.status_code == 404
+        snapshot.assert_awaited_once()
 
     async def test_rate_limit_headers_are_exposed_on_success_and_429(
         self,
