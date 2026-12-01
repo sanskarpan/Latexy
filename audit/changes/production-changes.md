@@ -85,6 +85,30 @@ The previous `error_kind:"unknown"` behavior is gone on the live release. The in
 
 Cleanup: 1 user, 1 session, 1 subscription, and 1 `user_api_keys` row deleted; zero leftovers. Evidence: `audit/defects/pro-byok-production-recheck-2026-11-30.json`.
 
+## Audit remediation releases (2026-12-01)
+
+Purpose: release the merged audit remediation and canonical-CI recovery, then fix the anonymous `/try` ownership regression found during production acceptance.
+
+### `84c4b14` — canonical-CI recovery
+
+- Canonical CI: run `46614777196`, success.
+- Drain: stopped `ap-WxVo91PamZNHzyvEBDZArA` at `2026-12-01T10:08:35Z` after `/health` healthy, `/readyz` 200 and `/jobs/health` zero queues/in-flight; product unused.
+- Held deploy `46623611335` passed migrations, deploy, identity, health, template sync and preview backfill, then failed the public catalog gate because the new `/config/entitlements` response includes `plan` and `plan_family`.
+- Release `46625433549` passed using the catalog-compatibility workflow. `/health` served `84c4b14` with hold false.
+- Production acceptance then found anonymous `/try` compiles submitted (200) but state reads returned 503 `Job ownership could not be verified`.
+
+### `12906b5` — anonymous ownership fix
+
+- Issue #2394; fix #2395. Upstash Lua cjson drops JSON nulls, so anonymous job metadata lost `user_id`. The Lua admission script now restores explicit `"user_id":null`.
+- Canonical CI: run `46630409209`, success.
+- Drain: stopped `ap-9F0pGslCTt1RVjF01bw7tZ` at `2026-12-01T11:12:04Z` with zero queues/in-flight.
+- Held deploy `46634131296` success (3m29s); release `46634770909` success (2m35s).
+- Post-release `/health`: `status:"healthy"`, `commit_sha:"12906b581ab734ef4187f20ef374e5960cf37903"`, hold false; `/readyz` 200; `/jobs/health` zero queues/in-flight.
+- Real `/try` compile: `POST /jobs/submit` returned 200 for job `cb004591-3b43-44af-92d0-65c48fa730aa`; `/jobs/{id}/state` returned 200, `status:"completed"`, 100%, one-page PDF (56,110 bytes); the presigned PDF returned 200 `application/pdf`.
+- SHA-scoped approval variables moved to `12906b581ab734ef4187f20ef374e5960cf37903`; rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
+- Follow-up #2393 (main `ef09f28d`) fixes the deploy catalog gate; it is tooling-only and does not change the serving backend.
+- Branch protection restored to `strict=true` with `Vercel` + `Required Gate`.
+
 ## Cleanup
 
 - No plan catalog, pricing, role grant or deployment was changed.
