@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import settings
 from ..database import models
+from .analytics_definitions import cohort_context, exclude_internal_user
 
 TeamSeat = models.TeamSeat
 User = models.User
@@ -399,6 +400,7 @@ class AdminTeamSeatService:
         end_date: date | None = None,
         owner_id: str | None = None,
         tenant_id: str | None = None,
+        include_internal: bool = False,
         now: datetime | None = None,
     ) -> dict[str, Any]:
         start_at, end_at, selected_days = _resolve_period(
@@ -442,6 +444,11 @@ class AdminTeamSeatService:
             # Tenant ownership is the isolation boundary. A tenant report never
             # includes seats owned by another tenant's owner.
             seat_query = seat_query.where(TeamSeat.owner_user_id == tenant_focus.owner_id)
+        internal_owner_filter = exclude_internal_user(
+            TeamSeat.owner_user_id, include_internal=include_internal
+        )
+        if internal_owner_filter is not None:
+            seat_query = seat_query.where(internal_owner_filter)
 
         seat_rows = (await db.execute(seat_query.limit(MAX_SEATS + 1))).all()
         rows_truncated = len(seat_rows) > MAX_SEATS
@@ -702,6 +709,7 @@ class AdminTeamSeatService:
                 "end_date": (end_at - timedelta(microseconds=1)).date().isoformat(),
                 "timezone": "UTC",
             },
+            "cohort": await cohort_context(db, include_internal=include_internal),
             "minimum_group_size": MIN_GROUP_SIZE,
             "suppressed": not summary_visible or summary["invitations"] is None,
             "suppression": {

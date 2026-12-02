@@ -20,6 +20,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.config import PLAN_FAMILY_ALIASES
 from ..core.feature_registry import FEATURE_REGISTRY
 from ..database import models
+from .analytics_definitions import (
+    cohort_context,
+    exclude_internal_event,
+    exclude_internal_user,
+)
 
 MIN_SEGMENT_SIZE = 5
 MAX_RANGE_DAYS = 365
@@ -180,6 +185,7 @@ class AdminFeatureAdoptionService:
         role: str | None = None,
         cohort: str | None = None,
         feature: str | None = None,
+        include_internal: bool = False,
     ) -> dict[str, Any]:
         """Return a feature x segment adoption matrix with denominators.
 
@@ -226,6 +232,14 @@ class AdminFeatureAdoptionService:
         )
 
         user_conditions: list[Any] = [models.User.created_at < end_at]
+        internal_user_filter = exclude_internal_user(
+            models.User.id, include_internal=include_internal
+        )
+        if internal_user_filter is not None:
+            user_conditions.append(internal_user_filter)
+        internal_event_filter = exclude_internal_event(
+            include_internal=include_internal
+        )
         if plans:
             requested_plan_values: set[str] = set()
             for selected in plans:
@@ -296,6 +310,8 @@ class AdminFeatureAdoptionService:
             canonical_feature.is_not(None),
             *user_conditions,
         ]
+        if internal_event_filter is not None:
+            usage_conditions.append(internal_event_filter)
         usage_rows = (
             await db.execute(
                 select(
@@ -423,6 +439,11 @@ class AdminFeatureAdoptionService:
                         models.UsageAnalytics.created_at >= start_at,
                         models.UsageAnalytics.created_at < end_at,
                         *user_conditions,
+                        *(
+                            []
+                            if internal_event_filter is None
+                            else [internal_event_filter]
+                        ),
                     )
                 )
             ).scalar()
@@ -454,6 +475,7 @@ class AdminFeatureAdoptionService:
                 "feature": feature_query or None,
                 "timezone": "UTC",
             },
+            "cohort": await cohort_context(db, include_internal=include_internal),
             "minimum_segment_size": MIN_SEGMENT_SIZE,
             "feature_count": len(FEATURE_REGISTRY),
             "visible_feature_count": len(visible_features),

@@ -33,6 +33,7 @@ async def get_admin_integrations(
     end_date: date | None = Query(default=None),
     plan: str | None = Query(default=None, max_length=50, pattern=_PLAN_PATTERN),
     provider: str | None = Query(default=None, max_length=32, pattern=_PROVIDER_PATTERN),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -46,6 +47,7 @@ async def get_admin_integrations(
             end_date=end_date,
             plan=plan,
             provider=provider,
+            include_internal=include_internal,
         )
         # Credential presence is configuration, not adoption: expose a boolean
         # readiness surface so a provider with zero connections is no longer

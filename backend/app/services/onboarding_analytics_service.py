@@ -45,6 +45,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import models
+from .analytics_definitions import cohort_context, exclude_internal_event
 from .consent_analytics_service import CONSENT_ACTIONS, DECISION_BY_ACTION
 
 UsageAnalytics = models.UsageAnalytics
@@ -348,6 +349,7 @@ class OnboardingAnalyticsService:
         start_date: date | None = None,
         end_date: date | None = None,
         flow_version: str | None = None,
+        include_internal: bool = False,
     ) -> dict[str, Any]:
         start_at, end_at = _resolve_period(
             days=days,
@@ -356,6 +358,9 @@ class OnboardingAnalyticsService:
         )
         requested_version = (
             normalize_flow_version(flow_version) if flow_version is not None else None
+        )
+        internal_event_filter = exclude_internal_event(
+            include_internal=include_internal
         )
 
         rows = (
@@ -375,6 +380,11 @@ class OnboardingAnalyticsService:
                     UsageAnalytics.action.in_(ONBOARDING_ACTIONS),
                     UsageAnalytics.created_at >= start_at,
                     UsageAnalytics.created_at < end_at,
+                    *(
+                        []
+                        if internal_event_filter is None
+                        else [internal_event_filter]
+                    ),
                 )
                 .order_by(UsageAnalytics.created_at, UsageAnalytics.id)
                 .limit(MAX_EVENT_ROWS)
@@ -463,6 +473,7 @@ class OnboardingAnalyticsService:
                 "end": end_at.isoformat(),
                 "timezone": "UTC",
             },
+            "cohort": await cohort_context(db, include_internal=include_internal),
             "minimum_cohort_size": MIN_COHORT_SIZE,
             "flow_version": requested_version,
             "available_flow_versions": _flow_version_rows(

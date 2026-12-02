@@ -34,6 +34,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import settings
 from ..database import models
+from .analytics_definitions import (
+    cohort_context,
+    exclude_internal_event,
+    exclude_internal_user,
+)
 from .client_environment import normalize_country_code
 from .traffic_source_service import sanitize_referrer_host
 
@@ -516,6 +521,7 @@ async def _load_share_rows(
     plan: str | None,
     portfolio_owner_id: str | None,
     resume_id: str | None,
+    include_internal: bool = False,
 ) -> list[Any]:
     stmt = (
         select(
@@ -533,6 +539,11 @@ async def _load_share_rows(
             ResumeView.viewed_at < end_at,
         )
     )
+    internal_filter = exclude_internal_user(
+        Resume.user_id, include_internal=include_internal
+    )
+    if internal_filter is not None:
+        stmt = stmt.where(internal_filter)
     if plan:
         stmt = stmt.where(User.subscription_plan == plan)
     if portfolio_owner_id:
@@ -551,6 +562,7 @@ async def _active_share_links(
     plan: str | None,
     portfolio_owner_id: str | None,
     resume_id: str | None,
+    include_internal: bool = False,
 ) -> int:
     stmt = (
         select(func.count(Resume.id))
@@ -561,6 +573,11 @@ async def _active_share_links(
             Resume.share_token_created_at < end_at,
         )
     )
+    internal_filter = exclude_internal_user(
+        Resume.user_id, include_internal=include_internal
+    )
+    if internal_filter is not None:
+        stmt = stmt.where(internal_filter)
     if plan:
         stmt = stmt.where(User.subscription_plan == plan)
     if portfolio_owner_id:
@@ -994,6 +1011,7 @@ async def aggregate(
     portfolio: str | None = None,
     resume_id: str | None = None,
     include_portfolio: bool = True,
+    include_internal: bool = False,
 ) -> dict[str, Any]:
     """Return aggregate share and portfolio performance for the admin report."""
 
@@ -1019,6 +1037,7 @@ async def aggregate(
         plan=canonical_plan,
         portfolio_owner_id=portfolio_owner_id,
         resume_id=canonical_resume_id,
+        include_internal=include_internal,
     )
     active_links = await _active_share_links(
         db,
@@ -1027,6 +1046,7 @@ async def aggregate(
         plan=canonical_plan,
         portfolio_owner_id=portfolio_owner_id,
         resume_id=canonical_resume_id,
+        include_internal=include_internal,
     )
     share_payload = _share_payload(share_rows, active_share_links=active_links)
 
@@ -1044,6 +1064,11 @@ async def aggregate(
                     UsageAnalytics.action.in_(PORTFOLIO_ACTIONS),
                     UsageAnalytics.created_at >= start_at,
                     UsageAnalytics.created_at < end_at,
+                    *(
+                        []
+                        if include_internal
+                        else [exclude_internal_event(include_internal=False)]
+                    ),
                 )
                 .order_by(UsageAnalytics.created_at.asc())
                 .limit(MAX_PORTFOLIO_EVENT_ROWS)
@@ -1076,6 +1101,7 @@ async def aggregate(
             "portfolio": canonical_portfolio,
             "resume_id": canonical_resume_id,
         },
+        "cohort": await cohort_context(db, include_internal=include_internal),
         "minimum_cohort_size": MIN_COHORT_SIZE,
         "share": share_payload,
         "portfolio": portfolio_payload,
@@ -1121,6 +1147,7 @@ async def resume_breakdown(
     start_date: date | None = None,
     end_date: date | None = None,
     plan: str | None = None,
+    include_internal: bool = False,
 ) -> dict[str, Any]:
     """Return one resume's share breakdown with the same suppression rules."""
 
@@ -1132,10 +1159,12 @@ async def resume_breakdown(
         plan=plan,
         resume_id=normalize_resume_id(resume_id),
         include_portfolio=False,
+        include_internal=include_internal,
     )
     return {
         "period": result["period"],
         "filters": result["filters"],
+        "cohort": result["cohort"],
         "minimum_cohort_size": result["minimum_cohort_size"],
         "resume_id": result["filters"]["resume_id"],
         "share": result["share"],
@@ -1152,6 +1181,7 @@ async def portfolio_breakdown(
     start_date: date | None = None,
     end_date: date | None = None,
     plan: str | None = None,
+    include_internal: bool = False,
 ) -> dict[str, Any]:
     """Return one portfolio's share and portfolio breakdown."""
 
@@ -1163,10 +1193,12 @@ async def portfolio_breakdown(
         plan=plan,
         portfolio=username,
         include_portfolio=True,
+        include_internal=include_internal,
     )
     return {
         "period": result["period"],
         "filters": result["filters"],
+        "cohort": result["cohort"],
         "minimum_cohort_size": result["minimum_cohort_size"],
         "portfolio_username": normalize_portfolio_username(username),
         "share": result["share"],

@@ -38,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.config import PLAN_FAMILY_ALIASES
 from ..database import models
 from .admin_ai_cost_service import _persona as _resume_persona
+from .analytics_definitions import cohort_context, exclude_internal_user
 
 Run = models.ResumeOptimizationRun
 SuggestionDecision = models.ResumeSuggestionDecision
@@ -232,6 +233,7 @@ class AdminOptimizationAcceptanceService:
         plan: str | None = None,
         feature: str | None = None,
         persona: str | None = None,
+        include_internal: bool = False,
     ) -> dict[str, Any]:
         days = max(1, min(int(days), MAX_RANGE_DAYS))
         start_day, end_day, start_at, end_at = _resolve_range(
@@ -294,6 +296,11 @@ class AdminOptimizationAcceptanceService:
                 Run.result.is_not(None),
             )
         )
+        internal_run_filter = exclude_internal_user(
+            Run.user_id, include_internal=include_internal
+        )
+        if internal_run_filter is not None:
+            run_stmt = run_stmt.where(internal_run_filter)
         run_rows = (await db.execute(run_stmt)).all()
 
         expired_run_count = int(
@@ -305,6 +312,7 @@ class AdminOptimizationAcceptanceService:
                         Run.expires_at <= now,
                         Run.status.in_(RUN_STATUSES),
                         Run.result.is_not(None),
+                        *([] if internal_run_filter is None else [internal_run_filter]),
                     )
                 )
             ).scalar()
@@ -379,6 +387,16 @@ class AdminOptimizationAcceptanceService:
             .where(
                 SuggestionDecision.created_at >= start_at,
                 SuggestionDecision.created_at < end_at,
+                *(
+                    []
+                    if include_internal
+                    else [
+                        exclude_internal_user(
+                            Resume.user_id,
+                            include_internal=False,
+                        )
+                    ]
+                ),
             )
         )
         suggestion_rows = (await db.execute(suggestion_stmt)).all()
@@ -506,6 +524,7 @@ class AdminOptimizationAcceptanceService:
                 "persona": persona_filter,
                 "timezone": "UTC",
             },
+            "cohort": await cohort_context(db, include_internal=include_internal),
             "minimum_users": MIN_GROUP_SIZE,
             "suppressed": filtered_suppressed,
             "suppression": {

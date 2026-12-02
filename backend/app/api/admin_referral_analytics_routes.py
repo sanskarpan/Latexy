@@ -40,6 +40,7 @@ async def _load_report(
     start_date: Optional[date],
     end_date: Optional[date],
     plan: Optional[str],
+    include_internal: bool,
     export_format: Literal["json", "csv"],
     db: AsyncSession,
 ) -> dict[str, Any] | Response:
@@ -50,6 +51,7 @@ async def _load_report(
             start_date=start_date,
             end_date=end_date,
             plan=plan,
+            include_internal=include_internal,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -62,6 +64,7 @@ async def get_admin_referral_summary(
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     plan: Optional[str] = Query(None, max_length=120),
+    include_internal: bool = Query(False),
     format: Literal["json", "csv"] = Query("json"),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
@@ -72,6 +75,7 @@ async def get_admin_referral_summary(
         start_date=start_date,
         end_date=end_date,
         plan=plan,
+        include_internal=include_internal,
         export_format=format,
         db=db,
     )
@@ -86,6 +90,7 @@ async def export_admin_referral_summary_csv(
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     plan: Optional[str] = Query(None, max_length=120),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> Response:
@@ -95,6 +100,7 @@ async def export_admin_referral_summary_csv(
         start_date=start_date,
         end_date=end_date,
         plan=plan,
+        include_internal=include_internal,
         export_format="csv",
         db=db,
     )

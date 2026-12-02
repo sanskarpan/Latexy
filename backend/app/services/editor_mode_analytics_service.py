@@ -43,6 +43,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import PLAN_FAMILY_ALIASES, resolve_plan_family
 from ..database import models
+from .analytics_definitions import (
+    cohort_context,
+    exclude_internal_event,
+    exclude_internal_user,
+)
 
 UsageAnalytics = models.UsageAnalytics
 User = models.User
@@ -560,6 +565,7 @@ class EditorModeAnalyticsService:
         start_date: date | None = None,
         end_date: date | None = None,
         plan: str | None = None,
+        include_internal: bool = False,
     ) -> dict[str, Any]:
         start_at, end_at = _resolve_period(
             days=days, start_date=start_date, end_date=end_date
@@ -577,6 +583,11 @@ class EditorModeAnalyticsService:
             event_filters.append(
                 UsageAnalytics.event_metadata["plan"].as_string() == plan_filter
             )
+        internal_event_filter = exclude_internal_event(
+            include_internal=include_internal
+        )
+        if internal_event_filter is not None:
+            event_filters.append(internal_event_filter)
         event_rows = (
             await db.execute(
                 select(
@@ -685,6 +696,11 @@ class EditorModeAnalyticsService:
         ]
         if plan_filter is not None:
             compile_filters.append(Compilation.plan_family == plan_filter)
+        internal_compile_filter = exclude_internal_user(
+            Compilation.user_id, include_internal=include_internal
+        )
+        if internal_compile_filter is not None:
+            compile_filters.append(internal_compile_filter)
         compile_rows = (
             await db.execute(
                 select(
@@ -1039,7 +1055,10 @@ class EditorModeAnalyticsService:
                 "end": end_at.isoformat(),
                 "timezone": "UTC",
             },
-            "filters": {"plan": plan_filter},
+            "filters": {
+                "plan": plan_filter,
+            },
+            "cohort": await cohort_context(db, include_internal=include_internal),
             "minimum_cohort_size": MIN_GROUP_SIZE,
             "suppressed": suppressed,
             "suppression": {

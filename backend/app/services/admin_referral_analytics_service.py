@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import PLAN_FAMILY_ALIASES, resolve_plan_family
 from ..database import models
+from .analytics_definitions import cohort_context, exclude_internal_user
 
 ReferralAttribution = models.ReferralAttribution
 ReferralReward = models.ReferralReward
@@ -257,6 +258,7 @@ class AdminReferralAnalyticsService:
         start_date: date | str | None = None,
         end_date: date | str | None = None,
         plan: str | None = None,
+        include_internal: bool = False,
     ) -> dict[str, Any]:
         days = max(1, min(int(days), MAX_RANGE_DAYS))
         plans = _plan_filters(plan)
@@ -264,39 +266,49 @@ class AdminReferralAnalyticsService:
             days=days, start_date=start_date, end_date=end_date
         )
 
-        rows = list(
-            (
-                await db.execute(
-                    select(
-                        ReferralAttribution.id,
-                        ReferralAttribution.referrer_user_id,
-                        ReferralAttribution.referred_user_id,
-                        ReferralAttribution.status,
-                        ReferralAttribution.rejection_reason,
-                        ReferralAttribution.captured_at,
-                        ReferralAttribution.qualified_at,
-                        ReferralAttribution.reversed_at,
-                        ReferralAttribution.qualifying_payment_id,
-                        User.subscription_plan,
-                        Subscription.plan_id.label("payment_plan"),
-                        Payment.status.label("payment_status"),
-                        ReferralReward.status.label("reward_status"),
-                        ReferralReward.reward_value.label("reward_value"),
-                        ReferralReward.issued_at.label("reward_issued_at"),
-                        ReferralReward.reversed_at.label("reward_reversed_at"),
-                    )
-                    .join(User, User.id == ReferralAttribution.referred_user_id)
-                    .outerjoin(Payment, Payment.id == ReferralAttribution.qualifying_payment_id)
-                    .outerjoin(Subscription, Subscription.id == Payment.subscription_id)
-                    .outerjoin(ReferralReward, ReferralReward.attribution_id == ReferralAttribution.id)
-                    .where(
-                        ReferralAttribution.captured_at >= start_at,
-                        ReferralAttribution.captured_at < end_at,
-                    )
-                    .order_by(ReferralAttribution.captured_at.asc())
-                )
-            ).all()
+        row_query = (
+            select(
+                ReferralAttribution.id,
+                ReferralAttribution.referrer_user_id,
+                ReferralAttribution.referred_user_id,
+                ReferralAttribution.status,
+                ReferralAttribution.rejection_reason,
+                ReferralAttribution.captured_at,
+                ReferralAttribution.qualified_at,
+                ReferralAttribution.reversed_at,
+                ReferralAttribution.qualifying_payment_id,
+                User.subscription_plan,
+                Subscription.plan_id.label("payment_plan"),
+                Payment.status.label("payment_status"),
+                ReferralReward.status.label("reward_status"),
+                ReferralReward.reward_value.label("reward_value"),
+                ReferralReward.issued_at.label("reward_issued_at"),
+                ReferralReward.reversed_at.label("reward_reversed_at"),
+            )
+            .join(User, User.id == ReferralAttribution.referred_user_id)
+            .outerjoin(Payment, Payment.id == ReferralAttribution.qualifying_payment_id)
+            .outerjoin(Subscription, Subscription.id == Payment.subscription_id)
+            .outerjoin(ReferralReward, ReferralReward.attribution_id == ReferralAttribution.id)
+            .where(
+                ReferralAttribution.captured_at >= start_at,
+                ReferralAttribution.captured_at < end_at,
+            )
+            .order_by(ReferralAttribution.captured_at.asc())
         )
+        referred_filter = exclude_internal_user(
+            ReferralAttribution.referred_user_id,
+            include_internal=include_internal,
+        )
+        if referred_filter is not None:
+            row_query = row_query.where(referred_filter)
+        referrer_filter = exclude_internal_user(
+            ReferralAttribution.referrer_user_id,
+            include_internal=include_internal,
+        )
+        if referrer_filter is not None:
+            row_query = row_query.where(referrer_filter)
+        rows = list((await db.execute(row_query)).all())
+        cohort = await cohort_context(db, include_internal=include_internal)
 
         if plans:
             rows = [row for row in rows if _row_plan(row) in set(plans)]
@@ -313,6 +325,7 @@ class AdminReferralAnalyticsService:
                 plans=plans,
                 cohort_users=cohort_users,
                 captured=captured,
+                cohort=cohort,
             )
 
         ever_qualified_rows = [row for row in rows if _ever_qualified(row)]
@@ -438,6 +451,7 @@ class AdminReferralAnalyticsService:
                 "plan": plans or None,
                 "timezone": "UTC",
             },
+            "cohort": cohort,
             "minimum_users": MIN_REFERRAL_USERS,
             "suppressed": False,
             "suppression": {
@@ -881,6 +895,7 @@ class AdminReferralAnalyticsService:
         plans: list[str],
         cohort_users: int,
         captured: int,
+        cohort: dict[str, Any],
     ) -> dict[str, Any]:
         return {
             "days": (end_day - start_day).days + 1,
@@ -902,6 +917,7 @@ class AdminReferralAnalyticsService:
                 "plan": plans or None,
                 "timezone": "UTC",
             },
+            "cohort": cohort,
             "minimum_users": MIN_REFERRAL_USERS,
             "suppressed": True,
             "suppression": {
@@ -1096,6 +1112,11 @@ class AdminReferralAnalyticsService:
         write("filter", "start_date", filters.get("start_date") or result.get("start_date"))
         write("filter", "end_date", filters.get("end_date") or result.get("end_date"))
         write("filter", "plan", ",".join(filters.get("plan") or []) or "all")
+        write(
+            "filter",
+            "include_internal",
+            "yes" if filters.get("include_internal") else "no",
+        )
 
         if result.get("suppressed"):
             write(

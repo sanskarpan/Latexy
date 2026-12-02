@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.config import PLAN_FAMILY_ALIASES, resolve_plan_family
 from ..database import models
 from .admin_compile_error_service import CLASS_LABELS
+from .analytics_definitions import cohort_context, exclude_internal_user
 from .compile_complexity import (
     LATENCY_BUCKETS,
     OVERFLOW_PAGE_THRESHOLDS,
@@ -361,6 +362,7 @@ async def document_complexity_snapshot(
     plan: Optional[str] = None,
     compiler: Optional[str] = None,
     template: Optional[str] = None,
+    include_internal: bool = False,
 ) -> dict[str, Any]:
     """Return aggregate page/latency/error-class distributions and segments."""
     start_at, end_at, _start_day, days = _window(days)
@@ -378,6 +380,11 @@ async def document_complexity_snapshot(
         base_filters.append(Compilation.compiler == compiler_value)
     if template_value is not None:
         base_filters.append(Compilation.template_id == template_value)
+    internal_filter = exclude_internal_user(
+        Compilation.user_id, include_internal=include_internal
+    )
+    if internal_filter is not None:
+        base_filters.append(internal_filter)
 
     anonymous_excluded = int(
         await db.scalar(
@@ -478,6 +485,7 @@ async def document_complexity_snapshot(
             "compiler": compiler_value,
             "template": template_value,
         },
+        "cohort": await cohort_context(db, include_internal=include_internal),
         "minimum_users": MIN_GROUP_USERS,
         "suppressed": filtered_suppressed,
         "suppression": {

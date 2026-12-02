@@ -23,6 +23,7 @@ async def get_admin_editor_modes(
     start_date: date | None = Query(default=None),
     end_date: date | None = Query(default=None),
     plan: Optional[str] = Query(None, max_length=32),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -35,6 +36,7 @@ async def get_admin_editor_modes(
             start_date=start_date,
             end_date=end_date,
             plan=plan,
+            include_internal=include_internal,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

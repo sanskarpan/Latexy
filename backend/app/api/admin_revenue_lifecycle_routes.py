@@ -32,12 +32,20 @@ async def get_coupon_student_performance(
     start: Optional[datetime] = Query(None),
     end: Optional[datetime] = Query(None),
     plan: Optional[str] = Query(None, max_length=50),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
     """Redemption, conversion, expiry, abuse-review and student funnel metrics."""
 
     try:
-        return await coupon_student_analytics_service.performance(db, days=days, start=start, end=end, plan=plan)
+        return await coupon_student_analytics_service.performance(
+            db,
+            days=days,
+            start=start,
+            end=end,
+            plan=plan,
+            include_internal=include_internal,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

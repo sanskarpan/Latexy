@@ -33,6 +33,7 @@ async def _report(
     signup_from: date | None,
     signup_to: date | None,
     plan: str | None,
+    include_internal: bool,
 ) -> dict[str, Any]:
     try:
         return await dunning_recovery_analytics(
@@ -44,6 +45,7 @@ async def _report(
             signup_from=signup_from,
             signup_to=signup_to,
             plan=plan,
+            include_internal=include_internal,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -64,6 +66,7 @@ async def get_admin_dunning_recovery(
     signup_from: Optional[date] = Query(None),
     signup_to: Optional[date] = Query(None),
     plan: Optional[str] = Query(None, max_length=50),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -78,4 +81,5 @@ async def get_admin_dunning_recovery(
         signup_from=signup_from,
         signup_to=signup_to,
         plan=plan,
+        include_internal=include_internal,
     )

@@ -27,6 +27,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import PLAN_FAMILY_ALIASES
 from ..database import models
+from .analytics_definitions import (
+    cohort_context,
+    exclude_internal_event,
+    exclude_internal_user,
+)
 from .career_feature_events import (
     CANONICAL_EVENTS,
     FEATURE_CAREER_PATHS,
@@ -272,6 +277,7 @@ class AdminCareerAdoptionService:
         end_date: date | str | None = None,
         plan: str | None = None,
         cohort: str | None = None,
+        include_internal: bool = False,
     ) -> dict[str, Any]:
         days = max(1, min(int(days), MAX_RANGE_DAYS))
         start_day, end_day, start_at, end_at = _resolve_range(
@@ -306,6 +312,14 @@ class AdminCareerAdoptionService:
         )
 
         user_conditions: list[Any] = [User.created_at < end_at]
+        internal_user_filter = exclude_internal_user(
+            User.id, include_internal=include_internal
+        )
+        if internal_user_filter is not None:
+            user_conditions.append(internal_user_filter)
+        internal_event_filter = exclude_internal_event(
+            include_internal=include_internal
+        )
         if plans:
             requested_plan_values: set[str] = set()
             for selected in plans:
@@ -366,6 +380,8 @@ class AdminCareerAdoptionService:
             feature_case.is_not(None),
             *user_conditions,
         ]
+        if internal_event_filter is not None:
+            usage_conditions.append(internal_event_filter)
         event_rows = (
             await db.execute(
                 select(
@@ -415,6 +431,8 @@ class AdminCareerAdoptionService:
             _optimization_match(),
             *user_conditions,
         ]
+        if internal_event_filter is not None:
+            optimization_conditions.append(internal_event_filter)
         optimization_event_rows = (
             await db.execute(
                 select(
@@ -517,6 +535,11 @@ class AdminCareerAdoptionService:
                         UsageAnalytics.created_at < end_at,
                         UsageAnalytics.user_id.is_(None),
                         feature_case.is_not(None),
+                        *(
+                            []
+                            if internal_event_filter is None
+                            else [internal_event_filter]
+                        ),
                     )
                 )
             ).scalar()
@@ -547,6 +570,7 @@ class AdminCareerAdoptionService:
                 "cohort": cohorts or None,
                 "timezone": "UTC",
             },
+            "cohort": await cohort_context(db, include_internal=include_internal),
             "minimum_segment_size": MIN_SEGMENT_SIZE,
             "optimization_lookback_days": OPTIMIZATION_LOOKBACK_DAYS,
             "audience_users": len(users),

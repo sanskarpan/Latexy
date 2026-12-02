@@ -25,6 +25,7 @@ async def get_admin_feature_adoption(
     role: Optional[str] = Query(None, max_length=120),
     cohort: Optional[str] = Query(None, max_length=300),
     feature: Optional[str] = Query(None, max_length=120),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -39,6 +40,7 @@ async def get_admin_feature_adoption(
             role=role,
             cohort=cohort,
             feature=feature,
+            include_internal=include_internal,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

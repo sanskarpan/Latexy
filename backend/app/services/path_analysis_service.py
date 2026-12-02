@@ -47,6 +47,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import PLAN_FAMILY_ALIASES, resolve_plan_family
 from ..database import models
+from .analytics_definitions import (
+    cohort_context,
+    exclude_internal_event,
+    exclude_internal_user,
+)
 from .subscription_history_service import movement_direction
 
 UsageAnalytics = models.UsageAnalytics
@@ -682,6 +687,7 @@ class AdminPathAnalysisService:
         plan: Sequence[str] | None = None,
         cohort: str = "all",
         min_edge_count: int = 1,
+        include_internal: bool = False,
     ) -> dict[str, Any]:
         start_at, end_at = _resolve_period(days=days, start_date=start_date, end_date=end_date)
         plan_filters = _normalize_plan_filter(plan)
@@ -720,6 +726,11 @@ class AdminPathAnalysisService:
             )
             .limit(MAX_OUTCOME_ROWS + 1)
         )
+        internal_user_filter = exclude_internal_user(
+            SubscriptionHistory.user_id, include_internal=include_internal
+        )
+        if internal_user_filter is not None:
+            history_stmt = history_stmt.where(internal_user_filter)
         history_rows = (await db.execute(history_stmt)).all()
         outcome_rows_truncated = len(history_rows) > MAX_OUTCOME_ROWS
         history_rows = history_rows[:MAX_OUTCOME_ROWS]
@@ -812,6 +823,11 @@ class AdminPathAnalysisService:
                         UsageAnalytics.user_id.in_(outcome_user_ids),
                         UsageAnalytics.created_at >= first_outcome - timedelta(days=PATH_LOOKBACK_DAYS),
                         UsageAnalytics.created_at < last_outcome,
+                        *(
+                            []
+                            if include_internal
+                            else [exclude_internal_event(include_internal=False)]
+                        ),
                     )
                     .order_by(UsageAnalytics.user_id, UsageAnalytics.created_at, UsageAnalytics.id)
                     .limit(MAX_PAGEVIEW_ROWS + 1)
@@ -878,6 +894,7 @@ class AdminPathAnalysisService:
                 "min_edge_count": threshold,
                 "timezone": "UTC",
             },
+            "cohort": await cohort_context(db, include_internal=include_internal),
             "minimum_cohort_size": MIN_GROUP_SIZE,
             "suppressed": globally_suppressed,
             "suppression": {

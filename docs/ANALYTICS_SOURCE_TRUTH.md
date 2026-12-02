@@ -113,7 +113,18 @@ labels `source="base_tables"`.
 The same toggle and predicate cover the growth tab's activation, retention,
 feature depth, dimension-filtered series, AI usage and AI cost endpoints. The
 signup funnel uses the identical account predicate, so activation and
-signup-conversion denominators cannot disagree. CSV/PDF exports accept
+signup-conversion denominators cannot disagree.
+
+The peripheral dashboard drill-downs use the same predicate and expose the same
+`include_internal` toggle and `cohort` block: referral analytics, coupon and
+student performance, career adoption, ATS score distribution, credential mix,
+feature adoption, editor modes, integrations, document complexity,
+optimization acceptance, team seats, traffic sources, privacy breakdowns,
+onboarding, dunning recovery, path analysis and share/portfolio performance.
+Event-scoped surfaces also
+filter `usage_analytics.is_test_event`; owner-scoped surfaces exclude
+`users.is_test_account`; no response shape loses its existing fields. CSV/PDF
+exports accept
 `include_internal` on both the signed-request body and the stream query; the
 billing and user-cohort reports default to the live cohort, and every export
 records `include_test_accounts` plus `excluded_test_accounts` in its metadata.
