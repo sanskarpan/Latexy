@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useParams, useSearchParams } from 'next/navigation'
 import { AnimatePresence, motion } from 'framer-motion'
@@ -14,7 +14,7 @@ import {
 } from '@/lib/api-client'
 import { useRequireAuth } from '@/hooks/useRequireAuth'
 import SessionLoadError from '@/components/SessionLoadError'
-import { useJobStream } from '@/hooks/useJobStream'
+import { useJobStream, type LogLine } from '@/hooks/useJobStream'
 import { usePreviewScheduler } from '@/hooks/usePreviewScheduler'
 import { useAutoCompile } from '@/hooks/useAutoCompile'
 import { useEntitlements } from '@/contexts/EntitlementsContext'
@@ -28,6 +28,11 @@ import LoadingSpinner from '@/components/LoadingSpinner'
 import CoverLetterSignaturePanel from '@/components/CoverLetterSignaturePanel'
 import { downloadBlob } from '@/lib/download'
 import { loadTerminalPdfBlob } from '@/lib/terminal-pdf-link'
+import {
+  ACTION_TIMEOUTS,
+  startActionTimeout,
+  startElapsedTicker,
+} from '@/lib/action-timeout'
 
 const TONE_OPTIONS: { value: CoverLetterTone; label: string; desc: string }[] = [
   { value: 'formal', label: 'Formal', desc: 'Professional and polished' },
@@ -54,6 +59,13 @@ const LENGTH_OPTIONS: { value: CoverLetterLength; label: string; desc: string }[
   { value: '4_paragraphs', label: '4 Paragraphs', desc: 'More detail' },
   { value: 'detailed', label: 'Detailed', desc: 'Comprehensive (5+)' },
 ]
+
+type CoverLetterGenerationFailure = {
+  kind: 'timeout' | 'provider' | 'request' | 'cancelled'
+  title: string
+  message: string
+  jobId: string | null
+}
 
 export default function CoverLetterPage() {
   const { can } = useEntitlements()
@@ -85,6 +97,9 @@ export default function CoverLetterPage() {
   const [existingCoverLetters, setExistingCoverLetters] = useState<CoverLetterResponse[]>([])
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false)
   const [editorContent, setEditorContent] = useState('')
+  const [generationFailure, setGenerationFailure] = useState<CoverLetterGenerationFailure | null>(null)
+  const [generationElapsed, setGenerationElapsed] = useState(0)
+  const generationWatchdogCancelRef = useRef<(() => void) | null>(null)
 
   // Unsaved-changes guard: don't silently lose cover-letter edits on reload/nav.
   useEffect(() => {
@@ -143,8 +158,93 @@ export default function CoverLetterPage() {
   }
   const ownerContextVersion = ownerContextVersionRef.current
   const streamJobId = invalidatedOwnerKeyRef.current === ownerKey ? null : activeJobId
-  const { state: stream } = useJobStream(streamJobId)
+  const { state: stream, cancel: cancelStream } = useJobStream(streamJobId)
   const isProcessing = stream.status === 'queued' || stream.status === 'processing'
+  const isGenerationJob = activeJobId !== null && generationJobIdRef.current === activeJobId
+  const isGenerationRunning = isGenerationJob
+    && stream.status !== 'completed'
+    && stream.status !== 'failed'
+    && stream.status !== 'cancelled'
+
+  // A generation job that never reaches a terminal event must not leave the
+  // page at an indeterminate "Generating…" forever. Keep the job/request alive
+  // (late completion still wins), but surface a typed deadline failure.
+  useEffect(() => {
+    if (!activeJobId || generationJobIdRef.current !== activeJobId) {
+      setGenerationElapsed(0)
+      return
+    }
+    const startedAt = Date.now()
+    setGenerationElapsed(0)
+    const stopTicker = startElapsedTicker(setGenerationElapsed, startedAt)
+    const cancelTimeout = startActionTimeout(() => {
+      if (!mountedRef.current || activeJobIdRef.current !== activeJobId) return
+      setGenerationFailure({
+        kind: 'timeout',
+        title: 'Generation timed out',
+        message: `No completion event arrived within ${ACTION_TIMEOUTS.coverLetterGenerationMs / 1_000} seconds. `
+          + 'The provider may be slow or the job may be stuck. Retry to start a fresh generation, or inspect the run in your dashboard.',
+        jobId: activeJobId,
+      })
+    }, ACTION_TIMEOUTS.coverLetterGenerationMs)
+    generationWatchdogCancelRef.current = cancelTimeout
+    return () => {
+      stopTicker()
+      cancelTimeout()
+      if (generationWatchdogCancelRef.current === cancelTimeout) generationWatchdogCancelRef.current = null
+    }
+  }, [activeJobId])
+
+  useEffect(() => {
+    if (!activeJobId) return
+    if (stream.status === 'completed' || stream.status === 'failed' || stream.status === 'cancelled') {
+      generationWatchdogCancelRef.current?.()
+      generationWatchdogCancelRef.current = null
+    }
+    if (stream.status === 'completed') {
+      setGenerationFailure(null)
+      setGenerationElapsed(0)
+      return
+    }
+    if (stream.status === 'failed') {
+      const timedOut = stream.errorCode === 'compile_timeout'
+      setGenerationFailure({
+        kind: timedOut ? 'timeout' : 'provider',
+        title: isGenerationJob ? 'Cover letter generation failed' : 'Cover letter PDF compile failed',
+        message: stream.error || 'The job failed without an error message. Retry to submit a new generation.',
+        jobId: activeJobId,
+      })
+      return
+    }
+    if (stream.status === 'cancelled') {
+      setGenerationFailure({
+        kind: 'cancelled',
+        title: 'Generation cancelled',
+        message: 'The generation job was cancelled. Retry to submit a new generation.',
+        jobId: activeJobId,
+      })
+    }
+  }, [stream.status, stream.error, stream.errorCode, activeJobId, isGenerationJob])
+
+  // Worker logs are not guaranteed for every provider. Until the first real
+  // log line arrives, show the job id/state/stage as a live progress log so the
+  // panel never reads "No log output yet" during an active run.
+  const progressLogLines = useMemo<LogLine[]>(() => {
+    if (stream.logLines.length > 0) return stream.logLines
+    if (!activeJobId) return []
+    const state = stream.status === 'idle' ? 'queued' : stream.status
+    const lines: LogLine[] = [{
+      source: 'job',
+      line: `Job ${activeJobId.slice(0, 8)} · ${state}`,
+      is_error: false,
+    }]
+    if (stream.stage) lines.push({ source: 'job', line: `Stage: ${stream.stage}`, is_error: false })
+    if (stream.message) lines.push({ source: 'job', line: stream.message, is_error: false })
+    if (stream.status !== 'idle') {
+      lines.push({ source: 'job', line: `Progress: ${Math.round(stream.percent)}%`, is_error: false })
+    }
+    return lines
+  }, [stream.logLines, activeJobId, stream.status, stream.stage, stream.message, stream.percent])
 
   const isCurrentPage = useCallback((
     expectedResumeId: string,
@@ -180,6 +280,8 @@ export default function CoverLetterPage() {
     setRoleTitle('')
     setHasUnsavedEdits(false)
     setIsSubmitting(false)
+    setGenerationFailure(null)
+    setGenerationElapsed(0)
   }, [ownerKey, revokePdfPreview])
 
   // Load resume + existing cover letters
@@ -362,6 +464,7 @@ export default function CoverLetterPage() {
     setIsSubmitting(true)
     revokePdfPreview()
     setHasUnsavedEdits(false)
+    setGenerationFailure(null)
     const requestResumeId = resumeId
     const requestUserId = sessionUserId
     const requestCoverLetterId = activeCoverLetterId
@@ -407,7 +510,14 @@ export default function CoverLetterPage() {
       toast.success('Cover letter generation started')
     } catch (error) {
       if (isCurrentPage(requestResumeId, requestUserId, requestCoverLetterId)) {
-        toast.error(error instanceof Error ? error.message : 'Generation failed')
+        const message = error instanceof Error ? error.message : 'Generation failed'
+        setGenerationFailure({
+          kind: 'request',
+          title: 'Could not start generation',
+          message,
+          jobId: null,
+        })
+        toast.error(message)
       }
     } finally {
       if (isCurrentPage(requestResumeId, requestUserId, requestCoverLetterId)) setIsSubmitting(false)
@@ -492,6 +602,7 @@ export default function CoverLetterPage() {
     setTone(cl.tone as CoverLetterTone)
     setLengthPref(cl.length_preference as CoverLetterLength)
     setHasUnsavedEdits(false)
+    setGenerationFailure(null)
     revokePdfPreview()
     if (!cl.latex_content) {
       editorRef.current?.setValue('')
@@ -510,6 +621,21 @@ export default function CoverLetterPage() {
     } catch {
       // Silent
     }
+  }
+
+  const retryGeneration = () => {
+    if (isSubmitting) return
+    if (activeJobId && generationJobIdRef.current === activeJobId) {
+      cancelStream()
+    }
+    activeJobIdRef.current = null
+    generationJobIdRef.current = null
+    generationCompileStartedRef.current = null
+    completionTrackedJobIdRef.current = null
+    setActiveJobId(null)
+    setGenerationFailure(null)
+    setGenerationElapsed(0)
+    void runGeneration()
   }
 
   const deleteCoverLetter = async (id: string) => {
@@ -739,11 +865,16 @@ export default function CoverLetterPage() {
           {!can('e01') && <p role="status" className="text-xs text-fg-3">Cover-letter generation is unavailable for your current plan or feature settings. Existing letters remain available.</p>}
           <CapabilityGate feature="e01"><button
             onClick={runGeneration}
-            disabled={!can('e01') || isProcessing || isSubmitting || !jobDescription.trim()}
+            disabled={!can('e01') || isProcessing || isSubmitting || isGenerationRunning || !jobDescription.trim()}
+            aria-busy={isSubmitting || isGenerationRunning}
             aria-description={!can('e01') ? 'Cover-letter generation is unavailable for your current plan or feature settings.' : undefined}
             className="w-full rounded-[var(--radius-md)] bg-accent py-3 text-sm font-semibold text-accent-fg hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {isProcessing || isSubmitting ? 'Generating...' : 'Generate Cover Letter'}
+            {isSubmitting
+              ? 'Starting generation…'
+              : isGenerationRunning
+                ? `Generating… ${Math.max(0, Math.round(stream.percent))}%`
+                : 'Generate Cover Letter'}
           </button></CapabilityGate>
 
           <CoverLetterSignaturePanel
@@ -754,48 +885,88 @@ export default function CoverLetterPage() {
 
           {/* Pipeline Status */}
           <AnimatePresence>
-            {activeJobId && (stream.status === 'queued' || stream.status === 'processing') && (
+            {activeJobId && (stream.status === 'idle' || stream.status === 'queued' || stream.status === 'processing') && (
               <motion.section
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
+                role="status"
+                aria-live="polite"
                 className="rounded-[var(--radius-lg)] border border-line bg-surface p-5"
               >
                 <div className="mb-4 flex items-start justify-between gap-3">
                   <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-fg-2">
-                    Generation Status
+                    {isGenerationJob ? 'Generation Status' : 'Compile Status'}
                   </h2>
                   <span className="font-mono text-[10px] text-fg-3">
-                    {activeJobId.slice(0, 8)}
+                    {activeJobId.slice(0, 8)} · {stream.status === 'idle' ? 'queued' : stream.status}
                   </span>
                 </div>
-                <div className="h-2 rounded-full bg-surface-2">
+                <div
+                  className="h-2 rounded-full bg-surface-2"
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={stream.status === 'idle' ? 0 : Math.round(stream.percent)}
+                >
                   <div
                     className="h-full rounded-full bg-accent transition-all"
-                    style={{ width: `${stream.percent}%` }}
+                    style={{ width: `${stream.status === 'idle' ? 3 : Math.max(3, stream.percent)}%` }}
                   />
                 </div>
                 <p className="mt-3 text-sm capitalize text-fg">
-                  {stream.stage || 'Initializing'}
+                  {stream.stage || (stream.status === 'idle' ? 'Queued — waiting for a worker' : 'Initializing')}
                 </p>
                 <p className="mt-1 text-xs text-fg-3">
-                  {stream.message || 'Connecting to workers...'}
+                  {stream.message || 'Connecting to workers…'}
                 </p>
+                {isGenerationJob && (
+                  <p className="mt-2 text-[10px] uppercase tracking-[0.12em] text-fg-3">
+                    {generationElapsed}s elapsed · timeout at {ACTION_TIMEOUTS.coverLetterGenerationMs / 1_000}s
+                  </p>
+                )}
               </motion.section>
             )}
-            {activeJobId && stream.status === 'failed' && (
+            {generationFailure && (
               <motion.section
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
+                role="alert"
                 className="rounded-[var(--radius-lg)] border border-err/30 bg-err/10 p-5"
               >
-                <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-err">
-                  Generation Failed
-                </h2>
+                <div className="flex items-start justify-between gap-3">
+                  <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-err">
+                    {generationFailure.title}
+                  </h2>
+                  <span className="rounded border border-err/30 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-err">
+                    {generationFailure.kind}
+                  </span>
+                </div>
                 <p className="mt-2 text-sm text-fg">
-                  {stream.error || 'Something went wrong. Please try again.'}
+                  {generationFailure.message}
                 </p>
+                {generationFailure.jobId && (
+                  <p className="mt-2 font-mono text-[10px] text-fg-3">
+                    Job {generationFailure.jobId}
+                  </p>
+                )}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={retryGeneration}
+                    disabled={isSubmitting}
+                    className="rounded-[var(--radius-md)] bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg disabled:opacity-50"
+                  >
+                    Retry generation
+                  </button>
+                  <Link
+                    href={`/workspace/${resumeId}/edit`}
+                    className="rounded-[var(--radius-md)] border border-line-2 px-3 py-1.5 text-xs text-fg-2 hover:text-fg"
+                  >
+                    Back to editor
+                  </Link>
+                </div>
               </motion.section>
             )}
           </AnimatePresence>
@@ -807,7 +978,7 @@ export default function CoverLetterPage() {
             </h2>
             <div className="mt-4 h-40 overflow-hidden rounded-[var(--radius-md)] bg-bg">
               <LogViewer
-                lines={stream.logLines}
+                lines={progressLogLines}
                 maxHeight="100%"
                 className="h-full text-[10px]"
               />

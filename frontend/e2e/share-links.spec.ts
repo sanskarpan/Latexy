@@ -723,22 +723,23 @@ test.describe('Public share page /r/[token]', () => {
     await expect(page.getByText(/revoked or does not exist/i)).toBeVisible()
   })
 
-  test('no PDF error shows Link unavailable page', async ({ page }) => {
-    // API returns 404 (which triggers the "revoked" branch in the frontend error handler)
+  test('no-artifact response explains the next step instead of claiming revocation', async ({ page }) => {
     await page.route('**/share/no_pdf_token_222', (route) =>
       route.fulfill({
         status: 404,
         contentType: 'application/json',
-        body: JSON.stringify({ detail: 'Resume has not been compiled yet.' }),
+        body: JSON.stringify({ detail: 'No compiled PDF available yet. Please compile your resume first.' }),
       })
     )
 
     await page.goto('/r/no_pdf_token_222')
     await page.waitForLoadState('networkidle')
 
-    await expect(page.getByRole('heading', { name: 'Link unavailable' })).toBeVisible()
-    // 404 responses always show the generic revoked message
-    await expect(page.getByText(/revoked or does not exist/i)).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'No accepted PDF yet' })).toBeVisible()
+    await expect(page.getByText(/compile/i).first()).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Open workspace' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible()
+    await expect(page.getByText(/revoked or does not exist/i)).toHaveCount(0)
   })
 
   test('error page has Go to Latexy link', async ({ page }) => {

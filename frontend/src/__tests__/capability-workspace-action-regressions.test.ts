@@ -369,7 +369,7 @@ describe('workspace optional-action regressions', () => {
     })
     await compile()
     expect(compileLatex).toHaveBeenCalledOnce()
-    expect(coverLetter.getFullText()).toContain("disabled={!can('e01') || isProcessing || isSubmitting || !jobDescription.trim()}")
+    expect(coverLetter.getFullText()).toContain("disabled={!can('e01') || isProcessing || isSubmitting || isGenerationRunning || !jobDescription.trim()}")
     expect(coverLetter.getFullText()).toContain("autoCompileEnabled={can('c05') && can('c06') && autoCompile}")
     expect(coverLetter.getFullText()).toContain("onCompile={can('c05') ? compileCurrentContent : undefined}")
   })
