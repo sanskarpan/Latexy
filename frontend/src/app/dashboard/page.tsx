@@ -189,17 +189,30 @@ export default function DashboardPage() {
         : avgLatency < 10
           ? `${avgLatency.toFixed(1)}s`
           : `${Math.round(avgLatency)}s`
+    const hasCompilationCounts =
+      Number.isFinite(analytics.total_compilations)
+      && Number.isFinite(analytics.successful_compilations)
+    const successNote = hasCompilationCounts
+      ? `${analytics.successful_compilations.toLocaleString()} of ${analytics.total_compilations.toLocaleString()} compiles succeeded`
+      : 'Compiled vs submitted jobs'
 
     return [
       {
         label: 'Success Rate',
         value: Number.isFinite(analytics.success_rate) ? `${Math.round(analytics.success_rate)}%` : '—',
-        note: 'Compilation reliability',
+        note: successNote,
+        definition: 'Completed compilations divided by every compilation submitted in the selected window. '
+          + 'Failed and cancelled jobs stay in the denominator, so they reduce this rate.',
       },
       {
-        label: 'Avg Compile Latency',
+        // ``avg_compilation_time`` is measured inside the LaTeX worker. It is
+        // not the user-observed submit-to-terminal p50, which also includes
+        // queueing, worker startup, and PDF storage/finalization.
+        label: 'Avg pdflatex Time',
         value: latencyValue,
-        note: `For last ${selectedRange} days`,
+        note: `Engine time · last ${selectedRange} days`,
+        definition: 'Average pdflatex engine time for completed compilations. '
+          + 'Excludes queue wait, worker startup, PDF storage/finalization, and cache hits, so it is lower than end-to-end submit-to-terminal latency.',
       },
       {
         label: 'Resume Count',
@@ -309,7 +322,20 @@ export default function DashboardPage() {
         ) : (
           kpis.map((item) => (
               <article key={item.label} className="rounded-[var(--radius-lg)] border border-line bg-surface p-4">
-                <p className="text-xs uppercase tracking-[0.14em] text-fg-3">{item.label}</p>
+                <div className="flex items-center gap-1.5">
+                  <p className="text-xs uppercase tracking-[0.14em] text-fg-3">{item.label}</p>
+                  {item.definition && (
+                    <span
+                      role="note"
+                      tabIndex={0}
+                      aria-label={`${item.label} definition: ${item.definition}`}
+                      title={item.definition}
+                      className="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full border border-line text-[9px] font-semibold text-fg-3"
+                    >
+                      ?
+                    </span>
+                  )}
+                </div>
                 <p className="mt-2 text-3xl font-semibold text-fg">{item.value}</p>
                 <p className="mt-1 text-xs text-fg-2">{item.note}</p>
               </article>

@@ -1,16 +1,18 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
 import { FileText, Loader2, AlertCircle, EyeOff, RefreshCw } from 'lucide-react'
 import { apiClient, type SharedResumeResponse } from '@/lib/api-client'
+import { classifyShareLinkError, SHARE_LINK_ERROR_COPY, type ShareLinkErrorKind } from '@/lib/share-link-state'
 import ReviewCommentsPanel from '@/components/ReviewCommentsPanel'
 
 export default function SharedResumePage() {
   const { token } = useParams<{ token: string }>()
   const [data, setData] = useState<SharedResumeResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [errorKind, setErrorKind] = useState<ShareLinkErrorKind | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [view, setView] = useState<'pdf' | 'text'>('pdf')
   const [retryKey, setRetryKey] = useState(0)
@@ -21,6 +23,7 @@ export default function SharedResumePage() {
     if (!token) {
       setData(null)
       setError(null)
+      setErrorKind(null)
       setIsLoading(false)
       return () => {
         if (requestGeneration.current === generation) requestGeneration.current += 1
@@ -29,6 +32,7 @@ export default function SharedResumePage() {
 
     setData(null)
     setError(null)
+    setErrorKind(null)
     setIsLoading(true)
 
     const isCurrent = () => requestGeneration.current === generation
@@ -40,12 +44,12 @@ export default function SharedResumePage() {
       .catch((err: unknown) => {
         if (!isCurrent()) return
         const msg = err instanceof Error ? err.message : String(err)
-        if (msg.includes('404') || msg.includes('not found') || msg.includes('revoked')) {
-          setError('This share link has been revoked or does not exist.')
-        } else if (msg.includes('compiled') || msg.includes('PDF')) {
-          setError('No compiled PDF available for this resume. The owner needs to compile it first.')
-        } else {
+        const kind = classifyShareLinkError(msg)
+        setErrorKind(kind)
+        if (kind === 'unknown') {
           setError('Something went wrong loading this resume.')
+        } else {
+          setError(SHARE_LINK_ERROR_COPY[kind].message)
         }
       })
       .finally(() => {
@@ -68,9 +72,47 @@ export default function SharedResumePage() {
     )
   }
 
+  if (errorKind === 'no-artifact' || errorKind === 'artifact-unavailable') {
+    const copy = SHARE_LINK_ERROR_COPY[errorKind]
+    return (
+      <PublicShell>
+        <div className="w-full max-w-lg rounded-[var(--radius-md)] border border-line bg-surface p-8">
+          <div className="mb-4 flex justify-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-accent-soft ring-1 ring-accent">
+              <FileText size={22} className="text-accent-strong" />
+            </div>
+          </div>
+          <h1 className="text-center text-lg font-semibold text-fg">{copy.title}</h1>
+          <p className="mt-2 text-sm text-fg-2">{copy.message}</p>
+          <ol className="mt-4 space-y-1.5 rounded-[var(--radius-md)] border border-line bg-surface-2 p-4 text-xs text-fg-2">
+            <li>1. Open the résumé in the Latexy workspace.</li>
+            <li>2. Compile the latest source and accept the PDF build.</li>
+            <li>3. Return here and check again.</li>
+          </ol>
+          <div className="mt-6 flex flex-wrap justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => { setIsLoading(true); setRetryKey((key) => key + 1) }}
+              className="inline-flex items-center gap-2 rounded-[var(--radius-md)] bg-accent px-4 py-2 text-xs font-semibold text-accent-fg transition hover:brightness-110"
+            >
+              <RefreshCw size={14} /> Check again
+            </button>
+            <Link
+              href="/workspace"
+              className="rounded-[var(--radius-md)] border border-line-2 bg-surface-2 px-4 py-2 text-xs font-semibold text-fg-2 transition hover:text-fg"
+            >
+              Open workspace
+            </Link>
+          </div>
+        </div>
+        <PublicFooter />
+      </PublicShell>
+    )
+  }
+
   if (error || !data) {
     return (
-      <div className="ph-no-capture flex min-h-screen flex-col items-center justify-center bg-bg px-4" data-ph-no-capture>
+      <PublicShell>
         <div className="w-full max-w-md rounded-[var(--radius-md)] border border-line bg-surface p-8 text-center">
           <div className="mb-4 flex justify-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-err/10 ring-1 ring-err/20">
@@ -88,18 +130,12 @@ export default function SharedResumePage() {
             Go to Latexy
           </Link>
         </div>
-        <p className="mt-6 text-[11px] text-fg-3">
-          Powered by{' '}
-          <Link href="/" className="text-fg-3 hover:text-fg-2 transition">
-            Latexy
-          </Link>{' '}
-          — Build your LaTeX resume
-        </p>
-      </div>
+        <PublicFooter />
+      </PublicShell>
     )
   }
 
-  if (data.anonymous_processing || !data.pdf_url) {
+  if (data.anonymous_processing) {
     return (
       <div className="ph-no-capture flex min-h-screen flex-col bg-bg" data-ph-no-capture>
         <div className="content-shell flex flex-1 items-center justify-center py-12">
@@ -133,6 +169,34 @@ export default function SharedResumePage() {
           </div>
         </div>
       </div>
+    )
+  }
+
+  if (!data.pdf_url) {
+    const copy = SHARE_LINK_ERROR_COPY['no-artifact']
+    return (
+      <PublicShell>
+        <div className="w-full max-w-lg rounded-[var(--radius-md)] border border-line bg-surface p-8">
+          <h1 className="text-center text-lg font-semibold text-fg">{copy.title}</h1>
+          <p className="mt-2 text-sm text-fg-2">{copy.message}</p>
+          <div className="mt-6 flex flex-wrap justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => { setIsLoading(true); setRetryKey((key) => key + 1) }}
+              className="inline-flex items-center gap-2 rounded-[var(--radius-md)] bg-accent px-4 py-2 text-xs font-semibold text-accent-fg transition hover:brightness-110"
+            >
+              <RefreshCw size={14} /> Check again
+            </button>
+            <Link
+              href="/workspace"
+              className="rounded-[var(--radius-md)] border border-line-2 bg-surface-2 px-4 py-2 text-xs font-semibold text-fg-2 transition hover:text-fg"
+            >
+              Open workspace
+            </Link>
+          </div>
+        </div>
+        <PublicFooter />
+      </PublicShell>
     )
   }
 
@@ -218,5 +282,25 @@ export default function SharedResumePage() {
         </p>
       </footer>
     </div>
+  )
+}
+
+function PublicShell({ children }: { children: ReactNode }) {
+  return (
+    <div className="ph-no-capture flex min-h-screen flex-col items-center justify-center bg-bg px-4" data-ph-no-capture>
+      {children}
+    </div>
+  )
+}
+
+function PublicFooter() {
+  return (
+    <p className="mt-6 text-[11px] text-fg-3">
+      Powered by{' '}
+      <Link href="/" className="text-fg-3 transition hover:text-fg-2">
+        Latexy
+      </Link>{' '}
+      — Build your LaTeX resume
+    </p>
   )
 }

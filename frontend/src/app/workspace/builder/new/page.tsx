@@ -24,8 +24,19 @@ import {
   DEFAULT_STRUCTURED_RESUME,
   deriveBuilderMetrics,
 } from '@/lib/resume-builder'
+import {
+  ACTION_TIMEOUTS,
+  startActionTimeout,
+  startElapsedTicker,
+} from '@/lib/action-timeout'
 
 type BuilderSession = NonNullable<ReturnType<typeof useRequireAuth>['session']>
+
+type BuilderCreationFailure = {
+  kind: 'timeout' | 'request'
+  title: string
+  message: string
+}
 
 export default function NewBuilderPage() {
   const { session, isPending: sessionLoading, error: sessionError } = useRequireAuth()
@@ -77,6 +88,11 @@ function NewBuilderForm({ session, authUnverified }: { session: BuilderSession; 
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [creating, setCreating] = useState(false)
+  const [creationStartedAt, setCreationStartedAt] = useState<number | null>(null)
+  const [creationElapsed, setCreationElapsed] = useState(0)
+  const [creationFailure, setCreationFailure] = useState<BuilderCreationFailure | null>(null)
+  const creatingRef = useRef(false)
+  const creationTimeoutCancelRef = useRef<(() => void) | null>(null)
   const [uploading, setUploading] = useState(false)
   const [uploadIssues, setUploadIssues] = useState<ResumeValidationIssue[]>([])
 
@@ -107,8 +123,18 @@ function NewBuilderForm({ session, authUnverified }: { session: BuilderSession; 
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      creationTimeoutCancelRef.current?.()
+      creationTimeoutCancelRef.current = null
     }
   }, [])
+
+  useEffect(() => {
+    if (!creating || creationStartedAt === null) {
+      setCreationElapsed(0)
+      return
+    }
+    return startElapsedTicker(setCreationElapsed, creationStartedAt)
+  }, [creating, creationStartedAt])
 
   const isCurrentRequest = () => mountedRef.current && authVerifiedRef.current && isCompatible()
 
@@ -156,7 +182,9 @@ function NewBuilderForm({ session, authUnverified }: { session: BuilderSession; 
 
   const handleCreate = async () => {
     if (!canRef.current('b01') || !canRef.current('c01') || !canRef.current('b08')) return
-    if (uploading || creating) return
+    // A ref closes the same-tick double-click window that state alone leaves
+    // open. One in-flight creation must never produce two résumés.
+    if (creatingRef.current || uploading) return
     if (!isCurrentRequest()) {
       toast.error('Session verification is still in progress. Please try again.')
       return
@@ -173,7 +201,21 @@ function NewBuilderForm({ session, authUnverified }: { session: BuilderSession; 
       toast.error('Resume titles must be 255 characters or fewer')
       return
     }
+    creatingRef.current = true
     setCreating(true)
+    setCreationFailure(null)
+    const startedAt = Date.now()
+    setCreationStartedAt(startedAt)
+    creationTimeoutCancelRef.current?.()
+    creationTimeoutCancelRef.current = startActionTimeout(() => {
+      if (!mountedRef.current || !creatingRef.current) return
+      setCreationFailure({
+        kind: 'timeout',
+        title: 'Still creating your résumé',
+        message: `The server has not confirmed creation after ${ACTION_TIMEOUTS.builderCreationMs / 1_000} seconds. `
+          + 'The request stays open and will open the editor if it completes. Retry is available after this attempt settles so a duplicate résumé is not created.',
+      })
+    }, ACTION_TIMEOUTS.builderCreationMs)
     try {
       await ensureCompatible()
       if (!isCurrentRequest() || !canRef.current('b01') || !canRef.current('c01')) return
@@ -183,14 +225,36 @@ function NewBuilderForm({ session, authUnverified }: { session: BuilderSession; 
         structured_content: structured,
       })
       if (!isCurrentRequest()) return
+      creationTimeoutCancelRef.current?.()
+      creationTimeoutCancelRef.current = null
+      setCreationFailure(null)
       toast.success('Your résumé is ready to edit')
       router.push(`/workspace/builder/${created.resume.id}`)
     } catch (error) {
       if (!isCurrentRequest()) return
-      toast.error(error instanceof Error ? error.message : 'Failed to create builder draft')
+      const message = error instanceof Error ? error.message : 'Failed to create builder draft'
+      setCreationFailure({
+        kind: 'request',
+        title: 'Could not create your résumé',
+        message,
+      })
+      toast.error(message)
     } finally {
-      if (mountedRef.current) setCreating(false)
+      creationTimeoutCancelRef.current?.()
+      creationTimeoutCancelRef.current = null
+      creatingRef.current = false
+      if (mountedRef.current) {
+        setCreating(false)
+        setCreationStartedAt(null)
+        setCreationElapsed(0)
+      }
     }
+  }
+
+  const retryCreate = () => {
+    if (creatingRef.current) return
+    setCreationFailure(null)
+    void handleCreate()
   }
 
   if (loading) {
@@ -420,13 +484,77 @@ function NewBuilderForm({ session, authUnverified }: { session: BuilderSession; 
               Add your information using familiar fields. Your résumé stays saved as you work.
             </p>
           </div>
+          {creating && (
+            <div role="status" aria-live="polite" className="mt-5 rounded-[var(--radius-lg)] border border-line bg-surface-2 p-4">
+              <div className="flex items-center justify-between gap-3 text-xs font-semibold text-fg">
+                <span>Creating your résumé</span>
+                <span className="font-mono text-[10px] text-fg-3">
+                  {creationElapsed}s / {ACTION_TIMEOUTS.builderCreationMs / 1_000}s
+                </span>
+              </div>
+              <div
+                className="mt-2 h-2 rounded-full bg-line"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.min(90, 12 + creationElapsed * 9)}
+              >
+                <div
+                  className="h-full rounded-full bg-accent transition-all"
+                  style={{ width: `${Math.min(90, 12 + creationElapsed * 9)}%` }}
+                />
+              </div>
+              <ol className="mt-3 space-y-1 text-xs text-fg-2">
+                <li>1. Preparing layout — done</li>
+                <li className="font-semibold text-fg">2. Creating résumé — in progress</li>
+                <li className="text-fg-3">3. Opening editor</li>
+              </ol>
+            </div>
+          )}
+          {creationFailure && (
+            <div role="alert" className="mt-5 rounded-[var(--radius-lg)] border border-err/30 bg-err/10 p-4">
+              <div className="flex items-start justify-between gap-3">
+                <p className="text-sm font-semibold text-err">{creationFailure.title}</p>
+                <span className="rounded border border-err/30 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-err">
+                  {creationFailure.kind}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-fg-2">{creationFailure.message}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={retryCreate}
+                  disabled={creating}
+                  className="rounded-[var(--radius-md)] bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg disabled:opacity-50"
+                >
+                  Retry creation
+                </button>
+                <Link
+                  href="/workspace"
+                  className="rounded-[var(--radius-md)] border border-line-2 px-3 py-1.5 text-xs text-fg-2 hover:text-fg"
+                >
+                  Open workspace
+                </Link>
+              </div>
+              {creating && (
+                <p className="mt-2 text-[10px] text-fg-3">
+                  The current request is still in flight. Retry unlocks after it settles; a late success opens the editor automatically so the same title is not created twice.
+                </p>
+              )}
+            </div>
+          )}
           {can('b01') && can('c01') && <button
             type="button"
             onClick={() => void handleCreate()}
             disabled={creating || uploading || loading || authUnverified || !selectedTemplateId}
+            aria-busy={creating}
             className="mt-6 w-full rounded-[var(--radius-md)] bg-accent px-4 py-3 text-sm font-semibold text-accent-fg hover:brightness-110 disabled:opacity-50"
           >
-            {creating ? 'Creating your résumé…' : uploading ? 'Importing your résumé…' : 'Start my résumé'}
+            {creating
+              ? `Creating your résumé… ${creationElapsed}s`
+              : uploading
+                ? 'Importing your résumé…'
+                : 'Start my résumé'}
           </button>}
         </div>
       </section>

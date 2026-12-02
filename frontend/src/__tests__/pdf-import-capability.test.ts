@@ -185,7 +185,7 @@ describe('PDF import live mutation admission', () => {
       expect(apiClient.adaptPdfImport).toHaveBeenCalledOnce()
       expect(apiClient.adaptPdfImport).toHaveBeenCalledWith('fixture-import', expect.objectContaining({
         title: 'Keep my title', template_id: 'fixture-layout', expected_original_sha256: 'fixture-file-sha',
-      }), expect.objectContaining({ authToken: 'fixture-owner-token' }))
+      }), expect.objectContaining({ authToken: 'fixture-owner-token' }), expect.any(AbortSignal))
       expect(props.onCreated).toHaveBeenCalledWith('restored-resume')
     } finally { cleanups.forEach(cleanup => { if (cleanup) cleanup() }) }
   })

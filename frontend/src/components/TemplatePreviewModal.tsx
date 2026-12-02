@@ -6,6 +6,7 @@ import { apiClient } from '@/lib/api-client'
 import type { TemplateDetailResponse } from '@/lib/api-client'
 import { shouldCloseTemplatePreview } from '@/lib/template-use'
 import type { TemplateUseResult } from '@/lib/template-use'
+import { ACTION_TIMEOUTS, startElapsedTicker } from '@/lib/action-timeout'
 import { downloadBlob } from '@/lib/download'
 
 // ------------------------------------------------------------------ //
@@ -51,6 +52,8 @@ export default function TemplatePreviewModal({
   const [copied, setCopied] = useState(false)
   const [pdfFailed, setPdfFailed] = useState(false)
   const [using, setUsing] = useState(false)
+  const [usingStartedAt, setUsingStartedAt] = useState<number | null>(null)
+  const [usingElapsed, setUsingElapsed] = useState(0)
 
   const modalRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
@@ -94,6 +97,8 @@ export default function TemplatePreviewModal({
     const requestLifetime = previewLifetimeRef.current
     const requestTemplateId = template.id
     setUsing(true)
+    setUsingStartedAt(Date.now())
+    setUsingElapsed(0)
     try {
       const result = await onUse(template.id)
       if (
@@ -110,9 +115,19 @@ export default function TemplatePreviewModal({
     } finally {
       if (mountedRef.current && previewLifetimeRef.current === requestLifetime && templateIdRef.current === requestTemplateId) {
         setUsing(false)
+        setUsingStartedAt(null)
+        setUsingElapsed(0)
       }
     }
   }
+
+  useEffect(() => {
+    if (!using || usingStartedAt === null) {
+      setUsingElapsed(0)
+      return
+    }
+    return startElapsedTicker(setUsingElapsed, usingStartedAt)
+  }, [using, usingStartedAt])
 
   // Open lifecycle: capture the trigger, lock body scroll, move focus into the
   // dialog, and restore focus to the trigger on close.
@@ -404,7 +419,7 @@ export default function TemplatePreviewModal({
                 {using ? (
                   <>
                     <Loader2 size={13} className="animate-spin" />
-                    Creating…
+                    Creating document… {usingElapsed}s / {ACTION_TIMEOUTS.templateUseMs / 1_000}s
                   </>
                 ) : (
                   'Use This Template'
