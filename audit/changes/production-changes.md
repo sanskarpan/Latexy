@@ -137,8 +137,54 @@ Purpose: deploy the seven-lane audit remediation (#2312, #2314, #2317, #2318, #2
 - Latency: `/developer/usage` was 2.99s cold and 2.10s warm from IST; `/health` p95 was about 1.54s on the same keep-alive path, so the incremental handler cost is about 0.49s at p95. The absolute <500ms target is not met from this client because the audit's documented IST-to-us-east-1 edge floor dominates; recorded as a residual, not a code regression.
 - SHA-scoped approval variables moved to `c9df9973`.
 
+## Residual audit and collaboration release (2026-12-02/03)
+
+Purpose: deploy the residual audit remediation (#2409-#2415), the peripheral admin cohort coverage (#2304), the failed-result error-class contract (#2315), and the deploy-gate fix (#2419).
+
+### `1737ca9a` - residual integration release
+
+- Integration PR #2416 (squash) merged the residual lane branches. Lane PRs #2410-#2415 were closed as superseded.
+- Canonical CI: run `46898660133`, success (Backend Tests, Isolated Real Compile, Full-Stack Smoke, Cross-Browser Quality, Required Gate).
+- Frontend Vercel identity: `1737ca9aa2acf7bfacc79f7c4a8a039c830c878a` (`/api/deployment-identity` returned `source:"vercel"`). `/pricing` and `/try` returned 200; the pricing page rendered the live catalog prices and did not redirect to sign-in.
+- Drain: stopped `ap-h3ijq2G7xw3nRj2iKgeUK6` at `2026-12-02T15:11:36Z` after `/health` was healthy on `c9df9973`, `/readyz` 200, `/jobs/health` had zero queues, in-flight work and pending spawns, no active compilations or finalizations, and zero compilations in the prior 30 minutes; product unused. A clean JSON app-list read confirmed the app stopped before the drain record was written.
+- Held deploy: run `46911600229` success (3m41s). `/health`, `/readyz` and `/jobs/health` returned 200 with `X-Latexy-Deployment-Hold: true`; `/resumes` returned 503 `deployment_traffic_held`; the held template catalog was 61.
+- Release deploy: run `46912708001` success (2m54s). Post-release `/health`: `status:"healthy"`, `commit_sha:"1737ca9aa2acf7bfacc79f7c4a8a039c830c878a"`, hold false; `/readyz` 200; `/jobs/health` healthy with zero queues/in-flight/spawn backlog/pending spawns, an active healthy worker and a fresh queue snapshot.
+- Compile capacity: `/jobs/health` reported `pool.cpu=1.0`, `pool.memory=2048`, min 2 / buffer 2 / max 10, and the 1 CPU / 2048 MiB aliases.
+- Two-user collaboration soak (#2409): 10/10 chat frames delivered, p50 554.8 ms, p95 568.6 ms, max 571.6 ms; no peer eviction or close. Reconnect over five independent connections was 2.80-3.11 s total (ticket 1.19-1.41 s).
+- Peripheral admin cohort (#2304): `/admin/referrals/summary`, `/admin/analytics/career-adoption` and `/admin/analytics/ats-score-distribution` returned 200 with the shared `cohort` block. The default responses reported `internal/test accounts excluded`; `include_internal=true` reported `all accounts`. The synthetic admin user and session were deleted.
+- Real `/try` compile: job `28c75910-91fb-49f7-8b9b-85a4424d7890`; submit 200, completed, PDF 200 `application/pdf`, 107,783 bytes. `/jobs/{id}/state` exposed submitted/accepted/spawned/booted/claimed/started timestamps and the derived durations (#2321).
+- Warm/burst (anonymous `/try`, one-page pdflatex, 1 CPU / 2048 MiB): first 5-burst 5/5 accepted and completed, submit p50 8.02 s / p95 8.33 s, total p50 32.80 s / p95 44.58 s; second 5-burst 5/5, submit p50 7.26 s / p95 8.36 s, total p50 32.87 s / p95 44.67 s; no 429s, spawn backlog 0.
+- 429 contract (#2315): a 22-request burst produced 18 accepted and 4 `429` responses. Each 429 carried `Retry-After: 10`, `X-RateLimit-Limit: 18`, `X-RateLimit-Remaining: 0`, `X-RateLimit-Reset: 10`, `X-RateLimit-Window: 10` and the standard `error.code=rate_limited` envelope. Accepted jobs were cancelled.
+- Idempotency/cancel (#2315): the same `Idempotency-Key` returned the same job twice; a repeated cancel returned `Job already cancelled` with the same terminal state.
+- Client paint: `/try` "Update PDF preview" submit 200; the PDF canvas was visible 29.6 s after the click (35.2 s after navigation), with no page errors.
+- `/developer/usage` headers: `X-RateLimit-Limit: 1000`, `X-RateLimit-Remaining: 1000`, `X-RateLimit-Reset`, `X-RateLimit-Window: 86400`, and matching `RateLimit-*`; 1.91 s cold / 0.80 s warm. The absolute <500 ms target remains edge-bound.
+- SHA-scoped approval variables remain at `1737ca9a`; rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
+
+### `3213c241` - failed-result error class and deploy-gate false negative
+
+- PR #2418 classified bounded worker failure payloads with the shared compile-error taxonomy, so `/jobs/{id}/result` returns a typed `error_class` when the legacy worker payload has no code.
+- Targeted: `test/test_job_result_error_class.py` 5 passed; ruff clean.
+- The first held deploy (`46933739470`) was refused at `Validate immutable main revision and canonical CI success` even though the exact SHA had successful CI (`46928014508` push and `46928382636` manual). GitHub's filtered workflow-runs endpoint returned `total_count: 0`; the old App was already stopped and production was down.
+- Restored the known-good release while fixing the gate: held `46933991105` success (3m15s), release `46934204265` success (3m8s); `/health` returned `commit_sha:"1737ca9a..."`, hold false.
+- Issue #2419; PR #2420 added a recent-runs fallback that still requires the same `head_sha`, `main` branch, `ci.yml` path and `success` conclusion. Targeted workflow tests passed.
+
+### `06eceb2e` - final error-class and deploy-gate release
+
+- PR #2420 squash-merged as `06eceb2e`. Main push CI `46958862226` succeeded; the automatic held deploy `46968456068` skipped because the release approval was staged to the same SHA.
+- Drain: stopped `ap-DwrLkzlgDAhtSXl04SR88Q` at `2026-12-02T20:55:20Z` after `/health` healthy on `1737ca9a`, `/readyz` 200, `/jobs/health` zero queues/in-flight/spawns, no active compilations/finalizations, zero compiles in the prior 30 minutes; product unused.
+- Held deploy `46968700941` success (3m35s): `/health`, `/readyz`, `/jobs/health` 200 with hold true; `/resumes` 503 `deployment_traffic_held`; template catalog 61.
+- Release deploy `46969475692` success (3m8s). Post-release `/health`: `status:"healthy"`, `commit_sha:"06eceb2e80d20d9b369c87e6ffd28e103eef0485"`, hold false; `/readyz` 200; `/jobs/health` healthy with zero queues/in-flight/pending spawns, an active worker and a fresh snapshot; pool `cpu=1.0`, `memory=2048`.
+- Failed-result error class: invalid anonymous job `8082ff0f-e4e4-4e5b-99a4-a9dfa40f645f` returned `error_class:"engine"` from `/jobs/{id}/result` (previously `null`).
+- Idempotency/cancel rechecked on the final SHA: the same key returned the same job; repeat cancel returned `Job already cancelled` with the same terminal state.
+- Frontend Vercel identity: `06eceb2e80d20d9b369c87e6ffd28e103eef0485`; `/pricing` 200.
+- SHA-scoped approval variables remain at `06eceb2e`; rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
+
 ## Cleanup
 
 - Plan catalog, pricing, role grants and deployment configuration were unchanged by this record.
-- Audit users and sessions were deleted; 13 `audit-*` device-trial rows were deleted after verification. Terminal anonymous compile jobs from the performance probes remain as audit artifacts.
+- Collab soak fixtures, the peripheral-cohort admin and the developer-header user/session were deleted by their verification scripts.
+- The 18 accepted jobs from the 429 probe were cancelled; queues and in-flight work drained to zero.
+- Terminal anonymous compile jobs from the performance probes remain as audit artifacts.
+- External blockers remain: live Dodo/payment and card flows, Resend domain/DKIM/SPF/DMARC and 7-day delivery, live OpenAI/platform-provider canary, and the 58 HTTP rows recorded in `audit/inventory/http-disposition.csv`.
+- Remaining latency SLOs (#2309/#2310/#2337) and the absolute `/developer/usage` p95 target remain network/edge-bound or require further production load measurement; #2321's 100-job duplicate-terminal run is not part of this release evidence.
 
