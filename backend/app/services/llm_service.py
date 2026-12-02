@@ -24,10 +24,14 @@ from ..models.llm_schemas import (
     OptimizationResponse,
 )
 from .llm_error_taxonomy import (
+    CLASS_AUTH,
+    CLASS_UNKNOWN,
+    ERROR_AUTH,
     PROVIDER_MAX_ATTEMPTS,
     PROVIDER_RETRY_BUDGET_SECONDS,
     ProviderFailure,
     classify_provider_exception,
+    output_invalid_failure,
     retry_delay_seconds,
 )
 
@@ -198,16 +202,50 @@ class LLMService:
             recommendations=recommendations
         )
 
+    def _failure_response(
+        self,
+        request: OptimizationRequest,
+        failure: ProviderFailure,
+        *,
+        start_time: float,
+        message: Optional[str] = None,
+    ) -> OptimizationResponse:
+        """Return one typed failure envelope for the direct optimize path."""
+        optimization_time = time.time() - start_time
+        record_llm_call(
+            "openai",
+            settings.OPENAI_MODEL,
+            "error",
+            total_seconds=optimization_time,
+        )
+        return OptimizationResponse(
+            success=False,
+            original_latex=request.latex_content,
+            job_description=request.job_description,
+            error_message=message or failure.message,
+            error_code=failure.error_code,
+            error_class=failure.error_class,
+            retryable=failure.retryable,
+            optimization_time=optimization_time,
+        )
+
     async def optimize_resume(self, request: OptimizationRequest) -> OptimizationResponse:
         """Optimize resume using LLM."""
         start_time = time.time()
 
         if not self.is_available():
-            return OptimizationResponse(
-                success=False,
-                original_latex=request.latex_content,
-                job_description=request.job_description,
-                error_message="OpenAI API key not configured"
+            # Typed even though the HTTP route rejects this earlier: the service
+            # is also called from /optimize-and-compile and tests, and callers
+            # must never receive an untyped failure.
+            return self._failure_response(
+                request,
+                ProviderFailure(
+                    error_class=CLASS_AUTH,
+                    error_code=ERROR_AUTH,
+                    message="OpenAI API key not configured",
+                    retryable=False,
+                ),
+                start_time=start_time,
             )
 
         try:
@@ -283,24 +321,38 @@ class LLMService:
             provider_call_seconds = time.perf_counter() - _t_call
 
             if provider_failure is not None:
-                optimization_time = time.time() - start_time
-                record_llm_call("openai", settings.OPENAI_MODEL, "error", total_seconds=optimization_time)
-                return OptimizationResponse(
-                    success=False,
-                    original_latex=request.latex_content,
-                    job_description=request.job_description,
-                    error_message=provider_failure.message,
-                    error_code=provider_failure.error_code,
-                    error_class=provider_failure.error_class,
-                    retryable=provider_failure.retryable,
-                    optimization_time=optimization_time,
+                return self._failure_response(
+                    request,
+                    provider_failure,
+                    start_time=start_time,
                 )
 
             # Parse the delimiter-formatted response (matches _create_optimization_prompt).
-            raw_content = response.choices[0].message.content or ""
+            # A provider that returns empty text or omits the markers must fail
+            # with a typed output error: silently returning the unmodified input
+            # as a "successful" optimization misleads the user and hides a
+            # broken provider path (the worker already treats this as failure).
+            choices = getattr(response, "choices", None) or []
+            message = getattr(choices[0], "message", None) if choices else None
+            raw_content = getattr(message, "content", None)
+            if not isinstance(raw_content, str) or not raw_content.strip():
+                return self._failure_response(
+                    request,
+                    output_invalid_failure(
+                        "The AI provider returned an empty optimization result. Please try again."
+                    ),
+                    start_time=start_time,
+                )
+
             optimized_latex, raw_changes = parse_delimited_optimization(
                 raw_content, request.latex_content
             )
+            if "<<<LATEX>>>" not in raw_content or not optimized_latex.strip():
+                return self._failure_response(
+                    request,
+                    output_invalid_failure(),
+                    start_time=start_time,
+                )
             changes_made = self._parse_changes(raw_changes)
             result = {}
 
@@ -308,9 +360,12 @@ class LLMService:
             optimized_keyword_matches = self.analyze_keyword_matches(optimized_latex, keywords)
             optimized_ats_score = self.calculate_ats_score(optimized_latex, optimized_keyword_matches)
 
-            # Calculate usage
-            total_tokens = response.usage.total_tokens
-            _usage = getattr(response, "usage", None)
+            # Usage is optional on OpenAI-compatible endpoints. Never let a
+            # missing usage object turn a real artifact into an unknown error.
+            usage = getattr(response, "usage", None)
+            total_tokens = int(getattr(usage, "total_tokens", 0) or 0)
+            if total_tokens <= 0:
+                total_tokens = self.count_tokens(raw_content)
 
             optimization_time = time.time() - start_time
 
@@ -319,8 +374,8 @@ class LLMService:
                 total_seconds=optimization_time,
                 prompt_build_seconds=prompt_build_seconds,
                 provider_call_seconds=provider_call_seconds,
-                prompt_tokens=getattr(_usage, "prompt_tokens", None),
-                completion_tokens=getattr(_usage, "completion_tokens", None),
+                prompt_tokens=getattr(usage, "prompt_tokens", None),
+                completion_tokens=getattr(usage, "completion_tokens", None),
                 total_tokens=total_tokens,
             )
             logger.info(f"Resume optimization completed in {optimization_time:.2f}s using {total_tokens} tokens")
@@ -341,24 +396,19 @@ class LLMService:
 
         except Exception as e:
             failure = classify_provider_exception(e)
-            record_llm_call("openai", settings.OPENAI_MODEL, "error", total_seconds=time.time() - start_time)
             logger.error(
                 "Error during resume optimization",
                 extra={"error_type": type(e).__name__, "error_class": failure.error_class},
             )
-            return OptimizationResponse(
-                success=False,
-                original_latex=request.latex_content,
-                job_description=request.job_description,
-                error_message=(
+            return self._failure_response(
+                request,
+                failure,
+                start_time=start_time,
+                message=(
                     "Resume optimization failed unexpectedly"
-                    if failure.error_class == "unknown"
-                    else failure.message
+                    if failure.error_class == CLASS_UNKNOWN
+                    else None
                 ),
-                error_code=failure.error_code,
-                error_class=failure.error_class,
-                retryable=failure.retryable,
-                optimization_time=time.time() - start_time,
             )
 
     def _create_optimization_prompt(

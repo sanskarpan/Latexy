@@ -29,6 +29,7 @@ CLASS_TIMEOUT = "timeout"
 CLASS_CONNECTION = "connection"
 CLASS_PROVIDER = "provider_error"
 CLASS_INVALID_REQUEST = "invalid_request"
+CLASS_INVALID_RESPONSE = "invalid_response"
 CLASS_AUTH = "auth_error"
 CLASS_UNKNOWN = "unknown"
 
@@ -149,9 +150,25 @@ def _message_for(error_class: str) -> str:
         CLASS_CONNECTION: "The AI provider could not be reached. Please try again.",
         CLASS_PROVIDER: "The AI provider is temporarily unavailable. Please try again shortly.",
         CLASS_INVALID_REQUEST: "The AI provider rejected this optimization request.",
+        CLASS_INVALID_RESPONSE: "The AI provider returned an unusable optimization result. Please try again.",
         CLASS_AUTH: "The AI provider rejected the configured credentials.",
         CLASS_UNKNOWN: "The AI provider request failed.",
     }.get(error_class, "The AI provider request failed.")
+
+
+def output_invalid_failure(message: Optional[str] = None) -> ProviderFailure:
+    """Return the typed failure for a provider response that cannot be used.
+
+    A missing delimiter, empty document or malformed envelope is an output
+    problem, not a deterministic request rejection and not a transient outage.
+    It never carries a provider body, only the stable failure contract.
+    """
+    return ProviderFailure(
+        error_class=CLASS_INVALID_RESPONSE,
+        error_code=ERROR_OUTPUT_INVALID,
+        message=message or _message_for(CLASS_INVALID_RESPONSE),
+        retryable=True,
+    )
 
 
 def classify_provider_exception(exc: BaseException) -> ProviderFailure:

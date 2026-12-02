@@ -473,21 +473,30 @@ async def email_health(
             select(
                 EmailOutboundMessage.status,
                 EmailOutboundMessage.source,
+                EmailOutboundMessage.stream,
                 func.count(EmailOutboundMessage.id),
             )
             .where(EmailOutboundMessage.created_at >= start)
-            .group_by(EmailOutboundMessage.status, EmailOutboundMessage.source)
+            .group_by(
+                EmailOutboundMessage.status,
+                EmailOutboundMessage.source,
+                EmailOutboundMessage.stream,
+            )
         )
     ).all()
     ledger_counts: dict[str, int] = {}
     ledger_local = 0
     ledger_provider = 0
-    for status, source, count in ledger_rows:
+    stream_counts: dict[str, dict[str, int]] = {}
+    for status, source, stream, count in ledger_rows:
         ledger_counts[str(status)] = ledger_counts.get(str(status), 0) + int(count)
         if str(source) == "provider":
             ledger_provider += int(count)
         else:
             ledger_local += int(count)
+        stream_key = str(stream or "unknown")
+        bucket = stream_counts.setdefault(stream_key, {})
+        bucket[str(status)] = bucket.get(str(status), 0) + int(count)
 
     # Document deliveries recorded before this ledger existed (and any row
     # created while the ledger write was unavailable) still count once.
@@ -715,6 +724,21 @@ async def email_health(
             "suppressed",
         )
     }
+    by_stream: dict[str, dict[str, int]] = {}
+    for stream_key in ("transactional", "marketing", "unknown"):
+        counts = stream_counts.get(stream_key, {})
+        by_stream[stream_key] = {
+            "outbound": sum(counts.values()),
+            "delivered": counts.get("delivered", 0),
+            "bounced": counts.get("bounced", 0),
+            "complained": counts.get("complained", 0),
+            "delayed": counts.get("delayed", 0),
+            "failed": sum(
+                counts.get(status, 0)
+                for status in ("failed", "rejected", "suppressed")
+            ),
+            "pending": counts.get("queued", 0),
+        }
     provider_outcomes = {
         "delivered": delivered,
         "bounced": bounced,
@@ -833,6 +857,10 @@ async def email_health(
                 None if provider_messages == 0 else unmatched_provider_messages == 0
             ),
         },
+        # Explicit stream separation: marketing/lifecycle mail is configured on
+        # its own key/from-domain and must never be mixed into transactional
+        # reputation decisions.
+        "streams": by_stream,
         "event_types": [
             {"event_type": event_type, "count": count}
             for event_type, count in sorted(
@@ -863,6 +891,26 @@ async def email_health(
     }
 
 
+def _transactional_event_clause():
+    """Exclude messages explicitly tagged as marketing from reputation alerts.
+
+    Rows imported from signed provider events inherit the bounded ``stream``
+    tag from Resend, so marketing/lifecycle traffic on a shared webhook cannot
+    inflate the transactional bounce/complaint/delay alerts. Events without a
+    message id or a known stream stay in the transactional bucket: an unknown
+    message is safer to count than to hide.
+    """
+    marketing_message_ids = select(EmailOutboundMessage.provider_message_id).where(
+        EmailOutboundMessage.provider == PROVIDER,
+        EmailOutboundMessage.stream == "marketing",
+        EmailOutboundMessage.provider_message_id.is_not(None),
+    )
+    return or_(
+        EmailDeliveryEvent.provider_message_id.is_(None),
+        EmailDeliveryEvent.provider_message_id.notin_(marketing_message_ids),
+    )
+
+
 async def email_alert_signals(
     db: AsyncSession,
     now: datetime | None = None,
@@ -871,18 +919,19 @@ async def email_alert_signals(
 
     Thresholds match the issue's reputation guardrails: bounce rate at or above
     2%, complaint rate at or above 0.1%, and delayed messages at or above 1% of
-    the attempted sample. The payload is aggregate-only and contains no
-    recipient data.
+    the attempted sample. Marketing-tagged messages are excluded. The payload
+    is aggregate-only and contains no recipient data.
     """
     end = now or datetime.now(timezone.utc)
     start = end - timedelta(days=ALERT_WINDOW_DAYS)
     event_at = func.coalesce(
         EmailDeliveryEvent.occurred_at, EmailDeliveryEvent.received_at
     )
+    transactional_events = _transactional_event_clause()
     rows = (
         await db.execute(
             select(EmailDeliveryEvent.event_type, func.count(EmailDeliveryEvent.id))
-            .where(event_at >= start)
+            .where(event_at >= start, transactional_events)
             .group_by(EmailDeliveryEvent.event_type)
         )
     ).all()
@@ -903,6 +952,7 @@ async def email_alert_signals(
                     event_at >= start,
                     EmailDeliveryEvent.event_type == "email.delivery_delayed",
                     EmailDeliveryEvent.provider_message_id.is_not(None),
+                    transactional_events,
                 )
             )
         ).scalar_one()
