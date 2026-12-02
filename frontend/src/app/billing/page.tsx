@@ -113,6 +113,15 @@ function BillingPageContent() {
   commercialEnabledRef.current = commercialEnabled
 
   const [plans, setPlans] = useState<Record<string, PricingPlan>>({})
+  // One catalog request per mount/account scope. A late entitlement or backend
+  // readiness update may replay the effect; the cached promise keeps that from
+  // producing another `/subscription/plans` request. The explicit Retry button
+  // bypasses this cache.
+  const plansRequestRef = useRef<{
+    owner: string
+    features: typeof entitlementFeatures
+    promise: ReturnType<typeof apiClient.getSubscriptionPlans>
+  } | null>(null)
   const catalogOwner = `${sessionUser?.id ?? 'anonymous'}:${sessionToken ?? ''}`
   const catalogScopeRef = useRef({ owner: catalogOwner, features: entitlementFeatures })
   catalogScopeRef.current = { owner: catalogOwner, features: entitlementFeatures }
@@ -195,11 +204,19 @@ function BillingPageContent() {
   // layout — it is the single source of truth. Mirroring it from here would race
   // AuthSync (child effects run first) and could publish a null token.
 
-  const fetchPlans = useCallback(async () => {
+  const fetchPlans = useCallback(async (force = false) => {
     setLoading(true)
     setPlansError(null)
     const scope = { owner: catalogOwner, features: entitlementFeatures }
-    const response = await apiClient.getSubscriptionPlans()
+    const cached = plansRequestRef.current
+    const canReuse = !force && cached?.owner === scope.owner && cached.features === scope.features
+    const promise = canReuse ? cached.promise : apiClient.getSubscriptionPlans()
+    if (!canReuse) plansRequestRef.current = { ...scope, promise }
+    const response = await promise
+    if (plansRequestRef.current?.promise === promise && !response.success) {
+      // Let a later mount or explicit action retry a failed automatic load.
+      plansRequestRef.current = null
+    }
     if (catalogScopeRef.current.owner !== scope.owner || catalogScopeRef.current.features !== scope.features) return
     if (response.success && response.data) {
       setPlans(response.data.plans as Record<string, PricingPlan>)
@@ -891,14 +908,28 @@ function BillingPageContent() {
           </div>
 
           {loading ? (
-            <div className="rounded-[var(--radius-lg)] border border-line bg-bg p-4 text-fg-2">Loading plans...</div>
+            <div role="status" aria-label="Loading plans" className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {Array.from({ length: 3 }).map((_, index) => (
+                <div key={index} className="rounded-[var(--radius-lg)] border border-line bg-surface p-5">
+                  <div className="h-5 w-24 animate-pulse rounded bg-surface-2" />
+                  <div className="mt-3 h-8 w-32 animate-pulse rounded bg-surface-2" />
+                  <div className="mt-2 h-4 w-40 animate-pulse rounded bg-surface-2" />
+                  <div className="mt-5 space-y-2">
+                    {Array.from({ length: 5 }).map((__, row) => (
+                      <div key={row} className="h-4 w-full animate-pulse rounded bg-surface-2" />
+                    ))}
+                  </div>
+                  <div className="mt-6 h-10 w-full animate-pulse rounded bg-surface-2" />
+                </div>
+              ))}
+            </div>
           ) : plansError && visiblePlans.length === 0 ? (
             <div role="alert" className="rounded-[var(--radius-lg)] border border-line bg-bg p-6 text-center">
               <p className="text-sm font-medium text-fg">Couldn&apos;t load billing info</p>
               <p className="mt-1 text-sm text-fg-2">{plansError}</p>
               <button
                 type="button"
-                onClick={() => fetchPlans()}
+                onClick={() => fetchPlans(true)}
                 className="mt-4 rounded-[var(--radius-md)] border border-line-2 px-4 py-2 text-sm text-fg hover:bg-surface-2"
               >
                 Try again
@@ -998,7 +1029,15 @@ function BillingPageContent() {
           <h2 className="text-lg font-semibold text-fg">Current subscription</h2>
           <div className="mt-4">
             {isPending ? (
-              <div className="rounded-[var(--radius-lg)] border border-line bg-surface p-4 text-fg-2">Loading subscription state...</div>
+              <div role="status" aria-label="Loading subscription state" className="rounded-[var(--radius-lg)] border border-line bg-surface p-5">
+                <div className="h-5 w-28 animate-pulse rounded bg-surface-2" />
+                <div className="mt-3 h-4 w-48 animate-pulse rounded bg-surface-2" />
+                <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                  {Array.from({ length: 4 }).map((_, index) => (
+                    <div key={index} className="h-16 animate-pulse rounded-[var(--radius-lg)] border border-line bg-surface" />
+                  ))}
+                </div>
+              </div>
             ) : isAuthenticated ? (
               <SubscriptionManager
                 key={sessionToken}

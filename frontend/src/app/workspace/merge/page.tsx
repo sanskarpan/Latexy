@@ -160,8 +160,8 @@ export default function MergeResumesPage() {
     <div className="content-shell space-y-6">
       {/* Header */}
       <div className="flex items-center gap-3">
-        <Link href="/workspace" className="text-fg-3 hover:text-fg-2">
-          <ChevronLeft size={18} />
+        <Link href="/workspace" aria-label="Back to workspace" className="text-fg-3 hover:text-fg-2">
+          <ChevronLeft size={18} aria-hidden="true" />
         </Link>
         <div>
           <p className="font-ui text-xs uppercase tracking-[0.16em] text-fg-3">Workspace</p>
@@ -298,6 +298,7 @@ export default function MergeResumesPage() {
                   >
                     <span className="text-sm font-medium text-fg">{section}</span>
                     <select
+                      aria-label={`Source resume for ${section}`}
                       value={sectionChoices[section] ?? selected[0]}
                       onChange={e =>
                         setSectionChoices(prev => ({ ...prev, [section]: e.target.value }))
@@ -353,12 +354,16 @@ export default function MergeResumesPage() {
                 <p className="text-sm text-fg-2">Merging resumes…</p>
               </div>
             ) : (
-              <textarea
-                readOnly
-                value={mergedLatex}
-                rows={24}
-                className="w-full resize-y rounded-[var(--radius-md)] border border-line bg-bg px-4 py-3 font-mono text-xs text-fg-2 outline-none"
-              />
+              <>
+                <label htmlFor="merge-preview" className="sr-only">Merged LaTeX preview</label>
+                <textarea
+                  id="merge-preview"
+                  readOnly
+                  value={mergedLatex}
+                  rows={24}
+                  className="w-full resize-y rounded-[var(--radius-md)] border border-line bg-bg px-4 py-3 font-mono text-xs text-fg-2 outline-none"
+                />
+              </>
             )}
 
             <div className="flex justify-between">

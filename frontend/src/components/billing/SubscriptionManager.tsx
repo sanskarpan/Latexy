@@ -29,6 +29,14 @@ export default function SubscriptionManager({ authToken, billingStatus, checkout
   const generationRef = useRef(0)
   const latestAuthTokenRef = useRef(authToken)
   const subscriptionRequestRef = useRef(0)
+  const lastRefreshKeyRef = useRef(refreshKey)
+  // Effect replays (Strict Mode, backend-readiness changes) share one
+  // `/subscription/current` request. An explicit retry or refresh key bypasses
+  // the cache so the latest billing state can be fetched on demand.
+  const subscriptionFetchRef = useRef<{
+    token: string
+    promise: ReturnType<typeof apiClient.getCurrentSubscription>
+  } | null>(null)
   const reconcileRequestRef = useRef<symbol | null>(null)
   const cancelRequestRef = useRef<symbol | null>(null)
   const autoReconcileRef = useRef<{
@@ -41,6 +49,7 @@ export default function SubscriptionManager({ authToken, billingStatus, checkout
     latestAuthTokenRef.current = authToken
     generationRef.current += 1
     autoReconcileRef.current = null
+    subscriptionFetchRef.current = null
   }
 
   const captureRequestContext = useCallback(() => {
@@ -51,7 +60,7 @@ export default function SubscriptionManager({ authToken, billingStatus, checkout
     }
   }, [authToken])
 
-  const fetchSubscription = useCallback(async (quiet = false): Promise<CurrentSubscriptionResponse | null> => {
+  const fetchSubscription = useCallback(async (quiet = false, force = false): Promise<CurrentSubscriptionResponse | null> => {
     const context = captureRequestContext()
     const request = ++subscriptionRequestRef.current
     if (!quiet) {
@@ -60,7 +69,18 @@ export default function SubscriptionManager({ authToken, billingStatus, checkout
     }
     // AuthSync owns the singleton token. Bind dispatch and completion to this
     // account without publishing or overwriting that token from a child.
-    const response = await apiClient.getCurrentSubscription(authToken ? context : undefined)
+    const tokenKey = authToken ?? ''
+    const cached = subscriptionFetchRef.current
+    const canReuse = !force && cached?.token === tokenKey
+    const promise = canReuse
+      ? cached.promise
+      : apiClient.getCurrentSubscription(authToken ? context : undefined)
+    if (!canReuse) subscriptionFetchRef.current = { token: tokenKey, promise }
+    const response = await promise
+    if (!response.success && subscriptionFetchRef.current?.promise === promise) {
+      // A failed load should be retryable on the next explicit action.
+      subscriptionFetchRef.current = null
+    }
     if (!context.isCurrent() || request !== subscriptionRequestRef.current) return null
     setIsLoading(false)
     if (response.success && response.data) {
@@ -91,6 +111,10 @@ export default function SubscriptionManager({ authToken, billingStatus, checkout
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
     let attempts = 0
+    // Only an actual refresh-key change forces a new network read. Replayed
+    // effects caused by backend-readiness updates reuse the mount cache.
+    const forceRefresh = lastRefreshKeyRef.current !== refreshKey
+    lastRefreshKeyRef.current = refreshKey
     const context = captureRequestContext()
     reconcileRequestRef.current = null
     cancelRequestRef.current = null
@@ -132,7 +156,9 @@ export default function SubscriptionManager({ authToken, billingStatus, checkout
         }
       }
       if (!context.isCurrent()) return
-      const current = await fetchSubscription(attempts > 0)
+      // Checkout polling is an explicit recovery flow, so each attempt must
+      // see fresh state; a normal mount still reuses the single cached read.
+      const current = await fetchSubscription(attempts > 0, forceRefresh || attempts > 0)
       if (!context.isCurrent()) return
       const paymentConfirmed = Boolean(current && current.planId !== 'free' &&
         ['active', 'cancel_scheduled'].includes(current.status))
@@ -171,7 +197,7 @@ export default function SubscriptionManager({ authToken, billingStatus, checkout
     } finally {
       if (context.isCurrent()) {
         // Entitlements always come from the authenticated current endpoint.
-        await fetchSubscription()
+        await fetchSubscription(false, true)
         if (context.isCurrent() && reconcileRequestRef.current === request) {
           reconcileRequestRef.current = null
           setIsReconciling(false)
@@ -192,7 +218,7 @@ export default function SubscriptionManager({ authToken, billingStatus, checkout
       const response = await apiClient.cancelSubscription(context)
       if (!context.isCurrent()) return
       if (!response.success) throw new Error(response.error || 'Failed to cancel subscription')
-      await fetchSubscription()
+      await fetchSubscription(false, true)
     } catch (err) {
       if (context.isCurrent()) setCancelError(err instanceof Error ? err.message : 'Failed to cancel subscription')
     } finally {
@@ -228,14 +254,32 @@ export default function SubscriptionManager({ authToken, billingStatus, checkout
   )
 
   if (isLoading) {
-    return <div className="rounded-[var(--radius-lg)] border border-line bg-surface p-4 text-fg-2">Loading subscription state...</div>
+    return (
+      <div role="status" aria-label="Loading subscription state" className="rounded-[var(--radius-lg)] border border-line bg-surface p-5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="h-5 w-28 animate-pulse rounded bg-surface-2" />
+          <div className="h-6 w-20 animate-pulse rounded-full bg-surface-2" />
+        </div>
+        <div className="mt-3 h-4 w-48 animate-pulse rounded bg-surface-2" />
+        <div className="mt-5 grid gap-3 sm:grid-cols-2">
+          {Array.from({ length: 4 }).map((_, index) => (
+            <div key={index} className="rounded-[var(--radius-lg)] border border-line bg-surface p-3">
+              <div className="h-3 w-20 animate-pulse rounded bg-surface-2" />
+              <div className="mt-2 h-5 w-16 animate-pulse rounded bg-surface-2" />
+            </div>
+          ))}
+        </div>
+        <div className="mt-4 h-10 w-32 animate-pulse rounded bg-surface-2" />
+        <span className="sr-only">Loading subscription state…</span>
+      </div>
+    )
   }
 
   if (error) {
     return (
       <div className="rounded-[var(--radius-lg)] border border-line bg-surface p-4">
         <p role="alert" className="text-sm text-err">{error}</p>
-        <button onClick={() => { void fetchSubscription() }} className="mt-3 rounded-[var(--radius-md)] border border-line-2 px-3 py-2 text-sm text-fg hover:bg-surface-2">
+        <button onClick={() => { void fetchSubscription(false, true) }} className="mt-3 rounded-[var(--radius-md)] border border-line-2 px-3 py-2 text-sm text-fg hover:bg-surface-2">
           Retry
         </button>
         {checkoutRecovery}

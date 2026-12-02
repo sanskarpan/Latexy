@@ -71,6 +71,21 @@ export function matchesFeatureKind(feature: EntitlementFeatureDef, filter: strin
   return true
 }
 
+/** Keep the capability matrix bounded so the DOM never renders every row. */
+export function paginateFeatures<T>(features: T[], page: number, pageSize: number) {
+  const safeSize = Math.max(1, Math.floor(pageSize))
+  const pageCount = Math.max(1, Math.ceil(features.length / safeSize))
+  const currentPage = Math.min(Math.max(0, Math.floor(page)), pageCount - 1)
+  const start = currentPage * safeSize
+  return {
+    items: features.slice(start, start + safeSize),
+    page: currentPage,
+    pageCount,
+    start,
+    end: Math.min(start + safeSize, features.length),
+  }
+}
+
 export function registryControlCounts(registry: EntitlementFeatureDef[]) {
   return registry.reduce((counts, feature) => {
     counts[entitlementControlKind(feature)] += 1

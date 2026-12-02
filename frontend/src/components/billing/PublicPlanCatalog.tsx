@@ -22,7 +22,26 @@ export default function PublicPlanCatalog() {
   }, [])
   useEffect(() => { void load() }, [load])
 
-  if (loading) return <p className="mt-10 text-fg-2" role="status">Loading current plans…</p>
+  if (loading) return (
+    <div className="mt-10" role="status" aria-label="Loading current plans">
+      <div className="mb-4 h-6 w-40 animate-pulse rounded bg-surface-2" />
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {Array.from({ length: 3 }).map((_, index) => (
+          <div key={index} className="rounded-[var(--radius-lg)] border border-line bg-surface p-5">
+            <div className="h-5 w-24 animate-pulse rounded bg-surface-2" />
+            <div className="mt-3 h-8 w-32 animate-pulse rounded bg-surface-2" />
+            <div className="mt-2 h-4 w-40 animate-pulse rounded bg-surface-2" />
+            <div className="mt-5 space-y-2">
+              {Array.from({ length: 5 }).map((__, row) => (
+                <div key={row} className="h-4 w-full animate-pulse rounded bg-surface-2" />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="sr-only">Loading current plans...</p>
+    </div>
+  )
   if (error) return (
     <div className="mt-10 rounded-[var(--radius-lg)] border border-line p-5" role="alert">
       <p>{error}</p>

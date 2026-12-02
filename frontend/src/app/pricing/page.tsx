@@ -3,6 +3,8 @@ import type { ReactNode } from 'react'
 import type { Metadata } from 'next'
 import { Check } from 'lucide-react'
 import CapabilityGate from '@/components/CapabilityGate'
+import PublicPlanCatalog from '@/components/billing/PublicPlanCatalog'
+import PricingTierPrice from '@/components/billing/PricingTierPrice'
 import { marketingSocialImage } from '@/lib/marketing-social-image'
 
 /**
@@ -77,7 +79,7 @@ export default function PricingPage() {
         </h1>
         <p className="mt-5 max-w-[50ch] font-body text-lg text-fg-2">
           Try the visual résumé editor without a card. Choose more support when you need it, or connect your own AI provider.
-          Sign in to see current prices, plan limits, and checkout on your <Link href="/billing" className="text-accent-strong underline-offset-4 hover:underline">billing page</Link>.
+          Prices below come from the same live catalog as <Link href="/billing" className="text-accent-strong underline-offset-4 hover:underline">billing</Link>, so there is no need to sign in to compare plans.
         </p>
 
         <div className="mt-12 grid gap-px overflow-hidden rounded-[var(--radius-lg)] border border-line bg-line md:grid-cols-2 lg:grid-cols-4">
@@ -95,6 +97,7 @@ export default function PricingPage() {
                 )}
               </div>
               <p className="mt-1 font-body text-sm text-fg-2">{t.tagline}</p>
+              <PricingTierPrice planId={t.id} />
               <ul className="mt-5 flex-1 space-y-2.5">
                 {t.features.map((f) => (
                   <li key={f} className="flex gap-2 font-body text-sm text-fg-2">
@@ -119,8 +122,10 @@ export default function PricingPage() {
           ))}
         </div>
 
+        <PublicPlanCatalog />
+
         <p className="mt-6 font-ui text-xs text-fg-3">
-          Student &amp; team plans available on the billing page. Prices shown there are always current.
+          Student &amp; team plans are included in the live catalog above. Checkout and plan management stay on the billing page.
         </p>
       </section>
     </div>

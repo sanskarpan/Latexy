@@ -648,7 +648,11 @@ export default function CoverLetterPage() {
               </h2>
               <span className="text-[10px] text-fg-3">required</span>
             </div>
+            <label htmlFor="cover-letter-job-description" className="sr-only">
+              Job description
+            </label>
             <textarea
+              id="cover-letter-job-description"
               value={jobDescription}
               onChange={(e) => setJobDescription(e.target.value)}
               placeholder="Paste the job description to tailor the cover letter to a specific role..."
@@ -665,22 +669,30 @@ export default function CoverLetterPage() {
             <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-fg-2">
               Details <span className="text-fg-3 font-normal">(optional)</span>
             </h2>
-            <input
-              type="text"
-              value={companyName}
-              onChange={(e) => setCompanyName(e.target.value)}
-              placeholder="Company name"
-              disabled={isProcessing}
-              className="w-full rounded-[var(--radius-md)] border border-line bg-bg px-3 py-2 text-sm text-fg outline-none transition focus:border-accent"
-            />
-            <input
-              type="text"
-              value={roleTitle}
-              onChange={(e) => setRoleTitle(e.target.value)}
-              placeholder="Role title"
-              disabled={isProcessing}
-              className="w-full rounded-[var(--radius-md)] border border-line bg-bg px-3 py-2 text-sm text-fg outline-none transition focus:border-accent"
-            />
+            <label htmlFor="cover-letter-company" className="block text-xs font-medium text-fg-2">
+              Company name
+              <input
+                id="cover-letter-company"
+                type="text"
+                value={companyName}
+                onChange={(e) => setCompanyName(e.target.value)}
+                placeholder="Company name"
+                disabled={isProcessing}
+                className="mt-1 w-full rounded-[var(--radius-md)] border border-line bg-bg px-3 py-2 text-sm text-fg outline-none transition focus:border-accent"
+              />
+            </label>
+            <label htmlFor="cover-letter-role" className="block text-xs font-medium text-fg-2">
+              Role title
+              <input
+                id="cover-letter-role"
+                type="text"
+                value={roleTitle}
+                onChange={(e) => setRoleTitle(e.target.value)}
+                placeholder="Role title"
+                disabled={isProcessing}
+                className="mt-1 w-full rounded-[var(--radius-md)] border border-line bg-bg px-3 py-2 text-sm text-fg outline-none transition focus:border-accent"
+              />
+            </label>
           </section>
 
           {/* Tone */}
@@ -769,7 +781,14 @@ export default function CoverLetterPage() {
                     {activeJobId.slice(0, 8)}
                   </span>
                 </div>
-                <div className="h-2 rounded-full bg-surface-2">
+                <div
+                  role="progressbar"
+                  aria-label="Cover letter generation progress"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(stream.percent)}
+                  className="h-2 rounded-full bg-surface-2"
+                >
                   <div
                     className="h-full rounded-full bg-accent transition-all"
                     style={{ width: `${stream.percent}%` }}

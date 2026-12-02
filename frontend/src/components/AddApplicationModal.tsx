@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useEntitlements } from '@/contexts/EntitlementsContext'
-import { X } from 'lucide-react'
+import { Loader2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiClient, type CreateApplicationRequest, type JobApplication, type ResumeResponse } from '@/lib/api-client'
 import type { ExtensionJobCapture } from '@/lib/extension-capture'
@@ -53,6 +53,7 @@ export default function AddApplicationModal({
   const [resumesError, setResumesError] = useState<string | null>(null)
   const [resumesReloadNonce, setResumesReloadNonce] = useState(0)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
 
   const firstInputRef = useRef<HTMLInputElement>(null)
   const modalRef = useRef<HTMLDivElement>(null)
@@ -124,6 +125,7 @@ export default function AddApplicationModal({
     if (!companyName.trim() || !roleTitle.trim()) return
 
     setIsSubmitting(true)
+    setSubmitError(null)
     try {
       const body: CreateApplicationRequest = {
         company_name: companyName.trim(),
@@ -140,7 +142,9 @@ export default function AddApplicationModal({
       onCreated(created)
       onClose()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to add application')
+      const message = err instanceof Error ? err.message.replace(/^HTTP\s*\d+:\s*/i, '') : 'Failed to add application'
+      setSubmitError(message)
+      toast.error(message)
     } finally {
       setIsSubmitting(false)
     }
@@ -166,9 +170,10 @@ export default function AddApplicationModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-[var(--radius-md)] p-1.5 text-fg-3 transition hover:bg-surface-2 hover:text-fg"
+            aria-label="Close add application dialog"
+            className="rounded-[var(--radius-md)] p-1.5 text-fg-3 transition hover:bg-surface-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
-            <X size={16} />
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
 
@@ -323,6 +328,20 @@ export default function AddApplicationModal({
                 rows={5}
                 className="mt-2 w-full resize-none rounded-[var(--radius-md)] border border-line bg-surface-2 px-3 py-2 text-sm text-fg outline-none transition focus:border-accent"
               />
+            )}
+          </div>
+
+          <div aria-live="polite">
+            {isSubmitting && (
+              <div role="status" className="flex items-center gap-2 rounded-[var(--radius-md)] border border-accent/20 bg-accent-soft px-3 py-2 text-xs text-accent-strong">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                Saving application…
+              </div>
+            )}
+            {submitError && !isSubmitting && (
+              <p role="alert" className="rounded-[var(--radius-md)] border border-err/30 bg-err/10 px-3 py-2 text-xs text-err">
+                {submitError}
+              </p>
             )}
           </div>
 
