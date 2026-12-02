@@ -98,6 +98,22 @@ jobs:
             fi
           done
           if [[ "$ci_validated" != true ]]; then
+            # The filtered workflow-runs endpoint can omit manual
+            # workflow_dispatch runs. Fall back to the recent-runs index and
+            # match the same commit, branch and workflow path.
+            recent_runs=""
+            if recent_runs="$(timeout --kill-after=5s 20s gh api "repos/${GITHUB_REPOSITORY}/actions/runs?per_page=100" 2>/dev/null)" \
+              && jq -e --arg sha "$deploy_sha" \
+                'type == "object" and (.workflow_runs | type) == "array" and
+                 any(.workflow_runs[]; type == "object" and .head_sha == $sha and
+                   .head_branch == "main" and .path == ".github/workflows/ci.yml" and
+                   .conclusion == "success")' \
+                <<<"$recent_runs" >/dev/null 2>/dev/null; then
+              ci_validated=true
+              echo "Canonical CI run found via the recent-runs fallback."
+            fi
+          fi
+          if [[ "$ci_validated" != true ]]; then
             echo "Refusing to deploy $deploy_sha: no successful canonical CI run exists" >&2
             exit 1
           fi

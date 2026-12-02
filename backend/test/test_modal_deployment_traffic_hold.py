@@ -326,6 +326,18 @@ def test_release_gate_and_recovery_barriers_are_preserved_ahead_of_the_readonly_
     assert "MODAL_RECOVERY_VERIFIED_FOR_SHA" in source[cutover:drain_gate]
 
 
+def test_canonical_ci_lookup_falls_back_to_recent_runs_for_manual_dispatches() -> None:
+    validation = _step(
+        _workflow_steps(), "Validate immutable main revision and canonical CI success"
+    )
+    script = validation["run"]
+    assert "Canonical CI run found via the recent-runs fallback." in script
+    assert "actions/runs?per_page=100" in script
+    assert '.path == ".github/workflows/ci.yml"' in script
+    assert '.head_branch == "main"' in script
+    assert '.conclusion == "success"' in script
+
+
 def test_local_approval_precheck_precedes_modal_work_and_retains_the_full_gate() -> None:
     steps = _workflow_steps()
     early = _step(steps, "Reject absent or stale cutover approval inputs")
