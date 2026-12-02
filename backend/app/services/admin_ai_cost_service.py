@@ -28,6 +28,7 @@ from ..core.config import settings
 from ..core.log_sanitize import sanitize_for_log
 from ..core.logging import get_logger
 from ..database import models
+from .analytics_definitions import cohort_context, exclude_internal_user
 
 logger = get_logger(__name__)
 
@@ -255,6 +256,7 @@ async def _load_cost_entries(
     start: datetime,
     end: datetime,
     user_id: str | None = None,
+    include_internal: bool = True,
 ) -> list[CostEntry]:
     pricing = _pricing_book()
     entries: list[CostEntry] = []
@@ -280,6 +282,11 @@ async def _load_cost_entries(
             models.Optimization.is_auto_save.is_not(True),
         )
     )
+    internal_filter = exclude_internal_user(
+        models.Optimization.user_id, include_internal=include_internal
+    )
+    if internal_filter is not None:
+        optimization_stmt = optimization_stmt.where(internal_filter)
     if user_id:
         optimization_stmt = optimization_stmt.where(models.Optimization.user_id == user_id)
     for row_id, row_user, provider, model, tokens, created_at, plan, resume_settings in (
@@ -343,6 +350,12 @@ async def _load_cost_entries(
             ).between(start, end),
         )
     )
+    stage_internal_filter = exclude_internal_user(
+        models.ResumeOptimizationRun.user_id,
+        include_internal=include_internal,
+    )
+    if stage_internal_filter is not None:
+        stage_stmt = stage_stmt.where(stage_internal_filter)
     if user_id:
         stage_stmt = stage_stmt.where(models.ResumeOptimizationRun.user_id == user_id)
     for row_id, row_user, provider, model, stage_key, usage, completed_at, created_at, plan, resume_settings in (
@@ -403,6 +416,7 @@ async def _load_revenue(
     start: datetime,
     end: datetime,
     plan: str | None = None,
+    include_internal: bool = False,
 ) -> tuple[dict[tuple[str, str], float], dict[tuple[str, str], float]]:
     payment_day = func.date_trunc(literal_column("'day'"), models.Payment.created_at)
     refund_day = func.date_trunc(literal_column("'day'"), models.PaymentRefund.created_at)
@@ -426,6 +440,11 @@ async def _load_revenue(
             payment_day,
         )
     )
+    payment_internal_filter = exclude_internal_user(
+        models.Payment.user_id, include_internal=include_internal
+    )
+    if payment_internal_filter is not None:
+        payment_stmt = payment_stmt.where(payment_internal_filter)
     refund_stmt = (
         select(
             models.Payment.user_id,
@@ -447,6 +466,8 @@ async def _load_revenue(
             refund_day,
         )
     )
+    if payment_internal_filter is not None:
+        refund_stmt = refund_stmt.where(payment_internal_filter)
     if plan:
         payment_stmt = payment_stmt.where(models.User.subscription_plan == plan)
         refund_stmt = refund_stmt.where(models.User.subscription_plan == plan)
@@ -1113,6 +1134,7 @@ async def ai_cost_snapshot(
     persona: str | None = None,
     invoice_total_minor: int | None = None,
     invoice_reference: str | None = None,
+    include_internal: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     days = max(1, min(days, 365))
@@ -1131,7 +1153,12 @@ async def ai_cost_snapshot(
     load_start = min(display_start, month_start, baseline_start)
     pricing = _pricing_book()
 
-    all_entries = await _load_cost_entries(db, start=load_start, end=now)
+    all_entries = await _load_cost_entries(
+        db,
+        start=load_start,
+        end=now,
+        include_internal=include_internal,
+    )
     plan_entries = [
         entry
         for entry in all_entries
@@ -1143,7 +1170,11 @@ async def ai_cost_snapshot(
         if (not feature or entry.feature == feature) and (not persona or entry.persona == persona)
     ]
     revenue_user_day, revenue_plan_day = await _load_revenue(
-        db, start=load_start, end=now, plan=plan
+        db,
+        start=load_start,
+        end=now,
+        plan=plan,
+        include_internal=include_internal,
     )
 
     plan_cost_by_user_day: dict[tuple[str, str], float] = defaultdict(float)
@@ -1387,6 +1418,7 @@ async def ai_cost_snapshot(
     return {
         "period_days": days,
         "generated_at": now.isoformat(),
+        "cohort": await cohort_context(db, include_internal=include_internal),
         "filters": {"plan": plan, "feature": feature, "persona": persona},
         "estimated": True,
         "price_note": (

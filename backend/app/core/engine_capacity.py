@@ -26,6 +26,12 @@ COMPILE_POOL_DEFAULTS = {
     "buffer_containers": 2,
     "max_containers": 10,
     "scaledown_window": 120,
+    # Measured compile baseline (modal_latency_bench.py): Modal's implicit
+    # 0.125 CPU / 128 MiB request starves pdflatex and makes identical inputs
+    # take 1.2-21.1 s. Keep an explicit, operator-overridable request instead of
+    # inheriting platform defaults.
+    "cpu": 1.0,
+    "memory": 2048,
 }
 
 
@@ -117,8 +123,18 @@ def compile_pool_options(environment: Mapping[str, str] | None = None) -> dict:
     }
     if options["min_containers"] + options["buffer_containers"] > options["max_containers"]:
         raise ValueError("Compile warm minimum plus buffer exceeds the maximum")
-    if (values.get(prefix + "CPU") or "").strip():
-        options["cpu"] = _optional_float(values, prefix + "CPU", .25, 16)
+    options["cpu"] = (
+        _optional_float(values, prefix + "CPU", .25, 16)
+        if (values.get(prefix + "CPU") or "").strip()
+        else float(COMPILE_POOL_DEFAULTS["cpu"])
+    )
+    options["memory"] = _integer(
+        values,
+        prefix + "MEMORY",
+        int(COMPILE_POOL_DEFAULTS["memory"]),
+        128,
+        65536,
+    )
     region = _engine_region(values)
     if region:
         options["region"] = region

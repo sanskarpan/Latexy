@@ -110,6 +110,16 @@ The Analytics tab has an **Include test/internal accounts** toggle
 cohort only; requesting the internal cohort recomputes from base tables and
 labels `source="base_tables"`.
 
+The same toggle and predicate cover the growth tab's activation, retention,
+feature depth, dimension-filtered series, AI usage and AI cost endpoints. The
+signup funnel uses the identical account predicate, so activation and
+signup-conversion denominators cannot disagree. CSV/PDF exports accept
+`include_internal` on both the signed-request body and the stream query; the
+billing and user-cohort reports default to the live cohort, and every export
+records `include_test_accounts` plus `excluded_test_accounts` in its metadata.
+The operator audit report is intentionally not cohort-filtered because it
+contains admin actions, not user KPIs.
+
 ## Direct compiles
 
 `POST /compile` charges quota and now writes exactly one `compilations` row

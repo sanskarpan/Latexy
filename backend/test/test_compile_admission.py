@@ -213,6 +213,8 @@ async def test_snapshot_exposes_depth_in_flight_backlog_and_acquisitions(monkeyp
     assert snapshot["oldest_queue_wait_seconds"] == pytest.approx(3, abs=1)
     assert snapshot["acquisitions"] == {"warm": 3, "cold": 2}
     assert snapshot["pool"]["max_containers"] == 2
+    assert snapshot["pool"]["cpu"] == 1.0
+    assert snapshot["pool"]["memory"] == 2048
     assert snapshot["max_pending"] == 10
     assert "job" not in str(snapshot["acquisitions"]).lower()
 
@@ -281,7 +283,13 @@ async def test_over_capacity_submit_returns_typed_429_with_retry_after(
 
     assert response.status_code == 429
     assert response.headers["Retry-After"] == "12"
-    detail = response.json()["detail"]
+    assert response.headers["X-RateLimit-Limit"] == "18"
+    assert response.headers["X-RateLimit-Remaining"] == "0"
+    assert response.headers["X-RateLimit-Reset"] == "12"
+    assert response.headers["X-RateLimit-Window"] == "12"
+    body = response.json()
+    assert body["error"]["code"] == "rate_limited"
+    detail = body["detail"]
     assert detail["code"] == "compile_capacity_exceeded"
     assert detail["retry_after_seconds"] == 12
     assert detail["queue_depth"] == 18

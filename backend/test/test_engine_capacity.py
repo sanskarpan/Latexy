@@ -36,12 +36,16 @@ def test_compile_pool_defaults_are_explicit_and_bounded():
         "buffer_containers": 2,
         "max_containers": 10,
         "scaledown_window": 120,
+        "cpu": 1.0,
+        "memory": 2048,
     }
     assert compile_pool_options({}) == {
         "min_containers": 2,
         "buffer_containers": 2,
         "max_containers": 10,
         "scaledown_window": 120,
+        "cpu": 1.0,
+        "memory": 2048,
     }
 
 
@@ -52,6 +56,7 @@ def test_compile_pool_reads_environment_and_keeps_api_settings_separate():
         "MODAL_LATEX_MAX_CONTAINERS": "12",
         "MODAL_LATEX_SCALEDOWN_SECONDS": "300",
         "MODAL_LATEX_CPU": "2",
+        "MODAL_LATEX_MEMORY": "4096",
         "MODAL_ENGINE_REGION": "us-east",
     })
     assert options == {
@@ -60,6 +65,7 @@ def test_compile_pool_reads_environment_and_keeps_api_settings_separate():
         "max_containers": 12,
         "scaledown_window": 300,
         "cpu": 2.0,
+        "memory": 4096,
         "region": "us-east",
     }
     # API-prefixed values must not leak into compile worker capacity.
@@ -68,6 +74,8 @@ def test_compile_pool_reads_environment_and_keeps_api_settings_separate():
         "buffer_containers": 2,
         "max_containers": 10,
         "scaledown_window": 120,
+        "cpu": 1.0,
+        "memory": 2048,
     }
 
 
@@ -86,6 +94,8 @@ def test_latex_capacity_class_delegates_to_the_compile_pool():
     {"MODAL_LATEX_CPU": "nan"},
     {"MODAL_LATEX_CPU": "inf"},
     {"MODAL_LATEX_CPU": "0"},
+    {"MODAL_LATEX_MEMORY": "64"},
+    {"MODAL_LATEX_MEMORY": "unbounded"},
     {"MODAL_LATEX_SCALEDOWN_SECONDS": "1"},
     {"MODAL_ENGINE_REGION": "us-east\nprivate"},
 ])

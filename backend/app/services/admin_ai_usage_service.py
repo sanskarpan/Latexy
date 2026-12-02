@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..database import models
 from .admin_ai_cost_service import _float, _int, _stage_feature, _utc
 from .admin_ai_cost_service import _persona as _resume_persona
+from .analytics_definitions import cohort_context, exclude_internal_user
 from .credential_source import (
     credential_source_from_scope,
     platform_credential_scopes,
@@ -236,6 +237,7 @@ async def _load_optimization_events(
     plan: str | None,
     provider: str | None,
     model: str | None,
+    include_internal: bool = False,
 ) -> list[UsageEvent]:
     statement = (
         select(
@@ -259,6 +261,11 @@ async def _load_optimization_events(
             func.lower(func.coalesce(models.Optimization.provider, "")) != "checkpoint",
         )
     )
+    internal_filter = exclude_internal_user(
+        models.Optimization.user_id, include_internal=include_internal
+    )
+    if internal_filter is not None:
+        statement = statement.where(internal_filter)
     if plan:
         statement = statement.where(func.lower(models.User.subscription_plan) == plan)
     if provider:
@@ -307,6 +314,7 @@ async def _load_stage_events(
     plan: str | None,
     provider: str | None,
     model: str | None,
+    include_internal: bool = False,
 ) -> list[UsageEvent]:
     occurred_at = func.coalesce(
         models.ResumeOptimizationStage.completed_at,
@@ -341,6 +349,12 @@ async def _load_stage_events(
             occurred_at < end,
         )
     )
+    internal_filter = exclude_internal_user(
+        models.ResumeOptimizationRun.user_id,
+        include_internal=include_internal,
+    )
+    if internal_filter is not None:
+        statement = statement.where(internal_filter)
     if plan:
         statement = statement.where(func.lower(models.User.subscription_plan) == plan)
     if provider:
@@ -404,6 +418,7 @@ async def _run_reconciliation(
     model: str | None,
     persona: str | None,
     feature: str | None,
+    include_internal: bool = False,
 ) -> dict[str, Any]:
     statement = (
         select(
@@ -423,6 +438,12 @@ async def _run_reconciliation(
             models.ResumeOptimizationRun.created_at < end,
         )
     )
+    internal_filter = exclude_internal_user(
+        models.ResumeOptimizationRun.user_id,
+        include_internal=include_internal,
+    )
+    if internal_filter is not None:
+        statement = statement.where(internal_filter)
     if plan:
         statement = statement.where(func.lower(models.User.subscription_plan) == plan)
     if provider:
@@ -493,6 +514,7 @@ async def ai_usage_snapshot(
     provider: str | None = None,
     model: str | None = None,
     persona: str | None = None,
+    include_internal: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     now = _utc(now)
@@ -512,6 +534,7 @@ async def ai_usage_snapshot(
         plan=plan_filter,
         provider=provider_filter,
         model=model_filter,
+        include_internal=include_internal,
     )
     stage_events = await _load_stage_events(
         db,
@@ -520,6 +543,7 @@ async def ai_usage_snapshot(
         plan=plan_filter,
         provider=provider_filter,
         model=model_filter,
+        include_internal=include_internal,
     )
 
     events = [
@@ -620,6 +644,7 @@ async def ai_usage_snapshot(
         model=model_filter,
         persona=persona_filter,
         feature=feature_filter,
+        include_internal=include_internal,
     )
 
     return {
@@ -627,6 +652,7 @@ async def ai_usage_snapshot(
         "start_date": start_day.isoformat(),
         "end_date": end_day.isoformat(),
         "generated_at": now.isoformat(),
+        "cohort": await cohort_context(db, include_internal=include_internal),
         "filters": {
             "plan": plan_filter,
             "feature": feature_filter,

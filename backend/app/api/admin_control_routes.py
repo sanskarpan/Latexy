@@ -792,6 +792,7 @@ async def get_admin_ai_cost(
     persona: Optional[str] = Query(None, max_length=64),
     invoice_total_minor: Optional[int] = Query(None, ge=0, le=1_000_000_000),
     invoice_reference: Optional[str] = Query(None, max_length=120),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -803,6 +804,7 @@ async def get_admin_ai_cost(
         persona=persona,
         invoice_total_minor=invoice_total_minor,
         invoice_reference=invoice_reference,
+        include_internal=include_internal,
     )
 
 
@@ -812,13 +814,18 @@ async def get_admin_feature_depth(
     plan: Optional[str] = Query(None, max_length=50),
     cohort: Optional[str] = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
     signup_month: Optional[str] = Query(None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
     """Aggregate per-feature frequency, depth, and breadth."""
     try:
         return await admin_growth_service.feature_depth(
-            db, days=days, plan=plan, cohort=cohort or signup_month
+            db,
+            days=days,
+            plan=plan,
+            cohort=cohort or signup_month,
+            include_internal=include_internal,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -851,6 +858,7 @@ async def get_admin_ai_usage(
     provider: Optional[str] = Query(None, max_length=80),
     model: Optional[str] = Query(None, max_length=160),
     persona: Optional[str] = Query(None, max_length=64),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -862,6 +870,7 @@ async def get_admin_ai_usage(
         provider=provider,
         model=model,
         persona=persona,
+        include_internal=include_internal,
     )
 
 @router.get("/admin/analytics/timeseries")
@@ -877,12 +886,18 @@ async def get_admin_analytics_timeseries(
     ] = Query("events"),
     dimension: Optional[Literal["plan", "provider", "feature", "signup_cohort"]] = Query(None),
     value: Optional[str] = Query(None, max_length=120),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
     try:
         return await admin_growth_service.timeseries(
-            db, days=days, metric=metric, dimension=dimension, value=value
+            db,
+            days=days,
+            metric=metric,
+            dimension=dimension,
+            value=value,
+            include_internal=include_internal,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
