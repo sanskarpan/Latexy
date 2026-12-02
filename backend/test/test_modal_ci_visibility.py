@@ -223,10 +223,31 @@ def test_ci_lookup_fails_closed_after_bounded_invalid_results(
     )
 
     assert result.returncode != 0, name
-    assert len(calls) == 6, name
+    assert len(calls) == 7, name
     assert sleeps.splitlines() == ["5"] * 5, name
     assert "Refusing to deploy" in result.stderr
     assert "not-json" not in result.stdout + result.stderr
+
+
+def test_ci_lookup_falls_back_to_recent_runs_for_manual_dispatch(tmp_path):
+    empty = '{"workflow_runs":[]}'
+    recent_success = (
+        '{"workflow_runs":[{"head_sha":"'
+        + DEPLOY_SHA
+        + '","head_branch":"main","path":".github/workflows/ci.yml",'
+        '"conclusion":"success"}]}'
+    )
+    result, calls, sleeps = _run_validator(
+        tmp_path,
+        {attempt: empty for attempt in range(1, 7)},
+        last_payload=recent_success,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert len(calls) == 7
+    assert calls[-1].endswith("actions/runs?per_page=100")
+    assert sleeps.splitlines() == ["5"] * 5
+    assert "DEPLOY_SHA=" + DEPLOY_SHA in (tmp_path / "github-env").read_text()
 
 
 def test_ancestry_rejection_precedes_ci_lookup(tmp_path):
