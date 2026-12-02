@@ -173,6 +173,39 @@ class TestCollector:
         assert payload["spans"][0]["name"] == "pdflatex_pass"
         assert payload["pdflatex_passes"] == 2
 
+    def test_terminal_metrics_aggregate_fixed_spans_only(self):
+        collector = CompileSpanCollector().bind()
+        try:
+            compile_spans.record("r2_put", 0.010, object_kind="pdf", source="secret")
+            compile_spans.record("r2_put", 0.005, object_kind="manifest")
+            compile_spans.record("finalize_durable_commit", 0.020)
+            collector.set_context("pdflatex_passes", 2)
+            metrics = compile_spans.terminal_metrics()
+        finally:
+            collector.unbind()
+        assert metrics["stage_timings"] == {
+            "finalize_durable_commit": 20.0,
+            "r2_put": 15.0,
+        }
+        assert metrics["stage_span_count"] == 3
+        assert metrics["pdflatex_passes"] == 2
+        assert "secret" not in json.dumps(metrics)
+
+    def test_terminal_event_carries_stage_timings(self):
+        collector = CompileSpanCollector().bind()
+        try:
+            compile_spans.record("finalization_total", 0.25)
+            collector.set_context("pdflatex_passes", 2)
+            with patch("app.workers.latex_worker.publish_event", return_value="1-0") as publish:
+                assert lw._publish_terminal_event("job-1", "job.completed", {"percent": 100}) == "1-0"
+            payload = publish.call_args.args[2]
+        finally:
+            collector.unbind()
+        assert payload["percent"] == 100
+        assert payload["stage_timings"] == {"finalization_total": 250.0}
+        assert payload["stage_span_count"] == 1
+        assert payload["pdflatex_passes"] == 2
+
 
 class TestCompileTaskSpans:
     def test_success_emits_stage_spans(self):

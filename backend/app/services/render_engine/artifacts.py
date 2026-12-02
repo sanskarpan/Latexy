@@ -220,6 +220,7 @@ def bind_manifest(
     redis_client: Any, job_id: str, request: dict[str, Any], pdf: ObjectRef,
     synctex: ObjectRef | None = None, geometry: ObjectRef | None = None,
     page_count: int | None = None,
+    fresh_keys: set[str] | frozenset[str] | None = None,
 ) -> RenderManifest | None:
     from ...workers.event_publisher import publish_event
     from ...workers.job_lifecycle import current_owner, current_owner_epoch, write_owned_artifacts
@@ -265,7 +266,7 @@ def bind_manifest(
     from .retention import register_manifest
 
     with engine_span("artifact_storage"):
-        registered = asyncio.run(register_manifest(manifest))
+        registered = asyncio.run(register_manifest(manifest, fresh_keys=fresh_keys))
     if not registered:
         return None
     entries = {f"latexy:job:{job_id}:artifact": encoded.decode("utf-8")}
@@ -332,7 +333,15 @@ def persist_render(
     if geometry_data is not None:
         with engine_span("artifact_storage"):
             geometry = _put(scope, "geometry", geometry_data, "application/json")
-    return bind_manifest(redis_client, job_id, request, pdf, synctex, geometry, page_count=page_count)
+    fresh_keys = {pdf.key}
+    if synctex is not None:
+        fresh_keys.add(synctex.key)
+    if geometry is not None:
+        fresh_keys.add(geometry.key)
+    return bind_manifest(
+        redis_client, job_id, request, pdf, synctex, geometry,
+        page_count=page_count, fresh_keys=fresh_keys,
+    )
 
 
 def restore_render(redis_client: Any, job_id: str, request: dict[str, Any], raw: str | bytes) -> tuple[RenderManifest, bytes] | None:
@@ -350,6 +359,7 @@ def restore_render(redis_client: Any, job_id: str, request: dict[str, Any], raw:
     if not data.startswith(b"%PDF-"):
         raise ValueError("invalid cached PDF")
     geometry = None
+    fresh_geometry_key: str | None = None
     # Geometry identifies semantic nodes from a particular document revision;
     # matching PDF bytes alone does not authorize reusing those node IDs.
     if (old.source_sha256 == sha256(request["source"])
@@ -377,11 +387,16 @@ def restore_render(redis_client: Any, job_id: str, request: dict[str, Any], raw:
                     encoded = canonical_json(projected)
                     if len(encoded) <= MAX_GEOMETRY_BYTES:
                         geometry = _put(old.owner_scope_sha256, "geometry", encoded, "application/json")
+                        fresh_geometry_key = geometry.key
         except SoftTimeLimitExceeded:
             raise
         except Exception:
             geometry = None
-    new = bind_manifest(redis_client, job_id, request, old.pdf, old.synctex, geometry, old.page_count)
+            fresh_geometry_key = None
+    new = bind_manifest(
+        redis_client, job_id, request, old.pdf, old.synctex, geometry, old.page_count,
+        fresh_keys={fresh_geometry_key} if fresh_geometry_key else None,
+    )
     return (new, data) if new else None
 
 

@@ -118,7 +118,7 @@ class JsonFormatter(logging.Formatter):
             # Compile stage spans (#2337). The list/dict is bounded by
             # compile_spans before it reaches the logger.
             "spans", "span_count", "submit_to_terminal_seconds", "pdflatex_passes",
-            "cache_hit",
+            "cache_hit", "modal_cpu_millicores", "modal_memory_mib",
         ):
             value = getattr(record, key, None)
             if value is not None:

@@ -27,7 +27,7 @@ def owned(monkeypatch):
     monkeypatch.setattr(job_lifecycle, "write_owned_artifacts", lambda *args: True)
     monkeypatch.setattr(event_publisher, "publish_event", lambda job, event, payload: events.append((event, payload)))
     from app.services.render_engine import retention
-    async def registered(_):
+    async def registered(_, fresh_keys=None):
         return True
     monkeypatch.setattr(retention, "register_manifest", registered)
     yield redis, events

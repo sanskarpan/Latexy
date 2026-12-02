@@ -213,6 +213,8 @@ async def test_snapshot_exposes_depth_in_flight_backlog_and_acquisitions(monkeyp
     assert snapshot["oldest_queue_wait_seconds"] == pytest.approx(3, abs=1)
     assert snapshot["acquisitions"] == {"warm": 3, "cold": 2}
     assert snapshot["pool"]["max_containers"] == 2
+    assert snapshot["pool"]["cpu_cores"] == 1.0
+    assert snapshot["pool"]["memory_mib"] == 2048
     assert snapshot["max_pending"] == 10
     assert "job" not in str(snapshot["acquisitions"]).lower()
 
@@ -524,5 +526,7 @@ async def test_jobs_health_reports_compile_capacity_without_source_or_user_data(
     assert capacity["spawn_backlog"] == 4
     assert capacity["acquisitions"] == {"warm": 3, "cold": 2}
     assert capacity["pool"]["max_containers"] == 2
+    assert capacity["pool"]["cpu_cores"] == 1.0
+    assert capacity["pool"]["memory_mib"] == 2048
     assert "latex_content" not in response.text
     assert "waiting-" not in response.text
