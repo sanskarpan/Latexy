@@ -49,6 +49,7 @@ from ..services.compile_admission import (
     reserve_compile_admission_async,
 )
 from ..services.compile_complexity import count_sections
+from ..services.compile_error_taxonomy import classify_compile_error
 from ..services.cover_letter_signature_service import (
     InvalidSignatureImage,
     validate_embedded_signature,
@@ -473,6 +474,14 @@ def _terminal_error_fields(result_data: Dict[str, Any]) -> Dict[str, Any]:
     )
     if not isinstance(error_message, str) or not error_message:
         error_message = None
+    if error_class is None:
+        # Legacy worker failure payloads can carry only bounded error text.
+        # Classify it here so failed job results still expose a typed class.
+        error_class = classify_compile_error(
+            error_message,
+            error_code=error_code,
+            terminal_result=result_data,
+        )
     retryable = result_data.get("retryable")
     if not isinstance(retryable, bool):
         retryable = None
