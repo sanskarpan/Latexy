@@ -35,6 +35,7 @@ class ExportCreateRequest(BaseModel):
     role: Optional[str] = Field(default=None, max_length=20)
     action: Optional[str] = Field(default=None, max_length=120)
     target_type: Optional[str] = Field(default=None, max_length=50)
+    include_internal: bool = False
 
 
 class DigestConfigInput(BaseModel):
@@ -103,6 +104,7 @@ def _spec_from_payload(
     start_date: Optional[date],
     end_date: Optional[date],
     filters: dict[str, str],
+    include_internal: bool = False,
 ) -> exports.ExportSpec:
     return exports.normalize_spec(
         report=report,
@@ -111,6 +113,7 @@ def _spec_from_payload(
         start_date=start_date,
         end_date=end_date,
         filters=filters,
+        include_internal=include_internal,
     )
 
 
@@ -203,6 +206,7 @@ async def get_admin_exports(
     role: Optional[str] = Query(None, max_length=20),
     action: Optional[str] = Query(None, max_length=120),
     target_type: Optional[str] = Query(None, max_length=50),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     actor: AdminActor = Depends(require_admin_actor),
 ) -> Any:
@@ -225,6 +229,7 @@ async def get_admin_exports(
                     action=action,
                     target_type=target_type,
                 ),
+                include_internal=include_internal,
             )
             return await _build_download(db, actor=actor, spec=spec, request=request)
         except exports.AdminExportError as exc:
@@ -301,6 +306,7 @@ async def create_admin_export(
             start_date=body.start_date,
             end_date=body.end_date,
             filters=_filters_from_body(body),
+            include_internal=body.include_internal,
         )
         prepared = await exports.prepare_report(db, spec)
         token, expires_at, export_id = exports.issue_export_token(spec, actor_user_id=actor.user_id)
@@ -354,6 +360,7 @@ async def stream_admin_export(
     role: Optional[str] = Query(None, max_length=20),
     action: Optional[str] = Query(None, max_length=120),
     target_type: Optional[str] = Query(None, max_length=50),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     actor: AdminActor = Depends(require_admin_actor),
 ) -> Response:
@@ -375,6 +382,7 @@ async def stream_admin_export(
                 action=action,
                 target_type=target_type,
             ),
+            include_internal=include_internal,
         )
         return await _build_download(db, actor=actor, spec=spec, request=request)
     except exports.AdminExportError as exc:

@@ -39,7 +39,7 @@ from ..core.config import PLAN_FAMILY_ALIASES, resolve_plan_family, settings
 from ..core.redis import get_redis_client
 from ..database import models
 from .admin_audit_service import AdminActor, record_admin_audit
-from .analytics_definitions import exclude_internal_user
+from .analytics_definitions import cohort_context, exclude_internal_user
 from .email_service import email_service
 
 AdminAuditLog = models.AdminAuditLog
@@ -158,6 +158,7 @@ class ExportSpec:
     start_date: date
     end_date: date
     filters: dict[str, str]
+    include_internal: bool = False
 
     @property
     def row_cap(self) -> int:
@@ -195,6 +196,7 @@ class PreparedReport:
     truncated: bool
     notes: list[str]
     operator_audit: bool = False
+    cohort: dict[str, Any] | None = None
 
     def metadata_rows(self) -> list[list[Any]]:
         return [
@@ -212,6 +214,16 @@ class PreparedReport:
             ["#meta", "suppressed", "true" if self.suppressed else "false"],
             ["#meta", "truncated", "true" if self.truncated else "false"],
             ["#meta", "operator_audit", "true" if self.operator_audit else "false"],
+            [
+                "#meta",
+                "include_test_accounts",
+                "true" if self.spec.include_internal else "false",
+            ],
+            [
+                "#meta",
+                "excluded_test_accounts",
+                str((self.cohort or {}).get("excluded_test_accounts", 0)),
+            ],
         ]
 
 
@@ -378,6 +390,7 @@ def normalize_spec(
     start_date: date | str | None = None,
     end_date: date | str | None = None,
     filters: Mapping[str, Any] | None = None,
+    include_internal: bool = False,
 ) -> ExportSpec:
     """Validate report, format, range and filters in one place."""
     canonical_report = REPORT_ALIASES.get(str(report).strip().lower(), str(report).strip().lower())
@@ -395,6 +408,7 @@ def normalize_spec(
         start_date=start_day,
         end_date=end_day,
         filters=normalized,
+        include_internal=bool(include_internal),
     )
 
 
@@ -495,13 +509,18 @@ async def _metric(
 
 async def _build_overview(db: AsyncSession, spec: ExportSpec, generated_at: datetime) -> PreparedReport:
     conditions: list[Any] = []
-    user_conditions: list[Any] = [User.is_test_account.is_(False)]
+    cohort = await cohort_context(db, include_internal=spec.include_internal)
+    user_conditions: list[Any] = []
+    if not spec.include_internal:
+        user_conditions.append(User.is_test_account.is_(False))
     compilation_cohort = exclude_internal_user(
-        Compilation.user_id, include_internal=False
+        Compilation.user_id, include_internal=spec.include_internal
     )
-    resume_cohort = exclude_internal_user(Resume.user_id, include_internal=False)
+    resume_cohort = exclude_internal_user(
+        Resume.user_id, include_internal=spec.include_internal
+    )
     optimization_cohort = exclude_internal_user(
-        Optimization.user_id, include_internal=False
+        Optimization.user_id, include_internal=spec.include_internal
     )
     resume_conditions = [c for c in (resume_cohort,) if c is not None]
     optimization_conditions = [
@@ -615,11 +634,18 @@ async def _build_overview(db: AsyncSession, spec: ExportSpec, generated_at: date
         suppressed=suppressed,
         truncated=False,
         notes=_overview_notes() + ([f"{hidden} metrics hidden under the five-user rule."] if hidden else []),
+        cohort=cohort,
     )
 
 
 async def _build_billing(db: AsyncSession, spec: ExportSpec, generated_at: datetime) -> PreparedReport:
+    cohort = await cohort_context(db, include_internal=spec.include_internal)
     subscription_conditions: list[Any] = []
+    subscription_cohort = exclude_internal_user(
+        Subscription.user_id, include_internal=spec.include_internal
+    )
+    if subscription_cohort is not None:
+        subscription_conditions.append(subscription_cohort)
     if "plan" in spec.filters:
         subscription_conditions.append(Subscription.plan_id == spec.filters["plan"])
     if "status" in spec.filters:
@@ -644,6 +670,11 @@ async def _build_billing(db: AsyncSession, spec: ExportSpec, generated_at: datet
     ).all()
 
     payment_conditions: list[Any] = []
+    payment_cohort = exclude_internal_user(
+        Payment.user_id, include_internal=spec.include_internal
+    )
+    if payment_cohort is not None:
+        payment_conditions.append(payment_cohort)
     if "status" in spec.filters:
         payment_conditions.append(Payment.status == spec.filters["status"])
     payment_stmt = (
@@ -719,11 +750,15 @@ async def _build_billing(db: AsyncSession, spec: ExportSpec, generated_at: datet
         suppressed=suppressed,
         truncated=False,
         notes=_billing_notes() + ([f"{hidden} cohorts hidden under the five-user rule."] if hidden else []),
+        cohort=cohort,
     )
 
 
 async def _build_users(db: AsyncSession, spec: ExportSpec, generated_at: datetime) -> PreparedReport:
+    cohort = await cohort_context(db, include_internal=spec.include_internal)
     conditions: list[Any] = []
+    if not spec.include_internal:
+        conditions.append(User.is_test_account.is_(False))
     if "role" in spec.filters:
         conditions.append(User.role == spec.filters["role"])
     if "plan" in spec.filters:
@@ -776,6 +811,7 @@ async def _build_users(db: AsyncSession, spec: ExportSpec, generated_at: datetim
         suppressed=suppressed,
         truncated=False,
         notes=_users_notes() + ([f"{hidden} cohorts hidden under the five-user rule."] if hidden else []),
+        cohort=cohort,
     )
 
 
@@ -957,6 +993,8 @@ def report_metadata_payload(prepared: PreparedReport) -> dict[str, Any]:
             "days": prepared.spec.days,
         },
         "filters": dict(prepared.spec.filters),
+        "include_test_accounts": bool(prepared.spec.include_internal),
+        "cohort": dict(prepared.cohort or {}),
         "row_cap": prepared.spec.row_cap,
         "row_count": prepared.row_count,
         "minimum_users": MIN_GROUP_USERS,
@@ -1106,6 +1144,7 @@ def issue_export_token(
         "start": spec.start_date.isoformat(),
         "end": spec.end_date.isoformat(),
         "filters": dict(spec.filters),
+        "internal": bool(spec.include_internal),
         "iat": int(issued_at.timestamp()),
         "exp": int(expires_at.timestamp()),
         "nonce": uuid.uuid4().hex,
@@ -1151,6 +1190,7 @@ def validate_export_token(
             start_date=date.fromisoformat(str(payload.get("start"))),
             end_date=date.fromisoformat(str(payload.get("end"))),
             filters=filters,
+            include_internal=bool(payload.get("internal", False)),
         )
     except (AdminExportValidationError, TypeError, ValueError):
         raise AdminExportForbidden("Invalid or expired export download") from None
@@ -1214,6 +1254,7 @@ async def record_export_event(
             "format": spec.format,
             "range": spec.range_payload(),
             "filters": dict(spec.filters),
+            "include_test_accounts": bool(spec.include_internal),
             "row_count": int(row_count),
             "row_cap": spec.row_cap,
             "schema_version": REPORT_SCHEMA_VERSION,

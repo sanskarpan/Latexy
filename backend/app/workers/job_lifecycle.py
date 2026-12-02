@@ -113,6 +113,7 @@ if status == 'running' and lease > now and owner ~= ARGV[1] then return 0 end
 local epoch = tonumber(redis.call('HGET', KEYS[1], 'epoch') or '0') + 1
 redis.call('HSET', KEYS[1], 'status', 'running', 'owner', ARGV[1],
   'started_at', redis.call('HGET', KEYS[1], 'started_at') or now,
+  'claimed_at', now,
   'updated_at', now, 'lease_until', now + tonumber(ARGV[2]), 'epoch', epoch)
 redis.call('EXPIRE', KEYS[1], ARGV[3])
 return 1

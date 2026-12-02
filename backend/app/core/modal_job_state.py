@@ -32,6 +32,18 @@ COUNTER_TTL_SECONDS = 7 * 86400
 # A spawn that never starts within this window is reported as stale instead of
 # being silently treated as normal queue depth.
 PENDING_STALE_SECONDS = 900
+LIFECYCLE_TTL_SECONDS = 40 * 86400
+
+# Boot is distinct from the worker claim: Modal has started executing the
+# function, but the task has not necessarily acquired the durable lifecycle yet.
+_MARK_BOOTED_SCRIPT = """
+if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+local clock = redis.call('TIME')
+local now = tonumber(clock[1]) + tonumber(clock[2]) / 1000000
+local created = redis.call('HSETNX', KEYS[1], 'booted_at', now)
+if created == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+return 1
+"""
 
 _client_lock = threading.Lock()
 _sync_client = None
@@ -134,6 +146,14 @@ def mark_started(job_id: str) -> None:
         pipeline.incr(STARTED_TOTAL_KEY)
         pipeline.expire(STARTED_TOTAL_KEY, COUNTER_TTL_SECONDS)
         pipeline.execute()
+        # Only stamp an existing dispatch lifecycle; a legacy/direct invocation
+        # must not create an ownerless lifecycle record just to carry telemetry.
+        client.eval(
+            _MARK_BOOTED_SCRIPT,
+            1,
+            f"latexy:job:{job}:lifecycle",
+            LIFECYCLE_TTL_SECONDS,
+        )
     except Exception as exc:  # noqa: BLE001
         logger.debug(
             "Modal start telemetry write failed",

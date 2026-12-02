@@ -117,6 +117,13 @@ Status: Phase 1 implementation (billing/webhook control room, User 360, audit).
   age, and cumulative enqueue/completion totals. They never store job payloads,
   task arguments, document content or broker credentials. Samples are pruned
   after 24 hours, and the admin queue endpoint requires an admin actor.
+- The compile worker requests an explicit, operator-overridable resource floor
+  (`MODAL_LATEX_CPU`, default 1.0; `MODAL_LATEX_MEMORY`, default 2048 MiB) rather
+  than inheriting Modal's smaller implicit default. `/jobs/health` exposes the
+  applied pool values under `compile_capacity.pool`, alongside the pending Modal
+  spawn backlog. `GET /jobs/{job_id}/state` exposes separate queue, Modal spawn,
+  boot and worker-claim timestamps/durations in `timing`; the values come only
+  from the existing bounded lifecycle and spawn metadata.
 - Attention rows are read-only. Nothing in the queue auto-retries, refunds,
   cancels or acknowledges a provider event. Custom-domain and certificate
   expiry inside 30 days is actionable; null metadata is reported as `unknown`

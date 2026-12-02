@@ -27,7 +27,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.logging import get_logger
 from ..database import models
-from .analytics_definitions import utc_day_window
+from .analytics_definitions import (
+    cohort_context,
+    exclude_internal_user,
+    utc_day_window,
+)
 from .posthog_service import posthog_service
 
 logger = get_logger(__name__)
@@ -367,6 +371,7 @@ async def signup_funnel(
     days: int = 30,
     plan: str | None = None,
     provider: str | None = None,
+    include_internal: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Build the provider-segmented signup funnel for the selected period."""
@@ -384,6 +389,11 @@ async def signup_funnel(
         User.auth_provider,
         User.subscription_plan,
     ).where(User.created_at >= start, User.created_at < end)
+    internal_filter = exclude_internal_user(
+        User.id, include_internal=include_internal
+    )
+    if internal_filter is not None:
+        stmt = stmt.where(internal_filter)
     if plan:
         stmt = stmt.where(User.subscription_plan == plan)
     user_rows = (await db.execute(stmt)).all()
@@ -572,6 +582,7 @@ async def signup_funnel(
 
     return {
         "period_days": period_days,
+        "cohort": await cohort_context(db, include_internal=include_internal),
         "cohort_size": completed,
         "steps": steps,
         "started": started_total,
