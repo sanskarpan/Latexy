@@ -170,6 +170,53 @@ def test_geometry_overlaps_binary_uploads(tmp_path, monkeypatch):
     assert result == "bound"
 
 
+def test_persist_render_marks_fresh_uploads_for_head_skip(tmp_path, monkeypatch):
+    (tmp_path / "resume.pdf").write_bytes(b"%PDF-1.4 fresh")
+    captured: dict = {}
+
+    def put_binaries(scope, pdf_bytes, synctex_bytes):
+        return (
+            artifacts.ObjectRef(
+                key=artifacts.binary_key(scope, artifacts.sha256(pdf_bytes), "pdf"),
+                sha256=artifacts.sha256(pdf_bytes),
+                size=len(pdf_bytes),
+                media_type="application/pdf",
+            ),
+            None,
+        )
+
+    def bind_manifest_capture(*args, **kwargs):
+        captured.update(kwargs)
+        return "bound"
+
+    request = {
+        "source": "raw source",
+        "render_source": "raw source",
+        "settings": {},
+        "owner_scope": "user:one",
+        "compiler": "pdflatex",
+        "engine_fingerprint": "test",
+    }
+    monkeypatch.setattr(artifacts, "_put_render_binaries", put_binaries)
+    monkeypatch.setattr(artifacts, "bind_manifest", bind_manifest_capture)
+    monkeypatch.setattr(artifacts.storage_service, "upload_immutable_bytes", lambda *a, **k: None)
+
+    from app.workers import job_lifecycle
+
+    monkeypatch.setattr(job_lifecycle, "write_owned_artifacts", lambda *a, **k: True)
+    job_lifecycle.set_current_capability("job", "owner", 1)
+    try:
+        result = artifacts.persist_render(
+            MagicMock(), "job", tmp_path, request, b"%PDF-1.4 fresh", page_count=1
+        )
+    finally:
+        job_lifecycle.clear_current_owner("job")
+
+    assert result == "bound"
+    pdf_ref = put_binaries(artifacts.sha256("user:one"), b"%PDF-1.4 fresh", None)[0]
+    assert captured["fresh_keys"] == {pdf_ref.key}
+
+
 def test_manifest_registration_heads_only_binary_objects():
     from app.services.render_engine.artifacts import parse_manifest
 
@@ -210,5 +257,37 @@ def test_manifest_registration_heads_only_binary_objects():
     manifest = parse_manifest(raw)
     checks = retention.registration_object_checks(manifest)
     assert checks == [(manifest.pdf.key, manifest.pdf.size)]
+    assert retention.registration_object_checks(manifest, {manifest.pdf.key}) == []
     manifest_key = retention.manifest_key(manifest.owner_scope_sha256, manifest.artifact_id)
     assert all(key != manifest_key for key, _ in checks)
+
+
+def test_storage_database_marker_is_written_once_per_process(monkeypatch):
+    writes = []
+    monkeypatch.setattr(retention, "_marker_written", None)
+    monkeypatch.setattr(
+        retention.storage_service,
+        "upload_immutable_bytes",
+        lambda *args, **kwargs: writes.append(args),
+    )
+    retention.ensure_storage_database()
+    retention.ensure_storage_database()
+    assert len(writes) == 1
+
+
+def test_storage_database_marker_retries_after_failure(monkeypatch):
+    writes = []
+    attempts = {"count": 0}
+
+    def upload(*args, **kwargs):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise OSError("storage unavailable")
+        writes.append(args)
+
+    monkeypatch.setattr(retention, "_marker_written", None)
+    monkeypatch.setattr(retention.storage_service, "upload_immutable_bytes", upload)
+    with pytest.raises(OSError):
+        retention.ensure_storage_database()
+    retention.ensure_storage_database()
+    assert len(writes) == 1

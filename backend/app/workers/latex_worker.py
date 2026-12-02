@@ -746,8 +746,13 @@ def _persist_output_and_extract(
 
 def _publish_terminal_event(job_id: str, event_type: str, payload: Dict[str, Any]) -> str:
     """Publish exactly one terminal event and record its own publish span."""
+    enriched = dict(payload)
+    # Per-job stage timings are additive terminal-event metadata (#2310). The
+    # durable result/row never contains them; only the event stream does.
+    for key, value in compile_spans.terminal_metrics().items():
+        enriched.setdefault(key, value)
     with compile_spans.span("terminal_publish", event=event_type) as span:
-        entry_id = publish_event(job_id, event_type, payload)
+        entry_id = publish_event(job_id, event_type, enriched)
         span.set("accepted", bool(entry_id))
     return entry_id
 
@@ -1117,86 +1122,118 @@ def commit_latex_finalization(
                 await session.connection()
 
         try:
-            # First acquire and release the authority lock. This preflight
-            # prevents cancellation/replacement from causing an upload, while
-            # keeping object storage outside any DB row lock.
-            async with factory() as session:
-                await _open(session, "preflight")
-                with compile_spans.span("finalize_authority_lock_wait", stage="preflight"):
-                    existing = await session.scalar(
-                        select(JobFinalization)
-                        .where(JobFinalization.job_id == job_id)
-                        .with_for_update()
-                    )
-                if existing is not None and existing.state == "completed":
-                    canonical = existing.result_payload if isinstance(existing.result_payload, dict) else None
-                    await session.rollback()
-                    return LatexFinalizationResult(True, canonical, replayed=True, terminal_status="completed")
-                if existing is not None and existing.state in {"cancelled", "failed", "fenced"}:
-                    canonical = existing.result_payload if isinstance(existing.result_payload, dict) else None
-                    terminal_status = "cancelled" if existing.state == "cancelled" else "failed"
-                    await session.rollback()
-                    return LatexFinalizationResult(
-                        False,
-                        canonical,
-                        terminal_status=terminal_status,
-                    )
-                if existing is None:
-                    await session.rollback()
-                    return LatexFinalizationResult(False, terminal_status="failed")
-                with compile_spans.span("finalize_query", query="authorization"):
-                    authorized = await session.scalar(
-                        select(JobFinalization.id).where(
-                            JobFinalization.job_id == job_id,
-                            JobFinalization.owner_token == lifecycle_owner,
-                            JobFinalization.owner_epoch == owner_epoch,
-                            JobFinalization.cancel_requested.is_(False),
-                            JobFinalization.lease_expires_at.is_not(None),
-                            JobFinalization.lease_expires_at > func.clock_timestamp(),
-                        )
-                    )
-                if existing is not None and authorized is None:
-                    outcome = await commit_success(
-                        session,
-                        job_id=job_id,
-                        owner_token=lifecycle_owner,
-                        owner_epoch=owner_epoch,
-                        result_payload=result_payload,
-                    )
-                    if outcome is FinalizationOutcome.BUSY:
-                        await session.rollback()
-                        return LatexFinalizationResult(False, terminal_status="failed")
-                    row = await session.scalar(
-                        select(JobFinalization).where(JobFinalization.job_id == job_id)
-                    )
-                    canonical = row.result_payload if row is not None and isinstance(row.result_payload, dict) else None
-                    if outcome in {
-                        FinalizationOutcome.ACCEPTED,
-                        FinalizationOutcome.ALREADY_COMPLETED,
-                        FinalizationOutcome.FAILED,
-                        FinalizationOutcome.FENCED,
-                    }:
-                        await session.commit()
-                    else:
-                        await session.rollback()
-                    return LatexFinalizationResult(
-                        False,
-                        canonical,
-                        terminal_status="cancelled" if outcome is FinalizationOutcome.CANCELLED else "failed",
-                    )
+            # Resolve the stage-A manifest before opening a DB session. It was
+            # uploaded and registered already, so no storage write is needed;
+            # that makes the preflight transaction (whose only purpose is to
+            # avoid uploading for a cancelled/replaced owner) unnecessary.
+            # The commit transaction below still rechecks the full authority.
+            manifest = None
+            manifest_mismatch = False
+            if result_payload.get("artifact") is not None:
+                try:
+                    from ..services.render_engine.artifacts import get_job_manifest, sha256
 
-                with compile_spans.span("finalize_query", query="compilation_exists"):
-                    has_compilation = bool(
-                        await session.scalar(
-                            select(Compilation.id).where(Compilation.job_id == job_id)
-                        )
-                    )
-                await session.rollback()
+                    candidate = get_job_manifest(get_worker_redis(), job_id)
+                    if candidate is not None:
+                        if (candidate.owner_token_sha256 != sha256(lifecycle_owner)
+                                or candidate.owner_epoch != owner_epoch
+                                or candidate.pdf.sha256 != sha256(pdf_bytes)
+                                or candidate.pdf.size != len(pdf_bytes)):
+                            raise ValueError("render finalization artifact mismatch")
+                        manifest = candidate
+                except SoftTimeLimitExceeded:
+                    raise
+                except Exception:
+                    manifest_mismatch = True
 
             pdf_path = pdf_sha256 = None
             render_manifest = None
             pdf_size = None
-            if has_compilation or result_payload.get("artifact") is not None:
+            if manifest is not None:
+                pdf_path, pdf_sha256 = manifest.pdf.key, manifest.pdf.sha256
+                render_manifest = manifest.model_dump()
+                pdf_size = len(pdf_bytes)
+                has_compilation = True
+            else:
+                # First acquire and release the authority lock. This preflight
+                # prevents cancellation/replacement from causing an upload, while
+                # keeping object storage outside any DB row lock. Only the
+                # legacy/no-manifest path still uploads bytes, so only it pays
+                # for this extra connection and transaction.
+                async with factory() as session:
+                    await _open(session, "preflight")
+                    with compile_spans.span("finalize_authority_lock_wait", stage="preflight"):
+                        existing = await session.scalar(
+                            select(JobFinalization)
+                            .where(JobFinalization.job_id == job_id)
+                            .with_for_update()
+                        )
+                    if existing is not None and existing.state == "completed":
+                        canonical = existing.result_payload if isinstance(existing.result_payload, dict) else None
+                        await session.rollback()
+                        return LatexFinalizationResult(True, canonical, replayed=True, terminal_status="completed")
+                    if existing is not None and existing.state in {"cancelled", "failed", "fenced"}:
+                        canonical = existing.result_payload if isinstance(existing.result_payload, dict) else None
+                        terminal_status = "cancelled" if existing.state == "cancelled" else "failed"
+                        await session.rollback()
+                        return LatexFinalizationResult(
+                            False,
+                            canonical,
+                            terminal_status=terminal_status,
+                        )
+                    if existing is None:
+                        await session.rollback()
+                        return LatexFinalizationResult(False, terminal_status="failed")
+                    with compile_spans.span("finalize_query", query="authorization"):
+                        authorized = await session.scalar(
+                            select(JobFinalization.id).where(
+                                JobFinalization.job_id == job_id,
+                                JobFinalization.owner_token == lifecycle_owner,
+                                JobFinalization.owner_epoch == owner_epoch,
+                                JobFinalization.cancel_requested.is_(False),
+                                JobFinalization.lease_expires_at.is_not(None),
+                                JobFinalization.lease_expires_at > func.clock_timestamp(),
+                            )
+                        )
+                    if existing is not None and authorized is None:
+                        outcome = await commit_success(
+                            session,
+                            job_id=job_id,
+                            owner_token=lifecycle_owner,
+                            owner_epoch=owner_epoch,
+                            result_payload=result_payload,
+                        )
+                        if outcome is FinalizationOutcome.BUSY:
+                            await session.rollback()
+                            return LatexFinalizationResult(False, terminal_status="failed")
+                        row = await session.scalar(
+                            select(JobFinalization).where(JobFinalization.job_id == job_id)
+                        )
+                        canonical = row.result_payload if row is not None and isinstance(row.result_payload, dict) else None
+                        if outcome in {
+                            FinalizationOutcome.ACCEPTED,
+                            FinalizationOutcome.ALREADY_COMPLETED,
+                            FinalizationOutcome.FAILED,
+                            FinalizationOutcome.FENCED,
+                        }:
+                            await session.commit()
+                        else:
+                            await session.rollback()
+                        return LatexFinalizationResult(
+                            False,
+                            canonical,
+                            terminal_status="cancelled" if outcome is FinalizationOutcome.CANCELLED else "failed",
+                        )
+
+                    with compile_spans.span("finalize_query", query="compilation_exists"):
+                        has_compilation = bool(
+                            await session.scalar(
+                                select(Compilation.id).where(Compilation.job_id == job_id)
+                            )
+                        )
+                    await session.rollback()
+
+            if manifest is None and (has_compilation or result_payload.get("artifact") is not None):
                 failure_message = "Compiled PDF could not be durably stored"
 
                 async def _record_storage_failure(session):
@@ -1269,7 +1306,7 @@ def commit_latex_finalization(
                         await session.rollback()
                     return LatexFinalizationResult(False, canonical, terminal_status=terminal_status)
 
-                if not pdf_bytes:
+                if manifest_mismatch or not pdf_bytes:
                     async with factory() as failure_session:
                         await _open(failure_session, "storage_failure")
                         return await _record_storage_failure(failure_session)
@@ -1279,15 +1316,15 @@ def commit_latex_finalization(
                     # never upload a legacy 40-day guest object.
                     from ..services.render_engine.artifacts import get_job_manifest, sha256
 
-                    manifest = get_job_manifest(get_worker_redis(), job_id)
-                    if manifest is not None:
-                        if (manifest.owner_token_sha256 != sha256(lifecycle_owner)
-                                or manifest.owner_epoch != owner_epoch
-                                or manifest.pdf.sha256 != sha256(pdf_bytes)
-                                or manifest.pdf.size != len(pdf_bytes)):
+                    late_manifest = get_job_manifest(get_worker_redis(), job_id)
+                    if late_manifest is not None:
+                        if (late_manifest.owner_token_sha256 != sha256(lifecycle_owner)
+                                or late_manifest.owner_epoch != owner_epoch
+                                or late_manifest.pdf.sha256 != sha256(pdf_bytes)
+                                or late_manifest.pdf.size != len(pdf_bytes)):
                             raise ValueError("render finalization artifact mismatch")
-                        pdf_path, pdf_sha256 = manifest.pdf.key, manifest.pdf.sha256
-                        render_manifest = manifest.model_dump()
+                        pdf_path, pdf_sha256 = late_manifest.pdf.key, late_manifest.pdf.sha256
+                        render_manifest = late_manifest.model_dump()
                     elif has_compilation:
                         with compile_spans.span("r2_put", object_kind="compilation_pdf", bytes=len(pdf_bytes)):
                             pdf_path, pdf_sha256 = upload_compilation_pdf(
@@ -1378,13 +1415,14 @@ def commit_latex_finalization(
                             job_id,
                             extra={"error_type": type(exc).__name__},
                         )
-                    await _record_compile_usage_event(
-                        session,
-                        job_id=job_id,
-                        user_id=committed_compilation.user_id,
-                        status="completed",
-                        compilation_time=compilation_time,
-                    )
+                    with compile_spans.span("finalize_query", query="usage_event"):
+                        await _record_compile_usage_event(
+                            session,
+                            job_id=job_id,
+                            user_id=committed_compilation.user_id,
+                            status="completed",
+                            compilation_time=compilation_time,
+                        )
                 return LatexFinalizationResult(
                     outcome in {FinalizationOutcome.ACCEPTED, FinalizationOutcome.ALREADY_COMPLETED},
                     canonical,
@@ -1896,6 +1934,21 @@ def compile_latex_task(
     _task_monotonic_start = time.monotonic()
     span_collector = compile_spans.CompileSpanCollector()
     span_collector.bind()
+    # Record the decorator's explicit worker resources with every job (#2337).
+    # Deployment defaults are applied in engine_capacity, so this reports the
+    # effective CPU/memory even when no MODAL_LATEX_* variable is set.
+    try:
+        from ..core.engine_capacity import compile_pool_options
+
+        _pool = compile_pool_options()
+        _cpu = float(_pool.get("cpu", 0.0))
+        _memory = int(_pool.get("memory", 0))
+        if _cpu > 0:
+            span_collector.set_context("modal_cpu_millicores", int(round(_cpu * 1000)))
+        if _memory > 0:
+            span_collector.set_context("modal_memory_mib", _memory)
+    except Exception:
+        pass
     task_outcome = "unknown"
     span_emitted = False
 

@@ -34,7 +34,7 @@ SPAN_NAMES = frozenset({
     "finalize_db_connect", "finalize_query", "finalize_authority_lock_wait",
     "finalize_advisory_lock_wait", "finalize_manifest_commit",
     "finalize_durable_commit", "finalize_storage_failure",
-    "finalization_total", "terminal_publish",
+    "finalization_total", "terminal_pdf_url", "terminal_publish",
 })
 # Existing callers already record these phases directly; avoid double-counting
 # the Prometheus histogram when the same observation is collected here.
@@ -282,6 +282,37 @@ def bump(key: str, delta: int = 1) -> None:
     collector = current_collector()
     if collector is not None:
         collector.bump(key, delta)
+
+
+def terminal_metrics() -> dict[str, Any]:
+    """Return the bounded stage summary attached to a terminal event.
+
+    Only fixed span names and their aggregated milliseconds cross the event
+    boundary.  Span attributes are deliberately omitted: they can contain
+    object kinds and sizes but never document or user data, and the terminal
+    event does not need either.
+    """
+    collector = current_collector()
+    if collector is None:
+        return {}
+    spans, context, span_count = collector.snapshot()
+    if not spans:
+        return {}
+    totals: dict[str, float] = {}
+    for item in spans:
+        name = item.get("name")
+        duration = item.get("duration_ms")
+        if not isinstance(name, str) or not isinstance(duration, (int, float)):
+            continue
+        totals[name] = round(float(totals.get(name, 0.0)) + float(duration), 3)
+    metrics: dict[str, Any] = {
+        "stage_timings": dict(sorted(totals.items())),
+        "stage_span_count": span_count,
+    }
+    passes = context.get("pdflatex_passes")
+    if isinstance(passes, int) and not isinstance(passes, bool) and passes >= 1:
+        metrics["pdflatex_passes"] = passes
+    return metrics
 
 
 def with_active(fn: Callable[..., Any]) -> Callable[..., Any]:

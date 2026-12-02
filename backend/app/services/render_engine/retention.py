@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from threading import Lock
 from typing import Any
 from uuid import uuid4
 
@@ -36,10 +37,36 @@ def _binding() -> bytes:
         "database_sha256": sha256(database_identity(normalize_database_url(settings.DATABASE_URL)))})
 
 
+_marker_lock = Lock()
+_marker_written: str | None = None
+
+
+def _marker_identity(binding: bytes) -> str:
+    # Include the bucket/endpoint so a test or configuration change that points
+    # the same process at another bucket still writes its own immutable marker.
+    return sha256(canonical_json({
+        "binding": sha256(binding),
+        "bucket": settings.MINIO_BUCKET,
+        "endpoint": settings.MINIO_ENDPOINT,
+    }))
+
+
 def ensure_storage_database() -> None:
     # An immutable bucket/database binding prevents an accidentally pointed
     # cleanup worker from declaring another database's PDFs to be orphans.
-    storage_service.upload_immutable_bytes(DATABASE_MARKER, _binding(), "application/json")
+    # The marker is write-once, so re-PUTting it on every finalization is a
+    # wasted R2 round trip. Cache the successful write per process/identity;
+    # a failed upload raises and is retried on the next finalization.
+    global _marker_written
+    binding = _binding()
+    identity = _marker_identity(binding)
+    if _marker_written == identity:
+        return
+    with _marker_lock:
+        if _marker_written == identity:
+            return
+        storage_service.upload_immutable_bytes(DATABASE_MARKER, binding, "application/json")
+        _marker_written = identity
 
 
 def storage_database_bound() -> bool:
@@ -148,22 +175,33 @@ async def _record_sweep_telemetry(factory, result: dict[str, Any], started: floa
         return
 
 
-def registration_object_checks(manifest: RenderManifest) -> list[tuple[str, int]]:
+def registration_object_checks(
+    manifest: RenderManifest, fresh_keys: set[str] | frozenset[str] | None = None
+) -> list[tuple[str, int]]:
     """Binary objects that still need an existence HEAD under the GC lock.
 
     The manifest object itself is deliberately excluded: this finalization just
     wrote a unique content-addressed manifest with a synchronous PUT, and the
-    sweep's ORPHAN_GRACE_SECONDS protects every newly written object. Cached
-    binary objects can be older, so they retain the HEAD check.
+    sweep's ORPHAN_GRACE_SECONDS protects every newly written object. Any binary
+    whose PUT also returned success in this invocation (``fresh_keys``) is
+    equally proven present and cannot be swept while younger than the grace
+    period. Cached/reused binary objects can be older, so they retain the HEAD
+    check.
     """
+    fresh = fresh_keys or frozenset()
     return [
         (reference.key, reference.size)
         for reference in (manifest.pdf, manifest.synctex, manifest.geometry)
-        if reference
+        if reference and reference.key not in fresh
     ]
 
 
-async def register_manifest(manifest: RenderManifest, factory=None) -> bool:
+async def register_manifest(
+    manifest: RenderManifest,
+    factory=None,
+    *,
+    fresh_keys: set[str] | frozenset[str] | None = None,
+) -> bool:
     engine = None
     if factory is None:
         engine, factory = _factory()
@@ -199,8 +237,8 @@ async def register_manifest(manifest: RenderManifest, factory=None) -> bool:
             # established. The 1h ORPHAN_GRACE_SECONDS sweep cannot delete an
             # object that new. Binary objects may be older cache-reused objects,
             # so their HEAD checks stay inside the same GC advisory locks.
-            expected = registration_object_checks(manifest)
-            if not _storage_objects_present(expected):
+            expected = registration_object_checks(manifest, fresh_keys)
+            if expected and not _storage_objects_present(expected):
                 return False
             with compile_spans.span("r2_put", object_kind="database_marker", bytes=len(_binding())):
                 ensure_storage_database()

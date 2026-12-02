@@ -60,9 +60,12 @@ def attach_terminal_pdf_url(
         effective_ttl = int(ttl if ttl is not None else settings.TERMINAL_PDF_URL_TTL_SECONDS)
         if effective_ttl <= 0:
             return None
+        from ...core import compile_spans
         from .. import storage_service
 
-        url = storage_service.generate_presigned_url(manifest.pdf.key, ttl=effective_ttl)
+        with compile_spans.span("terminal_pdf_url", ttl_seconds=effective_ttl) as span:
+            url = storage_service.generate_presigned_url(manifest.pdf.key, ttl=effective_ttl)
+            span.set("issued", bool(url))
         if not isinstance(url, str) or not url:
             return None
     except Exception as exc:
