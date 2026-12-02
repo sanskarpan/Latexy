@@ -515,6 +515,17 @@ class CollabRoom:
         """Drop one cached allow decision after an authorization change."""
         self._access_cache.pop(client_id, None)
 
+    async def prime_access(self, client_id: str) -> None:
+        """Cache the admission decision for the bounded chat path.
+
+        The socket has just passed the full ticket/ACL/entitlement admission.
+        Re-running that work on the first chat frame can exceed the relay's
+        short timeout; revocation paths clear this entry immediately.
+        """
+        async with self._lock:
+            if client_id in self._clients:
+                self._access_cache[client_id] = (time.monotonic(), True)
+
     async def has_access(self, client_id: str, *, max_age: float = 0.0) -> bool:
         """Revalidate an HTTP-admitted socket before incoming or outgoing data.
 
@@ -661,11 +672,20 @@ class CollabRoom:
                     # recipient on every frame dominated chat latency; a short
                     # cache keeps interactive relay fast while revocation
                     # notifications still close sockets immediately.
-                    if not await asyncio.wait_for(
+                    allowed = await asyncio.wait_for(
                         self.has_access(cid, max_age=_COLLAB_ACCESS_CACHE_TTL_SECONDS),
                         timeout=timeout,
-                    ):
-                        return cid
+                    )
+                except asyncio.TimeoutError:
+                    # A slow ACL check must not evict an already-admitted
+                    # socket. Skip this best-effort frame; the next frame
+                    # retries the check.
+                    return None
+                except Exception:
+                    return None
+                if not allowed:
+                    return cid
+                try:
                     await asyncio.wait_for(ws.send_bytes(data), timeout=timeout)
                 except asyncio.TimeoutError:
                     return cid

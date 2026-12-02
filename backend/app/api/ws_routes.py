@@ -879,6 +879,7 @@ async def collab_websocket(websocket: WebSocket, resume_id: str) -> None:
         client_id, websocket, user_info,
         access_check=_collab_live_access_callback(resume_id, user_id, owner_id, role),
     )
+    await room.prime_access(client_id)
     # Read-only roles are told up-front so the client can disable its editor
     # instead of discovering the restriction only after edits are dropped.
     await notify_if_read_only(room, client_id)
