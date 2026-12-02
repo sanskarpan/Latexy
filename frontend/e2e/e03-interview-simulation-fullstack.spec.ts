@@ -42,6 +42,7 @@ async function setGlobalSwitch(page: Page, label: string, enabled: boolean) {
   if ((await control.getAttribute('aria-checked')) !== String(enabled)) {
     const response = page.waitForResponse(candidate => candidate.url().includes('/admin/entitlements/kill-switch/')
       && candidate.request().method() === 'PATCH')
+    page.once('dialog', (dialog) => dialog.accept())
     await control.click()
     expect((await response).status()).toBe(200)
   }

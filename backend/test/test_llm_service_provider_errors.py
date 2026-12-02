@@ -56,6 +56,111 @@ def _delimited() -> str:
 
 
 @pytest.mark.asyncio
+async def test_direct_optimize_success_returns_artifact_and_usage():
+    service = _service()
+    service.client.chat.completions.create.side_effect = [_completion(_delimited())]
+    with (
+        patch.object(llm_module.settings, "OPENAI_API_KEY", "synthetic-key"),
+        patch.object(llm_module.asyncio, "sleep", new=AsyncMock()) as sleep,
+        patch.object(llm_module, "record_llm_call"),
+    ):
+        response = await service.optimize_resume(
+            OptimizationRequest(latex_content=VALID_LATEX, job_description="Python role")
+        )
+
+    assert response.success is True
+    assert response.optimized_latex == VALID_LATEX
+    assert response.tokens_used == 42
+    assert response.error_code is None
+    assert service.client.chat.completions.create.await_count == 1
+    sleep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_direct_optimize_missing_usage_still_returns_the_artifact():
+    """OpenAI-compatible endpoints may omit usage; that must not become llm_error."""
+    service = _service()
+    completion = _completion(_delimited())
+    completion.usage = None
+    service.client.chat.completions.create.side_effect = [completion]
+    with (
+        patch.object(llm_module.settings, "OPENAI_API_KEY", "synthetic-key"),
+        patch.object(llm_module.asyncio, "sleep", new=AsyncMock()),
+        patch.object(llm_module, "record_llm_call"),
+    ):
+        response = await service.optimize_resume(
+            OptimizationRequest(latex_content=VALID_LATEX, job_description="Python role")
+        )
+
+    assert response.success is True
+    assert response.optimized_latex == VALID_LATEX
+    assert response.tokens_used and response.tokens_used > 0
+    assert response.error_code is None
+
+
+@pytest.mark.asyncio
+async def test_direct_optimize_undelimited_output_is_typed_failure():
+    """A response without <<<LATEX>>> must not return the unmodified input as success."""
+    service = _service()
+    service.client.chat.completions.create.side_effect = [
+        _completion("The model only returned reasoning, no artifact."),
+    ]
+    with (
+        patch.object(llm_module.settings, "OPENAI_API_KEY", "synthetic-key"),
+        patch.object(llm_module.asyncio, "sleep", new=AsyncMock()) as sleep,
+        patch.object(llm_module, "record_llm_call"),
+    ):
+        response = await service.optimize_resume(
+            OptimizationRequest(latex_content=VALID_LATEX, job_description="Python role")
+        )
+
+    assert response.success is False
+    assert response.error_code == "llm_output_invalid"
+    assert response.error_class == "invalid_response"
+    assert response.retryable is True
+    assert response.optimized_latex is None
+    assert service.client.chat.completions.create.await_count == 1
+    sleep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_direct_optimize_empty_completion_is_typed_failure():
+    service = _service()
+    service.client.chat.completions.create.side_effect = [_completion("")]
+    with (
+        patch.object(llm_module.settings, "OPENAI_API_KEY", "synthetic-key"),
+        patch.object(llm_module.asyncio, "sleep", new=AsyncMock()),
+        patch.object(llm_module, "record_llm_call"),
+    ):
+        response = await service.optimize_resume(
+            OptimizationRequest(latex_content=VALID_LATEX, job_description="Python role")
+        )
+
+    assert response.success is False
+    assert response.error_code == "llm_output_invalid"
+    assert response.error_class == "invalid_response"
+
+
+@pytest.mark.asyncio
+async def test_direct_optimize_without_key_is_typed_non_retryable():
+    service = LLMService.__new__(LLMService)
+    service.encoding = _Encoding()
+    service.client = None
+    with (
+        patch.object(llm_module.settings, "OPENAI_API_KEY", ""),
+        patch.object(llm_module, "record_llm_call"),
+    ):
+        response = await service.optimize_resume(
+            OptimizationRequest(latex_content=VALID_LATEX, job_description="Python role")
+        )
+
+    assert response.success is False
+    assert response.error_code == "llm_auth_error"
+    assert response.error_class == "auth_error"
+    assert response.retryable is False
+
+
+@pytest.mark.asyncio
 async def test_direct_optimize_retries_transient_429_then_returns_success():
     service = _service()
     service.client.chat.completions.create.side_effect = [

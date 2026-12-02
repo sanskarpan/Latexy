@@ -8,7 +8,8 @@ const page = readFileSync(
 
 describe('anonymous share privacy', () => {
   it('does not render an iframe while the redacted PDF is processing', () => {
-    expect(page).toContain('data.anonymous_processing || !data.pdf_url')
+    expect(page).toContain('if (data.anonymous_processing)')
+    expect(page).toContain('if (!data.pdf_url)')
     expect(page).toContain('The original PDF is never shown')
   })
 

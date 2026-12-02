@@ -102,7 +102,16 @@ def test_later_pass_terminal_outcomes_preserve_lifecycle(
     if reason == "cancelled":
         assert result == {"success": False, "job_id": job_id, "cancelled": True}
         if accepted:
-            assert terminal_events == [(job_id, "job.cancelled", {})]
+            assert len(terminal_events) == 1
+            event_job, event_type, payload = terminal_events[0]
+            assert (event_job, event_type) == (job_id, "job.cancelled")
+            assert {
+                key: value for key, value in payload.items()
+                if key not in {"stage_timings", "stage_span_count", "pdflatex_passes"}
+            } == {}
+            # Terminal events carry additive per-job stage metrics (#2310).
+            assert payload["stage_timings"]["pdflatex_pass"] > 0
+            assert payload["pdflatex_passes"] == 2
         cache_log.assert_called_once_with(
             job_id, "Compilation cancelled before engine output could be validated.",
         )

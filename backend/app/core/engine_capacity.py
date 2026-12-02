@@ -21,11 +21,16 @@ BUFFER_CONTAINERS_CEILING = 20
 
 # Opus decision 4 (#2337): min=2, buffer=2 and an explicit ceiling. These are
 # deploy-time defaults only; a deployment may override every value below.
+# Explicit CPU/memory are part of the same contract: Modal's implicit 0.125
+# core/128 MiB starved pdflatex and produced a 17.6x spread on identical
+# source. 1.0 core / 2 GiB is the measured recommendation from the audit.
 COMPILE_POOL_DEFAULTS = {
     "min_containers": 2,
     "buffer_containers": 2,
     "max_containers": 10,
     "scaledown_window": 120,
+    "cpu": 1.0,
+    "memory": 2048,
 }
 
 
@@ -49,10 +54,18 @@ def _integer(
     return parsed
 
 
-def _optional_float(values: Mapping[str, str], name: str, minimum: float, maximum: float) -> float:
+def _optional_float(
+    values: Mapping[str, str],
+    name: str,
+    minimum: float,
+    maximum: float,
+    default: float | None = None,
+) -> float:
     raw = values.get(name)
     if raw is None or (isinstance(raw, str) and not raw.strip()):
-        raise ValueError(f"Invalid {name}")
+        if default is None:
+            raise ValueError(f"Invalid {name}")
+        return float(default)
     try:
         parsed = float(raw)
     except (ValueError, TypeError) as exc:
@@ -114,11 +127,26 @@ def compile_pool_options(environment: Mapping[str, str] | None = None) -> dict:
             2,
             1200,
         ),
+        # Explicit worker resources (#2337/#2309). Modal's decorator reads these
+        # at deployment time; the API image snapshots the same values so
+        # admission/health can report the exact pool the workers received.
+        "cpu": _optional_float(
+            values,
+            prefix + "CPU",
+            .25,
+            16,
+            default=COMPILE_POOL_DEFAULTS["cpu"],
+        ),
+        "memory": _integer(
+            values,
+            prefix + "MEMORY",
+            COMPILE_POOL_DEFAULTS["memory"],
+            128,
+            32768,
+        ),
     }
     if options["min_containers"] + options["buffer_containers"] > options["max_containers"]:
         raise ValueError("Compile warm minimum plus buffer exceeds the maximum")
-    if (values.get(prefix + "CPU") or "").strip():
-        options["cpu"] = _optional_float(values, prefix + "CPU", .25, 16)
     region = _engine_region(values)
     if region:
         options["region"] = region

@@ -18,6 +18,7 @@ from ..database import models
 from .analytics_definitions import (
     PAID_CONVERSION_PAYMENT_STATUSES,
     cohort_context,
+    exclude_internal_event,
     exclude_internal_user,
 )
 from .signup_funnel_service import provider_from_auth_id, signup_funnel_service
@@ -407,7 +408,11 @@ class AdminGrowthService:
         # from the activation milestones above: it only uses aggregate funnel
         # events plus server-derived accounts, never document content.
         signup_metrics = await signup_funnel_service.signup_funnel(
-            db, days=days, plan=plan, provider=provider
+            db,
+            days=days,
+            plan=plan,
+            provider=provider,
+            include_internal=include_internal,
         )
 
         reconciliation = {
@@ -710,6 +715,7 @@ class AdminGrowthService:
         days: int = 30,
         plan: str | None = None,
         cohort: str | None = None,
+        include_internal: bool = False,
     ) -> dict[str, Any]:
         """Aggregate per-user feature frequency, depth, and breadth.
 
@@ -740,6 +746,9 @@ class AdminGrowthService:
             UsageAnalytics.created_at < end_at,
             UsageAnalytics.user_id.is_not(None),
         ]
+        event_filter = exclude_internal_event(include_internal=include_internal)
+        if event_filter is not None:
+            conditions.append(event_filter)
         if plan:
             conditions.append(User.subscription_plan == plan)
         if cohort_bounds is not None:
@@ -812,6 +821,7 @@ class AdminGrowthService:
                 "end_date": today.isoformat(),
                 "timezone": "UTC",
             },
+            "cohort": await cohort_context(db, include_internal=include_internal),
             "minimum_group_size": MIN_SEGMENT_SIZE,
             "habitual_weekly_threshold": 5,
             "habitual_minimum_events": habitual_minimum_events,
@@ -924,6 +934,7 @@ class AdminGrowthService:
         persona: str | None = None,
         invoice_total_minor: int | None = None,
         invoice_reference: str | None = None,
+        include_internal: bool = False,
     ) -> dict[str, Any]:
         from .admin_ai_cost_service import ai_cost_snapshot
 
@@ -935,6 +946,7 @@ class AdminGrowthService:
             persona=persona,
             invoice_total_minor=invoice_total_minor,
             invoice_reference=invoice_reference,
+            include_internal=include_internal,
         )
 
     async def ai_usage(
@@ -947,6 +959,7 @@ class AdminGrowthService:
         provider: str | None = None,
         model: str | None = None,
         persona: str | None = None,
+        include_internal: bool = False,
     ) -> dict[str, Any]:
         from .admin_ai_usage_service import ai_usage_snapshot
 
@@ -958,6 +971,7 @@ class AdminGrowthService:
             provider=provider,
             model=model,
             persona=persona,
+            include_internal=include_internal,
         )
 
     async def timeseries(
@@ -968,6 +982,7 @@ class AdminGrowthService:
         metric: str = "events",
         dimension: str | None = None,
         value: str | None = None,
+        include_internal: bool = False,
     ) -> dict[str, Any]:
         days = max(1, min(int(days), 365))
         if metric not in TIMESERIES_METRICS:
@@ -995,16 +1010,34 @@ class AdminGrowthService:
             "metric": metric,
             "dimension": dimension,
             "value": value,
+            "include_internal": bool(include_internal),
             "start": start_day.isoformat(),
             "end": today.isoformat(),
         }
         cache_key = (
-            "admin:analytics:timeseries:v2:"
+            "admin:analytics:timeseries:v3:"
             + hashlib.sha256(json.dumps(cache_payload, sort_keys=True).encode("utf-8")).hexdigest()
         )
         cached = await _cache_get(cache_key)
         if cached is not None:
             return cached
+
+        cohort = await cohort_context(db, include_internal=include_internal)
+        event_internal_filter = exclude_internal_event(
+            include_internal=include_internal
+        )
+        user_internal_filter = exclude_internal_user(
+            User.id, include_internal=include_internal
+        )
+        compilation_internal_filter = exclude_internal_user(
+            Compilation.user_id, include_internal=include_internal
+        )
+        optimization_internal_filter = exclude_internal_user(
+            Optimization.user_id, include_internal=include_internal
+        )
+        payment_internal_filter = exclude_internal_user(
+            Payment.user_id, include_internal=include_internal
+        )
 
         def _points() -> list[dict[str, Any]]:
             return [
@@ -1032,6 +1065,7 @@ class AdminGrowthService:
                 "total": total,
                 "suppressed": suppressed,
                 "suppressed_groups": suppressed_groups,
+                "cohort": cohort,
                 "minimum_group_size": MIN_SEGMENT_SIZE,
                 "filters": {
                     "days": days,
@@ -1049,32 +1083,51 @@ class AdminGrowthService:
         cohort_bounds: tuple[datetime, datetime] | None = None
         if dimension and value:
             if dimension == "plan":
+                audience_conditions = [User.subscription_plan == value]
+                if user_internal_filter is not None:
+                    audience_conditions.append(user_internal_filter)
                 audience_count = (
                     await db.execute(
-                        select(func.count(User.id)).where(User.subscription_plan == value)
+                        select(func.count(User.id)).where(*audience_conditions)
                     )
                 ).scalar_one()
             elif dimension == "provider":
                 provider_ids = await _provider_user_ids(db, value)
+                if user_internal_filter is not None and provider_ids:
+                    provider_ids = list(
+                        await db.scalars(
+                            select(User.id).where(
+                                User.id.in_(provider_ids), user_internal_filter
+                            )
+                        )
+                    )
                 audience_count = len(provider_ids)
             elif dimension == "signup_cohort":
                 cohort_bounds = _month_bounds(value)
+                audience_conditions = [
+                    User.created_at >= cohort_bounds[0],
+                    User.created_at < cohort_bounds[1],
+                ]
+                if user_internal_filter is not None:
+                    audience_conditions.append(user_internal_filter)
                 audience_count = (
                     await db.execute(
-                        select(func.count(User.id)).where(
-                            User.created_at >= cohort_bounds[0],
-                            User.created_at < cohort_bounds[1],
-                        )
+                        select(func.count(User.id)).where(*audience_conditions)
                     )
                 ).scalar_one()
             else:
+                audience_conditions = [
+                    UsageAnalytics.action == value,
+                    UsageAnalytics.user_id.is_not(None),
+                    UsageAnalytics.created_at >= start_at,
+                    UsageAnalytics.created_at < end_at,
+                ]
+                if event_internal_filter is not None:
+                    audience_conditions.append(event_internal_filter)
                 audience_count = (
                     await db.execute(
                         select(func.count(func.distinct(UsageAnalytics.user_id))).where(
-                            UsageAnalytics.action == value,
-                            UsageAnalytics.user_id.is_not(None),
-                            UsageAnalytics.created_at >= start_at,
-                            UsageAnalytics.created_at < end_at,
+                            *audience_conditions
                         )
                     )
                 ).scalar_one()
@@ -1108,6 +1161,8 @@ class AdminGrowthService:
             return None
 
         user_filters = [User.created_at >= start_at, User.created_at < end_at]
+        if user_internal_filter is not None:
+            user_filters.append(user_internal_filter)
         if dimension == "plan" and value:
             user_filters.append(User.subscription_plan == value)
         elif dimension == "provider" and provider_ids is not None:
@@ -1129,6 +1184,8 @@ class AdminGrowthService:
                 UsageAnalytics.created_at < end_at,
                 UsageAnalytics.user_id.is_not(None),
             ]
+            if event_internal_filter is not None:
+                series_filters.append(event_internal_filter)
             audience = _audience_condition(UsageAnalytics.user_id)
             if audience is not None:
                 series_filters.append(audience)
@@ -1139,6 +1196,8 @@ class AdminGrowthService:
                 UsageAnalytics.created_at >= start_at,
                 UsageAnalytics.created_at < end_at,
             ]
+            if event_internal_filter is not None:
+                series_filters.append(event_internal_filter)
             if dimension == "feature" and value:
                 series_filters.append(UsageAnalytics.action == value)
             audience = _audience_condition(UsageAnalytics.user_id)
@@ -1152,6 +1211,8 @@ class AdminGrowthService:
                 Compilation.created_at < end_at,
                 Compilation.status == "completed",
             ]
+            if compilation_internal_filter is not None:
+                series_filters.append(compilation_internal_filter)
             audience = _audience_condition(Compilation.user_id)
             if audience is not None:
                 series_filters.append(audience)
@@ -1162,6 +1223,8 @@ class AdminGrowthService:
                 Optimization.created_at >= start_at,
                 Optimization.created_at < end_at,
             ]
+            if optimization_internal_filter is not None:
+                series_filters.append(optimization_internal_filter)
             audience = _audience_condition(Optimization.user_id)
             if audience is not None:
                 series_filters.append(audience)
@@ -1174,6 +1237,8 @@ class AdminGrowthService:
                 Payment.currency == "INR",
                 Payment.status.in_(("paid", "partially_refunded", "captured", "refunded")),
             ]
+            if payment_internal_filter is not None:
+                series_filters.append(payment_internal_filter)
             audience = _audience_condition(Payment.user_id)
             if audience is not None:
                 series_filters.append(audience)

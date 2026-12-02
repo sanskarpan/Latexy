@@ -119,7 +119,7 @@ export function ActivityAreaChart({ data, width = 760, height = 280 }: { data: A
           numTicks={4}
           tickStroke="var(--line)"
           stroke="var(--line-2)"
-          tickLabelProps={() => ({ fill: 'var(--fg-3)', fontSize: 10, textAnchor: 'end', dx: -4, dy: 3 })}
+          tickLabelProps={() => ({ fill: 'var(--fg-3)', fontSize: 12, textAnchor: 'end', dx: -4, dy: 3 })}
         />
 
         <AxisBottom
@@ -132,7 +132,7 @@ export function ActivityAreaChart({ data, width = 760, height = 280 }: { data: A
           }}
           tickStroke="var(--line)"
           stroke="var(--line-2)"
-          tickLabelProps={() => ({ fill: 'var(--fg-3)', fontSize: 10, textAnchor: 'middle', dy: 12 })}
+          tickLabelProps={() => ({ fill: 'var(--fg-3)', fontSize: 12, textAnchor: 'middle', dy: 12 })}
         />
 
         {/* Hover read-out: guide line, point marker, and a value tooltip. */}
@@ -150,7 +150,7 @@ export function ActivityAreaChart({ data, width = 760, height = 280 }: { data: A
               <line x1={cx} y1={0} x2={cx} y2={yMax} stroke="var(--line-2)" strokeDasharray="3,3" />
               <circle cx={cx} cy={cy} r={4} fill="var(--accent)" stroke="var(--bg)" strokeWidth={2} />
               <rect x={bx} y={by} width={boxW} height={boxH} rx={6} fill="var(--surface)" stroke="var(--line)" />
-              <text x={bx + 9} y={by + 14} fontSize={10} fill="var(--fg-3)">{label}</text>
+              <text x={bx + 9} y={by + 14} fontSize={12} fill="var(--fg-3)">{label}</text>
               <text x={bx + 9} y={by + 27} fontSize={12} fontWeight={600} fill="var(--fg)">
                 {p.value} {p.value === 1 ? 'action' : 'actions'}
               </text>
@@ -253,7 +253,7 @@ export function FeatureUsageBars({ data, width = 760, height = 260 }: { data: Fe
           if (y === undefined) return null
           const rowCenter = y + yScale.bandwidth() / 2 + 4
           return (
-            <text key={`name-${item.name}`} x={nameGutter - 10} y={rowCenter} textAnchor="end" fill="var(--fg-2)" fontSize={10}>
+            <text key={`name-${item.name}`} x={nameGutter - 10} y={rowCenter} textAnchor="end" fill="var(--fg-2)" fontSize={12}>
               {item.name}
             </text>
           )
@@ -290,7 +290,7 @@ export function FeatureUsageBars({ data, width = 760, height = 260 }: { data: Fe
                 y={rowCenter}
                 textAnchor={valueFitsInside ? 'end' : 'start'}
                 fill={valueFitsInside ? 'var(--accent-fg)' : 'var(--fg)'}
-                fontSize={10}
+                fontSize={12}
                 fontWeight={700}
               >
                 {item.value}
@@ -377,7 +377,7 @@ export function StatusDonutChart({
           <text textAnchor="middle" fill="var(--fg)" fontSize={hoveredItem ? 22 : 24} fontWeight={700} dy={-4}>
             {hoveredItem ? `${pct(hoveredItem.value)}%` : total}
           </text>
-          <text textAnchor="middle" fill="var(--fg-3)" fontSize={10} dy={14}>
+          <text textAnchor="middle" fill="var(--fg-3)" fontSize={12} dy={14}>
             {hoveredItem ? `${hoveredItem.name} · ${hoveredItem.value}` : totalLabel}
           </text>
         </Group>

@@ -425,6 +425,9 @@ class JobStateResponse(BaseModel):
     # absent on failure/cancellation, recovery without Redis, and expired rows.
     pdf_url: Optional[str] = None
     pdf_url_expires_at: Optional[int] = None
+    # Additive phase visibility. The product queue, Modal spawn/boot and worker
+    # claim are separate timestamps, never one conflated "started" value.
+    timing: Optional[Dict[str, Any]] = None
 
 
 class JobResultResponse(BaseModel):
@@ -677,7 +680,13 @@ def _compile_capacity_exception(decision: CompileAdmissionDecision) -> HTTPExcep
             "max_pending": decision.max_pending,
             "retry_after_seconds": retry_after,
         },
-        headers={"Retry-After": str(retry_after)},
+        headers={
+            "Retry-After": str(retry_after),
+            "X-RateLimit-Limit": str(max(0, decision.max_pending)),
+            "X-RateLimit-Remaining": "0",
+            "X-RateLimit-Reset": str(retry_after),
+            "X-RateLimit-Window": str(retry_after),
+        },
     )
 
 
@@ -2035,6 +2044,18 @@ async def get_job_state(
                 last_updated=time.time(),
             )
         snapshot = json.loads(raw)
+        try:
+            from ..services.job_timing import read_job_timing
+
+            timing = await read_job_timing(
+                r,
+                job_id,
+                meta if "meta" in locals() else None,
+            )
+            if timing is not None:
+                snapshot["timing"] = timing
+        except Exception:
+            pass
         # A worker may durably commit the DB terminal decision after publishing
         # its result but before refreshing this cached state.  Prefer that
         # owner-authorized decision while Redis still says queued/processing so

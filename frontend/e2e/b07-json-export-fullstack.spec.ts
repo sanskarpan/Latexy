@@ -81,6 +81,7 @@ async function toggleB07InAdmin(page: Page, enabled: boolean) {
       new URL(response.url()).pathname === '/admin/entitlements/kill-switch/b07'
         && response.request().method() === 'PATCH',
     )
+    page.once('dialog', (dialog) => dialog.accept())
     await control.click()
     const response = await changed
     expect(response.status(), await response.text()).toBe(200)

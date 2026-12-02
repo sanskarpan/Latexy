@@ -119,6 +119,7 @@ async def get_admin_onboarding_analytics(
         max_length=16,
         pattern=r"^v[0-9]{1,3}(?:\.[0-9]{1,3})?$",
     ),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -131,6 +132,7 @@ async def get_admin_onboarding_analytics(
             start_date=start_date,
             end_date=end_date,
             flow_version=flow_version,
+            include_internal=include_internal,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

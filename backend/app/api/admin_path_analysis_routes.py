@@ -42,6 +42,7 @@ async def _load_report(
     plan: Optional[list[str]],
     cohort: CohortFilter,
     min_edge_count: int,
+    include_internal: bool,
     export_format: Literal["json", "csv"],
     db: AsyncSession,
 ) -> dict[str, Any] | Response:
@@ -54,6 +55,7 @@ async def _load_report(
             plan=plan,
             cohort=cohort,
             min_edge_count=min_edge_count,
+            include_internal=include_internal,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -68,6 +70,7 @@ async def get_admin_path_analysis(
     plan: Optional[list[str]] = Query(None),
     cohort: CohortFilter = Query("all"),
     min_edge_count: int = Query(1, ge=1, le=10_000),
+    include_internal: bool = Query(False),
     format: Literal["json", "csv"] = Query("json"),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
@@ -86,6 +89,7 @@ async def get_admin_path_analysis(
         plan=plan,
         cohort=cohort,
         min_edge_count=min_edge_count,
+        include_internal=include_internal,
         export_format=format,
         db=db,
     )
@@ -102,6 +106,7 @@ async def export_admin_path_analysis_csv(
     plan: Optional[list[str]] = Query(None),
     cohort: CohortFilter = Query("all"),
     min_edge_count: int = Query(1, ge=1, le=10_000),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> Response:
@@ -114,6 +119,7 @@ async def export_admin_path_analysis_csv(
         plan=plan,
         cohort=cohort,
         min_edge_count=min_edge_count,
+        include_internal=include_internal,
         export_format="csv",
         db=db,
     )

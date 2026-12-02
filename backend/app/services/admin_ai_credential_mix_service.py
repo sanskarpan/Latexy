@@ -38,6 +38,7 @@ from .admin_ai_usage_service import (
     _load_optimization_events,
     _load_stage_events,
 )
+from .analytics_definitions import cohort_context, exclude_internal_user
 from .credential_source import CREDENTIAL_SOURCE_ORDER, CREDENTIAL_SOURCES
 
 SOURCE_TABLES = {
@@ -162,7 +163,12 @@ def _dimension_rows(
     return rows, suppressed, hidden
 
 
-async def _key_ownership(db: AsyncSession, *, plan: str | None) -> dict[str, Any]:
+async def _key_ownership(
+    db: AsyncSession,
+    *,
+    plan: str | None,
+    include_internal: bool = False,
+) -> dict[str, Any]:
     """Count key ownership only; never select key material or key identities."""
     statement = select(
         models.UserAPIKey.user_id,
@@ -170,6 +176,11 @@ async def _key_ownership(db: AsyncSession, *, plan: str | None) -> dict[str, Any
         models.UserAPIKey.is_active,
         models.User.subscription_plan,
     ).outerjoin(models.User, models.User.id == models.UserAPIKey.user_id)
+    internal_filter = exclude_internal_user(
+        models.UserAPIKey.user_id, include_internal=include_internal
+    )
+    if internal_filter is not None:
+        statement = statement.where(internal_filter)
     if plan:
         statement = statement.where(func.lower(models.User.subscription_plan) == plan)
 
@@ -261,6 +272,7 @@ async def credential_mix_snapshot(
     provider: str | None = None,
     model: str | None = None,
     persona: str | None = None,
+    include_internal: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     now = _utc(now)
@@ -280,6 +292,7 @@ async def credential_mix_snapshot(
         plan=plan_filter,
         provider=provider_filter,
         model=model_filter,
+        include_internal=include_internal,
     )
     stage_events = await _load_stage_events(
         db,
@@ -288,6 +301,7 @@ async def credential_mix_snapshot(
         plan=plan_filter,
         provider=provider_filter,
         model=model_filter,
+        include_internal=include_internal,
     )
     events = [
         event
@@ -440,7 +454,10 @@ async def credential_mix_snapshot(
         },
     ]
 
-    key_ownership = await _key_ownership(db, plan=plan_filter)
+    key_ownership = await _key_ownership(
+        db, plan=plan_filter, include_internal=include_internal
+    )
+    cohort = await cohort_context(db, include_internal=include_internal)
 
     return {
         "period_days": days,
@@ -454,6 +471,7 @@ async def credential_mix_snapshot(
             "model": model_filter,
             "persona": persona_filter,
         },
+        "cohort": cohort,
         "minimum_group_size": MIN_GROUP_SIZE,
         "currency": "USD",
         "minor_unit": "cent",

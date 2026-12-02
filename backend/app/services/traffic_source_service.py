@@ -28,6 +28,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.logging import get_logger
 from ..database import models
+from .analytics_definitions import (
+    cohort_context,
+    exclude_internal_event,
+    exclude_internal_user,
+)
 
 logger = get_logger(__name__)
 
@@ -421,10 +426,17 @@ async def aggregate(
     days: int = 30,
     start_date: date | None = None,
     end_date: date | None = None,
+    include_internal: bool = False,
 ) -> dict[str, Any]:
     """Aggregate sessions, signups, and paid conversion by traffic source."""
 
     start_at, end_at = resolve_period(days=days, start_date=start_date, end_date=end_date)
+    internal_event_filter = exclude_internal_event(
+        include_internal=include_internal
+    )
+    internal_user_filter = exclude_internal_user(
+        User.id, include_internal=include_internal
+    )
 
     landing_rows = (
         await db.execute(
@@ -433,6 +445,7 @@ async def aggregate(
                 UsageAnalytics.action == LANDING_ACTION,
                 UsageAnalytics.created_at >= start_at,
                 UsageAnalytics.created_at < end_at,
+                *([] if internal_event_filter is None else [internal_event_filter]),
             )
             .order_by(UsageAnalytics.created_at.asc())
             .limit(MAX_LANDING_ROWS)
@@ -479,6 +492,8 @@ async def aggregate(
                 UsageAnalytics.action == SIGNUP_ACTION,
                 User.created_at >= start_at,
                 User.created_at < end_at,
+                *([] if internal_user_filter is None else [internal_user_filter]),
+                *([] if internal_event_filter is None else [internal_event_filter]),
             )
             .order_by(UsageAnalytics.created_at.asc())
         )
@@ -531,6 +546,7 @@ async def aggregate(
             select(func.count(User.id)).where(
                 User.created_at >= start_at,
                 User.created_at < end_at,
+                *([] if internal_user_filter is None else [internal_user_filter]),
             )
         )
     ).scalar() or 0
@@ -552,6 +568,7 @@ async def aggregate(
             "end": end_at.isoformat(),
             "days": round((end_at - start_at).total_seconds() / 86_400, 2),
         },
+        "cohort": await cohort_context(db, include_internal=include_internal),
         "minimum_cohort_size": MIN_COHORT_SIZE,
         "attribution_window_days": ATTRIBUTION_LOOKBACK_DAYS,
         "totals": {

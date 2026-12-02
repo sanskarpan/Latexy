@@ -46,6 +46,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.config import PLAN_FAMILY_ALIASES, resolve_plan_family
 from ..core.logging import get_logger
 from ..database import models
+from .analytics_definitions import (
+    cohort_context,
+    exclude_internal_event,
+    exclude_internal_user,
+)
 from .google_drive_service import GOOGLE_DRIVE_SCOPE
 
 logger = get_logger(__name__)
@@ -647,6 +652,7 @@ async def _load_events(
     end_at: datetime,
     plan: str | None,
     provider: str | None,
+    include_internal: bool = False,
 ) -> list[Any]:
     stmt = select(
         UsageAnalytics.id,
@@ -664,6 +670,11 @@ async def _load_events(
         stmt = stmt.where(UsageAnalytics.event_metadata["plan"].as_string() == plan)
     if provider is not None:
         stmt = stmt.where(UsageAnalytics.event_metadata["provider"].as_string() == provider)
+    internal_event_filter = exclude_internal_event(
+        include_internal=include_internal
+    )
+    if internal_event_filter is not None:
+        stmt = stmt.where(internal_event_filter)
     stmt = stmt.order_by(UsageAnalytics.created_at, UsageAnalytics.id).limit(MAX_EVENT_ROWS + 1)
     return (await db.execute(stmt)).all()
 
@@ -673,6 +684,7 @@ async def _load_connections(
     *,
     provider: str,
     plan: str | None,
+    include_internal: bool = False,
 ) -> tuple[list[tuple[str, str]], bool]:
     conditions = {
         "github": and_(
@@ -703,6 +715,11 @@ async def _load_connections(
         .order_by(User.id)
         .limit(MAX_CONNECTION_ROWS + 1)
     )
+    internal_user_filter = exclude_internal_user(
+        User.id, include_internal=include_internal
+    )
+    if internal_user_filter is not None:
+        stmt = stmt.where(internal_user_filter)
     rows = (await db.execute(stmt)).all()
     truncated = len(rows) > MAX_CONNECTION_ROWS
     if truncated:
@@ -721,6 +738,7 @@ async def _load_sync_resources(
     *,
     provider: str,
     plan: str | None,
+    include_internal: bool = False,
 ) -> tuple[list[tuple[str, str]], int, bool]:
     if provider == "github":
         enabled = Resume.github_sync_enabled.is_(True)
@@ -736,6 +754,11 @@ async def _load_sync_resources(
         .order_by(Resume.user_id)
         .limit(MAX_CONNECTION_ROWS + 1)
     )
+    internal_user_filter = exclude_internal_user(
+        Resume.user_id, include_internal=include_internal
+    )
+    if internal_user_filter is not None:
+        stmt = stmt.where(internal_user_filter)
     rows = (await db.execute(stmt)).all()
     truncated = len(rows) > MAX_CONNECTION_ROWS
     if truncated:
@@ -757,6 +780,7 @@ async def snapshot(
     end_date: date | None = None,
     plan: str | None = None,
     provider: str | None = None,
+    include_internal: bool = False,
 ) -> dict[str, Any]:
     """Return aggregate integration adoption, OAuth, sync and reconciliation."""
 
@@ -775,6 +799,7 @@ async def snapshot(
         end_at=end_at,
         plan=plan_filter,
         provider=provider_filter,
+        include_internal=include_internal,
     )
     truncated_events = len(event_rows) > MAX_EVENT_ROWS
     if truncated_events:
@@ -813,14 +838,24 @@ async def snapshot(
 
     truncated_connections = False
     for name in selected_providers:
-        connections, truncated = await _load_connections(db, provider=name, plan=plan_filter)
+        connections, truncated = await _load_connections(
+            db,
+            provider=name,
+            plan=plan_filter,
+            include_internal=include_internal,
+        )
         truncated_connections = truncated_connections or truncated
         data = provider_data[name]
         for user_id, plan_key in connections:
             data.connected_users[user_id] = plan_key
             data.plan_connected_users.setdefault(plan_key, set()).add(user_id)
 
-        sync_users, sync_count, sync_truncated = await _load_sync_resources(db, provider=name, plan=plan_filter)
+        sync_users, sync_count, sync_truncated = await _load_sync_resources(
+            db,
+            provider=name,
+            plan=plan_filter,
+            include_internal=include_internal,
+        )
         truncated_connections = truncated_connections or sync_truncated
         data.sync_resources = sync_count
         for user_id, plan_key in sync_users:
@@ -903,6 +938,7 @@ async def snapshot(
             "plan": plan_filter,
             "provider": provider_filter,
         },
+        "cohort": await cohort_context(db, include_internal=include_internal),
         "minimum_cohort_size": MIN_GROUP_SIZE,
         "summary": summary,
         "providers": rows,

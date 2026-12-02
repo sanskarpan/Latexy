@@ -18,7 +18,7 @@ PHASES = frozenset({
     "event_publication", "artifact_storage", "artifact_download", "geometry_inspection", "finalization",
     "model_planning", "model_call", "patch_validation", "quality_review",
     # Compile stage instrumentation (#2337). Fixed labels only; no identifiers.
-    "worker_claim", "pdflatex_pass", "pdftotext", "geometry", "r2_put", "r2_head",
+    "worker_start", "worker_claim", "pdflatex_pass", "pdftotext", "geometry", "r2_put", "r2_head",
     "finalize_db_connect", "finalize_query", "finalize_authority_lock_wait",
     "finalize_advisory_lock_wait", "finalize_manifest_commit", "finalize_durable_commit",
     "finalization_total", "terminal_publish",

@@ -67,6 +67,11 @@ class JobCompletedEvent(BaseEvent):
     # directly. Absent on failure/duplicate paths and never a stable share key.
     pdf_url: Optional[str] = None
     pdf_url_expires_at: Optional[int] = None
+    # Per-job compile stage totals (milliseconds) and the observed pdflatex
+    # pass count. Aggregated fixed span names only; never document data.
+    stage_timings: Optional[Dict[str, float]] = None
+    stage_span_count: Optional[int] = None
+    pdflatex_passes: Optional[int] = None
 
 
 class JobFailedEvent(BaseEvent):
@@ -79,10 +84,16 @@ class JobFailedEvent(BaseEvent):
     # Additive: older payloads remain valid.
     error_class: Optional[str] = None
     provider_status: Optional[int] = None
+    stage_timings: Optional[Dict[str, float]] = None
+    stage_span_count: Optional[int] = None
+    pdflatex_passes: Optional[int] = None
 
 
 class JobCancelledEvent(BaseEvent):
     type: Literal["job.cancelled"] = "job.cancelled"
+    stage_timings: Optional[Dict[str, float]] = None
+    stage_span_count: Optional[int] = None
+    pdflatex_passes: Optional[int] = None
 
 
 class JobRetryingEvent(BaseEvent):

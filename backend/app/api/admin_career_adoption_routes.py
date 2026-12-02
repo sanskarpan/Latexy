@@ -23,6 +23,7 @@ async def _load_report(
     end_date: Optional[date],
     plan: Optional[str],
     cohort: Optional[str],
+    include_internal: bool,
     db: AsyncSession,
 ) -> dict[str, Any]:
     try:
@@ -33,6 +34,7 @@ async def _load_report(
             end_date=end_date,
             plan=plan,
             cohort=cohort,
+            include_internal=include_internal,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -45,6 +47,7 @@ async def get_admin_career_adoption(
     end_date: Optional[date] = Query(None),
     plan: Optional[str] = Query(None, max_length=300),
     cohort: Optional[str] = Query(None, max_length=300),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -60,6 +63,7 @@ async def get_admin_career_adoption(
         end_date=end_date,
         plan=plan,
         cohort=cohort,
+        include_internal=include_internal,
         db=db,
     )
 
@@ -74,6 +78,7 @@ async def get_admin_career_feature_adoption(
     end_date: Optional[date] = Query(None),
     plan: Optional[str] = Query(None, max_length=300),
     cohort: Optional[str] = Query(None, max_length=300),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -84,5 +89,6 @@ async def get_admin_career_feature_adoption(
         end_date=end_date,
         plan=plan,
         cohort=cohort,
+        include_internal=include_internal,
         db=db,
     )

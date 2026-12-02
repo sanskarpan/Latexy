@@ -24,6 +24,7 @@ async def _load_report(
     industry: Optional[str],
     profile: Optional[str],
     plan: Optional[str],
+    include_internal: bool,
     db: AsyncSession,
 ) -> dict[str, Any]:
     try:
@@ -35,6 +36,7 @@ async def _load_report(
             industry=industry,
             profile=profile,
             plan=plan,
+            include_internal=include_internal,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -48,6 +50,7 @@ async def get_admin_ats_score_distribution(
     industry: Optional[str] = Query(None, max_length=1000),
     profile: Optional[str] = Query(None, max_length=1000),
     plan: Optional[str] = Query(None, max_length=500),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -63,6 +66,7 @@ async def get_admin_ats_score_distribution(
         industry=industry,
         profile=profile,
         plan=plan,
+        include_internal=include_internal,
         db=db,
     )
 
@@ -78,6 +82,7 @@ async def get_admin_ats_scores_alias(
     industry: Optional[str] = Query(None, max_length=1000),
     profile: Optional[str] = Query(None, max_length=1000),
     plan: Optional[str] = Query(None, max_length=500),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -89,5 +94,6 @@ async def get_admin_ats_scores_alias(
         industry=industry,
         profile=profile,
         plan=plan,
+        include_internal=include_internal,
         db=db,
     )

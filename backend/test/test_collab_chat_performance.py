@@ -260,6 +260,45 @@ async def test_chat_access_decision_is_cached_per_socket_and_expires(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_slow_chat_acl_check_does_not_evict_an_admitted_peer() -> None:
+    """A relay timeout may skip a frame, but must not remove a live peer."""
+    room = CollabRoom("resume-slow-chat-acl")
+    socket = AsyncMock()
+    calls = {"count": 0}
+
+    async def check() -> CollabAccess:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            await asyncio.sleep(0.2)
+        return CollabAccess.ALLOWED
+
+    await room.add("peer", socket, {"user_id": "user-b"}, access_check=check)
+    await room.broadcast(_chat_frame("first"), exclude="sender", timeout=0.01)
+    assert room.size == 1
+    assert socket.send_bytes.await_count == 0
+
+    await room.broadcast(_chat_frame("second"), exclude="sender", timeout=1.0)
+    assert room.size == 1
+    assert socket.send_bytes.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_admission_can_prime_the_chat_access_cache() -> None:
+    room = CollabRoom("resume-prime-chat-acl")
+    socket = AsyncMock()
+    check = AsyncMock(return_value=CollabAccess.ALLOWED)
+    await room.add("peer", socket, {"user_id": "user-b"}, access_check=check)
+
+    await room.prime_access("peer")
+    assert await room.has_access("peer", max_age=10.0) is True
+    assert check.await_count == 0
+
+    await room.invalidate_access("peer")
+    assert await room.has_access("peer", max_age=10.0) is True
+    assert check.await_count == 1
+
+
+@pytest.mark.asyncio
 async def test_two_user_chat_send_to_peer_p95_is_under_200ms() -> None:
     """Forty frames pay one authorization check per socket, not one per frame."""
     room = CollabRoom("resume-latency")

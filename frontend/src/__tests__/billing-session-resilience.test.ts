@@ -10,7 +10,7 @@ describe('billing session resilience', () => {
     const errorPanel = SOURCE.slice(errorStart, errorEnd)
     expect(errorPanel).toContain('role="alert"')
     expect(errorPanel).toContain('{plansError}')
-    expect(errorPanel).toContain('onClick={() => fetchPlans()}')
+    expect(errorPanel).toContain('onClick={() => fetchPlans(true)}')
     expect(errorPanel).toContain('Try again')
   })
 

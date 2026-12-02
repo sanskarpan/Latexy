@@ -89,6 +89,7 @@ test('admin child controls preserve inventory counts and use independent global,
   await page.getByRole('combobox', { name: 'Capability control type' }).selectOption('subfeatures')
   for (const child of children) await expect(page.getByRole('switch', { name: `${child.label} global kill-switch`, exact: true })).toBeVisible()
   const structure = children[0]
+  page.once('dialog', (dialog) => dialog.accept())
   await page.getByRole('switch', { name: `${structure.label} global kill-switch`, exact: true }).click()
   await expect(page.getByRole('switch', { name: `${structure.label} global kill-switch`, exact: true })).toHaveAttribute('aria-checked', 'false')
   expect(f.state.global_disabled[children[1].key]).toBe(false)

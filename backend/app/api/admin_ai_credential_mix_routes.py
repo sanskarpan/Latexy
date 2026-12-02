@@ -28,6 +28,7 @@ async def get_admin_credential_mix(
     provider: Optional[str] = Query(None, max_length=80),
     model: Optional[str] = Query(None, max_length=160),
     persona: Optional[str] = Query(None, max_length=64),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -41,6 +42,7 @@ async def get_admin_credential_mix(
             provider=provider,
             model=model,
             persona=persona,
+            include_internal=include_internal,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

@@ -58,6 +58,7 @@ async function setAdminCapability(
     new URL(response.url()).pathname.startsWith('/admin/entitlements/')
       && response.request().method() === 'PATCH',
   )
+  if (scope === 'global') page.once('dialog', (dialog) => dialog.accept())
   await control.click()
   const response = await changed
   expect(response.status(), await response.text()).toBe(200)

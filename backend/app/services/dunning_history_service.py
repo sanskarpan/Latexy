@@ -23,6 +23,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import models
+from .analytics_definitions import cohort_context, exclude_internal_user
 
 Subscription = models.Subscription
 SubscriptionStatusHistory = models.SubscriptionStatusHistory
@@ -457,6 +458,7 @@ async def dunning_recovery_analytics(
     signup_from: date | None = None,
     signup_to: date | None = None,
     plan: str | None = None,
+    include_internal: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Build aggregate dunning counts, recovery rates and time-to-outcome."""
@@ -534,6 +536,11 @@ async def dunning_recovery_analytics(
         "generated_at": now.isoformat(),
     }
 
+    internal_user_filter = exclude_internal_user(
+        User.id, include_internal=include_internal
+    )
+    base["cohort"] = await cohort_context(db, include_internal=include_internal)
+
     current_stmt = (
         select(
             Subscription.plan_id,
@@ -544,6 +551,8 @@ async def dunning_recovery_analytics(
         .join(User, User.id == Subscription.user_id)
         .where(Subscription.status.in_(tuple(DUNNING_STATUSES)))
     )
+    if internal_user_filter is not None:
+        current_stmt = current_stmt.where(internal_user_filter)
     if cohort_bounds is not None:
         current_stmt = current_stmt.where(
             User.created_at >= cohort_bounds[0],
@@ -573,6 +582,8 @@ async def dunning_recovery_analytics(
         .join(User, User.id == Subscription.user_id)
         .where(Subscription.status.in_(tuple(DUNNING_STATUSES)))
     )
+    if internal_user_filter is not None:
+        current_plan_user_stmt = current_plan_user_stmt.where(internal_user_filter)
     if cohort_bounds is not None:
         current_plan_user_stmt = current_plan_user_stmt.where(
             User.created_at >= cohort_bounds[0],
@@ -588,6 +599,8 @@ async def dunning_recovery_analytics(
         .join(User, User.id == Subscription.user_id)
         .where(Subscription.status.in_(tuple(DUNNING_STATUSES)))
     )
+    if internal_user_filter is not None:
+        current_user_stmt = current_user_stmt.where(internal_user_filter)
     if cohort_bounds is not None:
         current_user_stmt = current_user_stmt.where(
             User.created_at >= cohort_bounds[0],
@@ -606,6 +619,8 @@ async def dunning_recovery_analytics(
             SubscriptionStatusHistory.subscription_id.is_not(None),
         )
     )
+    if internal_user_filter is not None:
+        history_stmt = history_stmt.where(internal_user_filter)
     if cohort_bounds is not None:
         history_stmt = history_stmt.where(
             User.created_at >= cohort_bounds[0],
@@ -703,6 +718,8 @@ async def dunning_recovery_analytics(
             .join(User, User.id == Subscription.user_id)
             .where(Subscription.status.in_(tuple(DUNNING_STATUSES)))
         )
+        if internal_user_filter is not None:
+            current_cohort_stmt = current_cohort_stmt.where(internal_user_filter)
         if cohort_bounds is not None:
             current_cohort_stmt = current_cohort_stmt.where(
                 User.created_at >= cohort_bounds[0],

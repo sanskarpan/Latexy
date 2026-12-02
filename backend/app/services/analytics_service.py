@@ -1176,7 +1176,10 @@ class AnalyticsService:
             # Always server-derived; anonymous attempt counters never assign an
             # account's provider.
             signup_funnel = await signup_funnel_service.signup_funnel(
-                db, days=period_days, now=now
+                db,
+                days=period_days,
+                include_internal=include_internal,
+                now=now,
             )
 
             # Calculate conversion rates

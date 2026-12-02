@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { Search, ShieldCheck, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { useSession } from '@/lib/auth-client'
@@ -14,6 +15,11 @@ import type { TemplateResponse, TemplateCategoryCount } from '@/lib/api-client'
 import TemplateCard from '@/components/TemplateCard'
 import TemplatePreviewModal from '@/components/TemplatePreviewModal'
 import { TEMPLATE_CATEGORY_ORDER } from '@/lib/template-categories'
+import {
+  ACTION_TIMEOUTS,
+  startActionTimeout,
+  startElapsedTicker,
+} from '@/lib/action-timeout'
 
 const EUROPECV_LOCALES = [
   ['bg', 'Bulgarian'], ['ca', 'Catalan'], ['cs', 'Czech'], ['da', 'Danish'],
@@ -33,6 +39,12 @@ type TemplateUseRequest = {
   ownerGeneration: number
   isOwnerCurrent: () => boolean
   preview?: { templateId: string; generation: number }
+}
+type TemplateUseFailure = {
+  kind: 'timeout' | 'request'
+  title: string
+  message: string
+  templateId: string
 }
 
 // ------------------------------------------------------------------ //
@@ -76,6 +88,9 @@ export default function TemplatesPage() {
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [previewTemplateId, setPreviewTemplateId] = useState<string | null>(null)
   const [usingTemplateId, setUsingTemplateId] = useState<string | null>(null)
+  const [templateUseStartedAt, setTemplateUseStartedAt] = useState<number | null>(null)
+  const [templateUseElapsed, setTemplateUseElapsed] = useState(0)
+  const [templateUseFailure, setTemplateUseFailure] = useState<TemplateUseFailure | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const templateOwnerId = effectiveSession?.user?.id ?? null
   const recoveryIdentity = accountScope?.recoveryIdentity ?? null
@@ -124,6 +139,14 @@ export default function TemplatesPage() {
     activeTemplateUseRef.current = null
     templateUseTokenRef.current += 1
   }, [])
+
+  useEffect(() => {
+    if (!usingTemplateId || templateUseStartedAt === null) {
+      setTemplateUseElapsed(0)
+      return
+    }
+    return startElapsedTicker(setTemplateUseElapsed, templateUseStartedAt)
+  }, [usingTemplateId, templateUseStartedAt])
 
   // '/' focuses search, unless the user is already typing in a form field.
   useEffect(() => {
@@ -249,6 +272,22 @@ export default function TemplatesPage() {
       preview,
     }
     activeTemplateUseRef.current = request
+    setTemplateUseFailure(null)
+    const startedAt = Date.now()
+    setTemplateUseStartedAt(startedAt)
+    let timedOut = false
+    const cancelTimeout = startActionTimeout(() => {
+      if (!isCurrentTemplateUseOwner(request)) return
+      timedOut = true
+      setTemplateUseFailure({
+        kind: 'timeout',
+        title: 'Template creation timed out',
+        message: `The document was not confirmed within ${ACTION_TIMEOUTS.templateUseMs / 1_000} seconds. `
+          + 'The request stays open; if it completes it opens the editor. Check the workspace before retrying so you do not create a duplicate document.',
+        templateId: id,
+      })
+      toast.error(`Template creation timed out after ${ACTION_TIMEOUTS.templateUseMs / 1_000} seconds. Check the workspace before retrying.`)
+    }, ACTION_TIMEOUTS.templateUseMs)
     setUsingTemplateId(id)
     void apiClient.trackTemplateEvent(id, 'select')
     try {
@@ -275,23 +314,44 @@ export default function TemplatesPage() {
           previewIdentityRef.current.generation !== request.preview.generation))) {
         return false
       }
+      setTemplateUseFailure(null)
       toast.success('Document created from template')
       router.push(`/workspace/${result.resume_id}/edit`)
       return true
-    } catch {
+    } catch (error) {
       if (isCurrentTemplateUseOwner(request) &&
         (!request.preview || (previewIdentityRef.current.templateId === request.preview.templateId &&
           previewIdentityRef.current.generation === request.preview.generation))) {
-        toast.error('Failed to create resume from template')
+        const message = timedOut
+          ? `Template creation timed out after ${ACTION_TIMEOUTS.templateUseMs / 1_000} seconds.`
+          : error instanceof Error ? error.message : 'Failed to create resume from template'
+        if (!timedOut) {
+          setTemplateUseFailure({
+            kind: 'request',
+            title: 'Could not create a document from this template',
+            message,
+            templateId: id,
+          })
+          toast.error(message)
+        }
       }
       return false
     } finally {
+      cancelTimeout()
       if (isCurrentTemplateUseOwner(request)) {
         activeTemplateUseRef.current = null
         setUsingTemplateId(null)
+        setTemplateUseStartedAt(null)
+        setTemplateUseElapsed(0)
       }
     }
   }, [effectiveSession, router, usingTemplateId, isCurrentTemplateUseOwner, canAccessTemplate, canAdmitTemplateUse, templateIdentity, accountScope, sessionToken])
+
+  const retryTemplateUse = useCallback((id: string) => {
+    if (activeTemplateUseRef.current) return
+    setTemplateUseFailure(null)
+    void handleUseTemplate(id)
+  }, [handleUseTemplate])
 
   // The modal awaits this and shows its own "Creating…" state, then closes
   // itself via onClose (success navigates away, unmounting it).
@@ -382,30 +442,73 @@ export default function TemplatesPage() {
               )}
             </div>
             <p className="font-ui text-xs uppercase tracking-[0.12em] text-fg-3" role="status" aria-live="polite">
-              {filteredTemplates.length} template{filteredTemplates.length !== 1 ? 's' : ''}
+              {loading && templates.length === 0
+                ? 'Loading templates…'
+                : `${filteredTemplates.length} template${filteredTemplates.length !== 1 ? 's' : ''}`}
             </p>
           </div>
 
           {/* Category tabs */}
-          <div className="mt-5 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => setActiveCategory('all')}
-              className={tabClass(effectiveActiveCategory === 'all')}
-            >
-              All ({availableTemplates.length})
-            </button>
-            {sortedCategories.map(cat => (
+          {loading && availableTemplates.length === 0 ? (
+            <div className="mt-5 flex flex-wrap gap-2" role="status" aria-label="Loading template categories">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <span key={i} className="h-9 w-24 rounded-[var(--radius-pill)] bg-surface-2 motion-safe:animate-pulse" />
+              ))}
+            </div>
+          ) : (
+            <div className="mt-5 flex flex-wrap gap-2">
               <button
-                key={cat.category}
                 type="button"
-                onClick={() => setActiveCategory(cat.category)}
-                className={tabClass(effectiveActiveCategory === cat.category)}
+                onClick={() => setActiveCategory('all')}
+                className={tabClass(effectiveActiveCategory === 'all')}
               >
-                {cat.label} ({cat.count})
+                All ({availableTemplates.length})
               </button>
-            ))}
-          </div>
+              {sortedCategories.map(cat => (
+                <button
+                  key={cat.category}
+                  type="button"
+                  onClick={() => setActiveCategory(cat.category)}
+                  className={tabClass(effectiveActiveCategory === cat.category)}
+                >
+                  {cat.label} ({cat.count})
+                </button>
+              ))}
+            </div>
+          )}
+
+          {templateUseFailure && (
+            <div role="alert" className="mt-5 rounded-[var(--radius-lg)] border border-err/30 bg-err/10 p-4">
+              <div className="flex items-start justify-between gap-3">
+                <p className="text-sm font-semibold text-err">{templateUseFailure.title}</p>
+                <span className="rounded border border-err/30 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-err">
+                  {templateUseFailure.kind}
+                </span>
+              </div>
+              <p className="mt-1 text-sm text-fg-2">{templateUseFailure.message}</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => retryTemplateUse(templateUseFailure.templateId)}
+                  disabled={Boolean(usingTemplateId)}
+                  className="rounded-[var(--radius-md)] bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg disabled:opacity-50"
+                >
+                  Retry template
+                </button>
+                <Link
+                  href="/workspace"
+                  className="rounded-[var(--radius-md)] border border-line-2 px-3 py-1.5 text-xs text-fg-2 hover:text-fg"
+                >
+                  Open workspace
+                </Link>
+              </div>
+              {usingTemplateId && (
+                <p className="mt-2 text-[10px] text-fg-3">
+                  The current request is still in flight. Retry unlocks after it settles so a duplicate document is not created.
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Template grid */}
           <div className="mt-10">
@@ -449,10 +552,15 @@ export default function TemplatesPage() {
                       allowUse={canCreateNewDocument}
                     />
                     {usingTemplateId === template.id && (
-                      <div className="absolute inset-0 z-10 flex items-center justify-center rounded-[var(--radius-lg)] bg-bg/80">
-                        <div className="flex items-center gap-2 font-ui text-xs uppercase tracking-[0.08em] text-fg">
-                          <div className="h-4 w-4 animate-spin rounded-[var(--radius-pill)] border-2 border-line border-t-accent" />
-                          Creating…
+                      <div role="status" aria-live="polite" className="absolute inset-0 z-10 flex items-center justify-center rounded-[var(--radius-lg)] bg-bg/80">
+                        <div className="flex flex-col items-center gap-1 font-ui text-xs uppercase tracking-[0.08em] text-fg">
+                          <div className="flex items-center gap-2">
+                            <div className="h-4 w-4 animate-spin rounded-[var(--radius-pill)] border-2 border-line border-t-accent" />
+                            {templateUseElapsed < 1 ? 'Preparing template…' : 'Creating document…'}
+                          </div>
+                          <span className="text-[10px] normal-case tracking-normal text-fg-3">
+                            Step 2 of 3 · {templateUseElapsed}s / {ACTION_TIMEOUTS.templateUseMs / 1_000}s
+                          </span>
                         </div>
                       </div>
                     )}

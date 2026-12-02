@@ -384,6 +384,7 @@ function JDInput({
         <span className="text-[10px] text-fg-3">optional</span>
       </div>
       <textarea
+        aria-label="Job description"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={
@@ -763,6 +764,7 @@ function AIPanel({
             </button>
             {showCustom && (
               <textarea
+                aria-label="Custom optimization instructions"
                 value={customInstructions}
                 onChange={(e) => setCustomInstructions(e.target.value)}
                 placeholder="e.g. keep it to 1 page, emphasize Python experience, avoid passive voice"
@@ -3834,6 +3836,7 @@ export default function ResumeEditPage() {
 
   return (
     <div data-editor-mode={editorMode === 'source' ? 'source' : 'visual'} className="flex h-screen flex-col overflow-hidden bg-bg">
+      <h1 className="sr-only">{title ? `Edit resume: ${title}` : 'Edit resume'}</h1>
 
       {interviewRecovery.mounted && !sourceLoadReady && (
         <p role={resumeLoadError ? 'alert' : 'status'} className="shrink-0 border-b border-line bg-surface-2 px-4 py-2 text-xs text-fg-2">
@@ -3865,6 +3868,7 @@ export default function ResumeEditPage() {
             onChange={(e) => { if (canRef.current('c01')) setTitle(e.target.value) }}
             disabled={!canEditDocument}
             maxLength={255}
+            aria-label="Resume title"
             aria-invalid={Boolean(saveError && (!title.trim() || title.length > 255))}
             className="w-[120px] min-w-0 max-w-[280px] bg-transparent text-sm font-medium text-fg-2 outline-none transition placeholder:text-fg-3 hover:text-fg focus:text-fg sm:w-auto"
             placeholder="Untitled"
@@ -4013,6 +4017,7 @@ export default function ResumeEditPage() {
                 >
                   <input
                     type="text"
+                    aria-label="Variant title"
                     value={forkTitleInput}
                     onChange={e => setForkTitleInput(e.target.value)}
                     onKeyDown={e => { if (e.key === 'Enter') handleCreateVariant(); if (e.key === 'Escape') setForkPopoverOpen(false) }}
@@ -5203,10 +5208,12 @@ export default function ResumeEditPage() {
             <div className="flex justify-between items-center mb-3">
               <h3 className="text-base font-semibold text-fg">Import Resume File</h3>
               <button
+                type="button"
                 onClick={() => setShowImportModal(false)}
+                aria-label="Close import dialog"
                 className="rounded-[var(--radius-md)] p-1.5 text-fg-3 transition hover:bg-surface-2 hover:text-fg-2"
               >
-                <X size={16} />
+                <X size={16} aria-hidden="true" />
               </button>
             </div>
             <div className="mb-5 flex items-start justify-between gap-3">
@@ -5479,8 +5486,8 @@ export default function ResumeEditPage() {
                   Create a new variant that reframes academic work into industry outcomes without overwriting the original CV.
                 </p>
               </div>
-              <button onClick={() => setAcademicConvertOpen(false)} className="rounded-[var(--radius-md)] p-1.5 text-fg-3 transition hover:bg-surface-2 hover:text-fg-2">
-                <X size={16} />
+              <button type="button" onClick={() => setAcademicConvertOpen(false)} aria-label="Close academic CV conversion dialog" className="rounded-[var(--radius-md)] p-1.5 text-fg-3 transition hover:bg-surface-2 hover:text-fg-2">
+                <X size={16} aria-hidden="true" />
               </button>
             </div>
 

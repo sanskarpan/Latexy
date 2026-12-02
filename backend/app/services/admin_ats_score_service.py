@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import PLAN_FAMILY_ALIASES
 from ..database import models
+from .analytics_definitions import cohort_context, exclude_internal_user
 from .ats_score_dimensions import UNKNOWN, normalize_industry, normalize_profile, normalize_score
 
 Optimization = models.Optimization
@@ -254,6 +255,7 @@ class AdminAtsScoreService:
         industry: str | None = None,
         profile: str | None = None,
         plan: str | None = None,
+        include_internal: bool = False,
     ) -> dict[str, Any]:
         days = max(1, min(int(days), MAX_RANGE_DAYS))
         start_day, end_day, start_at, end_at = _resolve_range(
@@ -284,6 +286,11 @@ class AdminAtsScoreService:
                 score_after.is_not(None),
             )
         )
+        internal_filter = exclude_internal_user(
+            Optimization.user_id, include_internal=include_internal
+        )
+        if internal_filter is not None:
+            stmt = stmt.where(internal_filter)
         rows = (await db.execute(stmt)).all()
 
         total = _Group()
@@ -405,6 +412,7 @@ class AdminAtsScoreService:
                 "plan": plans or None,
                 "timezone": "UTC",
             },
+            "cohort": await cohort_context(db, include_internal=include_internal),
             "minimum_users": MIN_GROUP_USERS,
             "minimum_runs": MIN_GROUP_USERS,
             "suppressed": suppressed,

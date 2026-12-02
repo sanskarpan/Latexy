@@ -42,6 +42,7 @@ async def _load_report(
     plan: Optional[str],
     feature: Optional[str],
     persona: Optional[str],
+    include_internal: bool,
     export_format: Literal["json", "csv"],
     db: AsyncSession,
 ) -> dict[str, Any] | Response:
@@ -54,6 +55,7 @@ async def _load_report(
             plan=plan,
             feature=feature,
             persona=persona,
+            include_internal=include_internal,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -68,6 +70,7 @@ async def get_admin_optimization_acceptance(
     plan: Optional[str] = Query(None, max_length=300),
     feature: Optional[str] = Query(None, max_length=40),
     persona: Optional[str] = Query(None, max_length=64),
+    include_internal: bool = Query(False),
     format: Literal["json", "csv"] = Query("json"),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
@@ -80,6 +83,7 @@ async def get_admin_optimization_acceptance(
         plan=plan,
         feature=feature,
         persona=persona,
+        include_internal=include_internal,
         export_format=format,
         db=db,
     )
@@ -93,6 +97,7 @@ async def export_admin_optimization_acceptance_csv(
     plan: Optional[str] = Query(None, max_length=300),
     feature: Optional[str] = Query(None, max_length=40),
     persona: Optional[str] = Query(None, max_length=64),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> Response:
@@ -104,6 +109,7 @@ async def export_admin_optimization_acceptance_csv(
         plan=plan,
         feature=feature,
         persona=persona,
+        include_internal=include_internal,
         export_format="csv",
         db=db,
     )

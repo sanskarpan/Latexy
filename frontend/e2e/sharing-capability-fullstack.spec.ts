@@ -158,7 +158,14 @@ test('public sharing survives policy recovery, isolates accounts and permanently
     expect((await owner.request.get(`${backend}/resumes/${resume.id}`, { headers: o.headers })).status()).toBe(200)
     const ownerPage = await owner.newPage()
     await ownerPage.goto(`${frontend}/workspace`)
-    await ownerPage.getByRole('dialog', { name: 'Welcome to Latexy' }).getByRole('button', { name: 'Skip', exact: true }).click()
+    // Existing accounts now go straight to the library; only a genuinely new
+    // zero-resume account sees the onboarding dialog.
+    const onboardingSkip = ownerPage
+      .getByRole('dialog', { name: 'Welcome to Latexy' })
+      .getByRole('button', { name: 'Skip', exact: true })
+    if (await onboardingSkip.waitFor({ state: 'visible', timeout: 3_000 }).then(() => true).catch(() => false)) {
+      await onboardingSkip.click()
+    }
     const ownerCard = ownerPage.locator('article').filter({ hasText: 'Synthetic accepted sharing document' })
     await expect(ownerCard).toBeVisible()
     await ownerCard.getByRole('button', { name: 'More actions' }).click()

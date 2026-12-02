@@ -72,6 +72,7 @@ async function toggleGlobalInAdmin(page: Page, key: string, label: string, enabl
   const changed = page.waitForResponse((response) =>
     response.url().endsWith(`/admin/entitlements/kill-switch/${key}`) && response.request().method() === 'PATCH',
   )
+  page.once('dialog', (dialog) => dialog.accept())
   await control.click()
   expect((await changed).status()).toBe(200)
   await expect(control).toHaveAttribute('aria-checked', String(enabled))
