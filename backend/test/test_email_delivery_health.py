@@ -654,6 +654,252 @@ class TestLedgerReconciliation:
 
 
 @pytest.mark.asyncio
+class TestLocalLedgerOutcomeLabels:
+    """A local row must explain its own terminal provider outcome."""
+
+    async def test_hard_bounce_sets_bounded_failure_code(self, db_session: AsyncSession):
+        from datetime import datetime, timezone
+
+        from app.services.email_ledger_service import reconcile_provider_event
+
+        message_id = _message_id()
+        row = await _ledger_row(db_session, message_id=message_id)
+        await reconcile_provider_event(
+            db_session,
+            event_type="email.bounced",
+            provider_message_id=message_id,
+            recipient_hash=row.recipient_hash,
+            bounce_type="permanent",
+            occurred_at=datetime.now(timezone.utc),
+        )
+        await db_session.commit()
+        await db_session.refresh(row)
+
+        assert row.status == "bounced"
+        assert row.failure_code == "bounce"
+        assert row.retryable is False
+        assert row.bounced_at is not None
+
+    async def test_complaint_sets_bounded_failure_code(self, db_session: AsyncSession):
+        from datetime import datetime, timezone
+
+        from app.services.email_ledger_service import reconcile_provider_event
+
+        message_id = _message_id()
+        row = await _ledger_row(db_session, message_id=message_id)
+        await reconcile_provider_event(
+            db_session,
+            event_type="email.complained",
+            provider_message_id=message_id,
+            recipient_hash=row.recipient_hash,
+            bounce_type=None,
+            occurred_at=datetime.now(timezone.utc),
+        )
+        await db_session.commit()
+        await db_session.refresh(row)
+
+        assert row.status == "complained"
+        assert row.failure_code == "complaint"
+        assert row.retryable is False
+
+    async def test_late_delay_cannot_mark_a_delivered_row_retryable(
+        self, db_session: AsyncSession
+    ):
+        from datetime import datetime, timezone
+
+        from app.services.email_ledger_service import reconcile_provider_event
+
+        message_id = _message_id()
+        row = await _ledger_row(db_session, message_id=message_id)
+        now = datetime.now(timezone.utc)
+        await reconcile_provider_event(
+            db_session,
+            event_type="email.delivered",
+            provider_message_id=message_id,
+            recipient_hash=row.recipient_hash,
+            bounce_type=None,
+            occurred_at=now,
+        )
+        await db_session.commit()
+        await db_session.refresh(row)
+        assert row.status == "delivered"
+        assert row.retryable is False
+
+        await reconcile_provider_event(
+            db_session,
+            event_type="email.delivery_delayed",
+            provider_message_id=message_id,
+            recipient_hash=row.recipient_hash,
+            bounce_type=None,
+            occurred_at=now,
+        )
+        await db_session.commit()
+        await db_session.refresh(row)
+
+        assert row.status == "delivered"
+        assert row.retryable is False
+
+    async def test_transient_bounce_does_not_suppress_but_hard_bounce_does(
+        self, client: AsyncClient, db_session: AsyncSession, monkeypatch
+    ):
+        from app.services import email_health_service
+
+        monkeypatch.setattr(
+            email_health_service.settings, "RESEND_WEBHOOK_SECRET", SECRET
+        )
+        soft_recipient = "soft-bounce@example.com"
+        hard_recipient = "hard-bounce@example.com"
+
+        soft = _event_payload(
+            "email.bounced",
+            email_id=_message_id(),
+            recipient=soft_recipient,
+            bounce={"type": "Temporary"},
+        )
+        assert (await _post_event(client, soft, _signed_headers(soft))).status_code == 200
+        assert not await email_health_service.is_recipient_suppressed(
+            db_session, soft_recipient
+        )
+
+        hard = _event_payload(
+            "email.bounced",
+            email_id=_message_id(),
+            recipient=hard_recipient,
+            bounce={"type": "Permanent"},
+        )
+        assert (await _post_event(client, hard, _signed_headers(hard))).status_code == 200
+        assert await email_health_service.is_recipient_suppressed(
+            db_session, hard_recipient
+        )
+
+
+@pytest.mark.asyncio
+class TestTransactionalMarketingSeparation:
+    """Marketing traffic is labelled, reported separately and alert-isolated."""
+
+    async def _deliver(self, client: AsyncClient, *, stream: str, count: int):
+        for index in range(count):
+            payload = _event_payload(
+                "email.delivered",
+                email_id=_message_id(),
+                recipient=f"{stream}-delivered-{index}@example.com",
+                tags=[
+                    {"name": "category", "value": "weekly_digest"},
+                    {"name": "stream", "value": stream},
+                ],
+            )
+            response = await _post_event(client, payload, _signed_headers(payload))
+            assert response.status_code == 200, response.text
+
+    async def test_health_reports_per_stream_ledger_outcomes(
+        self, client: AsyncClient, db_session: AsyncSession, monkeypatch
+    ):
+        from app.services import email_health_service
+
+        monkeypatch.setattr(
+            email_health_service.settings, "RESEND_WEBHOOK_SECRET", SECRET
+        )
+        # Other suites share this database; assert the delta this test adds.
+        before = await email_health_service.email_health(db_session, days=30)
+        await self._deliver(client, stream="transactional", count=3)
+        await self._deliver(client, stream="marketing", count=2)
+        bounce_payload = _event_payload(
+            "email.bounced",
+            email_id=_message_id(),
+            recipient="marketing-bounce@example.com",
+            bounce={"type": "Permanent"},
+            tags=[
+                {"name": "category", "value": "weekly_digest"},
+                {"name": "stream", "value": "marketing"},
+            ],
+        )
+        assert (
+            await _post_event(client, bounce_payload, _signed_headers(bounce_payload))
+        ).status_code == 200
+
+        headers = await _admin_headers(db_session)
+        response = await client.get("/admin/email/health?days=30", headers=headers)
+
+        assert response.status_code == 200, response.text
+        streams = response.json()["streams"]
+        base = before["streams"]
+        assert (
+            streams["transactional"]["outbound"]
+            == base["transactional"]["outbound"] + 3
+        )
+        assert (
+            streams["transactional"]["delivered"]
+            == base["transactional"]["delivered"] + 3
+        )
+        assert (
+            streams["transactional"]["bounced"]
+            == base["transactional"]["bounced"]
+        )
+        assert streams["marketing"]["outbound"] == base["marketing"]["outbound"] + 3
+        assert (
+            streams["marketing"]["delivered"] == base["marketing"]["delivered"] + 2
+        )
+        assert streams["marketing"]["bounced"] == base["marketing"]["bounced"] + 1
+        assert streams["unknown"]["outbound"] == base["unknown"]["outbound"]
+
+    async def test_marketing_events_do_not_trigger_transactional_alerts(
+        self, client: AsyncClient, db_session: AsyncSession, monkeypatch
+    ):
+        from app.services import email_health_service
+
+        monkeypatch.setattr(
+            email_health_service.settings, "RESEND_WEBHOOK_SECRET", SECRET
+        )
+        await self._deliver(client, stream="transactional", count=10)
+        assert await email_health_service.email_alert_signals(db_session) == []
+
+        # One marketing bounce and one marketing delay would push the overall
+        # rates over both thresholds if marketing were mixed into the stream.
+        for event_type, recipient, bounce in (
+            ("email.bounced", "marketing-alert-bounce@example.com", {"type": "Permanent"}),
+            ("email.delivery_delayed", "marketing-alert-delay@example.com", None),
+        ):
+            payload = _event_payload(
+                event_type,
+                email_id=_message_id(),
+                recipient=recipient,
+                bounce=bounce,
+                tags=[
+                    {"name": "category", "value": "weekly_digest"},
+                    {"name": "stream", "value": "marketing"},
+                ],
+            )
+            response = await _post_event(client, payload, _signed_headers(payload))
+            assert response.status_code == 200, response.text
+
+        assert await email_health_service.email_alert_signals(db_session) == []
+
+        transactional_bounce = _event_payload(
+            "email.bounced",
+            email_id=_message_id(),
+            recipient="transactional-alert-bounce@example.com",
+            bounce={"type": "Permanent"},
+            tags=[
+                {"name": "category", "value": "auth_verification"},
+                {"name": "stream", "value": "transactional"},
+            ],
+        )
+        assert (
+            await _post_event(
+                client, transactional_bounce, _signed_headers(transactional_bounce)
+            )
+        ).status_code == 200
+
+        signals = await email_health_service.email_alert_signals(db_session)
+        by_key = {signal["dedupe_key"]: signal for signal in signals}
+        bounce = by_key["email.bounce_rate"]["payload"]
+        assert bounce["attempted"] == 11
+        assert bounce["bounced"] == 1
+        assert bounce["delayed"] == 0
+        assert "email.delay_rate" not in by_key
+
+
+@pytest.mark.asyncio
 class TestEmailDeliveryAlerts:
     async def test_threshold_alert_signals_open_on_synthetic_events(
         self, client: AsyncClient, db_session: AsyncSession, monkeypatch

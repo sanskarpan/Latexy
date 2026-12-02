@@ -199,6 +199,16 @@ def _should_advance(
     return _STATUS_RANK.get(incoming, -1) >= _STATUS_RANK.get(current, -1)
 
 
+def _failure_code_for_status(status: str) -> str | None:
+    """Return the bounded operator label for one terminal provider outcome."""
+    return {
+        STATUS_FAILED: "provider_failed",
+        STATUS_SUPPRESSED: "provider_suppressed",
+        STATUS_BOUNCED: "bounce",
+        STATUS_COMPLAINED: "complaint",
+    }.get(status)
+
+
 def _apply(
     row: EmailOutboundMessage,
     *,
@@ -211,25 +221,31 @@ def _apply(
     failure_code: str | None = None,
     recipient_hash: str | None = None,
 ) -> None:
-    row.retryable = retryable
     if is_attempt:
         row.attempts = int(row.attempts or 0) + 1
         row.provider_status_code = provider_status_code
     if provider_message_id and not row.provider_message_id:
         row.provider_message_id = provider_message_id
-    if status in {STATUS_ACCEPTED, STATUS_DELIVERED}:
-        row.failure_code = None
-    elif failure_code:
-        row.failure_code = failure_code
     if recipient_hash and not row.recipient_hash:
         row.recipient_hash = recipient_hash
-    if _should_advance(
+
+    advance = _should_advance(
         str(row.status or STATUS_QUEUED),
         status,
         retryable=retryable,
         is_attempt=is_attempt,
-    ):
+    )
+    if advance:
         row.status = status
+        # Retryability and failure labels belong to the governing status. A
+        # late/stale event that cannot advance the row (for example a delayed
+        # notice after delivery) must not mark a delivered row retryable or
+        # overwrite its failure reason.
+        row.retryable = retryable
+        if status in {STATUS_ACCEPTED, STATUS_DELIVERED, STATUS_DELAYED}:
+            row.failure_code = None
+        elif failure_code:
+            row.failure_code = failure_code
         if status in {STATUS_ACCEPTED, STATUS_DELIVERED, STATUS_BOUNCED, STATUS_COMPLAINED}:
             if row.accepted_at is None:
                 row.accepted_at = occurred_at
@@ -448,17 +464,7 @@ async def reconcile_provider_event(
             _tag_value(tags, "category"), default="provider_reconciled"
         )
         stream = _clean_stream(_tag_value(tags, "stream") or STREAM_UNKNOWN)
-        failure_code = (
-            "provider_failed"
-            if status == STATUS_FAILED
-            else "provider_suppressed"
-            if status == STATUS_SUPPRESSED
-            else "bounce"
-            if status == STATUS_BOUNCED
-            else "complaint"
-            if status == STATUS_COMPLAINED
-            else None
-        )
+        failure_code = _failure_code_for_status(status)
         row = EmailOutboundMessage(
             id=str(uuid4()),
             provider=PROVIDER,
@@ -512,13 +518,7 @@ async def reconcile_provider_event(
         retryable=retryable,
         is_attempt=False,
         provider_message_id=message_id,
-        failure_code=(
-            "provider_failed"
-            if status == STATUS_FAILED
-            else "provider_suppressed"
-            if status == STATUS_SUPPRESSED
-            else row.failure_code
-        ),
+        failure_code=_failure_code_for_status(status) or row.failure_code,
         recipient_hash=recipient_hash,
     )
     return row

@@ -107,6 +107,13 @@ retry path.
   window: `email.bounce_rate` (high), `email.complaint_rate` (critical) and
   `email.delay_rate` (high). Alerts are aggregate-only and auto-resolve when
   the condition clears.
+- Alerts are scoped to the **transactional** stream: messages whose ledger row
+  is tagged `stream=marketing` are excluded from the bounce/complaint/delay
+  numerators and denominators. Messages with no known stream stay in the
+  transactional bucket (counting an unknown message is safer than hiding it).
+  The admin health response exposes per-stream ledger counts under `streams`
+  (`transactional`, `marketing`, `unknown`) so the two streams can be reviewed
+  separately without mixing reputation decisions.
 - A suppression row linked to a document delivery is deleted with that
   delivery through the existing foreign-key cascade. Resend's own suppression
   list remains authoritative for addresses used outside document delivery and
@@ -128,6 +135,8 @@ Operational response:
 `GET /admin/email/health?days=30` requires an admin actor. It returns:
 
 - aggregate outbound acceptance counts and event counts;
+- per-stream ledger counts (`streams.transactional`, `.marketing`, `.unknown`)
+  including delivered/bounced/complained/delayed/failed/pending;
 - delivery, bounce and complaint rates with a five-outcome minimum sample
   (rates are `null` and `rates_withheld=true` below five);
 - recent failure metadata (event type, bounce labels, retryable flag, whether a
