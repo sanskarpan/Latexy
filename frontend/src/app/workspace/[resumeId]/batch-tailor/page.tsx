@@ -209,9 +209,10 @@ export default function BatchTailorPage() {
         <div className="flex items-center gap-3 mb-8">
           <Link
             href={`/workspace/${resumeId}/edit`}
+            aria-label="Back to resume editor"
             className="p-2 rounded-[var(--radius-md)] text-fg-2 hover:text-fg hover:bg-surface-2 transition-colors"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="w-5 h-5" aria-hidden="true" />
           </Link>
           <div>
             <h1 className="text-2xl font-bold text-fg flex items-center gap-2">
@@ -243,18 +244,21 @@ export default function BatchTailorPage() {
                     </span>
                     {rows.length > 1 && (
                       <button
+                        type="button"
                         onClick={() => removeRow(row.id)}
+                        aria-label={`Remove job ${idx + 1}`}
                         className="p-1 rounded-[var(--radius-md)] text-fg-3 hover:text-err hover:bg-surface-2 transition-colors"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
                       </button>
                     )}
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs text-fg-3 mb-1">Company *</label>
+                      <label htmlFor={`batch-${row.id}-company`} className="block text-xs text-fg-3 mb-1">Company *</label>
                       <input
+                        id={`batch-${row.id}-company`}
                         className="w-full bg-surface-2 border border-line rounded-[var(--radius-md)] px-3 py-2 text-sm text-fg placeholder-fg-3 focus:outline-none focus:border-accent"
                         placeholder="Acme Corp"
                         value={row.company_name}
@@ -263,8 +267,9 @@ export default function BatchTailorPage() {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs text-fg-3 mb-1">Role Title *</label>
+                      <label htmlFor={`batch-${row.id}-role`} className="block text-xs text-fg-3 mb-1">Role Title *</label>
                       <input
+                        id={`batch-${row.id}-role`}
                         className="w-full bg-surface-2 border border-line rounded-[var(--radius-md)] px-3 py-2 text-sm text-fg placeholder-fg-3 focus:outline-none focus:border-accent"
                         placeholder="Software Engineer"
                         value={row.role_title}
@@ -275,8 +280,9 @@ export default function BatchTailorPage() {
                   </div>
 
                   <div>
-                    <label className="block text-xs text-fg-3 mb-1">Job Description *</label>
+                    <label htmlFor={`batch-${row.id}-description`} className="block text-xs text-fg-3 mb-1">Job Description *</label>
                     <textarea
+                      id={`batch-${row.id}-description`}
                       className="w-full bg-surface-2 border border-line rounded-[var(--radius-md)] px-3 py-2 text-sm text-fg placeholder-fg-3 focus:outline-none focus:border-accent resize-none"
                       rows={4}
                       placeholder="Paste the full job description here…"
@@ -290,8 +296,9 @@ export default function BatchTailorPage() {
                   </div>
 
                   <div>
-                    <label className="block text-xs text-fg-3 mb-1">Job URL (optional)</label>
+                    <label htmlFor={`batch-${row.id}-url`} className="block text-xs text-fg-3 mb-1">Job URL (optional)</label>
                     <input
+                      id={`batch-${row.id}-url`}
                       className="w-full bg-surface-2 border border-line rounded-[var(--radius-md)] px-3 py-2 text-sm text-fg placeholder-fg-3 focus:outline-none focus:border-accent"
                       placeholder="https://linkedin.com/jobs/…"
                       value={row.job_url}

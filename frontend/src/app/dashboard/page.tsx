@@ -24,6 +24,16 @@ const ranges = [
   { label: '90D', days: 90 },
 ]
 
+// Keep the KPI headings visible while the query is pending; a blank rounded
+// box reads as missing data rather than a loading state.
+const KPI_LABELS = [
+  'Success Rate',
+  'Avg Compile Latency',
+  'Resume Count',
+  'Cover Letters',
+  'Usage Velocity',
+]
+
 export default function DashboardPage() {
   const { session, isPending: sessionLoading, error: sessionError } = useRequireAuth()
   const { can } = useEntitlements()
@@ -313,7 +323,16 @@ export default function DashboardPage() {
 
       {analyticsEnabled && <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
         {loading ? (
-          Array.from({ length: 5 }).map((_, index) => <div key={index} className="rounded-[var(--radius-lg)] border border-line bg-surface h-28 animate-pulse" />)
+          <div className="contents" role="status" aria-label="Loading dashboard metrics">
+            {KPI_LABELS.map((label) => (
+              <article key={label} className="rounded-[var(--radius-lg)] border border-line bg-surface p-4">
+                <p className="text-xs uppercase tracking-[0.14em] text-fg-3">{label}</p>
+                <div className="mt-2 h-8 w-20 animate-pulse rounded bg-surface-2" aria-hidden="true" />
+                <div className="mt-1 h-3 w-28 animate-pulse rounded bg-surface-2" aria-hidden="true" />
+              </article>
+            ))}
+            <span className="sr-only">Loading dashboard metrics…</span>
+          </div>
         ) : error ? (
           <article className="rounded-[var(--radius-lg)] border border-dashed border-err/30 bg-surface p-6 text-center md:col-span-2 xl:col-span-5">
             <p className="text-sm font-semibold text-err">Couldn&apos;t load metrics</p>

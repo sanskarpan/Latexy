@@ -239,3 +239,21 @@
 .mode-icon-light { display: inline-flex; }
 html[data-mode='dark'] .mode-icon-dark { display: inline-flex; }
 html[data-mode='dark'] .mode-icon-light { display: none; }
+
+/* Reading floor: no product copy smaller than 12px. Arbitrary Tailwind sizes
+   below `text-xs` remain in legacy markup, so raise them centrally instead of
+   letting dense admin/tracker chrome fall below the WCAG-audit threshold.
+   Legal microcopy may stay at 12px too; the exception only permits smaller,
+   it does not require it. */
+[class*='text-[7px]'],
+[class*='text-[8px]'],
+[class*='text-[9px]'],
+[class*='text-[10px]'],
+[class*='text-[10.5px]'],
+[class*='text-[11px]'],
+[class*='text-[0.6rem]'],
+[class*='text-[0.62rem]'],
+[class*='text-[0.7rem]'] {
+  font-size: 0.75rem;
+  line-height: 1rem;
+}

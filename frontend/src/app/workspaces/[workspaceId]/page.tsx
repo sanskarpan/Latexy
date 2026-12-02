@@ -20,6 +20,7 @@ import { useEntitlements } from '@/contexts/EntitlementsContext'
 import LoadingSpinner from '@/components/LoadingSpinner'
 import SessionLoadError from '@/components/SessionLoadError'
 import { downloadBlob } from '@/lib/download'
+import { appendInvitedMember, inviteErrorMessage } from '@/lib/workspace-invite'
 
 type RoleOption = 'editor' | 'viewer'
 
@@ -39,6 +40,10 @@ export default function WorkspaceDetailPage() {
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteRole, setInviteRole] = useState<RoleOption>('editor')
   const [inviting, setInviting] = useState(false)
+  const [inviteFeedback, setInviteFeedback] = useState<{
+    kind: 'success' | 'duplicate' | 'error'
+    message: string
+  } | null>(null)
   const [showAddResume, setShowAddResume] = useState(false)
   const [editingName, setEditingName] = useState(false)
   const [nameInput, setNameInput] = useState('')
@@ -107,16 +112,27 @@ export default function WorkspaceDetailPage() {
     const email = inviteEmail.trim()
     if (!email) return
     setInviting(true)
+    setInviteFeedback(null)
     try {
       const member = await apiClient.inviteWorkspaceMember(workspaceId, email, inviteRole)
-      setWs((prev) =>
-        prev ? { ...prev, members: [...prev.members, member], member_count: prev.member_count + 1 } : prev
-      )
+      // The invite response is authoritative enough to append immediately; no
+      // reload is needed for the owner to see the row or the new count.
+      setWs((prev) => appendInvitedMember(prev, member))
       setInviteEmail('')
+      setInviteFeedback({ kind: 'success', message: `${member.email ?? email} added to the workspace as ${member.role}.` })
       toast.success(`${email} added to workspace`)
     } catch (err: unknown) {
-      const msg = (err as { message?: string })?.message ?? 'Failed to invite member'
-      toast.error(msg)
+      const parsed = inviteErrorMessage(err)
+      setInviteFeedback({
+        kind: parsed.duplicate ? 'duplicate' : 'error',
+        message: parsed.message,
+      })
+      if (parsed.duplicate) {
+        // A duplicate means another tab/owner already added them; refresh the
+        // authoritative list and count instead of leaving the stale view.
+        setReloadNonce((value) => value + 1)
+      }
+      toast.error(parsed.message)
     } finally {
       setInviting(false)
     }
@@ -231,6 +247,7 @@ export default function WorkspaceDetailPage() {
 
   return (
     <div className="min-h-screen bg-bg text-fg p-6 max-w-5xl mx-auto">
+      <h1 className="sr-only">Team workspace: {ws.name}</h1>
       {/* Back nav */}
       <Link
         href="/workspaces"
@@ -247,15 +264,17 @@ export default function WorkspaceDetailPage() {
           </div>
           {canManage && editingName && isOwner ? (
             <div className="flex items-center gap-2">
+              <label htmlFor="workspace-name" className="sr-only">Workspace name</label>
               <input
+                id="workspace-name"
                 autoFocus
                 value={nameInput}
                 onChange={(e) => setNameInput(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') handleRename(); if (e.key === 'Escape') setEditingName(false) }}
                 className="bg-surface-2 border border-line-2 rounded-[var(--radius-md)] px-3 py-1.5 text-lg font-semibold focus:outline-none focus:border-accent"
               />
-              <button onClick={handleRename} className="text-ok hover:brightness-110"><Check className="h-4 w-4" /></button>
-              <button onClick={() => setEditingName(false)} className="text-fg-3 hover:text-fg-2"><X className="h-4 w-4" /></button>
+              <button type="button" onClick={handleRename} aria-label="Save workspace name" title="Save workspace name" className="text-ok hover:brightness-110"><Check className="h-4 w-4" /></button>
+              <button type="button" onClick={() => setEditingName(false)} aria-label="Cancel renaming workspace" title="Cancel renaming workspace" className="text-fg-3 hover:text-fg-2"><X className="h-4 w-4" /></button>
             </div>
           ) : canManage && isOwner ? (
             <button
@@ -265,7 +284,7 @@ export default function WorkspaceDetailPage() {
             >
               {ws.name}
             </button>
-          ) : <h1 className="text-2xl font-semibold">{ws.name}</h1>}
+          ) : <h2 className="text-2xl font-semibold">{ws.name}</h2>}
         </div>
         <div className="flex gap-4 text-sm text-fg-2">
           <span className="flex items-center gap-1"><Users className="h-3.5 w-3.5" />{ws.member_count}/{ws.max_members}</span>
@@ -313,11 +332,13 @@ export default function WorkspaceDetailPage() {
                   )}
                   {isOwner && m.role !== 'owner' && (
                     <button
+                      type="button"
                       onClick={() => handleRemoveMember(m)}
                       className="text-fg-3 hover:text-err transition-colors"
                       title="Remove member"
+                      aria-label={`Remove ${m.name ?? m.email ?? m.user_id} from workspace`}
                     >
-                      <UserMinus className="h-3.5 w-3.5" />
+                      <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   )}
                 </div>
@@ -328,16 +349,24 @@ export default function WorkspaceDetailPage() {
           {/* Invite form (owner only) */}
           {canManage && isOwner && ws.member_count < ws.max_members && (
             <div className="border-t border-line pt-4">
-              <p className="text-xs text-fg-3 mb-2">Invite by email</p>
+              <label htmlFor="invite-member-email" className="mb-2 block text-xs text-fg-3">
+                Invite by email
+              </label>
               <div className="flex gap-2">
                 <input
+                  id="invite-member-email"
+                  type="email"
+                  autoComplete="email"
                   value={inviteEmail}
-                  onChange={(e) => setInviteEmail(e.target.value)}
+                  onChange={(e) => { setInviteEmail(e.target.value); setInviteFeedback(null) }}
                   onKeyDown={(e) => e.key === 'Enter' && handleInvite()}
                   placeholder="colleague@company.com"
-                  className="flex-1 bg-surface-2 border border-line rounded-[var(--radius-md)] px-3 py-1.5 text-sm focus:outline-none focus:border-accent"
+                  aria-describedby={inviteFeedback ? 'invite-feedback' : undefined}
+                  className="min-w-0 flex-1 bg-surface-2 border border-line rounded-[var(--radius-md)] px-3 py-1.5 text-sm focus:outline-none focus:border-accent"
                 />
+                <label htmlFor="invite-member-role" className="sr-only">Role for invited member</label>
                 <select
+                  id="invite-member-role"
                   value={inviteRole}
                   onChange={(e) => setInviteRole(e.target.value as RoleOption)}
                   className="bg-surface-2 border border-line rounded-[var(--radius-md)] px-2 py-1.5 text-sm focus:outline-none"
@@ -346,13 +375,27 @@ export default function WorkspaceDetailPage() {
                   <option value="viewer">Viewer</option>
                 </select>
                 <button
+                  type="button"
                   onClick={handleInvite}
                   disabled={inviting || !inviteEmail.trim()}
-                  className="px-3 py-1.5 bg-accent hover:brightness-110 text-accent-fg disabled:opacity-50 rounded-[var(--radius-md)] text-sm transition-colors"
+                  aria-label="Invite member"
+                  title="Invite member"
+                  aria-busy={inviting || undefined}
+                  className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center px-3 py-1.5 bg-accent hover:brightness-110 text-accent-fg disabled:opacity-50 rounded-[var(--radius-md)] text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
                 >
-                  {inviting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                  {inviting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
+                  <span className="sr-only">{inviting ? 'Inviting member…' : 'Invite member'}</span>
                 </button>
               </div>
+              {inviteFeedback && (
+                <p
+                  id="invite-feedback"
+                  role={inviteFeedback.kind === 'success' ? 'status' : 'alert'}
+                  className={`mt-2 text-xs ${inviteFeedback.kind === 'success' ? 'text-ok' : 'text-err'}`}
+                >
+                  {inviteFeedback.message}
+                </p>
+              )}
             </div>
           )}
 
@@ -412,19 +455,23 @@ export default function WorkspaceDetailPage() {
                       </Link>
                     )}
                     <button
+                      type="button"
                       onClick={() => handleDownloadResume(r.id, r.title)}
                       className="text-fg-3 hover:text-accent-strong transition-colors"
                       title="Download PDF"
+                      aria-label={`Download ${r.title} as PDF`}
                     >
-                      <Download className="h-3.5 w-3.5" />
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                     {(isOwner || r.owner_id === userId) && (
                       <button
+                        type="button"
                         onClick={() => handleRemoveResume(r.id, r.title)}
                         className="text-fg-3 hover:text-err transition-colors"
                         title="Remove from workspace"
+                        aria-label={`Remove ${r.title} from workspace`}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                     )}
                   </div>

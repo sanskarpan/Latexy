@@ -255,8 +255,20 @@ function SettingsContent() {
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notificationRetryNonce, setNotificationRetryNonce] = useState(0)
+  const [prefsLoadSlow, setPrefsLoadSlow] = useState(false)
   const [desktopNotifs, setDesktopNotifs] = useState(true)
   const [desktopBusy, setDesktopBusy] = useState(false)
+
+  // After eight seconds of an unresolved preferences read, replace the passive
+  // skeleton with an explicit retry affordance.
+  useEffect(() => {
+    if (!loading) {
+      setPrefsLoadSlow(false)
+      return
+    }
+    const timer = setTimeout(() => setPrefsLoadSlow(true), 8_000)
+    return () => clearTimeout(timer)
+  }, [loading])
 
   const notificationDataReady = notificationMountedRef.current
     && notificationAuthReady
@@ -1932,9 +1944,25 @@ function SettingsContent() {
           </div>
 
           {!notificationDataReady && (loading || sessionLoading) ? (
-            <div className="flex items-center gap-2 text-fg-3 text-sm">
-              <Loader2 size={14} className="animate-spin" />
-              Loading preferences…
+            <div role="status" aria-label="Loading notification preferences" className="space-y-3">
+              {Array.from({ length: 5 }).map((_, index) => (
+                <div key={index} className="flex items-center justify-between gap-4 rounded-[var(--radius-md)] bg-surface-2 px-3 py-3">
+                  <div className="space-y-2">
+                    <div className="h-4 w-36 animate-pulse rounded bg-surface" />
+                    <div className="h-3 w-56 animate-pulse rounded bg-surface" />
+                  </div>
+                  <div className="h-5 w-9 animate-pulse rounded-full bg-surface" />
+                </div>
+              ))}
+              {prefsLoadSlow && (
+                <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-md)] bg-surface-2 px-3 py-2 text-xs text-fg-2">
+                  <span>Preferences are taking longer than expected.</span>
+                  <button type="button" onClick={retryNotificationPrefs} disabled={!notificationAuthReady} className="font-semibold underline disabled:opacity-60">
+                    Retry preferences
+                  </button>
+                </div>
+              )}
+              <span className="sr-only">Loading preferences...</span>
             </div>
           ) : !notificationDataReady ? (
             <div role="alert" className="space-y-2 rounded-[var(--radius-md)] bg-err/10 px-3 py-2 text-[11px] text-err ring-1 ring-err/20">
@@ -2225,7 +2253,9 @@ function SettingsContent() {
               </div>
             </div>
             <button
+              type="button"
               role="switch"
+              aria-label="Desktop notifications"
               aria-checked={desktopNotifs}
               disabled={desktopBusy}
               onClick={handleToggleDesktop}

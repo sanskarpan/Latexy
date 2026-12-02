@@ -27,11 +27,28 @@ export default function PersonalDictionarySettings() {
   const [entryState, setEntryState] = useState({ ownerKey, value: '' })
   const entry = entryState.ownerKey === ownerKey ? entryState.value : ''
   const [error, setError] = useState<string | null>(null)
+  const [loadSlow, setLoadSlow] = useState(false)
 
   useEffect(() => {
     setError(null)
     setEntryState({ ownerKey, value: '' })
   }, [ownerKey])
+
+  // The dictionary is usually cached locally; if the server sync stalls, offer
+  // an explicit retry instead of an indefinite "Loading dictionary…" line.
+  useEffect(() => {
+    if (!dictionary.loading) {
+      setLoadSlow(false)
+      return
+    }
+    const timer = setTimeout(() => setLoadSlow(true), 8_000)
+    return () => clearTimeout(timer)
+  }, [dictionary.loading])
+
+  const retryDictionary = () => {
+    setLoadSlow(false)
+    void dictionary.sync()
+  }
 
   function handleAdd(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -89,9 +106,22 @@ export default function PersonalDictionarySettings() {
       {(error || dictionary.error) && <p role="alert" className="text-[11px] text-err">{error || dictionary.error}</p>}
 
       {dictionary.loading ? (
-        <div className="flex items-center gap-2 text-sm text-fg-3">
-          <Loader2 size={13} className="animate-spin" />
-          Loading dictionary…
+        <div role="status" aria-label="Loading personal dictionary" className="space-y-2">
+          {Array.from({ length: 3 }).map((_, index) => (
+            <div key={index} className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] bg-surface-2 px-3 py-2">
+              <span className="h-4 w-24 animate-pulse rounded bg-surface" />
+              <span className="h-4 w-4 animate-pulse rounded bg-surface" />
+            </div>
+          ))}
+          {loadSlow && (
+            <div className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] bg-surface-2 px-3 py-2 text-xs text-fg-2">
+              <span>Taking longer than expected.</span>
+              <button type="button" onClick={retryDictionary} className="font-semibold text-accent-strong underline">
+                Retry
+              </button>
+            </div>
+          )}
+          <span className="sr-only">Loading personal dictionary...</span>
         </div>
       ) : words.length === 0 ? (
         <p className="rounded-[var(--radius-md)] bg-surface-2 px-3 py-3 text-[11px] text-fg-3">

@@ -20,6 +20,7 @@ import ProjectSearchModal from '@/components/ProjectSearchModal'
 import AddApplicationModal from '@/components/AddApplicationModal'
 import QuickTailorModal, { QUICK_TAILOR_CAPABILITIES } from '@/components/QuickTailorModal'
 import OnboardingFlow, { useOnboarding } from '@/components/onboarding/OnboardingFlow'
+import { onboardingGateDecision } from '@/lib/onboarding-gate'
 import GenerateReferencesModal from '@/components/GenerateReferencesModal'
 import ApplyModal from '@/components/ApplyModal'
 import { downloadBlob } from '@/lib/download'
@@ -216,12 +217,29 @@ export default function WorkspacePage() {
   const [showDiffModal, setShowDiffModal] = useState(false)
   const [diffVariantId, setDiffVariantId] = useState<string | null>(null)
 
-  // Show onboarding for first-time users (localStorage flag not yet set)
+  // Show the tour only for a new account with no resumes. Existing users keep
+  // the library immediately and the completion is persisted so it never
+  // returns on a later visit.
+  const workspaceLoaded = !isLoading && !loadError && hasCurrentWorkspaceData
   useEffect(() => {
-    if (session && onboardingReady && !hasCompletedOnboarding) {
-      startOnboarding()
-    }
-  }, [session, onboardingReady, hasCompletedOnboarding, startOnboarding])
+    const decision = onboardingGateDecision({
+      signedIn: Boolean(session),
+      onboardingReady,
+      hasCompletedOnboarding,
+      workspaceLoaded,
+      resumeCount: ownedResumes.length,
+    })
+    if (decision === 'open') startOnboarding()
+    else if (decision === 'mark-complete') completeOnboarding()
+  }, [
+    session,
+    onboardingReady,
+    hasCompletedOnboarding,
+    workspaceLoaded,
+    ownedResumes.length,
+    startOnboarding,
+    completeOnboarding,
+  ])
 
   useEffect(() => {
     workspaceMountedRef.current = true
@@ -862,7 +880,7 @@ export default function WorkspacePage() {
           </span>
         )}
       </div>
-      <h3 className="mt-2 line-clamp-2 text-lg font-semibold text-fg">{resume.title}</h3>
+      <h2 className="mt-2 line-clamp-2 text-lg font-semibold text-fg">{resume.title}</h2>
       {isVariant && parentTitle && (
         <p className="mt-0.5 text-[10px] text-fg-3">Variant of: {parentTitle}</p>
       )}
@@ -1592,8 +1610,8 @@ export default function WorkspacePage() {
           <div className="w-full max-w-sm rounded-[var(--radius-lg)] border border-line bg-surface p-6 shadow-[var(--shadow-2)]" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-semibold text-fg">Create Variant</h3>
-              <button onClick={() => setForkModalResumeId(null)} className="rounded-[var(--radius-md)] p-1.5 text-fg-3 transition hover:bg-surface-2 hover:text-fg-2">
-                <X size={16} />
+              <button type="button" onClick={() => setForkModalResumeId(null)} aria-label="Close create variant dialog" className="rounded-[var(--radius-md)] p-1.5 text-fg-3 transition hover:bg-surface-2 hover:text-fg-2">
+                <X size={16} aria-hidden="true" />
               </button>
             </div>
             <p className="text-xs text-fg-3 mb-4">This creates a linked copy you can customize for a specific role.</p>
@@ -1634,8 +1652,8 @@ export default function WorkspacePage() {
                 <Globe size={16} className="text-accent-strong" />
                 <h3 className="text-base font-semibold text-fg">Translate Resume</h3>
               </div>
-              <button onClick={closeTranslateModal} className="rounded-[var(--radius-md)] p-1.5 text-fg-3 transition hover:bg-surface-2 hover:text-fg-2">
-                <X size={16} />
+              <button type="button" onClick={closeTranslateModal} aria-label="Close translate resume dialog" className="rounded-[var(--radius-md)] p-1.5 text-fg-3 transition hover:bg-surface-2 hover:text-fg-2">
+                <X size={16} aria-hidden="true" />
               </button>
             </div>
             <p className="mb-2 text-xs text-fg-3">Creates a new variant with prose translated by AI. LaTeX commands are preserved exactly.</p>
@@ -1812,8 +1830,8 @@ export default function WorkspacePage() {
                 <Tag size={14} className="text-accent-strong" />
                 Edit Tags
               </h3>
-              <button onClick={() => setTagEditResumeId(null)} className="rounded-[var(--radius-md)] p-1.5 text-fg-3 transition hover:bg-surface-2 hover:text-fg-2">
-                <X size={16} />
+              <button type="button" onClick={() => setTagEditResumeId(null)} aria-label="Close edit tags dialog" className="rounded-[var(--radius-md)] p-1.5 text-fg-3 transition hover:bg-surface-2 hover:text-fg-2">
+                <X size={16} aria-hidden="true" />
               </button>
             </div>
             <p className="mb-3 text-xs text-fg-3">Enter tags separated by commas (max 10, each ≤30 chars)</p>
@@ -1857,10 +1875,12 @@ export default function WorkspacePage() {
                 Archive resume
               </h3>
               <button
+                type="button"
                 onClick={() => { if (!isArchiving) setArchiveConfirmResume(null) }}
+                aria-label="Close archive confirmation"
                 className="rounded-[var(--radius-md)] p-1.5 text-fg-3 transition hover:bg-surface-2 hover:text-fg-2"
               >
-                <X size={16} />
+                <X size={16} aria-hidden="true" />
               </button>
             </div>
             <p className="mb-5 text-sm text-fg-2">

@@ -103,13 +103,20 @@ export default async function RootLayout({
           <WebSocketProvider>
             <AuthSync />
             <ReferralCapture />
-            <AnalyticsProvider />
             <LandingPageviewTracker />
             <TenantThemeSync />
             <WebVitalsReporter />
             <div className="min-h-screen flex flex-col">
               <EmailVerifyBanner />
               <GlobalHeader />
+              {/*
+                The consent prompt is rendered in normal document flow between the
+                header and the page. A fixed bottom sheet covered sign-in, pricing
+                and admin controls on first visit; reserving flow space keeps every
+                interactive control reachable and the buttons dismissible without
+                scrolling.
+              */}
+              <AnalyticsProvider />
               <CapabilityStatusNotice />
               <main id="main-content" tabIndex={-1} className="flex-1 focus:outline-none">
                 <AccountContentBoundary><CapabilityRouteBoundary>{children}</CapabilityRouteBoundary></AccountContentBoundary>

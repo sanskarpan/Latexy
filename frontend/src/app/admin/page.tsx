@@ -52,7 +52,7 @@ import AdminRetentionControls from '@/components/admin/AdminRetentionControls'
 import AdminUserDetail from '@/components/admin/AdminUserDetail'
 import AdminViewAs from '@/components/admin/AdminViewAs'
 import AdminSavedViews, { AdminSavedViewsBar } from '@/components/admin/AdminSavedViews'
-import { entitlementBlocker, matchesFeatureSearch, patchEntitlementCell, createEntitlementWriteLock, matchesFeatureKind, registryControlCounts, entitlementAncestryLabels, entitlementControlKind } from '@/lib/admin-entitlements'
+import { entitlementBlocker, matchesFeatureSearch, patchEntitlementCell, createEntitlementWriteLock, matchesFeatureKind, paginateFeatures, registryControlCounts, entitlementAncestryLabels, entitlementControlKind } from '@/lib/admin-entitlements'
 
 interface FlagDetail {
   key: string
@@ -248,6 +248,11 @@ function FeatureFlagsTab() {
 
 const CATEGORY_ORDER = ['core', 'editor', 'career', 'advanced', 'integrations', 'analytics']
 
+// The registry has ~165 capabilities x 6 plan columns. Rendering every row
+// produced a 21k-pixel page with 930 switches; page the filtered feature list
+// so the DOM stays bounded while the sticky header/filters remain available.
+const MATRIX_PAGE_SIZE = 50
+
 function categoryLabel(cat: string): string {
   return cat.charAt(0).toUpperCase() + cat.slice(1)
 }
@@ -262,6 +267,7 @@ function MatrixTab() {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [reason, setReason] = useState('')
+  const [page, setPage] = useState(0)
   // Cells with an in-flight request. key = `${scope}:${featureKey}` where scope
   // is 'global' or a plan family. A Set lets multiple cells be in flight at once
   // without one toggle clobbering another's busy state.
@@ -322,13 +328,42 @@ function MatrixTab() {
     return cats.map((cat) => ({ category: cat, features: byCat.get(cat)! }))
   }, [state, query, categoryFilter, kindFilter])
 
+  const filteredFeatures = useMemo(
+    () => grouped.flatMap((group) => group.features),
+    [grouped],
+  )
+  const pagination = useMemo(
+    () => paginateFeatures(filteredFeatures, page, MATRIX_PAGE_SIZE),
+    [filteredFeatures, page],
+  )
+  const pagedGrouped = useMemo(() => {
+    const byCategory = new Map<string, AdminEntitlementsState['registry']>()
+    for (const feature of pagination.items) {
+      const list = byCategory.get(feature.category) ?? []
+      list.push(feature)
+      byCategory.set(feature.category, list)
+    }
+    return [...byCategory.entries()].map(([category, features]) => ({ category, features }))
+  }, [pagination.items])
+
+  // A filter or scope change starts a new result set; keeping the old page
+  // number could otherwise show an empty page after narrowing the search.
+  useEffect(() => {
+    setPage(0)
+  }, [query, categoryFilter, kindFilter, planView])
+
   // Scope-prefixed keys distinguish role cells from similarly named plan cells.
   // Only merge the written cell: independent in-flight writes can finish in any order.
-  const toggle = useCallback(async (scope: string, featureKey: string, next: boolean) => {
+  const toggle = useCallback(async (scope: string, featureKey: string, next: boolean, featureLabel?: string) => {
     const cleanedReason = reason.trim()
     if (cleanedReason.length < 3) {
       toast.error('Enter a reason for this change (at least 3 characters)')
       return
+    }
+    if (scope === 'global' && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      if (!window.confirm(
+        `Turn "${featureLabel ?? featureKey}" ${next ? 'on' : 'off'} globally? This affects every plan and account role.`,
+      )) return
     }
     const cellId = `${scope}:${featureKey}`
     if (!pendingRef.current.acquire(cellId)) return
@@ -406,7 +441,7 @@ function MatrixTab() {
 
   const families = planView === 'roles' ? (state.roles ?? []) : planView === 'skus' ? (state.plan_keys ?? state.plan_families) : state.plan_families
   const categories = [...new Set(state.registry.map((feature) => feature.category))]
-  const visibleCount = grouped.reduce((total, group) => total + group.features.length, 0)
+  const visibleCount = filteredFeatures.length
   const controlCounts = registryControlCounts(state.registry)
 
   return (
@@ -443,13 +478,38 @@ function MatrixTab() {
           </select>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p role="status" className="text-xs text-fg-3">{visibleCount} of {state.registry.length} capabilities · {controlCounts.product} audited products · {controlCounts.subfeature} child operations · {controlCounts.parent} parent groups</p>
+          <p role="status" className="text-xs text-fg-3">{visibleCount === 0 ? `0 of ${state.registry.length} capabilities` : `Showing ${pagination.start + 1}-${pagination.end} of ${visibleCount} matching capabilities (${state.registry.length} total)`}{' · '}{controlCounts.product} audited products{' · '}{controlCounts.subfeature} child operations{' · '}{controlCounts.parent} parent groups</p>
           <div className="flex gap-2" role="group" aria-label="Permission control scope">
             <button type="button" aria-pressed={planView === 'families'} onClick={() => setPlanView('families')} className={`rounded-md border px-3 py-1.5 text-xs ${planView === 'families' ? 'border-accent text-accent-strong' : 'border-line text-fg-3'}`}>Family defaults</button>
             <button type="button" aria-pressed={planView === 'skus'} onClick={() => setPlanView('skus')} className={`rounded-md border px-3 py-1.5 text-xs ${planView === 'skus' ? 'border-accent text-accent-strong' : 'border-line text-fg-3'}`}>Individual plans</button>
             {state.roles?.length ? <button type="button" aria-pressed={planView === 'roles'} onClick={() => setPlanView('roles')} className={`rounded-md border px-3 py-1.5 text-xs ${planView === 'roles' ? 'border-accent text-accent-strong' : 'border-line text-fg-3'}`}>Account roles</button> : null}
           </div>
         </div>
+        <nav aria-label="Capability pages" className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+          <p className="text-xs text-fg-3">
+            {filteredFeatures.length === 0
+              ? 'No matching capabilities'
+              : `Page ${pagination.page + 1} of ${pagination.pageCount}`}
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPage(pagination.page - 1)}
+              disabled={pagination.page === 0}
+              className="rounded-md border border-line px-3 py-1.5 text-xs font-medium text-fg-2 transition hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage(pagination.page + 1)}
+              disabled={pagination.page >= pagination.pageCount - 1}
+              className="rounded-md border border-line px-3 py-1.5 text-xs font-medium text-fg-2 transition hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Next
+            </button>
+          </div>
+        </nav>
         {planView === 'roles' && <p className="text-xs text-fg-3">Anonymous visitors, users, support and admins have separate restrictions. Admins do not bypass product permissions. Document and workspace owner/editor/viewer permissions remain separate. Plan restrictions also still apply.</p>}
         {planView === 'skus' && <p className="text-xs text-fg-3">Individual plan switches add restrictions to family defaults. Turning a plan on cannot override a disabled family, parent, or global switch.</p>}
       </div>
@@ -475,7 +535,7 @@ function MatrixTab() {
           </thead>
           <tbody>
             {visibleCount === 0 && <tr><td colSpan={families.length + 2} className="p-8 text-center text-fg-3">No capabilities match these filters.</td></tr>}
-            {grouped.map(({ category, features }) => (
+            {pagedGrouped.map(({ category, features }) => (
               <FragmentGroup
                 key={category}
                 category={category}
@@ -485,7 +545,7 @@ function MatrixTab() {
                 families={families}
                 busyCells={busyCells}
                 roleView={planView === 'roles'}
-                onToggleGlobal={(key, next) => toggle('global', key, next)}
+                onToggleGlobal={(key, next, label) => toggle('global', key, next, label)}
                 onToggleCell={(scope, key, next) => toggle(scope, key, next)}
               />
             ))}
@@ -518,7 +578,7 @@ function FragmentGroup({
   families: string[]
   busyCells: ReadonlySet<string>
   roleView: boolean
-  onToggleGlobal: (featureKey: string, next: boolean) => void
+  onToggleGlobal: (featureKey: string, next: boolean, label?: string) => void
   onToggleCell: (family: string, featureKey: string, next: boolean) => void
 }) {
   return (
@@ -567,7 +627,7 @@ function FragmentGroup({
                   <Switch
                     enabled={globalOn}
                     busy={busyCells.has(`global:${feat.key}`)}
-                    onClick={() => onToggleGlobal(feat.key, !globalOn)}
+                    onClick={() => onToggleGlobal(feat.key, !globalOn, feat.label)}
                     label={`${feat.label} global kill-switch`}
                     description={globalBlocker ?? 'Stored global permission; plan and role restrictions still apply'}
                   />
