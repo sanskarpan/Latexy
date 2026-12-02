@@ -32,6 +32,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import models
+from .analytics_definitions import (
+    cohort_context,
+    exclude_internal_event,
+    exclude_internal_user,
+)
 from .client_environment import (
     BROWSER_FAMILIES,
     BROWSER_LABELS,
@@ -225,8 +230,15 @@ class AdminPrivacyBreakdownService:
         days: int = 30,
         start_date: date | None = None,
         end_date: date | None = None,
+        include_internal: bool = False,
     ) -> dict[str, Any]:
         start_at, end_at = _resolve_period(days=days, start_date=start_date, end_date=end_date)
+        internal_event_filter = exclude_internal_event(
+            include_internal=include_internal
+        )
+        internal_user_filter = exclude_internal_user(
+            models.User.id, include_internal=include_internal
+        )
 
         buckets: dict[str, dict[str, dict[str, Any]]] = {
             key: defaultdict(_new_bucket) for key, _title, _supported in DIMENSIONS
@@ -245,6 +257,11 @@ class AdminPrivacyBreakdownService:
                     UsageAnalytics.action == PAGE_VIEW_ACTION,
                     UsageAnalytics.created_at >= start_at,
                     UsageAnalytics.created_at < end_at,
+                    *(
+                        []
+                        if internal_event_filter is None
+                        else [internal_event_filter]
+                    ),
                 )
                 .order_by(UsageAnalytics.created_at.asc())
                 .limit(MAX_PAGE_VIEW_ROWS + 1)
@@ -261,11 +278,15 @@ class AdminPrivacyBreakdownService:
                 bucket["page_views"] += 1
                 bucket["sessions"].add(session_key)
 
-        signup_filter = (
+        signup_filter = [
             User.created_at >= start_at,
             User.created_at < end_at,
-        )
-        signup_total = (await db.execute(select(func.count(User.id)).where(*signup_filter))).scalar_one()
+        ]
+        if internal_user_filter is not None:
+            signup_filter.append(internal_user_filter)
+        signup_total = (
+            await db.execute(select(func.count(User.id)).where(*signup_filter))
+        ).scalar_one()
 
         # One earliest event per signup decides its aggregate bucket. The
         # event's user id stays inside this query; only labels and counts are
@@ -285,6 +306,11 @@ class AdminPrivacyBreakdownService:
                 UsageAnalytics.user_id.in_(select(User.id).where(*signup_filter)),
                 UsageAnalytics.created_at >= start_at - timedelta(days=SIGNUP_LOOKBACK_DAYS),
                 UsageAnalytics.created_at < end_at,
+                *(
+                    []
+                    if internal_event_filter is None
+                    else [internal_event_filter]
+                ),
             )
             .subquery()
         )
@@ -351,6 +377,7 @@ class AdminPrivacyBreakdownService:
                 "end": end_at.isoformat(),
                 "timezone": "UTC",
             },
+            "cohort": await cohort_context(db, include_internal=include_internal),
             "minimum_cohort_size": MIN_COHORT_SIZE,
             "summary": {
                 "page_views": len(page_view_rows),

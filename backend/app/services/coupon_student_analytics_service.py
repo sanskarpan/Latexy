@@ -23,6 +23,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.config import resolve_plan_family
 from ..core.logging import get_logger
 from ..database import models
+from .analytics_definitions import (
+    cohort_context,
+    exclude_internal_event,
+    exclude_internal_user,
+)
 
 logger = get_logger(__name__)
 
@@ -321,6 +326,7 @@ async def _coupon_section(
     period_start: datetime,
     period_end: datetime,
     plan: str | None,
+    include_internal: bool = False,
 ) -> dict[str, Any]:
     coupon_rows = list((await db.execute(select(CouponCode))).scalars().all())
     coupons = {str(coupon.id): coupon for coupon in coupon_rows}
@@ -351,7 +357,17 @@ async def _coupon_section(
                         Subscription.created_at >= period_start,
                         Subscription.created_at < period_end,
                     ),
-                )
+                ),
+                *(
+                    []
+                    if include_internal
+                    else [
+                        exclude_internal_user(
+                            CouponRedemption.user_id,
+                            include_internal=False,
+                        )
+                    ]
+                ),
             )
         )
     ).all()
@@ -416,6 +432,11 @@ async def _coupon_section(
                 UsageAnalytics.action.in_(COUPON_EVENTS),
                 UsageAnalytics.created_at >= period_start,
                 UsageAnalytics.created_at < period_end,
+                *(
+                    []
+                    if include_internal
+                    else [exclude_internal_event(include_internal=False)]
+                ),
             )
             .order_by(UsageAnalytics.created_at.asc())
             .limit(MAX_EVENT_ROWS)
@@ -734,6 +755,7 @@ async def _student_section(
     period_start: datetime,
     period_end: datetime,
     plan: str | None,
+    include_internal: bool = False,
 ) -> dict[str, Any]:
     base = _student_empty()
     if plan is not None and plan != "student":
@@ -752,6 +774,11 @@ async def _student_section(
                 UsageAnalytics.action.in_(STUDENT_EVENTS),
                 UsageAnalytics.created_at >= period_start,
                 UsageAnalytics.created_at < period_end,
+                *(
+                    []
+                    if include_internal
+                    else [exclude_internal_event(include_internal=False)]
+                ),
             )
             .order_by(UsageAnalytics.created_at.asc())
             .limit(MAX_EVENT_ROWS)
@@ -779,6 +806,11 @@ async def _student_section(
                     UsageAnalytics.action.in_(STUDENT_EVENTS),
                     UsageAnalytics.user_id.in_(sorted(cohort_ids)),
                     UsageAnalytics.created_at < period_end,
+                    *(
+                        []
+                        if include_internal
+                        else [exclude_internal_event(include_internal=False)]
+                    ),
                 )
                 .order_by(UsageAnalytics.created_at.asc())
                 .limit(MAX_EVENT_ROWS)
@@ -1003,6 +1035,7 @@ async def coupon_student_performance(
     start: datetime | None = None,
     end: datetime | None = None,
     plan: str | None = None,
+    include_internal: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Build the Revenue coupon/student-performance report.
@@ -1015,8 +1048,20 @@ async def coupon_student_performance(
     plan_value = (plan or "").strip().lower() or None
     generated_at = datetime.now(timezone.utc)
 
-    coupon = await _coupon_section(db, period_start=period_start, period_end=period_end, plan=plan_value)
-    student = await _student_section(db, period_start=period_start, period_end=period_end, plan=plan_value)
+    coupon = await _coupon_section(
+        db,
+        period_start=period_start,
+        period_end=period_end,
+        plan=plan_value,
+        include_internal=include_internal,
+    )
+    student = await _student_section(
+        db,
+        period_start=period_start,
+        period_end=period_end,
+        plan=plan_value,
+        include_internal=include_internal,
+    )
 
     review_flags = coupon["review_flags"] + student["review_flags"]
     review_flags.sort(
@@ -1042,6 +1087,7 @@ async def coupon_student_performance(
             "plan": plan_value,
             "timezone": "UTC",
         },
+        "cohort": await cohort_context(db, include_internal=include_internal),
         "minimum_segment_size": MIN_SEGMENT_SIZE,
         "coupon": coupon,
         "student": student,

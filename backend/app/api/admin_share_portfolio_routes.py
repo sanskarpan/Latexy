@@ -50,6 +50,7 @@ async def get_admin_share_portfolio(
         default=None, min_length=1, max_length=30, pattern=_PORTFOLIO_PATTERN
     ),
     resume_id: str | None = Query(default=None, max_length=64),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -64,6 +65,7 @@ async def get_admin_share_portfolio(
             plan=plan,
             portfolio=portfolio,
             resume_id=resume_id,
+            include_internal=include_internal,
         )
     except (LookupError, ValueError) as exc:
         _raise_http(exc)
@@ -77,6 +79,7 @@ async def get_admin_share_portfolio_resume(
     start_date: date | None = Query(default=None),
     end_date: date | None = Query(default=None),
     plan: str | None = Query(default=None, max_length=50, pattern=_PLAN_PATTERN),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -109,6 +112,7 @@ async def get_admin_share_portfolio_resume(
             start_date=start_date,
             end_date=end_date,
             plan=plan,
+            include_internal=include_internal,
         )
     except (LookupError, ValueError) as exc:
         _raise_http(exc)
@@ -122,6 +126,7 @@ async def get_admin_share_portfolio_portfolio(
     start_date: date | None = Query(default=None),
     end_date: date | None = Query(default=None),
     plan: str | None = Query(default=None, max_length=50, pattern=_PLAN_PATTERN),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -135,6 +140,7 @@ async def get_admin_share_portfolio_portfolio(
             start_date=start_date,
             end_date=end_date,
             plan=plan,
+            include_internal=include_internal,
         )
     except (LookupError, ValueError) as exc:
         _raise_http(exc)

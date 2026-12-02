@@ -28,6 +28,7 @@ async def get_admin_team_seat_utilization(
     end_date: date | None = Query(default=None),
     owner_id: str | None = Query(default=None, max_length=64),
     tenant_id: str | None = Query(default=None, max_length=64),
+    include_internal: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
@@ -41,6 +42,7 @@ async def get_admin_team_seat_utilization(
             end_date=end_date,
             owner_id=owner_id,
             tenant_id=tenant_id,
+            include_internal=include_internal,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
