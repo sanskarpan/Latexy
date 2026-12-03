@@ -111,6 +111,7 @@ def test_invoking_tuple_reaches_both_api_and_compile_worker_images(monkeypatch, 
     for key, value in VALID.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setenv("MODAL_BILLING_SECRET_NAME", "synthetic-billing-secret")
+    monkeypatch.setenv("MODAL_LLM_OVERRIDE_SECRET_NAME", "synthetic-llm-override")
     redis_secret_name = "synthetic-redis-secret" if traffic_hold == "true" else "latexy-redis"
     monkeypatch.setenv("MODAL_REDIS_SECRET_NAME", redis_secret_name)
     monkeypatch.setenv("MODAL_ENVIRONMENT", "dev")
@@ -121,15 +122,17 @@ def test_invoking_tuple_reaches_both_api_and_compile_worker_images(monkeypatch, 
     tree = ast.parse((ROOT / "backend/modal_app.py").read_text(encoding="utf-8"))
     names = {
         "_billing_secret_name", "_billing_secret_binding_env", "_redis_secret_name", "_redis_secret_binding_env",
+        "_llm_override_secret_name", "_llm_override_secret_binding_env",
         "_renderer_capability_env", "_serve_identity_env",
         "api_image", "latex_image",
         "_DEPLOYMENT_TRAFFIC_HELD", "_DEPLOYMENT_TRAFFIC_HOLD_VALUE",
     }
     nodes = [node for node in tree.body
-             if (isinstance(node, ast.FunctionDef) and node.name == "_validated_optional_billing_secret_name")
+             if (isinstance(node, ast.FunctionDef) and node.name in {
+                 "_validated_optional_billing_secret_name", "_validated_optional_llm_secret_name"})
              or (isinstance(node, ast.Assign)
                  and any(isinstance(target, ast.Name) and target.id in names for target in node.targets))]
-    assert len(nodes) == 11
+    assert len(nodes) == 14
 
     class Image:
         def pip_install_from_requirements(self, *args, **kwargs):
@@ -154,6 +157,7 @@ def test_invoking_tuple_reaches_both_api_and_compile_worker_images(monkeypatch, 
             "MODAL_DEPLOYMENT_TRAFFIC_HOLD": traffic_hold,
             "MODAL_BILLING_SECRET_NAME": "synthetic-billing-secret", **VALID,
             "MODAL_REDIS_SECRET_NAME": redis_secret_name,
+            "MODAL_LLM_OVERRIDE_SECRET_NAME": "synthetic-llm-override",
         }
     for function_name in ("run_latex_task", "run_orchestrator_task"):
         function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == function_name)
@@ -176,6 +180,7 @@ def test_verified_deploy_sha_reaches_both_api_and_compile_worker_images(monkeypa
     for key, value in VALID.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setenv("MODAL_BILLING_SECRET_NAME", "synthetic-billing-secret")
+    monkeypatch.setenv("MODAL_LLM_OVERRIDE_SECRET_NAME", "synthetic-llm-override")
     monkeypatch.setenv("MODAL_REDIS_SECRET_NAME", "synthetic-redis-secret")
     monkeypatch.setenv("MODAL_ENVIRONMENT", "dev")
     monkeypatch.setenv("MODAL_DEPLOYMENT_TRAFFIC_HOLD", "true")
@@ -183,10 +188,12 @@ def test_verified_deploy_sha_reaches_both_api_and_compile_worker_images(monkeypa
 
     tree = ast.parse((ROOT / "backend/modal_app.py").read_text(encoding="utf-8"))
     names = {"_billing_secret_name", "_billing_secret_binding_env", "_redis_secret_name", "_redis_secret_binding_env",
+             "_llm_override_secret_name", "_llm_override_secret_binding_env",
              "_renderer_capability_env", "_serve_identity_env",
              "api_image", "latex_image", "_DEPLOYMENT_TRAFFIC_HELD", "_DEPLOYMENT_TRAFFIC_HOLD_VALUE"}
     nodes = [node for node in tree.body
-             if (isinstance(node, ast.FunctionDef) and node.name == "_validated_optional_billing_secret_name")
+             if (isinstance(node, ast.FunctionDef) and node.name in {
+                 "_validated_optional_billing_secret_name", "_validated_optional_llm_secret_name"})
              or (isinstance(node, ast.Assign)
                  and any(isinstance(target, ast.Name) and target.id in names for target in node.targets))]
 
@@ -210,3 +217,4 @@ def test_verified_deploy_sha_reaches_both_api_and_compile_worker_images(monkeypa
     for image_name in ("api_image", "latex_image"):
         assert namespace[image_name].values["DEPLOY_SHA"] == deploy_sha
         assert namespace[image_name].values["MODAL_REDIS_SECRET_NAME"] == "synthetic-redis-secret"
+        assert namespace[image_name].values["MODAL_LLM_OVERRIDE_SECRET_NAME"] == "synthetic-llm-override"
