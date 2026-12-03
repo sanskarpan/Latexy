@@ -333,6 +333,10 @@ def test_llm_override_secret_is_optional_and_appended_after_base() -> None:
     assert "_llm_override_secrets" in source
     assert "[*_base_secrets, *_llm_override_secrets, _redis_secret]" in source
     assert "MODAL_LLM_OVERRIDE_SECRET_NAME: ${{ vars.MODAL_LLM_OVERRIDE_SECRET_NAME }}" in workflow
+    # Remote imports must see the same label as the local deploy command, or
+    # Modal rejects the function with "8 dependencies but 9 object ids".
+    assert "_llm_override_secret_binding_env" in source
+    assert source.count("**_llm_override_secret_binding_env") >= 4
 
 
 def test_canonical_ci_lookup_falls_back_to_recent_runs_for_manual_dispatches() -> None:

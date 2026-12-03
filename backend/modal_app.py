@@ -64,6 +64,9 @@ _llm_override_secret_name = _validated_optional_llm_secret_name(
 _billing_secret_binding_env = {
     "MODAL_BILLING_SECRET_NAME": _billing_secret_name or "",
 }
+_llm_override_secret_binding_env = {
+    "MODAL_LLM_OVERRIDE_SECRET_NAME": _llm_override_secret_name or "",
+}
 _redis_secret_name = modal_redis_secret_name(os.environ.get("MODAL_REDIS_SECRET_NAME"))
 _redis_secret_binding_env = {"MODAL_REDIS_SECRET_NAME": _redis_secret_name}
 
@@ -350,6 +353,7 @@ api_image = (
     .env({"PYTHONPATH": "/backend", "DEPLOY_TARGET": "modal", **_renderer_capability_env,
           **_serve_identity_env,
           **_billing_secret_binding_env,
+          **_llm_override_secret_binding_env,
           **_redis_secret_binding_env,
           **_compile_pool_binding_env,
           "MODAL_DEPLOYMENT_TRAFFIC_HOLD": _DEPLOYMENT_TRAFFIC_HOLD_VALUE})
@@ -362,6 +366,7 @@ latex_image = (
     .env({"PYTHONPATH": "/backend", "DEPLOY_TARGET": "modal", **_renderer_capability_env,
           **_serve_identity_env,
           **_billing_secret_binding_env,
+          **_llm_override_secret_binding_env,
           **_redis_secret_binding_env,
           **_compile_pool_binding_env,
           "MODAL_DEPLOYMENT_TRAFFIC_HOLD": _DEPLOYMENT_TRAFFIC_HOLD_VALUE})
@@ -374,6 +379,7 @@ worker_image = (
     .pip_install_from_requirements("requirements.lock", extra_options="--require-hashes")
     .add_local_dir(str(_BACKEND_DIR), remote_path="/backend", copy=True, ignore=_IGNORE)
     .env({"PYTHONPATH": "/backend", "DEPLOY_TARGET": "modal", **_billing_secret_binding_env,
+          **_llm_override_secret_binding_env,
           **_redis_secret_binding_env,
           **_serve_identity_env,
           "MODAL_DEPLOYMENT_TRAFFIC_HOLD": _DEPLOYMENT_TRAFFIC_HOLD_VALUE})
@@ -1218,6 +1224,7 @@ migrate_image = (
         ignore=[p for p in _IGNORE if "alembic" not in p],
     )
     .env({"PYTHONPATH": "/backend", "DEPLOY_TARGET": "modal", **_billing_secret_binding_env,
+          **_llm_override_secret_binding_env,
           **_redis_secret_binding_env,
           **_serve_identity_env,
           "MODAL_DEPLOYMENT_TRAFFIC_HOLD": _DEPLOYMENT_TRAFFIC_HOLD_VALUE})
