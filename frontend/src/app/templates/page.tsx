@@ -512,6 +512,7 @@ export default function TemplatesPage() {
 
           {/* Template grid */}
           <div className="mt-10">
+            <h2 className="sr-only">Template catalog</h2>
             {loading ? (
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                 {Array.from({ length: 12 }).map((_, i) => (
