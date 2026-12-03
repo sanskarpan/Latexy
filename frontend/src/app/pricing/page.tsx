@@ -79,7 +79,7 @@ export default function PricingPage() {
         </h1>
         <p className="mt-5 max-w-[50ch] font-body text-lg text-fg-2">
           Try the visual résumé editor without a card. Choose more support when you need it, or connect your own AI provider.
-          Prices below come from the same live catalog as <Link href="/billing" className="text-accent-strong underline-offset-4 hover:underline">billing</Link>, so there is no need to sign in to compare plans.
+          Prices below come from the same live catalog as <Link href="/billing" className="text-accent-strong underline underline-offset-4 hover:decoration-2">billing</Link>, so there is no need to sign in to compare plans.
         </p>
 
         <div className="mt-12 grid gap-px overflow-hidden rounded-[var(--radius-lg)] border border-line bg-line md:grid-cols-2 lg:grid-cols-4">
