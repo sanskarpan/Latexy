@@ -43,11 +43,23 @@ def _validated_optional_billing_secret_name(value: str | None) -> str | None:
     return value
 
 
+def _validated_optional_llm_secret_name(value: str | None) -> str | None:
+    """Return the optional LLM override secret label, rejecting unsafe labels."""
+    if value is None or value == "":
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", value):
+        raise ValueError("MODAL_LLM_OVERRIDE_SECRET_NAME must be a valid Modal secret label")
+    return value
+
+
 # Snapshot the non-secret binding label into every image. Modal imports this
 # module remotely to resolve function definitions, and that process does not
 # inherit the local deploy command's environment.
 _billing_secret_name = _validated_optional_billing_secret_name(
     os.environ.get("MODAL_BILLING_SECRET_NAME")
+)
+_llm_override_secret_name = _validated_optional_llm_secret_name(
+    os.environ.get("MODAL_LLM_OVERRIDE_SECRET_NAME")
 )
 _billing_secret_binding_env = {
     "MODAL_BILLING_SECRET_NAME": _billing_secret_name or "",
@@ -390,10 +402,16 @@ _base_secrets = [
     modal.Secret.from_name("latexy-resend-webhook"),
 ]
 
+# Optional LLM override. Appended after the opaque backend secret so a
+# dedicated provider/key/model can win without rewriting every unrelated key.
+_llm_override_secrets = []
+if _llm_override_secret_name:
+    _llm_override_secrets.append(modal.Secret.from_name(_llm_override_secret_name))
+
 # Dodo credentials are needed by the public API and its read-only billing
 # preflight. Keep them out of unrelated render, worker, scheduler, and migration
 # containers; renderer_preflight uses this same full API configuration by design.
-_api_secrets = [*_base_secrets]
+_api_secrets = [*_base_secrets, *_llm_override_secrets]
 if _billing_secret_name:
     # Append after named base secrets so Dodo variables override legacy values
     # while preserving every unrelated key in the opaque backend secret. This
@@ -403,7 +421,7 @@ if _billing_secret_name:
 # Keep selected Redis last among named secrets so endpoints/passwords override
 # legacy values in the opaque base secret and any accidental billing overlap.
 _redis_secret = modal.Secret.from_name(_redis_secret_name)
-_secrets = [*_base_secrets, _redis_secret]
+_secrets = [*_base_secrets, *_llm_override_secrets, _redis_secret]
 _api_secrets.append(_redis_secret)
 
 # Named Secrets can shadow image environment variables. Bind the deployment

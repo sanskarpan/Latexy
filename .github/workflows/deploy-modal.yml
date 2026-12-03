@@ -49,6 +49,9 @@ jobs:
       MODAL_ENGINE_VM_ASSETS_FINGERPRINT: ${{ vars.MODAL_ENGINE_VM_ASSETS_FINGERPRINT }}
       # Optional name of a dedicated Modal secret containing Dodo settings.
       MODAL_BILLING_SECRET_NAME: ${{ vars.MODAL_BILLING_SECRET_NAME }}
+      # Optional name of a dedicated Modal secret that overrides platform LLM
+      # provider/key/model without rewriting the opaque backend secret.
+      MODAL_LLM_OVERRIDE_SECRET_NAME: ${{ vars.MODAL_LLM_OVERRIDE_SECRET_NAME }}
       # Static binding for held recovery checks. Alternate Redis remains held
       # until authoritative state recovery is separately implemented.
       MODAL_REDIS_SECRET_NAME: ${{ vars.MODAL_REDIS_SECRET_NAME }}

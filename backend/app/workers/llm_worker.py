@@ -29,6 +29,7 @@ from ..services.llm_error_taxonomy import (
     retry_delay_seconds,
     telemetry_error_class,
 )
+from ..services.llm_model_params import completion_parameter_kwargs
 from ..services.llm_service import llm_service, parse_delimited_optimization
 from ..workers.event_publisher import get_worker_redis, is_cancelled, publish_event, publish_job_result
 from ..workers.job_lifecycle import admit_worker
@@ -355,10 +356,13 @@ def optimize_resume_task(
                                 },
                                 {"role": "user", "content": prompt},
                             ],
-                            max_tokens=settings.OPENAI_MAX_TOKENS,
-                            temperature=settings.OPENAI_TEMPERATURE,
                             stream=True,
                             stream_options={"include_usage": True},
+                            **completion_parameter_kwargs(
+                                model_name,
+                                max_tokens=settings.OPENAI_MAX_TOKENS,
+                                temperature=settings.OPENAI_TEMPERATURE,
+                            ),
                         )
                         if _use_platform_base:
                             create_kwargs["extra_body"] = {"reasoning_effort": "none"}

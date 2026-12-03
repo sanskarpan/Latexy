@@ -34,6 +34,7 @@ from .llm_error_taxonomy import (
     output_invalid_failure,
     retry_delay_seconds,
 )
+from .llm_model_params import completion_parameter_kwargs
 
 logger = get_logger(__name__)
 
@@ -296,8 +297,11 @@ class LLMService:
                                     "content": prompt
                                 }
                             ],
-                            max_tokens=settings.OPENAI_MAX_TOKENS,
-                            temperature=settings.OPENAI_TEMPERATURE,
+                            **completion_parameter_kwargs(
+                                settings.OPENAI_MODEL,
+                                max_tokens=settings.OPENAI_MAX_TOKENS,
+                                temperature=settings.OPENAI_TEMPERATURE,
+                            ),
                         )
                     provider_failure = None
                     break
