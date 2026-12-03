@@ -8,6 +8,7 @@ import {
     type AdminTeamSeatResponse,
     type AdminTeamSeatTenant,
 } from '@/lib/api-client'
+import { AdminCohortToggle, useAdminCohortFilter } from './AdminCohortControl'
 import { formatNumber, shortId } from './admin-format'
 
 const WINDOWS = [7, 30, 90, 365] as const
@@ -259,6 +260,7 @@ export default function AdminTeamSeatUtilization() {
     const [data, setData] = useState<AdminTeamSeatResponse | null>(null)
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
+    const { includeInternal, setIncludeInternal } = useAdminCohortFilter()
     const generation = useRef(0)
 
     const load = useCallback(async () => {
@@ -270,6 +272,7 @@ export default function AdminTeamSeatUtilization() {
                 days,
                 owner_id: applied.ownerId.trim() || undefined,
                 tenant_id: applied.tenantId.trim() || undefined,
+                include_internal: includeInternal,
             })
             if (generation.current === current) setData(next)
         } catch (err) {
@@ -281,7 +284,7 @@ export default function AdminTeamSeatUtilization() {
         } finally {
             if (generation.current === current) setLoading(false)
         }
-    }, [applied.ownerId, applied.tenantId, days])
+    }, [applied.ownerId, applied.tenantId, days, includeInternal])
 
     useEffect(() => {
         void load()
@@ -382,6 +385,11 @@ export default function AdminTeamSeatUtilization() {
                             Tenant: {data.filters.tenant_name}
                         </span>
                     )}
+                    <AdminCohortToggle
+                        includeInternal={includeInternal}
+                        onChange={setIncludeInternal}
+                        cohort={data?.cohort}
+                    />
                 </div>
             </div>
 

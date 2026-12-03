@@ -6,6 +6,7 @@ import {
   type AdminTrafficSourceRow,
   type AdminTrafficSourcesResponse,
 } from '@/lib/api-client'
+import { AdminCohortToggle, useAdminCohortFilter } from './AdminCohortControl'
 
 const numberFormatter = new Intl.NumberFormat('en-IN')
 
@@ -105,6 +106,7 @@ export default function AdminTrafficSources({ days }: { days: number }) {
   const [data, setData] = useState<AdminTrafficSourcesResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const { includeInternal, setIncludeInternal } = useAdminCohortFilter()
   const generation = useRef(0)
 
   const load = useCallback(async () => {
@@ -112,7 +114,10 @@ export default function AdminTrafficSources({ days }: { days: number }) {
     setLoading(true)
     setError(null)
     try {
-      const next = await apiClient.getAdminTrafficSources({ days })
+      const next = await apiClient.getAdminTrafficSources({
+        days,
+        include_internal: includeInternal,
+      })
       if (generation.current === current) setData(next)
     } catch (err) {
       if (generation.current === current) {
@@ -121,7 +126,7 @@ export default function AdminTrafficSources({ days }: { days: number }) {
     } finally {
       if (generation.current === current) setLoading(false)
     }
-  }, [days])
+  }, [days, includeInternal])
 
   useEffect(() => {
     void load()
@@ -141,11 +146,18 @@ export default function AdminTrafficSources({ days }: { days: number }) {
             token or full URL is stored or shown.
           </p>
         </div>
-        {data && (
-          <span className="rounded-full border border-line bg-surface-2 px-2.5 py-1 text-[10px] font-semibold text-fg-3">
-            {formatDate(data.period.start)} – {formatDate(data.period.end)}
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <AdminCohortToggle
+            includeInternal={includeInternal}
+            onChange={setIncludeInternal}
+            cohort={data?.cohort}
+          />
+          {data && (
+            <span className="rounded-full border border-line bg-surface-2 px-2.5 py-1 text-[10px] font-semibold text-fg-3">
+              {formatDate(data.period.start)} – {formatDate(data.period.end)}
+            </span>
+          )}
+        </div>
       </div>
 
       {error && (

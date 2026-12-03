@@ -6,6 +6,7 @@ import {
   type AdminCouponStudentPerformance as CouponStudentPerformanceData,
   type AdminRevenueReviewFlag,
 } from '@/lib/api-client'
+import { AdminCohortToggle, useAdminCohortFilter } from './AdminCohortControl'
 import { formatNumber } from './admin-format'
 
 const RANGES = [7, 30, 90] as const
@@ -79,9 +80,10 @@ export default function AdminCouponStudentPerformance() {
   const [data, setData] = useState<CouponStudentPerformanceData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const { includeInternal, setIncludeInternal } = useAdminCohortFilter()
   const requestGeneration = useRef(0)
 
-  const load = useCallback(async (range: number, planFilter: string) => {
+  const load = useCallback(async (range: number, planFilter: string, withInternal = false) => {
     const generation = ++requestGeneration.current
     setLoading(true)
     setError(null)
@@ -89,6 +91,7 @@ export default function AdminCouponStudentPerformance() {
       const next = await apiClient.getAdminCouponStudentPerformance({
         days: range,
         plan: planFilter || undefined,
+        include_internal: withInternal,
       })
       if (requestGeneration.current === generation) setData(next)
     } catch (err) {
@@ -105,11 +108,11 @@ export default function AdminCouponStudentPerformance() {
   }, [])
 
   useEffect(() => {
-    void load(days, plan)
+    void load(days, plan, includeInternal)
     return () => {
       requestGeneration.current += 1
     }
-  }, [days, plan, load])
+  }, [days, plan, includeInternal, load])
 
   const coupon = data?.coupon
   const student = data?.student
@@ -163,12 +166,17 @@ export default function AdminCouponStudentPerformance() {
             </select>
             <button
               type="button"
-              onClick={() => void load(days, plan)}
+              onClick={() => void load(days, plan, includeInternal)}
               disabled={loading}
               className="min-h-[34px] rounded-[var(--radius-md)] border border-line px-3 py-1.5 text-[11px] font-medium text-fg-2 hover:bg-surface-2 disabled:opacity-40"
             >
               {loading ? 'Loading…' : 'Refresh'}
             </button>
+            <AdminCohortToggle
+              includeInternal={includeInternal}
+              onChange={setIncludeInternal}
+              cohort={data?.cohort}
+            />
           </div>
         </div>
         {data && (

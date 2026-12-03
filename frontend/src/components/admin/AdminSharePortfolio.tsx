@@ -9,6 +9,7 @@ import {
   type AdminSharePortfolioResumeResponse,
   type AdminSharePortfolioSharePayload,
 } from '@/lib/api-client'
+import { AdminCohortToggle, useAdminCohortFilter } from './AdminCohortControl'
 
 const RANGES = [7, 30, 90] as const
 const PLAN_OPTIONS = ['', 'free', 'basic', 'pro', 'byok', 'team', 'student']
@@ -481,6 +482,7 @@ export default function AdminSharePortfolio() {
   const [resumeDetail, setResumeDetail] = useState<AdminSharePortfolioResumeResponse | null>(null)
   const [portfolioDetail, setPortfolioDetail] = useState<AdminSharePortfolioPortfolioResponse | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
+  const { includeInternal, setIncludeInternal } = useAdminCohortFilter()
   const requestGeneration = useRef(0)
 
   const load = useCallback(async () => {
@@ -493,6 +495,7 @@ export default function AdminSharePortfolio() {
         start_date: applied.from || undefined,
         end_date: applied.to || undefined,
         plan: applied.plan || undefined,
+        include_internal: includeInternal,
       })
       if (generation === requestGeneration.current) {
         setData(next)
@@ -506,7 +509,7 @@ export default function AdminSharePortfolio() {
     } finally {
       if (generation === requestGeneration.current) setLoading(false)
     }
-  }, [applied])
+  }, [applied, includeInternal])
 
   useEffect(() => {
     void load()
@@ -525,6 +528,7 @@ export default function AdminSharePortfolio() {
           start_date: applied.from || undefined,
           end_date: applied.to || undefined,
           plan: applied.plan || undefined,
+          include_internal: includeInternal,
         })
         setResumeDetail(next)
         setPortfolioDetail(null)
@@ -534,7 +538,7 @@ export default function AdminSharePortfolio() {
         setDetailLoading(false)
       }
     },
-    [applied],
+    [applied, includeInternal],
   )
 
   const drillPortfolio = useCallback(
@@ -546,6 +550,7 @@ export default function AdminSharePortfolio() {
           start_date: applied.from || undefined,
           end_date: applied.to || undefined,
           plan: applied.plan || undefined,
+          include_internal: includeInternal,
         })
         setPortfolioDetail(next)
         setResumeDetail(null)
@@ -555,7 +560,7 @@ export default function AdminSharePortfolio() {
         setDetailLoading(false)
       }
     },
-    [applied],
+    [applied, includeInternal],
   )
 
   const minimum = data?.minimum_cohort_size ?? 5
@@ -631,6 +636,11 @@ export default function AdminSharePortfolio() {
             >
               {loading ? 'Refreshing…' : 'Refresh'}
             </button>
+            <AdminCohortToggle
+              includeInternal={includeInternal}
+              onChange={setIncludeInternal}
+              cohort={data?.cohort}
+            />
           </div>
         </div>
         {data && (

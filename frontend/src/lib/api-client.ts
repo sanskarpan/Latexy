@@ -14,6 +14,18 @@ import { fetchAcceptedArtifact } from './accepted-artifact-recovery'
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8030'
 
+/**
+ * Admin analytics endpoints exclude internal/test accounts by default. Only
+ * send the override when the operator explicitly opts in, so existing requests
+ * keep their historical default and cache keys.
+ */
+function applyCohortQuery(
+  qs: URLSearchParams,
+  includeInternal?: boolean,
+): void {
+  if (includeInternal) qs.set('include_internal', 'true')
+}
+
 // ------------------------------------------------------------------ //
 //  Request / Response types                                           //
 // ------------------------------------------------------------------ //
@@ -2107,6 +2119,7 @@ export interface AdminDocumentComplexitySegment {
 }
 
 export interface AdminDocumentComplexityResponse {
+  cohort?: AdminAnalyticsCohort
   days: number
   presets: number[]
   window: { start: string; end: string }
@@ -2714,6 +2727,7 @@ export interface AdminReferralPlanRow {
 }
 
 export interface AdminReferralSummaryResponse {
+  cohort?: AdminAnalyticsCohort
   days: number
   start_date: string
   end_date: string
@@ -2846,6 +2860,7 @@ export interface AdminPathAnalysisSection {
 }
 
 export interface AdminPathAnalysisResponse {
+  cohort?: AdminAnalyticsCohort
   days: number
   start_date: string
   end_date: string
@@ -2998,6 +3013,7 @@ export interface AdminAtsScorePlanRow extends AdminAtsScoreDistributionMetrics {
 }
 
 export interface AdminAtsScoreDistributionResponse {
+  cohort?: AdminAnalyticsCohort
   days: number
   start_date: string
   end_date: string
@@ -3052,6 +3068,7 @@ export interface AdminAtsScoreDistributionResponse {
 }
 
 export interface AdminOptimizationAcceptanceResponse {
+  cohort?: AdminAnalyticsCohort
   days: number
   start_date: string
   end_date: string
@@ -3590,6 +3607,7 @@ export interface AdminStudentPerformance {
 }
 
 export interface AdminCouponStudentPerformance {
+  cohort?: AdminAnalyticsCohort
   generated_at: string
   period: { days: number; start: string; end: string; timezone: string }
   filters: {
@@ -3702,6 +3720,7 @@ export interface AdminSharePortfolioPortfolioPayload {
 }
 
 export interface AdminSharePortfolioResponse {
+  cohort?: AdminAnalyticsCohort
   period: { start: string; end: string; days: number; timezone: string }
   filters: { plan: string | null; portfolio: string | null; resume_id: string | null }
   minimum_cohort_size: number
@@ -3712,6 +3731,7 @@ export interface AdminSharePortfolioResponse {
 }
 
 export interface AdminSharePortfolioResumeResponse {
+  cohort?: AdminAnalyticsCohort
   period: { start: string; end: string; days: number; timezone: string }
   filters: { plan: string | null; portfolio: string | null; resume_id: string | null }
   minimum_cohort_size: number
@@ -3849,6 +3869,7 @@ export interface AdminIntegrationConfiguration {
 }
 
 export interface AdminIntegrationsResponse {
+  cohort?: AdminAnalyticsCohort
   period: { start: string; end: string; days: number; timezone: string }
   filters: {
     plan: string | null
@@ -4017,6 +4038,7 @@ export interface AdminDunningBreakdownRow {
 }
 
 export interface AdminDunningRecoveryResponse {
+  cohort?: AdminAnalyticsCohort
   period_days: number
   period_start: string
   period_end: string
@@ -5435,6 +5457,7 @@ export interface AdminOnboardingReconciliation {
 }
 
 export interface AdminOnboardingAnalyticsResponse {
+  cohort?: AdminAnalyticsCohort
   days: number
   period: { start: string; end: string; timezone: string }
   minimum_cohort_size: number
@@ -5480,6 +5503,7 @@ export interface AdminPrivacyBreakdownDimension {
 }
 
 export interface AdminPrivacyBreakdownResponse {
+  cohort?: AdminAnalyticsCohort
   days: number
   period: { start: string; end: string; timezone: string }
   minimum_cohort_size: number
@@ -6061,6 +6085,7 @@ export interface AdminEditorModeSyncTex {
 }
 
 export interface AdminEditorModeUsageResponse {
+  cohort?: AdminAnalyticsCohort
   days: number
   period: { start: string; end: string; timezone: string }
   filters: { plan: string | null }
@@ -6231,6 +6256,7 @@ export interface AdminTrafficSourceTotals {
 }
 
 export interface AdminTrafficSourcesResponse {
+  cohort?: AdminAnalyticsCohort
   period: { start: string; end: string; days: number }
   minimum_cohort_size: number
   attribution_window_days: number
@@ -6494,6 +6520,7 @@ export interface AdminTeamSeatTenant {
 }
 
 export interface AdminTeamSeatResponse {
+  cohort?: AdminAnalyticsCohort
   generated_at: string
   days: number
   date_range: {
@@ -7188,6 +7215,7 @@ export interface AdminCredentialMixRow extends AdminCredentialMixMetrics {
 }
 
 export interface AdminCredentialMixResponse {
+  cohort?: AdminAnalyticsCohort
   period_days: number
   start_date: string
   end_date: string
@@ -7416,6 +7444,7 @@ export interface AdminFeatureAdoptionSegment {
 }
 
 export interface AdminFeatureAdoptionResponse {
+  cohort?: AdminAnalyticsCohort
   days: number
   start_date: string
   end_date: string
@@ -7636,6 +7665,7 @@ export interface AdminCareerAdoptionReconciliationFeature {
 }
 
 export interface AdminCareerAdoptionResponse {
+  cohort?: AdminAnalyticsCohort
   days: number
   start_date: string
   end_date: string
@@ -10973,11 +11003,13 @@ class ApiClient {
     days?: number
     start_date?: string
     end_date?: string
+    include_internal?: boolean
   }): Promise<AdminTrafficSourcesResponse> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
     if (params?.start_date) qs.set('start_date', params.start_date)
     if (params?.end_date) qs.set('end_date', params.end_date)
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminTrafficSourcesResponse>(`/admin/analytics/traffic-sources${suffix}`)
   }
@@ -10992,12 +11024,14 @@ class ApiClient {
     start_date?: string
     end_date?: string
     flow_version?: string
+    include_internal?: boolean
   }): Promise<AdminOnboardingAnalyticsResponse> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
     if (params?.start_date) qs.set('start_date', params.start_date)
     if (params?.end_date) qs.set('end_date', params.end_date)
     if (params?.flow_version) qs.set('flow_version', params.flow_version)
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminOnboardingAnalyticsResponse>(
       `/admin/analytics/onboarding${suffix}`,
@@ -11008,11 +11042,13 @@ class ApiClient {
     days?: number
     start_date?: string
     end_date?: string
+    include_internal?: boolean
   }): Promise<AdminPrivacyBreakdownResponse> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
     if (params?.start_date) qs.set('start_date', params.start_date)
     if (params?.end_date) qs.set('end_date', params.end_date)
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminPrivacyBreakdownResponse>(
       `/admin/analytics/privacy-breakdowns${suffix}`,
@@ -11189,12 +11225,14 @@ class ApiClient {
     start_date?: string
     end_date?: string
     plan?: string
+    include_internal?: boolean
   }): Promise<AdminEditorModeUsageResponse> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
     if (params?.start_date) qs.set('start_date', params.start_date)
     if (params?.end_date) qs.set('end_date', params.end_date)
     if (params?.plan) qs.set('plan', params.plan)
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminEditorModeUsageResponse>(
       `/admin/analytics/editor-modes${suffix}`,
@@ -11232,6 +11270,7 @@ class ApiClient {
     end_date?: string
     owner_id?: string
     tenant_id?: string
+    include_internal?: boolean
   }): Promise<AdminTeamSeatResponse> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
@@ -11239,6 +11278,7 @@ class ApiClient {
     if (params?.end_date) qs.set('end_date', params.end_date)
     if (params?.owner_id) qs.set('owner_id', params.owner_id)
     if (params?.tenant_id) qs.set('tenant_id', params.tenant_id)
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminTeamSeatResponse>(`/admin/analytics/team-seats${suffix}`)
   }
@@ -11286,6 +11326,7 @@ class ApiClient {
     provider?: string
     model?: string
     persona?: string
+    include_internal?: boolean
   }): Promise<AdminCredentialMixResponse> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
@@ -11294,6 +11335,7 @@ class ApiClient {
     if (params?.provider) qs.set('provider', params.provider)
     if (params?.model) qs.set('model', params.model)
     if (params?.persona) qs.set('persona', params.persona)
+    applyCohortQuery(qs, params?.include_internal)
     return this.request<AdminCredentialMixResponse>(`/admin/analytics/credential-mix?${qs}`)
   }
 
@@ -11381,12 +11423,14 @@ class ApiClient {
     plan?: string
     compiler?: string
     template?: string
+    include_internal?: boolean
   }): Promise<AdminDocumentComplexityResponse> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
     if (params?.plan) qs.set('plan', params.plan)
     if (params?.compiler) qs.set('compiler', params.compiler)
     if (params?.template) qs.set('template', params.template)
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminDocumentComplexityResponse>(
       `/admin/analytics/document-complexity${suffix}`,
@@ -11450,6 +11494,7 @@ class ApiClient {
     role?: string
     cohort?: string
     feature?: string
+    include_internal?: boolean
   }): Promise<AdminFeatureAdoptionResponse> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
@@ -11459,6 +11504,7 @@ class ApiClient {
     if (params?.role) qs.set('role', params.role)
     if (params?.cohort) qs.set('cohort', params.cohort)
     if (params?.feature) qs.set('feature', params.feature)
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminFeatureAdoptionResponse>(`/admin/analytics/feature-adoption${suffix}`)
   }
@@ -11484,6 +11530,7 @@ class ApiClient {
     end_date?: string
     plan?: string
     cohort?: string
+    include_internal?: boolean
   }): Promise<AdminCareerAdoptionResponse> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
@@ -11491,6 +11538,7 @@ class ApiClient {
     if (params?.end_date) qs.set('end_date', params.end_date)
     if (params?.plan) qs.set('plan', params.plan)
     if (params?.cohort) qs.set('cohort', params.cohort)
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminCareerAdoptionResponse>(`/admin/analytics/career-adoption${suffix}`)
   }
@@ -11624,12 +11672,14 @@ class ApiClient {
     start_date?: string
     end_date?: string
     plan?: string
+    include_internal?: boolean
   }): Promise<AdminReferralSummaryResponse> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
     if (params?.start_date) qs.set('start_date', params.start_date)
     if (params?.end_date) qs.set('end_date', params.end_date)
     if (params?.plan) qs.set('plan', params.plan)
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminReferralSummaryResponse>(`/admin/referrals/summary${suffix}`)
   }
@@ -11639,12 +11689,14 @@ class ApiClient {
     start_date?: string
     end_date?: string
     plan?: string
+    include_internal?: boolean
   }): Promise<Blob> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
     if (params?.start_date) qs.set('start_date', params.start_date)
     if (params?.end_date) qs.set('end_date', params.end_date)
     if (params?.plan) qs.set('plan', params.plan)
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     const response = await this.authedFetch(
       `${this.baseUrl}/admin/referrals/summary/export.csv${suffix}`,
@@ -11662,6 +11714,7 @@ class ApiClient {
     plan?: string[]
     cohort?: 'all' | 'new' | 'established'
     min_edge_count?: number
+    include_internal?: boolean
   }): Promise<AdminPathAnalysisResponse> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
@@ -11672,6 +11725,7 @@ class ApiClient {
     }
     if (params?.cohort) qs.set('cohort', params.cohort)
     if (params?.min_edge_count != null) qs.set('min_edge_count', String(params.min_edge_count))
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminPathAnalysisResponse>(`/admin/analytics/paths${suffix}`)
   }
@@ -11683,6 +11737,7 @@ class ApiClient {
     plan?: string[]
     cohort?: 'all' | 'new' | 'established'
     min_edge_count?: number
+    include_internal?: boolean
   }): Promise<Blob> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
@@ -11693,6 +11748,7 @@ class ApiClient {
     }
     if (params?.cohort) qs.set('cohort', params.cohort)
     if (params?.min_edge_count != null) qs.set('min_edge_count', String(params.min_edge_count))
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     const response = await this.authedFetch(
       `${this.baseUrl}/admin/analytics/paths/export.csv${suffix}`,
@@ -11710,6 +11766,7 @@ class ApiClient {
     industry?: string
     profile?: string
     plan?: string
+    include_internal?: boolean
   }): Promise<AdminAtsScoreDistributionResponse> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
@@ -11718,6 +11775,7 @@ class ApiClient {
     if (params?.industry) qs.set('industry', params.industry)
     if (params?.profile) qs.set('profile', params.profile)
     if (params?.plan) qs.set('plan', params.plan)
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminAtsScoreDistributionResponse>(
       `/admin/analytics/ats-score-distribution${suffix}`,
@@ -11731,6 +11789,7 @@ class ApiClient {
     plan?: string
     feature?: string
     persona?: string
+    include_internal?: boolean
   }): Promise<AdminOptimizationAcceptanceResponse> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
@@ -11739,6 +11798,7 @@ class ApiClient {
     if (params?.plan) qs.set('plan', params.plan)
     if (params?.feature) qs.set('feature', params.feature)
     if (params?.persona) qs.set('persona', params.persona)
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminOptimizationAcceptanceResponse>(
       `/admin/analytics/optimization-acceptance${suffix}`,
@@ -11752,6 +11812,7 @@ class ApiClient {
     plan?: string
     feature?: string
     persona?: string
+    include_internal?: boolean
   }): Promise<Blob> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
@@ -11760,6 +11821,7 @@ class ApiClient {
     if (params?.plan) qs.set('plan', params.plan)
     if (params?.feature) qs.set('feature', params.feature)
     if (params?.persona) qs.set('persona', params.persona)
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     const response = await this.authedFetch(
       `${this.baseUrl}/admin/analytics/optimization-acceptance/export.csv${suffix}`,
@@ -12024,11 +12086,13 @@ class ApiClient {
     start?: string
     end?: string
     plan?: string
+    include_internal?: boolean
   }): Promise<AdminCouponStudentPerformance> {
     const qs = new URLSearchParams({ days: String(params?.days ?? 30) })
     if (params?.start) qs.set('start', params.start)
     if (params?.end) qs.set('end', params.end)
     if (params?.plan) qs.set('plan', params.plan)
+    applyCohortQuery(qs, params?.include_internal)
     return this.request<AdminCouponStudentPerformance>(
       `/admin/revenue/coupon-student-performance?${qs}`,
     )
@@ -12041,6 +12105,7 @@ class ApiClient {
     plan?: string
     portfolio?: string
     resume_id?: string
+    include_internal?: boolean
   }): Promise<AdminSharePortfolioResponse> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
@@ -12049,6 +12114,7 @@ class ApiClient {
     if (params?.plan) qs.set('plan', params.plan)
     if (params?.portfolio) qs.set('portfolio', params.portfolio)
     if (params?.resume_id) qs.set('resume_id', params.resume_id)
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminSharePortfolioResponse>(
       `/admin/analytics/share-portfolio${suffix}`,
@@ -12057,13 +12123,20 @@ class ApiClient {
 
   async getAdminSharePortfolioResume(
     resumeId: string,
-    params?: { days?: number; start_date?: string; end_date?: string; plan?: string },
+    params?: {
+      days?: number
+      start_date?: string
+      end_date?: string
+      plan?: string
+      include_internal?: boolean
+    },
   ): Promise<AdminSharePortfolioResumeResponse> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
     if (params?.start_date) qs.set('start_date', params.start_date)
     if (params?.end_date) qs.set('end_date', params.end_date)
     if (params?.plan) qs.set('plan', params.plan)
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminSharePortfolioResumeResponse>(
       `/admin/analytics/share-portfolio/resumes/${encodeURIComponent(resumeId)}${suffix}`,
@@ -12072,13 +12145,20 @@ class ApiClient {
 
   async getAdminSharePortfolioPortfolio(
     username: string,
-    params?: { days?: number; start_date?: string; end_date?: string; plan?: string },
+    params?: {
+      days?: number
+      start_date?: string
+      end_date?: string
+      plan?: string
+      include_internal?: boolean
+    },
   ): Promise<AdminSharePortfolioPortfolioResponse> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
     if (params?.start_date) qs.set('start_date', params.start_date)
     if (params?.end_date) qs.set('end_date', params.end_date)
     if (params?.plan) qs.set('plan', params.plan)
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminSharePortfolioPortfolioResponse>(
       `/admin/analytics/share-portfolio/portfolios/${encodeURIComponent(username)}${suffix}`,
@@ -12091,6 +12171,7 @@ class ApiClient {
     end_date?: string
     plan?: string
     provider?: AdminIntegrationProviderKey
+    include_internal?: boolean
   }): Promise<AdminIntegrationsResponse> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
@@ -12098,6 +12179,7 @@ class ApiClient {
     if (params?.end_date) qs.set('end_date', params.end_date)
     if (params?.plan) qs.set('plan', params.plan)
     if (params?.provider) qs.set('provider', params.provider)
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminIntegrationsResponse>(
       `/admin/analytics/integrations${suffix}`,
@@ -12135,6 +12217,7 @@ class ApiClient {
     signup_from?: string
     signup_to?: string
     plan?: string
+    include_internal?: boolean
   }): Promise<AdminDunningRecoveryResponse> {
     const qs = new URLSearchParams()
     if (params?.days != null) qs.set('days', String(params.days))
@@ -12144,6 +12227,7 @@ class ApiClient {
     if (params?.signup_from) qs.set('signup_from', params.signup_from)
     if (params?.signup_to) qs.set('signup_to', params.signup_to)
     if (params?.plan) qs.set('plan', params.plan)
+    applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminDunningRecoveryResponse>(
       `/admin/billing/dunning-recovery${suffix}`,

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiClient, type AdminReferralSummaryResponse } from '@/lib/api-client'
+import { AdminCohortToggle, useAdminCohortFilter } from './AdminCohortControl'
 import { formatDateTime, formatNumber } from './admin-format'
 
 const PLAN_OPTIONS = ['', 'free', 'basic', 'pro', 'byok', 'team'] as const
@@ -50,6 +51,7 @@ export default function AdminReferralAnalytics({ days }: { days: number }) {
     const [loading, setLoading] = useState(true)
     const [downloading, setDownloading] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const { includeInternal, setIncludeInternal } = useAdminCohortFilter()
     const generation = useRef(0)
 
     const load = useCallback(async () => {
@@ -62,6 +64,7 @@ export default function AdminReferralAnalytics({ days }: { days: number }) {
                 plan: applied.plan || undefined,
                 start_date: applied.startDate || undefined,
                 end_date: applied.endDate || undefined,
+                include_internal: includeInternal,
             })
             if (generation.current === current) setData(next)
         } catch (err) {
@@ -71,7 +74,7 @@ export default function AdminReferralAnalytics({ days }: { days: number }) {
         } finally {
             if (generation.current === current) setLoading(false)
         }
-    }, [applied, days])
+    }, [applied, days, includeInternal])
 
     useEffect(() => {
         void load()
@@ -86,6 +89,7 @@ export default function AdminReferralAnalytics({ days }: { days: number }) {
                 plan: applied.plan || undefined,
                 start_date: applied.startDate || undefined,
                 end_date: applied.endDate || undefined,
+                include_internal: includeInternal,
             })
             const url = URL.createObjectURL(blob)
             const anchor = document.createElement('a')
@@ -100,7 +104,7 @@ export default function AdminReferralAnalytics({ days }: { days: number }) {
         } finally {
             setDownloading(false)
         }
-    }, [applied, data, days])
+    }, [applied, data, days, includeInternal])
 
     const apply = () => {
         setApplied({ plan, startDate, endDate })
@@ -195,6 +199,11 @@ export default function AdminReferralAnalytics({ days }: { days: number }) {
                 >
                     Apply
                 </button>
+                <AdminCohortToggle
+                    includeInternal={includeInternal}
+                    onChange={setIncludeInternal}
+                    cohort={data?.cohort}
+                />
             </div>
 
             {error && (

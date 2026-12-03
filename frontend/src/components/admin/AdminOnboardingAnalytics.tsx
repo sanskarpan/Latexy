@@ -7,6 +7,7 @@ import {
   type AdminOnboardingSegmentRow,
   type AdminOnboardingStepRow,
 } from '@/lib/api-client'
+import { AdminCohortToggle, useAdminCohortFilter } from './AdminCohortControl'
 import { formatDateTime, formatNumber } from './admin-format'
 
 type SegmentDimension = 'plan' | 'provider'
@@ -185,6 +186,7 @@ export default function AdminOnboardingAnalytics({ days }: { days: number }) {
   const [error, setError] = useState<string | null>(null)
   const [dimension, setDimension] = useState<SegmentDimension>('plan')
   const [segmentKey, setSegmentKey] = useState<string | null>(null)
+  const { includeInternal, setIncludeInternal } = useAdminCohortFilter()
   const generation = useRef(0)
 
   const load = useCallback(async () => {
@@ -192,7 +194,10 @@ export default function AdminOnboardingAnalytics({ days }: { days: number }) {
     setLoading(true)
     setError(null)
     try {
-      const next = await apiClient.getAdminOnboardingAnalytics({ days })
+      const next = await apiClient.getAdminOnboardingAnalytics({
+        days,
+        include_internal: includeInternal,
+      })
       if (generation.current === current) setData(next)
     } catch (err) {
       if (generation.current === current) {
@@ -201,7 +206,7 @@ export default function AdminOnboardingAnalytics({ days }: { days: number }) {
     } finally {
       if (generation.current === current) setLoading(false)
     }
-  }, [days])
+  }, [days, includeInternal])
 
   useEffect(() => {
     void load()
@@ -238,7 +243,12 @@ export default function AdminOnboardingAnalytics({ days }: { days: number }) {
               {data?.minimum_cohort_size ?? 5} accounts are hidden.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <AdminCohortToggle
+              includeInternal={includeInternal}
+              onChange={setIncludeInternal}
+              cohort={data?.cohort}
+            />
             <span className="rounded-full border border-line bg-surface-2 px-2.5 py-1 text-[10px] font-semibold text-fg-3">
               {loading ? 'Loading…' : data ? `${data.days} days · UTC` : '—'}
             </span>

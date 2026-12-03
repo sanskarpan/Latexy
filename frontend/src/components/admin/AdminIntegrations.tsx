@@ -8,6 +8,7 @@ import {
     type AdminIntegrationProviderKey,
     type AdminIntegrationsResponse,
 } from '@/lib/api-client'
+import { AdminCohortToggle, useAdminCohortFilter } from './AdminCohortControl'
 
 const RANGES = [7, 30, 90, 365] as const
 const PLAN_OPTIONS = ['', 'free', 'basic', 'pro', 'byok', 'team', 'student']
@@ -623,6 +624,7 @@ export default function AdminIntegrations() {
     const [data, setData] = useState<AdminIntegrationsResponse | null>(null)
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
+    const { includeInternal, setIncludeInternal } = useAdminCohortFilter()
     const generation = useRef(0)
 
     const load = useCallback(async () => {
@@ -634,6 +636,7 @@ export default function AdminIntegrations() {
                 days: applied.days,
                 plan: applied.plan || undefined,
                 provider: applied.provider || undefined,
+                include_internal: includeInternal,
             })
             if (generation.current === current) setData(next)
         } catch (err) {
@@ -645,7 +648,7 @@ export default function AdminIntegrations() {
         } finally {
             if (generation.current === current) setLoading(false)
         }
-    }, [applied])
+    }, [applied, includeInternal])
 
     useEffect(() => {
         void load()
@@ -736,6 +739,11 @@ export default function AdminIntegrations() {
                         >
                             {loading ? 'Refreshing…' : 'Refresh'}
                         </button>
+                        <AdminCohortToggle
+                            includeInternal={includeInternal}
+                            onChange={setIncludeInternal}
+                            cohort={data?.cohort}
+                        />
                     </div>
                 </div>
                 {data && (

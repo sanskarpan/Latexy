@@ -7,6 +7,7 @@ import {
     type AdminCredentialMixRow,
     type AdminCredentialSource,
 } from '@/lib/api-client'
+import { AdminCohortToggle, useAdminCohortFilter } from './AdminCohortControl'
 import { formatDateTime, formatMoney, formatNumber } from './admin-format'
 
 const SOURCES: AdminCredentialSource[] = ['byok', 'platform', 'unknown']
@@ -158,6 +159,7 @@ export default function AdminCredentialMix({ days }: { days: number }) {
         model: '',
         persona: '',
     })
+    const { includeInternal, setIncludeInternal } = useAdminCohortFilter()
     const generation = useRef(0)
 
     const load = useCallback(async () => {
@@ -172,6 +174,7 @@ export default function AdminCredentialMix({ days }: { days: number }) {
                 provider: applied.provider || undefined,
                 model: applied.model || undefined,
                 persona: applied.persona || undefined,
+                include_internal: includeInternal,
             })
             if (generation.current === current) setData(next)
         } catch (err) {
@@ -181,7 +184,7 @@ export default function AdminCredentialMix({ days }: { days: number }) {
         } finally {
             if (generation.current === current) setLoading(false)
         }
-    }, [applied, days])
+    }, [applied, days, includeInternal])
 
     useEffect(() => {
         void load()
@@ -295,6 +298,11 @@ export default function AdminCredentialMix({ days }: { days: number }) {
                     >
                         {loading ? 'Refreshing…' : 'Refresh'}
                     </button>
+                    <AdminCohortToggle
+                        includeInternal={includeInternal}
+                        onChange={setIncludeInternal}
+                        cohort={data?.cohort}
+                    />
                 </div>
             </div>
 

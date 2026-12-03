@@ -7,6 +7,7 @@ import {
   type AdminFeatureAdoptionResponse,
   type AdminFeatureAdoptionSegment,
 } from '@/lib/api-client'
+import { AdminCohortToggle, useAdminCohortFilter } from './AdminCohortControl'
 import AdminEditorModeUsage from './AdminEditorModeUsage'
 
 const DIMENSIONS: Array<{ id: AdminFeatureAdoptionDimension; label: string }> = [
@@ -127,6 +128,7 @@ export default function AdminProduct() {
   const [data, setData] = useState<AdminFeatureAdoptionResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const { includeInternal, setIncludeInternal } = useAdminCohortFilter()
   const requestGeneration = useRef(0)
 
   useEffect(() => {
@@ -144,6 +146,7 @@ export default function AdminProduct() {
         start_date: applied.from || undefined,
         end_date: applied.to || undefined,
         feature: debouncedQuery || undefined,
+        include_internal: includeInternal,
       })
       if (generation === requestGeneration.current) setData(next)
     } catch (err) {
@@ -153,7 +156,7 @@ export default function AdminProduct() {
     } finally {
       if (generation === requestGeneration.current) setLoading(false)
     }
-  }, [applied, debouncedQuery])
+  }, [applied, debouncedQuery, includeInternal])
 
   useEffect(() => {
     void load()
@@ -247,6 +250,11 @@ export default function AdminProduct() {
           >
             {loading ? 'Loading…' : 'Apply range'}
           </button>
+          <AdminCohortToggle
+            includeInternal={includeInternal}
+            onChange={setIncludeInternal}
+            cohort={data?.cohort}
+          />
           <label className="min-w-[220px] flex-1 text-[10px] font-semibold uppercase tracking-wider text-fg-3">
             Feature search
             <input

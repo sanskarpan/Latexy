@@ -7,6 +7,7 @@ import {
     type AdminCareerAdoptionResponse,
     type AdminCareerAdoptionSegment,
 } from '@/lib/api-client'
+import { AdminCohortToggle, useAdminCohortFilter } from '@/components/admin/AdminCohortControl'
 import { formatNumber } from '@/components/admin/admin-format'
 
 const RANGES = [7, 30, 90, 365] as const
@@ -176,6 +177,7 @@ export default function AdminCareerAdoption() {
     const [data, setData] = useState<AdminCareerAdoptionResponse | null>(null)
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
+    const { includeInternal, setIncludeInternal } = useAdminCohortFilter()
     const requestGeneration = useRef(0)
 
     const load = useCallback(async () => {
@@ -189,6 +191,7 @@ export default function AdminCareerAdoption() {
                 end_date: applied.to || undefined,
                 plan: applied.plan || undefined,
                 cohort: applied.cohort || undefined,
+                include_internal: includeInternal,
             })
             if (generation === requestGeneration.current) setData(next)
         } catch (err) {
@@ -198,7 +201,7 @@ export default function AdminCareerAdoption() {
         } finally {
             if (generation === requestGeneration.current) setLoading(false)
         }
-    }, [applied])
+    }, [applied, includeInternal])
 
     useEffect(() => {
         void load()
@@ -330,6 +333,11 @@ export default function AdminCareerAdoption() {
                     >
                         {loading ? 'Loading…' : 'Apply filters'}
                     </button>
+                    <AdminCohortToggle
+                        includeInternal={includeInternal}
+                        onChange={setIncludeInternal}
+                        cohort={data?.cohort}
+                    />
                 </div>
 
                 {error && (
