@@ -6,6 +6,7 @@ import {
     type AdminAtsScoreDistributionMetrics,
     type AdminAtsScoreDistributionResponse,
 } from '@/lib/api-client'
+import { AdminCohortToggle, useAdminCohortFilter } from './AdminCohortControl'
 import { formatNumber } from '@/components/admin/admin-format'
 
 const RANGES = [
@@ -196,6 +197,7 @@ export default function AdminAtsScoreDistribution() {
     const [data, setData] = useState<AdminAtsScoreDistributionResponse | null>(null)
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
+    const { includeInternal, setIncludeInternal } = useAdminCohortFilter()
     const requestGeneration = useRef(0)
 
     const load = useCallback(async () => {
@@ -208,6 +210,7 @@ export default function AdminAtsScoreDistribution() {
                 industry: industry || undefined,
                 profile: profile || undefined,
                 plan: plan || undefined,
+                include_internal: includeInternal,
             })
             if (requestGeneration.current === generation) setData(next)
         } catch (err) {
@@ -217,7 +220,7 @@ export default function AdminAtsScoreDistribution() {
         } finally {
             if (requestGeneration.current === generation) setLoading(false)
         }
-    }, [days, industry, profile, plan])
+    }, [days, industry, profile, plan, includeInternal])
 
     useEffect(() => {
         void load()
@@ -319,6 +322,12 @@ export default function AdminAtsScoreDistribution() {
                     >
                         {loading ? 'Refreshing…' : 'Refresh'}
                     </button>
+                    <AdminCohortToggle
+                        includeInternal={includeInternal}
+                        onChange={setIncludeInternal}
+                        cohort={data?.cohort}
+                        className="mt-4"
+                    />
                 </div>
             </div>
 

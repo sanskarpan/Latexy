@@ -6,6 +6,7 @@ import {
     type AdminOptimizationAcceptanceMetrics,
     type AdminOptimizationAcceptanceResponse,
 } from '@/lib/api-client'
+import { AdminCohortToggle, useAdminCohortFilter } from '@/components/admin/AdminCohortControl'
 import { formatNumber } from '@/components/admin/admin-format'
 
 const RANGES = [
@@ -185,6 +186,7 @@ export default function AdminOptimizationAcceptance() {
     const [loading, setLoading] = useState(true)
     const [exporting, setExporting] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const { includeInternal, setIncludeInternal } = useAdminCohortFilter()
     const requestGeneration = useRef(0)
 
     const load = useCallback(async () => {
@@ -197,6 +199,7 @@ export default function AdminOptimizationAcceptance() {
                 plan: plan || undefined,
                 feature: feature || undefined,
                 persona: persona || undefined,
+                include_internal: includeInternal,
             })
             if (requestGeneration.current === generation) setData(next)
         } catch (err) {
@@ -206,7 +209,7 @@ export default function AdminOptimizationAcceptance() {
         } finally {
             if (requestGeneration.current === generation) setLoading(false)
         }
-    }, [days, plan, feature, persona])
+    }, [days, plan, feature, persona, includeInternal])
 
     useEffect(() => {
         void load()
@@ -223,6 +226,7 @@ export default function AdminOptimizationAcceptance() {
                 plan: plan || undefined,
                 feature: feature || undefined,
                 persona: persona || undefined,
+                include_internal: includeInternal,
             })
             const url = URL.createObjectURL(blob)
             const anchor = document.createElement('a')
@@ -237,7 +241,7 @@ export default function AdminOptimizationAcceptance() {
         } finally {
             setExporting(false)
         }
-    }, [days, plan, feature, persona])
+    }, [days, plan, feature, persona, includeInternal])
 
     const rows = useMemo(() => (data ? dimensionRows(data, dimension) : []), [data, dimension])
     const hiddenRows = data?.suppression.by_dimension[dimension] ?? 0
@@ -340,6 +344,12 @@ export default function AdminOptimizationAcceptance() {
                     >
                         {exporting ? 'Preparing CSV…' : 'Export CSV'}
                     </button>
+                    <AdminCohortToggle
+                        includeInternal={includeInternal}
+                        onChange={setIncludeInternal}
+                        cohort={data?.cohort}
+                        className="mt-4"
+                    />
                 </div>
             </div>
 

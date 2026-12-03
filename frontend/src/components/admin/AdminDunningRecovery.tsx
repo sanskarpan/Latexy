@@ -7,6 +7,7 @@ import {
     type AdminDunningRecoveryResponse,
 } from '@/lib/api-client'
 import { cohortLabel, planLabel, suppressedCohortNote } from '@/lib/subscription-analytics'
+import { AdminCohortToggle, useAdminCohortFilter } from './AdminCohortControl'
 import { formatDateTime, formatNumber } from './admin-format'
 
 const RANGES = [7, 30, 90] as const
@@ -191,6 +192,7 @@ export default function AdminDunningRecovery() {
     const [data, setData] = useState<AdminDunningRecoveryResponse | null>(null)
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
+    const { includeInternal, setIncludeInternal } = useAdminCohortFilter()
 
     useEffect(() => {
         let stale = false
@@ -205,6 +207,7 @@ export default function AdminDunningRecovery() {
                 signup_from: signupFrom || undefined,
                 signup_to: signupTo || undefined,
                 plan: plan.trim() || undefined,
+                include_internal: includeInternal,
             })
             .then(fresh => {
                 if (!stale) setData(fresh)
@@ -218,7 +221,7 @@ export default function AdminDunningRecovery() {
         return () => {
             stale = true
         }
-    }, [days, start, end, signupMonth, signupFrom, signupTo, plan])
+    }, [days, start, end, signupMonth, signupFrom, signupTo, plan, includeInternal])
 
     const planOptions = useMemo(() => {
         const values = new Set<string>()
@@ -362,6 +365,11 @@ export default function AdminDunningRecovery() {
                             ? `${data.filters.start} → ${data.filters.end} · ${data.filters.timezone}`
                             : 'Loading window…'}
                     </p>
+                    <AdminCohortToggle
+                        includeInternal={includeInternal}
+                        onChange={setIncludeInternal}
+                        cohort={data?.cohort}
+                    />
                 </div>
                 <p className="mt-2 text-[11px] leading-relaxed text-fg-3">
                     Dunning history is append-only and written in the billing transaction. Provider

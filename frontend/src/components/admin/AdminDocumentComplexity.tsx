@@ -7,6 +7,7 @@ import {
     type AdminDocumentComplexityResponse,
     type AdminDocumentComplexitySegment,
 } from '@/lib/api-client'
+import { AdminCohortToggle, useAdminCohortFilter } from '@/components/admin/AdminCohortControl'
 import { formatNumber } from '@/components/admin/admin-format'
 
 const RANGES = [
@@ -243,6 +244,7 @@ export default function AdminDocumentComplexity() {
     const [data, setData] = useState<AdminDocumentComplexityResponse | null>(null)
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
+    const { includeInternal, setIncludeInternal } = useAdminCohortFilter()
     const requestGeneration = useRef(0)
 
     const load = useCallback(async () => {
@@ -255,6 +257,7 @@ export default function AdminDocumentComplexity() {
                 plan: plan || undefined,
                 compiler: compiler || undefined,
                 template: template || undefined,
+                include_internal: includeInternal,
             })
             if (requestGeneration.current === generation) {
                 setData(next)
@@ -267,7 +270,7 @@ export default function AdminDocumentComplexity() {
         } finally {
             if (requestGeneration.current === generation) setLoading(false)
         }
-    }, [compiler, days, plan, template])
+    }, [compiler, days, plan, template, includeInternal])
 
     useEffect(() => {
         void load()
@@ -327,6 +330,11 @@ export default function AdminDocumentComplexity() {
                     >
                         {loading ? 'Refreshing...' : 'Refresh'}
                     </button>
+                    <AdminCohortToggle
+                        includeInternal={includeInternal}
+                        onChange={setIncludeInternal}
+                        cohort={data?.cohort}
+                    />
                 </div>
             </div>
 

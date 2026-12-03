@@ -6,6 +6,7 @@ import {
   type AdminEditorModeCompileRow,
   type AdminEditorModeUsageResponse,
 } from '@/lib/api-client'
+import { AdminCohortToggle, useAdminCohortFilter } from './AdminCohortControl'
 import { formatNumber } from './admin-format'
 
 const RANGES = [
@@ -137,6 +138,7 @@ export default function AdminEditorModeUsage({ days: initialDays = 30 }: { days?
   const [data, setData] = useState<AdminEditorModeUsageResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const { includeInternal, setIncludeInternal } = useAdminCohortFilter()
   const generation = useRef(0)
 
   const load = useCallback(async () => {
@@ -147,6 +149,7 @@ export default function AdminEditorModeUsage({ days: initialDays = 30 }: { days?
       const next = await apiClient.getAdminEditorModeUsage({
         days,
         plan: appliedPlan || undefined,
+        include_internal: includeInternal,
       })
       if (generation.current === current) setData(next)
     } catch (err) {
@@ -156,7 +159,7 @@ export default function AdminEditorModeUsage({ days: initialDays = 30 }: { days?
     } finally {
       if (generation.current === current) setLoading(false)
     }
-  }, [appliedPlan, days])
+  }, [appliedPlan, days, includeInternal])
 
   useEffect(() => {
     void load()
@@ -231,6 +234,11 @@ export default function AdminEditorModeUsage({ days: initialDays = 30 }: { days?
             >
               Refresh
             </button>
+            <AdminCohortToggle
+              includeInternal={includeInternal}
+              onChange={setIncludeInternal}
+              cohort={data?.cohort}
+            />
           </div>
         </div>
       </div>

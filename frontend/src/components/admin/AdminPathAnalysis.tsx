@@ -12,6 +12,7 @@ import {
     type SankeyLinkLayout,
     type SankeyNodeLayout,
 } from '@/lib/admin/path-sankey'
+import { AdminCohortToggle, useAdminCohortFilter } from './AdminCohortControl'
 import { formatNumber } from './admin-format'
 
 const PLAN_OPTIONS = ['', 'free', 'basic', 'pro', 'byok', 'team'] as const
@@ -486,6 +487,7 @@ export default function AdminPathAnalysis({ days }: { days: number }) {
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
     const [exporting, setExporting] = useState<'csv' | 'json' | null>(null)
+    const { includeInternal, setIncludeInternal } = useAdminCohortFilter()
     const generation = useRef(0)
 
     const load = useCallback(async () => {
@@ -498,6 +500,7 @@ export default function AdminPathAnalysis({ days }: { days: number }) {
                 plan: appliedPlan ? [appliedPlan] : undefined,
                 cohort: appliedCohort,
                 min_edge_count: appliedEdgeThreshold,
+                include_internal: includeInternal,
             })
             if (generation.current === current) setData(next)
         } catch (err) {
@@ -507,7 +510,7 @@ export default function AdminPathAnalysis({ days }: { days: number }) {
         } finally {
             if (generation.current === current) setLoading(false)
         }
-    }, [appliedCohort, appliedEdgeThreshold, appliedPlan, days])
+    }, [appliedCohort, appliedEdgeThreshold, appliedPlan, days, includeInternal])
 
     useEffect(() => {
         void load()
@@ -531,6 +534,7 @@ export default function AdminPathAnalysis({ days }: { days: number }) {
                 plan: appliedPlan ? [appliedPlan] : undefined,
                 cohort: appliedCohort,
                 min_edge_count: appliedEdgeThreshold,
+                include_internal: includeInternal,
             })
             downloadBlob(blob, `path-analysis-${data?.start_date ?? 'export'}-${data?.end_date ?? days}.csv`)
         } catch (err) {
@@ -651,6 +655,11 @@ export default function AdminPathAnalysis({ days }: { days: number }) {
                     >
                         Apply filters
                     </button>
+                    <AdminCohortToggle
+                        includeInternal={includeInternal}
+                        onChange={setIncludeInternal}
+                        cohort={data?.cohort}
+                    />
                     <span className="text-[10px] text-fg-3">
                         Window: last {days} days · {data?.filters.timezone ?? 'UTC'}
                     </span>
