@@ -55,6 +55,9 @@ logger = get_logger(__name__)
 FAST_REAPER_STALE_SECONDS = 4 * 60
 FAST_REAPER_RECEIPT_SCAN_LIMIT = 100
 STUCK_JOB_TIMEOUT_SECONDS = 4 * 60
+# Keep one hourly artifact sweep well inside the 900s scheduled-function
+# timeout. The cursor resumes the remainder on the next run.
+RENDER_ARTIFACT_SWEEP_LIMIT = 128
 
 
 @celery_app.task(bind=True, name="app.workers.cleanup_worker.cleanup_temp_files_task")
@@ -1462,7 +1465,9 @@ def _count_active_job_states(r, batch_size: int = 500) -> int:
     return active
 
 
-def _prune_render_artifacts(redis_client) -> Dict[str, int]:
+def _prune_render_artifacts(
+    redis_client, limit: int = RENDER_ARTIFACT_SWEEP_LIMIT
+) -> Dict[str, int]:
     """Resume a bounded reference-aware sweep, serialized across cleanup workers."""
     from uuid import uuid4
 
@@ -1482,7 +1487,9 @@ def _prune_render_artifacts(redis_client) -> Dict[str, int]:
             cursor = cursor.decode("utf-8")
         if cursor is not None and not isinstance(cursor, str):
             return stats
-        result = asyncio.run(sweep_artifacts(cursor=cursor, limit=512))
+        result = asyncio.run(
+            sweep_artifacts(cursor=cursor, limit=max(1, min(512, int(limit))))
+        )
         next_cursor = result.get("next_cursor")
         if next_cursor:
             redis_client.set(cursor_key, next_cursor, ex=7 * 86400)
@@ -1784,6 +1791,14 @@ def cleanup_expired_jobs_task(
         r = get_worker_redis()
         quota_cache = get_sync_redis_cache_client()
         render_prune = _prune_render_artifacts(r)
+        logger.info(
+            "Expired jobs cleanup phase render_prune",
+            extra={
+                "scanned": render_prune.get("scanned", 0),
+                "deleted": render_prune.get("deleted", 0),
+                "protected": render_prune.get("protected", 0),
+            },
+        )
 
         # Receipt keys are the recovery source for LLM and other jobs that do
         # not have a Compilation row.  Only pre-dispatch/terminal failures are
@@ -1795,6 +1810,10 @@ def cleanup_expired_jobs_task(
         # metadata or publishing to the broker. Redis scanning cannot discover
         # those rows, so reconcile them independently after a grace period.
         orphaned_compilations = asyncio.run(_reconcile_orphaned_compilations(r))
+        logger.info(
+            "Expired jobs cleanup phase compilation_reconcile",
+            extra={"orphaned_compilations": orphaned_compilations},
+        )
 
         # Scan for all job state keys using the canonical latexy:job:*:state pattern.
         # get_active_jobs_sync() uses an old job_status: prefix that does not match

@@ -845,7 +845,7 @@ def run_weekly_digest_task(payload: dict) -> None:
 @app.function(
     image=worker_image,
     secrets=_secrets,
-    timeout=600,
+    timeout=900,
     schedule=None if _DEPLOYMENT_TRAFFIC_HELD else modal.Period(hours=1),
 )
 @_require_worker_dispatch
