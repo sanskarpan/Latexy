@@ -410,6 +410,37 @@ def optimize_resume_task(
                                         {"success": False, "job_id": job_id, "cancelled": True},
                                         {},
                                     )
+
+                        # Gemini's OpenAI-compatible streaming path can spend the
+                        # whole token budget on hidden reasoning and emit no visible
+                        # content. A non-streaming call for the same request returns
+                        # the delimited document reliably, so fall back once per
+                        # provider attempt instead of burning the output retry.
+                        if not accumulated and _use_platform_base:
+                            fallback_kwargs = {
+                                key: value
+                                for key, value in create_kwargs.items()
+                                if key not in {"stream", "stream_options"}
+                            }
+                            fallback = client.chat.completions.create(
+                                **fallback_kwargs, stream=False
+                            )
+                            fallback_text = (
+                                fallback.choices[0].message.content
+                                if fallback.choices
+                                else ""
+                            ) or ""
+                            if fallback_text:
+                                accumulated = fallback_text
+                                token_count = 1
+                                usage = getattr(fallback, "usage", None)
+                                if usage is not None:
+                                    tokens_total += getattr(usage, "total_tokens", 0) or 0
+                                    prompt_tokens += getattr(usage, "prompt_tokens", 0) or 0
+                                    completion_tokens += getattr(usage, "completion_tokens", 0) or 0
+                                visible_delta = visible_stream.feed(fallback_text)
+                                if visible_delta:
+                                    content_events.publish("llm.token", {"token": visible_delta})
                     provider_failure = None
                     break
                 except SoftTimeLimitExceeded:

@@ -70,6 +70,16 @@ def _make_openai_stream(tokens: list, tokens_total: int = 100) -> Iterator:
     return iter(chunks)
 
 
+def _make_nonstream_response(content: str, tokens_total: int = 150) -> MagicMock:
+    response = MagicMock()
+    response.choices = [MagicMock()]
+    response.choices[0].message.content = content
+    response.usage = MagicMock(
+        total_tokens=tokens_total, prompt_tokens=10, completion_tokens=140
+    )
+    return response
+
+
 def _provider_response(status: int, *, headers: dict | None = None) -> httpx.Response:
     request = httpx.Request("POST", "https://provider.example.test/v1/chat/completions")
     return httpx.Response(status, request=request, headers=headers or {})
@@ -85,6 +95,7 @@ def _status_error(cls, status: int, *, headers: dict | None = None):
 
 def _mock_settings(mock_s):
     mock_s.OPENAI_API_KEY = "sk-test-key"
+    mock_s.OPENAI_BASE_URL = ""
     mock_s.OPENAI_MODEL = "gpt-4o-mini"
     mock_s.OPENAI_MAX_TOKENS = 4096
     mock_s.OPENAI_TEMPERATURE = 0.7
@@ -208,6 +219,30 @@ class TestLLMWorkerSuccess:
             result = lw.optimize_resume_task(VALID_LATEX, JOB_DESC, job_id=job_id)
         types = [c.args[1] for c in mock_publish.call_args_list]
         return result, types
+
+    def test_gemini_empty_stream_falls_back_to_nonstreaming(
+        self, mock_openai, mock_publish, mock_job_result, mock_cancelled, mock_llm_svc
+    ):
+        mock_client = MagicMock()
+        mock_openai.return_value = mock_client
+        mock_client.chat.completions.create.side_effect = [
+            _make_openai_stream([], tokens_total=78),
+            _make_nonstream_response(VALID_DELIM_RESPONSE, tokens_total=150),
+        ]
+        with patch("app.workers.llm_worker.settings") as ms:
+            _mock_settings(ms)
+            ms.OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+            result = lw.optimize_resume_task(
+                VALID_LATEX, JOB_DESC, job_id=str(uuid.uuid4())
+            )
+
+        assert result["success"] is True
+        assert mock_client.chat.completions.create.call_count == 2
+        first_kwargs = mock_client.chat.completions.create.call_args_list[0].kwargs
+        second_kwargs = mock_client.chat.completions.create.call_args_list[1].kwargs
+        assert first_kwargs["stream"] is True
+        assert second_kwargs["stream"] is False
+        assert "stream_options" not in second_kwargs
 
     def test_success_returns_success_true(self, run_success):
         result, _ = run_success
