@@ -7,6 +7,7 @@ import {
   type AdminPrivacyBreakdownResponse,
   type AdminPrivacyBreakdownRow,
 } from '@/lib/api-client'
+import { AdminCohortToggle, useAdminCohortFilter } from './AdminCohortControl'
 import { formatNumber } from './admin-format'
 
 function rate(value: number | null | undefined): string {
@@ -107,6 +108,7 @@ export default function AdminPrivacyBreakdowns({ days }: { days: number }) {
   const [data, setData] = useState<AdminPrivacyBreakdownResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const { includeInternal, setIncludeInternal } = useAdminCohortFilter()
   const generation = useRef(0)
 
   const load = useCallback(async () => {
@@ -114,7 +116,10 @@ export default function AdminPrivacyBreakdowns({ days }: { days: number }) {
     setLoading(true)
     setError(null)
     try {
-      const next = await apiClient.getAdminPrivacyBreakdowns({ days })
+      const next = await apiClient.getAdminPrivacyBreakdowns({
+        days,
+        include_internal: includeInternal,
+      })
       if (generation.current === current) setData(next)
     } catch (err) {
       if (generation.current === current) {
@@ -125,7 +130,7 @@ export default function AdminPrivacyBreakdowns({ days }: { days: number }) {
     } finally {
       if (generation.current === current) setLoading(false)
     }
-  }, [days])
+  }, [days, includeInternal])
 
   useEffect(() => {
     void load()
@@ -153,7 +158,12 @@ export default function AdminPrivacyBreakdowns({ days }: { days: number }) {
               {data?.minimum_cohort_size ?? 5} are suppressed.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <AdminCohortToggle
+              includeInternal={includeInternal}
+              onChange={setIncludeInternal}
+              cohort={data?.cohort}
+            />
             <span className="rounded-full border border-line bg-surface-2 px-2.5 py-1 text-[10px] font-semibold text-fg-3">
               {loading
                 ? 'Loading…'

@@ -1218,3 +1218,28 @@
         margin-top: 12px;
     }
 }
+
+/* Audit #2332: keep visible marketing microcopy at or above the 12px reading
+   floor. Legal footer microcopy is included here rather than exempted. */
+.rd-landing :is(
+    .rd-eyebrow,
+    .ts-paper-caption,
+    .ts-paper-caption strong,
+    .ts-paper-caption span,
+    .rd-desk-caption,
+    .rd-desk-caption span,
+    .ts-document-label,
+    .ts-panel-label,
+    .ts-preview-help
+),
+.rd-landing .rd-paper small,
+.rd-landing .rd-paper small span,
+.rd-landing .rd-paper h3,
+.rd-landing .rd-paper-job span,
+.rd-landing .ts-job span,
+.lp-footer-links h3,
+.lp-footer-row,
+.lp-footer-row p,
+.lp-footer-row a {
+    font-size: 12px;
+}

@@ -16,7 +16,9 @@ def test_preamble_extraction_preserves_builder_source():
     source = resume_builder_service.render(FIXTURE, "professional").latex_content
     previous_source = source.replace(r"\usepackage[hidelinks,bookmarks=false]{hyperref}", r"\usepackage[hidelinks]{hyperref}")
     # The intentional preamble option keeps every source line/body unchanged.
-    assert hashlib.sha256(previous_source.encode()).hexdigest() == "cdd4a6d58032584057c44b07133dd7a19e386c9c147a901569a9ab718175d580"
+    # Snapshot updated for the #2334 safe contact-link rendering; the body and
+    # preamble options remain identical apart from the hyperref option.
+    assert hashlib.sha256(previous_source.encode()).hexdigest() == "a0b8a9daa18f12ddf4c77e3b4c2b7a2f78e63725edf6d05f31691542f0e09d5b"
     assert source.startswith(MANAGED_ENGLISH_PREAMBLE + r"\begin{document}")
 
 

@@ -78,6 +78,47 @@ def test_builder_renderer_escapes_original_characters_once(text: str, expected: 
     assert resume_builder_service._escape(text) == expected
 
 
+def test_builder_contact_url_breaks_only_at_safe_separators() -> None:
+    url = "https://github.com/audit/portfolio-2026x"
+    assert len(url) == 40
+
+    latex = resume_builder_service.render(
+        {"basics": {"name": "Taylor", "github": url}}, "minimal"
+    ).latex_content
+
+    contact_line = next(line for line in latex.splitlines() if "github." in line)
+    assert r"\mbox{https://}" in contact_line
+    assert r"\mbox{github.}" in contact_line
+    assert r"\mbox{com/}" in contact_line
+    assert r"\mbox{audit/}" in contact_line
+    assert r"\mbox{portfolio-}" in contact_line
+    assert r"\mbox{2026x}" in contact_line
+    assert r"\allowbreak{}" in contact_line
+    # The visible text is unchanged and no unbounded token is left for TeX to hyphenate.
+    assert url not in contact_line
+    visible = (
+        contact_line.replace(r"\allowbreak{}", "")
+        .replace(r"\mbox{", "")
+        .replace("}", "")
+        .removesuffix(r"\\")
+        .strip()
+    )
+    assert visible == url
+
+
+def test_builder_contact_url_keeps_special_characters_escaped() -> None:
+    rendered = resume_builder_service._render_contact_part(
+        "https://example.com/a&b?x=100%25"
+    )
+    assert r"\&" in rendered
+    assert r"\%" in rendered
+    assert r"\mbox{https://}" in rendered
+    assert r"\allowbreak{}" in rendered
+    assert rendered.replace(r"\allowbreak{}", "").replace(r"\mbox{", "").replace("}", "") == (
+        r"https://example.com/a\&b?x=100\%25"
+    )
+
+
 @pytest.mark.parametrize("category", ["ats_safe", "minimal", "executive", "software_engineering", "graduate"])
 def test_builder_renderer_headline_keeps_special_characters(category: str) -> None:
     rendered = resume_builder_service.render(

@@ -17,6 +17,36 @@ SUPPORTED_BUILDER_CATEGORIES = frozenset(
 )
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$")
+_CONTACT_LINK_RE = re.compile(
+    r"^(?:"
+    r"(?:(?:https?|ftp)://|www\.)\S+"
+    r"|[^\s@]+@[^\s@]+\.[^\s@]+"
+    r"|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:[/?#]\S*)?"
+    r")$",
+    re.IGNORECASE,
+)
+# Only these visible separators may become line breaks in a contact link.
+_CONTACT_BREAK_AFTER = frozenset("/@._?&=#-")
+
+
+def _contact_link_chunks(value: str) -> list[str]:
+    """Split a contact link at safe separators without breaking inside a token."""
+    chunks: list[str] = []
+    current = ""
+    for index, character in enumerate(value):
+        current += character
+        if character not in _CONTACT_BREAK_AFTER:
+            continue
+        # Keep the protocol's double slash together; breaking there would
+        # render "https:/" / "/host" even though "/" is otherwise safe.
+        if character == "/" and index + 1 < len(value) and value[index + 1] == "/":
+            continue
+        chunks.append(current)
+        current = ""
+    if current:
+        chunks.append(current)
+    return chunks
+
 SECTION_TITLES = {"summary": "Summary", "experience": "Experience", "education": "Education",
                   "skills": "Skills", "projects": "Projects", "certifications": "Certifications",
                   "awards": "Awards", "languages": "Languages", "interests": "Interests"}
@@ -635,7 +665,7 @@ class ResumeBuilderService:
         name = self._escape(basics.name or "Your Name")
         label = self._escape(basics.label)
         parts = [part for part in [basics.email, basics.phone, basics.location, basics.website, basics.linkedin, basics.github] if part]
-        escaped_parts = [self._escape(part) for part in parts]
+        escaped_parts = [self._render_contact_part(part) for part in parts]
         if family == "executive":
             lines = [
                 rf"{{\Huge\bfseries {name}}}\\[4pt]",
@@ -772,6 +802,24 @@ class ResumeBuilderService:
     def _join_meta(self, *parts: str) -> str:
         cleaned = [part.strip() for part in parts if part and part.strip()]
         return " | ".join(cleaned)
+
+    def _render_contact_part(self, value: str) -> str:
+        """Render one contact item without allowing mid-token hyphenation.
+
+        Plain text contact links are normally hyphenated by TeX, which can turn
+        ``github.com/audit`` into ``github.com/au-`` / ``dit``. Link-like items
+        are split into ``\\mbox`` chunks at visible separators so a line break is
+        only possible at a safe character; the visible text is unchanged.
+        """
+        raw = str(value or "").strip()
+        if not raw:
+            return ""
+        if not _CONTACT_LINK_RE.fullmatch(raw):
+            return self._escape(raw)
+        chunks = [self._escape(chunk) for chunk in _contact_link_chunks(raw) if chunk]
+        if not chunks:
+            return self._escape(raw)
+        return r"\allowbreak{}".join(rf"\mbox{{{chunk}}}" for chunk in chunks)
 
     def _escape(self, text: str) -> str:
         if not text:
