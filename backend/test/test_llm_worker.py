@@ -244,6 +244,27 @@ class TestLLMWorkerSuccess:
         assert second_kwargs["stream"] is False
         assert "stream_options" not in second_kwargs
 
+    def test_gpt6_uses_max_completion_tokens(
+        self, mock_openai, mock_publish, mock_job_result, mock_cancelled, mock_llm_svc
+    ):
+        mock_client = MagicMock()
+        mock_openai.return_value = mock_client
+        mock_client.chat.completions.create.return_value = _make_openai_stream(
+            list(VALID_DELIM_RESPONSE), tokens_total=150
+        )
+        with patch("app.workers.llm_worker.settings") as ms:
+            _mock_settings(ms)
+            ms.OPENAI_MODEL = "gpt-6-luna"
+            result = lw.optimize_resume_task(
+                VALID_LATEX, JOB_DESC, job_id=str(uuid.uuid4())
+            )
+
+        assert result["success"] is True
+        kwargs = mock_client.chat.completions.create.call_args.kwargs
+        assert kwargs["max_completion_tokens"] == 4096
+        assert "max_tokens" not in kwargs
+        assert "temperature" not in kwargs
+
     def test_success_returns_success_true(self, run_success):
         result, _ = run_success
         assert result["success"] is True

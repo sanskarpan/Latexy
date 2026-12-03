@@ -137,17 +137,23 @@ def test_optional_modal_billing_secret_is_validated_before_selected_redis_overla
     assert isinstance(runtime_secrets.value.elts[0], ast.Starred)
     assert isinstance(runtime_secrets.value.elts[0].value, ast.Name)
     assert runtime_secrets.value.elts[0].value.id == "_base_secrets"
-    assert isinstance(runtime_secrets.value.elts[1], ast.Name)
-    assert runtime_secrets.value.elts[1].id == "_redis_secret"
+    assert isinstance(runtime_secrets.value.elts[1], ast.Starred)
+    assert isinstance(runtime_secrets.value.elts[1].value, ast.Name)
+    assert runtime_secrets.value.elts[1].value.id == "_llm_override_secrets"
+    assert isinstance(runtime_secrets.value.elts[2], ast.Name)
+    assert runtime_secrets.value.elts[2].id == "_redis_secret"
     api_secrets_assignment = next(
         node for node in tree.body if isinstance(node, ast.Assign)
         and any(isinstance(target, ast.Name) and target.id == "_api_secrets" for target in node.targets)
     )
     assert (isinstance(api_secrets_assignment.value, ast.List)
-            and len(api_secrets_assignment.value.elts) == 1
+            and len(api_secrets_assignment.value.elts) == 2
             and isinstance(api_secrets_assignment.value.elts[0], ast.Starred)
             and isinstance(api_secrets_assignment.value.elts[0].value, ast.Name)
-            and api_secrets_assignment.value.elts[0].value.id == "_base_secrets")
+            and api_secrets_assignment.value.elts[0].value.id == "_base_secrets"
+            and isinstance(api_secrets_assignment.value.elts[1], ast.Starred)
+            and isinstance(api_secrets_assignment.value.elts[1].value, ast.Name)
+            and api_secrets_assignment.value.elts[1].value.id == "_llm_override_secrets")
     overlay = next(
         node for node in tree.body if isinstance(node, ast.If)
         and isinstance(node.test, ast.Name) and node.test.id == "_billing_secret_name"
@@ -1010,7 +1016,7 @@ def test_modal_scheduled_function_budget_and_cadences_are_explicit():
     expected = {
         "scheduled_cleanup_expired_jobs": {
             "image": "worker_image",
-            "timeout": 600,
+            "timeout": 900,
             "schedule": "modal.Period(hours=1)",
         },
         "scheduled_cleanup_temp_files": {

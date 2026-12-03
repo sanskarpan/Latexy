@@ -326,6 +326,15 @@ def test_release_gate_and_recovery_barriers_are_preserved_ahead_of_the_readonly_
     assert "MODAL_RECOVERY_VERIFIED_FOR_SHA" in source[cutover:drain_gate]
 
 
+def test_llm_override_secret_is_optional_and_appended_after_base() -> None:
+    source = MODAL_APP.read_text(encoding="utf-8")
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    assert "MODAL_LLM_OVERRIDE_SECRET_NAME" in source
+    assert "_llm_override_secrets" in source
+    assert "[*_base_secrets, *_llm_override_secrets, _redis_secret]" in source
+    assert "MODAL_LLM_OVERRIDE_SECRET_NAME: ${{ vars.MODAL_LLM_OVERRIDE_SECRET_NAME }}" in workflow
+
+
 def test_canonical_ci_lookup_falls_back_to_recent_runs_for_manual_dispatches() -> None:
     validation = _step(
         _workflow_steps(), "Validate immutable main revision and canonical CI success"

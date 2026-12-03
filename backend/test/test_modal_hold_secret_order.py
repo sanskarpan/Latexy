@@ -105,7 +105,7 @@ def _execute_secret_assembly(tree: ast.Module, opaque: dict[str, dict[str, str]]
     """Execute the actual top-level list assembly with synthetic Modal secrets."""
     assembly_names = {
         "_base_secrets", "_api_secrets", "_redis_secret", "_secrets", "_deployment_hold_secret",
-        "_operation_authorization_secret", "_operations_secrets",
+        "_operation_authorization_secret", "_operations_secrets", "_llm_override_secrets",
     }
     nodes: list[ast.stmt] = []
     for node in tree.body:
@@ -113,7 +113,11 @@ def _execute_secret_assembly(tree: ast.Module, opaque: dict[str, dict[str, str]]
             isinstance(target, ast.Name) and target.id in assembly_names for target in node.targets
         ):
             nodes.append(node)
-        elif isinstance(node, ast.If) and isinstance(node.test, ast.Name) and node.test.id == "_billing_secret_name":
+        elif (
+            isinstance(node, ast.If)
+            and isinstance(node.test, ast.Name)
+            and node.test.id in {"_billing_secret_name", "_llm_override_secret_name"}
+        ):
             nodes.append(node)
         elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
             call = node.value
@@ -126,6 +130,7 @@ def _execute_secret_assembly(tree: ast.Module, opaque: dict[str, dict[str, str]]
         "ast": ast,
         "modal": type("FakeModal", (), {"Secret": fake_modal})(),
         "_billing_secret_name": "qa-billing-overlay",
+        "_llm_override_secret_name": "qa-llm-override",
         "_redis_secret_name": "backup-redis",
         "_DEPLOYMENT_TRAFFIC_HOLD_VALUE": hold,
         "_MODAL_TRAFFIC_RELEASE_APPROVED_SHA": "b" * 40,
@@ -165,10 +170,13 @@ def test_hold_binding_is_a_single_canonical_override_after_every_other_secret() 
 
     api_assignment = _assignment(tree, "_api_secrets")
     assert isinstance(api_assignment.value, ast.List)
-    assert len(api_assignment.value.elts) == 1
+    assert len(api_assignment.value.elts) == 2
     assert isinstance(api_assignment.value.elts[0], ast.Starred)
     assert isinstance(api_assignment.value.elts[0].value, ast.Name)
     assert api_assignment.value.elts[0].value.id == "_base_secrets"
+    assert isinstance(api_assignment.value.elts[1], ast.Starred)
+    assert isinstance(api_assignment.value.elts[1].value, ast.Name)
+    assert api_assignment.value.elts[1].value.id == "_llm_override_secrets"
     billing_overlay = next(
         node for node in tree.body
         if isinstance(node, ast.If)
@@ -250,6 +258,7 @@ def test_fake_conflicting_secrets_cannot_override_held_or_released_choice() -> N
     assert isinstance(secrets_assignment.value, ast.List)
     assert [item.value.id for item in secrets_assignment.value.elts if isinstance(item, ast.Starred)] == [
         "_base_secrets",
+        "_llm_override_secrets",
     ]
     assert isinstance(secrets_assignment.value.elts[-1], ast.Name)
     assert secrets_assignment.value.elts[-1].id == "_redis_secret"
