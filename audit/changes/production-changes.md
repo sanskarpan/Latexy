@@ -224,6 +224,18 @@ Purpose: deploy the residual audit remediation (#2409-#2415), the peripheral adm
 - No R2 PUT exceeded 8 s in the post-change logs (previously two 17.5 s stalls). The provider tail is bounded; the remaining total is dominated by queue wait (p95 13-15 s), Modal dispatch/submit (~6.9 s) and pdflatex (~6.5-7.1 s).
 - R2 timeout change is a small increase in retry robustness, not a change to artifact semantics. Rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
 
+### `06ccdd3` - submit fast path, pool 3/2/10 and CPU 2.0
+
+- PRs #2437 (background Modal spawn after the durable submit intent) and #2438 (backend lock refresh: ruff 0.17.6, pytest-asyncio 1.5.0, watchdog 7.1.0). Action pins #2440 merged on top as `409d0d0a`; #2439 added the CI browser-step timeout.
+- Drain: stopped `ap-Mkd1AXBlgDPxIo8MwA7O5y` at `2026-12-04T20:42:38Z` after `/health` healthy on `26f9d06`, `/readyz` 200, `/jobs/health` zero queues/in-flight/backlog, zero processing compilations/finalizations and zero compiles in the prior 30 minutes; product unused.
+- Held deploy `47421445611` success; app `ap-VNk0ND9gfcvBWqqjkKAiKh`; hold true, `commit_sha:"06ccdd3..."`, `/readyz` ready.
+- Release deploy `47422395347` success. Post-release `/health`: `status:"healthy"`, `commit_sha:"06ccdd35..."`, hold false; queues zero; pool **min 3 / buffer 2 / max 10 / cpu 2.0 / region us-east**.
+- Submit-only probe: **3.07 s total / 1.34 s app**, down from 8.53 s / 5.55 s before the fast path.
+- Warm 10-sample: total p50 **31.58 s** / p95 **42.98 s**; 5-concurrent warm p50 32.88 / p95 **36.62**; cold 5-concurrent p50 32.51 / p95 **40.19**. Finalization p95 0.99 s; R2 max 6.17 s; no R2 PUT over 8 s; 15/15 benchmark jobs had one terminal.
+- CPU 2.0 did not reduce pdflatex (p50 ~7.0 s, p95 7.1-8.3 s), so the remaining compile cost is not the CPU quota. Warm <15 s and 5-concurrent <30 s targets remain open under #2309/#2337.
+- #2439 raises the CI browser audit/builder steps to a 45-minute bound so a normal 31-50 minute suite is not mistaken for a hang. The action bumps are consolidated in #2440 (main `409d0d0a`).
+- SHA-scoped approvals are at `06ccdd3` (serving backend); the frontend Vercel identity is `409d0d0a`. Rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
+
 ## Cleanup
 
 - Plan catalog, pricing, role grants and deployment configuration were unchanged by this record.
