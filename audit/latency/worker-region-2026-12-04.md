@@ -84,3 +84,23 @@ Notes:
 - The remaining total is dominated by Modal spawn (~3.4 s of the 5.5 s submit
   handler), pdflatex (~6.2 s), R2 stalls and cold queueing (~14.6 s p95), not
   DB/finalization.
+
+## Post-deploy result (production `06ccdd3`)
+
+Fast-path and pool change: background Modal spawn, min **3**, buffer 2, max 10,
+CPU **2.0**.
+
+| Metric | Warm 10 | 5-concurrent warm | 5-concurrent cold |
+| --- | ---: | ---: | ---: |
+| Total p50 / p95 | 31.58 / 42.98 s | 32.88 / 36.62 s | 32.51 / 40.19 s |
+| Submit p50 | 2.92 s | 2.91 s | - |
+| Queue wait p50 / p95 | 5.25 / 12.44 s | 10.82 / 20.17 s | 5.50 / 12.22 s |
+| pdflatex p50 / p95 | 7.01 / 8.25 s | 7.01 / 7.30 s | 6.66 / 7.14 s |
+| Finalization p95 | 0.99 s | 0.97 s | 0.99 s |
+| R2 max | 5.25 s | 6.17 s | 5.06 s |
+
+Submit-only response improved from 8.53 s total / 5.55 s app to **3.07 s /
+1.34 s app**. The worker start is unchanged because the spawn runs after the
+response, so end-to-end p50 only moved ~1 s. CPU 2.0 did not improve pdflatex,
+which remains ~7 s; the CPU quota is not the bottleneck. The warm/5-concurrent
+targets remain open.
