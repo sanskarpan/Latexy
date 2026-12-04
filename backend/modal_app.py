@@ -1468,6 +1468,10 @@ def sync_templates() -> None:
     min_containers=1,
     timeout=3600,
     scaledown_window=300,
+    # Keep the API next to the us-east-1 Neon primary. The database host is
+    # regional, so an unpinned API container can add tens of milliseconds to
+    # every request and seconds to a cold connection.
+    region="us-east",
 )
 @modal.concurrent(max_inputs=100)
 @modal.asgi_app()

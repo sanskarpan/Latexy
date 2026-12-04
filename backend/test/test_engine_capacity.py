@@ -38,6 +38,7 @@ def test_compile_pool_defaults_are_explicit_and_bounded():
         "scaledown_window": 120,
         "cpu": 1.0,
         "memory": 2048,
+        "region": "us-east",
     }
     assert compile_pool_options({}) == {
         "min_containers": 2,
@@ -46,6 +47,7 @@ def test_compile_pool_defaults_are_explicit_and_bounded():
         "scaledown_window": 120,
         "cpu": 1.0,
         "memory": 2048,
+        "region": "us-east",
     }
 
 
@@ -76,12 +78,16 @@ def test_compile_pool_reads_environment_and_keeps_api_settings_separate():
         "scaledown_window": 120,
         "cpu": 1.0,
         "memory": 2048,
+        "region": "us-east",
     }
+    assert compile_pool_options({"MODAL_ENGINE_REGION": "eu-west"})["region"] == "eu-west"
 
 
 def test_latex_capacity_class_delegates_to_the_compile_pool():
     assert capacity_options("LATEX", {}) == compile_pool_options({})
     assert capacity_options("LLM", {})["min_containers"] == 0
+    assert capacity_options("ORCHESTRATOR", {})["region"] == "us-east"
+    assert capacity_options("LLM", {"MODAL_ENGINE_REGION": "us-west"})["region"] == "us-west"
 
 
 @pytest.mark.parametrize("values", [
@@ -133,6 +139,12 @@ def test_api_service_keeps_its_own_decorator_capacity():
         keyword.arg == "min_containers"
         and isinstance(keyword.value, ast.Constant)
         and keyword.value.value == 1
+        for keyword in decorator.keywords
+    )
+    assert any(
+        keyword.arg == "region"
+        and isinstance(keyword.value, ast.Constant)
+        and keyword.value.value == "us-east"
         for keyword in decorator.keywords
     )
     assert not any(
