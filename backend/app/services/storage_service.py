@@ -80,9 +80,16 @@ def _get_client():
                         # ("UnauthorizedSigV2 ... Please use SigV4"). Pin s3v4 so
                         # presigned template/asset URLs work.
                         signature_version="s3v4",
-                        connect_timeout=5,
-                        read_timeout=15,
-                        retries={"max_attempts": 3, "mode": "standard"},
+                        # The production bucket is in APAC while compile workers
+                        # run in us-east. Two of twenty measured jobs hit a ~17.5s
+                        # PUT stall: one 15s read timeout plus a retry. A 100KB
+                        # object completes in ~1s, so bound a dead connection to
+                        # 6s and let the retry recover on a fresh connection.
+                        connect_timeout=3,
+                        read_timeout=6,
+                        max_pool_connections=32,
+                        tcp_keepalive=True,
+                        retries={"max_attempts": 4, "mode": "standard"},
                     ),
                 )
     return _client
