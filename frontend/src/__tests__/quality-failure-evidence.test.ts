@@ -31,7 +31,7 @@ describe('original quality failure evidence', () => {
   })
 
   it('keeps the required zero-retry result and bounded upload of its original evidence', () => {
-    expect(workflow).toMatch(/- name: Audit desktop and mobile browser quality\s+timeout-minutes: 45\s+run: pnpm test:quality --retries=0/)
+    expect(workflow).toMatch(/- name: Audit desktop and mobile browser quality\s+timeout-minutes: 90\s+run: pnpm test:quality --retries=0/)
     const upload = workflow.match(/- name: Upload browser quality evidence[\s\S]*?(?=\n  [\w-]+:)/)?.[0]
     expect(upload).toBeDefined()
     expect(upload).toContain("if: ${{ !cancelled() }}")
