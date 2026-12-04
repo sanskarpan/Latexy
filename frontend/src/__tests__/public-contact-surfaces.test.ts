@@ -77,7 +77,7 @@ describe('public contact surfaces', () => {
 
     it('moves the transactional email fallback off the unresolvable domain', () => {
         const emailSource = readFromFrontend('src', 'lib', 'email.ts')
-        expect(emailSource).toContain("const DEFAULT_FROM = 'Latexy <no-reply@latexy.xyz>'")
+        expect(emailSource).toContain("const DEFAULT_FROM = 'Latexy <noreply@latexy.xyz>'")
         expect(emailSource).not.toContain('latexy.app')
         expect(emailSource).toContain('process.env.EMAIL_FROM || DEFAULT_FROM')
     })
