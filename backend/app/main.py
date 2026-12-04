@@ -24,6 +24,7 @@ from .middleware.limits import BodySizeLimitMiddleware, TimeoutMiddleware
 from .middleware.rate_limiting import APIKeyRateLimitMiddleware, RateLimitMiddleware
 from .middleware.request_context import RequestContextMiddleware
 from .middleware.security_headers import SecurityHeadersMiddleware
+from .middleware.server_timing import ServerTimingMiddleware
 from .middleware.tenant_middleware import TenantMiddleware, VerifiedTenantCORSMiddleware
 from .middleware.view_as_guard import ViewAsReadOnlyMiddleware
 from .services.latex_compiler import latex_compiler
@@ -241,6 +242,11 @@ app.add_middleware(ViewAsReadOnlyMiddleware)
 # dependency middleware. CORS is registered below and remains outside this
 # middleware so browser clients can read 503s.
 app.add_middleware(DeploymentTrafficHoldMiddleware)
+
+# Report application time separately from the network/edge floor. CORS is
+# registered after this middleware and remains outermost, so the header is
+# present on every response including short-circuited 4xx/5xx responses.
+app.add_middleware(ServerTimingMiddleware)
 
 # Configure CORS. Registered LAST so it is the OUTERMOST middleware and every
 # short-circuited response above (rate limit 429, body size 413, timeout 504)

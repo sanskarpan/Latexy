@@ -156,8 +156,8 @@ Before closing the issue's live acceptance criteria:
 
 1. Confirm the `latexy.xyz` domain is verified in Resend and that DKIM, SPF and
    DMARC records match the sending domain used by `EMAIL_FROM` and the
-   frontend `EMAIL_FROM` (the two currently differ: `noreply@latexy.xyz` vs
-   `no-reply@latexy.xyz`). Unify them or verify both.
+   frontend `EMAIL_FROM`. Both now default to `noreply@latexy.xyz`; verify that
+   address in Resend.
 2. Set the Resend webhook to `POST /webhooks/resend` with the
    `latexy-resend-webhook` secret and confirm a synthetic delivered, bounced,
    complained and delayed event each appears in **Admin → Email health**.
