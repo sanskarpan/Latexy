@@ -31,7 +31,15 @@ COMPILE_POOL_DEFAULTS = {
     "scaledown_window": 120,
     "cpu": 1.0,
     "memory": 2048,
+    # Place compile containers next to the production database and object
+    # storage. Unpinned Modal functions are scheduled wherever capacity is
+    # available; production was observed on eu-west/eu-south while the Neon
+    # primary is in us-east-1, adding ~90 ms to every DB round trip and up to
+    # 3.7 s to a finalization connection. The region remains overridable.
+    "region": "us-east",
 }
+
+DEFAULT_ENGINE_REGION = "us-east"
 
 
 def _integer(
@@ -75,10 +83,10 @@ def _optional_float(
     return parsed
 
 
-def _engine_region(values: Mapping[str, str]) -> str | None:
+def _engine_region(values: Mapping[str, str]) -> str:
     region = values.get("MODAL_ENGINE_REGION", "").strip()
     if not region:
-        return None
+        return DEFAULT_ENGINE_REGION
     if not re.fullmatch(r"[a-z]{2}(?:-[a-z]+){0,2}", region) or len(region) > 32:
         raise ValueError("Invalid MODAL_ENGINE_REGION")
     return region
