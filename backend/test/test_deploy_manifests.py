@@ -543,7 +543,7 @@ def test_editor_compile_sync_regressions_use_the_existing_scoped_browser_job():
     assert "expect(observations[2].probes).toEqual(observations[3].probes)" in host_proof
     quality = next(step for step in job["steps"] if step.get("name") == "Audit desktop and mobile browser quality")
     assert quality["run"] == "pnpm test:quality --retries=0"
-    assert quality["timeout-minutes"] == "30"
+    assert quality["timeout-minutes"] == "45"
     artifact = next(step for step in job["steps"] if step.get("name") == "Upload browser quality evidence")
     assert artifact["if"] == "${{ !cancelled() }}"
     assert "frontend/test-results/editor-compile-sync" in artifact["with"]["path"]
@@ -557,8 +557,8 @@ def test_settings_hydration_diagnostic_is_failure_only_and_preserves_original_br
     diagnostic = next(step for step in steps if step.get("name") == "Diagnose the failed Settings hydration callback")
     quality = next(step for step in steps if step.get("name") == "Audit desktop and mobile browser quality")
     replay = next(step for step in steps if step.get("name") == "Verify Better Auth snapshot and vendored host replay contracts")
-    assert original["timeout-minutes"] == "30"
-    assert quality["timeout-minutes"] == "30"
+    assert original["timeout-minutes"] == "45"
+    assert quality["timeout-minutes"] == "45"
     assert steps.index(original) < steps.index(quality)
     assert steps.index(original) < steps.index(diagnostic) < steps.index(replay)
     failure_path = ("frontend/test-results/editor-compile-sync/"
