@@ -603,6 +603,7 @@ jobs:
         run: node ../scripts/ci/verify-owner-regression-manifest.mjs
       - name: Verify guided builder, compile cadence and source-PDF synchronization
         id: editor-owner-regressions
+        timeout-minutes: 30
         env:
           PLAYWRIGHT_PORT: "5183"
           PLAYWRIGHT_SERVER_MODE: production
@@ -631,6 +632,7 @@ jobs:
           --output=test-results/editor-compile-sync
           node ../scripts/ci/verify-owner-regression-manifest.mjs --report=test-results/editor-compile-sync/results.json
       - name: Audit desktop and mobile browser quality
+        timeout-minutes: 30
         run: pnpm test:quality --retries=0
       - name: Extract landing screenshots for review
         if: ${{ !cancelled() && hashFiles('frontend/playwright-quality-report/index.html') != '' }}
