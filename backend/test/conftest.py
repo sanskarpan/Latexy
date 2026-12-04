@@ -440,7 +440,20 @@ async def client(db_session: AsyncSession, test_application) -> AsyncGenerator[A
     # process-global pool on the ASGI event loop. That pool can otherwise be
     # replaced by a later lifespan on another loop, leaving asyncpg transports
     # for ResourceWarning/UnraisableException failures.
-    async with AsyncClient(
+    #
+    # Production returns job-submit responses before the broker spawn finishes.
+    # The test client drains those tasks after each request so assertions and
+    # teardown observe the completed dispatch, matching the old synchronous
+    # contract without changing the production fast path.
+    class _DrainingAsyncClient(AsyncClient):
+        async def send(self, request, **kwargs):
+            response = await super().send(request, **kwargs)
+            from app.api import job_routes
+
+            await job_routes.drain_background_dispatches()
+            return response
+
+    async with _DrainingAsyncClient(
         transport=ASGITransport(app=test_application), base_url="http://localhost"
     ) as ac:
         yield ac

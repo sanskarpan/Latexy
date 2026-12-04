@@ -19,7 +19,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional
 
 from fastapi import Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
@@ -676,6 +676,50 @@ async def _mark_dispatch_accepted(job_id: str) -> bool:
     return True
 
 
+_background_dispatch_tasks: set[asyncio.Task] = set()
+
+
+def _schedule_background_dispatch(
+    tracked_job_id: str,
+    submission: Callable[..., Any],
+    args: tuple[Any, ...] = (),
+    *,
+    mark_accepted: bool = True,
+    **kwargs: Any,
+) -> None:
+    """Send the broker/Modal call after the HTTP response is returned.
+
+    The durable dispatch intent is already recorded, and admission has already
+    reserved the slot, so the client does not need to wait for the provider
+    control-plane call. The background task records acceptance when the spawn
+    succeeds; a spawn that never completes remains protected by the existing
+    ambiguous-dispatch recovery because the intent marker is durable.
+    """
+
+    async def run() -> None:
+        try:
+            await submit_async(submission, *args, **kwargs)
+            if mark_accepted:
+                await _mark_dispatch_accepted(tracked_job_id)
+        except Exception:
+            logger.error("Background dispatch failed for job %s", tracked_job_id, exc_info=True)
+
+    task = asyncio.create_task(run())
+    _background_dispatch_tasks.add(task)
+    task.add_done_callback(_background_dispatch_tasks.discard)
+
+
+async def drain_background_dispatches() -> None:
+    """Run queued background submissions to completion.
+
+    Production returns the HTTP response before these tasks finish. Tests and
+    graceful shutdown callers use this helper so assertions and process exit
+    observe the same dispatch result.
+    """
+    while _background_dispatch_tasks:
+        await asyncio.gather(*list(_background_dispatch_tasks), return_exceptions=True)
+
+
 def _compile_capacity_exception(decision: CompileAdmissionDecision) -> HTTPException:
     """Typed 429 carrying only aggregate capacity evidence."""
     retry_after = decision.retry_after_seconds or settings.COMPILE_ADMISSION_RETRY_AFTER_SECONDS
@@ -1222,9 +1266,18 @@ async def submit_job(
                 cache_executed = True
                 dispatched = True
                 cached_artifact = exact_hit.manifest.public()
-                await submit_async(execute_exact_render_cache, task_kwargs)
+                _schedule_background_dispatch(
+                    job_id,
+                    execute_exact_render_cache,
+                    args=(task_kwargs,),
+                    mark_accepted=False,
+                )
             else:
-                await submit_async(submit_latex_compilation, **task_kwargs)
+                _schedule_background_dispatch(
+                    job_id,
+                    submit_latex_compilation,
+                    **task_kwargs,
+                )
 
         elif request.job_type == "llm_optimization":
             quota_ticket = await _consume_job_quota(
@@ -1233,7 +1286,8 @@ async def submit_job(
             await _write_initial_redis_state(job_id, request.job_type, user_id, estimated_time)
             await _mark_dispatch_started(job_id)
             dispatch_attempted = True
-            await submit_async(
+            _schedule_background_dispatch(
+                job_id,
                 submit_resume_optimization,
                 latex_content=request.latex_content,
                 job_description=request.job_description,
@@ -1253,7 +1307,8 @@ async def submit_job(
             await _write_initial_redis_state(job_id, request.job_type, user_id, estimated_time)
             await _mark_dispatch_started(job_id)
             dispatch_attempted = True
-            await submit_async(
+            _schedule_background_dispatch(
+                job_id,
                 submit_optimize_and_compile,
                 latex_content=request.latex_content,
                 job_description=request.job_description,
@@ -1282,7 +1337,8 @@ async def submit_job(
             await _write_initial_redis_state(job_id, request.job_type, user_id, estimated_time)
             await _mark_dispatch_started(job_id)
             dispatch_attempted = True
-            await submit_async(
+            _schedule_background_dispatch(
+                job_id,
                 submit_ats_scoring,
                 latex_content=request.latex_content,
                 job_id=job_id,
@@ -1300,8 +1356,6 @@ async def submit_job(
                 detail=f"Unsupported job_type: {request.job_type!r}",
             )
 
-        if not cache_executed:
-            await _mark_dispatch_accepted(job_id)
         dispatched = True
 
         # One compile event per durable Compilation row, written server-side so

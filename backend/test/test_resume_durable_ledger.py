@@ -703,6 +703,7 @@ def test_generic_semantic_admission_strips_autosave_bypass_metadata(admitted, mo
             db,
             user_id,
         )
+        await routes.drain_background_dispatches()
         assert response.success
         arbiter = await db.scalar(select(JobFinalization).where(JobFinalization.job_id == response.job_id))
         assert arbiter and not arbiter.resume_apply_requested
