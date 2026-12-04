@@ -406,6 +406,7 @@ async def compile_admission_snapshot_async(redis_client: Any) -> dict[str, Any]:
             "buffer_containers": int(pool.get("buffer_containers", 0)),
             "max_containers": max_in_flight,
             "scaledown_window": int(pool.get("scaledown_window", 0)),
+            "region": pool.get("region"),
             "cpu": float(pool.get("cpu", 0)),
             "memory": int(pool.get("memory", 0)),
             # Descriptive aliases retained for the public health contract.

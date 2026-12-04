@@ -50,7 +50,8 @@ The US placement matches the measured fast path: DB connect and commit should
 drop from seconds to tens of milliseconds, and finalization/claim should stay
 near the 0.3 s / 0.7 s observed on the US container. After the deploy:
 
-1. Confirm every compile container reports `MODAL_REGION=us-east`.
+1. Confirm `compile_capacity.pool.region == "us-east"` in `/jobs/health` and
+   that compile containers report `MODAL_REGION=us-east`.
 2. Re-run the warm 10-sample and 5-concurrent benchmarks.
 3. Compare `finalize_db_connect`, `finalize_*_lock_wait`, `worker_claim` and
    `finalization_total` against the EU/US split above.
