@@ -152,6 +152,7 @@ class TestCompileEventEmission:
                 db_session,
                 user_id,
             )
+            await job_routes.drain_background_dispatches()
             assert response.success
 
             row = (
