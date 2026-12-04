@@ -147,25 +147,35 @@ Operational response:
 The response and UI never include recipient addresses, subjects, message
 bodies, provider payloads, raw webhook ids, document content, or secrets.
 
-## Live-domain verification still required
+## Live verification
 
-Local tests prove signature verification, event reconciliation, ledger parity,
-failed/rejected idempotency, alert thresholds, and auth verification/reset
-delivery against a mocked transport. They do not prove production reputation.
-Before closing the issue's live acceptance criteria:
+Verified on production `8cd47ffa` on 2026-12-04:
 
-1. Confirm the `latexy.xyz` domain is verified in Resend and that DKIM, SPF and
-   DMARC records match the sending domain used by `EMAIL_FROM` and the
-   frontend `EMAIL_FROM`. Both now default to `noreply@latexy.xyz`; verify that
-   address in Resend.
-2. Set the Resend webhook to `POST /webhooks/resend` with the
-   `latexy-resend-webhook` secret and confirm a synthetic delivered, bounced,
-   complained and delayed event each appears in **Admin → Email health**.
-3. Exclude owner/test traffic and re-check the seven-day delivered rate
+- The production key is send-capable. Live messages from
+  `Latexy <support@latexy.xyz>` to `delivered@resend.dev`,
+  `bounced@resend.dev` and `complained@resend.dev` all returned HTTP 200.
+- The production webhook at `POST /webhooks/resend` received and verified
+  `email.sent`, `email.delivered`, `email.bounced` (permanent) and
+  `email.complained` for those messages. The outbound ledger reconciled to
+  `delivered`, `bounced` and `complained`, and the hard bounce/complaint
+  created a local suppression.
+- A signed synthetic `email.delivery_delayed` event was accepted and mapped.
+- All test events, ledger rows and suppressions were deleted afterwards.
+
+Still required before closing the issue's live criteria:
+
+1. Confirm the `latexy.xyz` domain and DKIM/SPF/DMARC state in the Resend
+   dashboard. The production key is restricted to sending, so `GET /domains`
+   and `GET /emails` return `401 restricted_api_key`; live sends prove sending
+   but not the dashboard's reported domain status. The code defaults are
+   `noreply@latexy.xyz`; the production backend env currently overrides the
+   sender to `support@latexy.xyz`, so align the frontend env to the same
+   address if it is not already set.
+2. Exclude owner/test traffic and re-check the seven-day delivered rate
    (`>98%`), bounce rate (`<2%`), complaint rate (`<0.1%`) and delayed rate
    (`<1%`).
-4. Confirm a real verification email and password reset arrive end-to-end,
+3. Confirm a real verification email and password reset arrive end-to-end,
    and that the ledger's `local_coverage_pct` reflects the frontend and backend
    senders.
-5. Keep marketing/lifecycle mail on `EMAIL_MARKETING_FROM` /
+4. Keep marketing/lifecycle mail on `EMAIL_MARKETING_FROM` /
    `RESEND_MARKETING_API_KEY` once a separate verified subdomain or key exists.
