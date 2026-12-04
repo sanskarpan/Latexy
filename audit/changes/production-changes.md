@@ -196,6 +196,23 @@ Purpose: deploy the residual audit remediation (#2409-#2415), the peripheral adm
 - DOMPurify `GHSA-qm7q-q8h9-jg8q` fixed by 3.4.18; dependency audit reports 0 advisories.
 - SHA-scoped approval variables remain at `2800a452`; rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
 
+### `8cd47ffa` - compile placement, Server-Timing and live Resend verification
+
+- PRs #2433 (`fe7c39e5`: `Server-Timing` and unified email sender) and #2434 (`8cd47ffa`: us-east compute placement, pool-region health, deploy-variable passthrough).
+- Root cause: compile containers were scheduled in `eu-west`/`eu-south` while the Neon primary is `us-east-1`. On the same 5-concurrent run, the US container spent 723 ms in `worker_claim`, 53 ms in `finalize_db_connect` and 312 ms in finalization; the EU container spent 9,807 ms, 3,741 ms and 8,040 ms respectively. Direct probes: FastAPI `us-east` 45 ms connect / 3-7 ms query; EU LaTeX worker 575 ms / 88 ms; `us-east` probe 99 ms / 11 ms.
+- Main CI `47329871785` succeeded on `8cd47ffa` after the intermittent Cross-Browser job completed.
+- Drain: stopped `ap-1TFC0gXVFQfZCnq7O7GRLK` at `2026-12-04T12:58:31Z` after `/health` healthy on `2800a452`, `/readyz` 200, `/jobs/health` zero queues/in-flight/backlog, zero processing compilations, zero live finalizations and zero compiles in the prior 30 minutes; product unused.
+- Held deploy `47339335939` success; new app `ap-4l9lBqPpHFPgLuNXpGklcq`; `/health` `commit_sha:"8cd47ffa..."` with hold true, `/readyz` ready, `/jobs/health` healthy with `compile_capacity.pool.region:"us-east"`.
+- Release deploy `47340227091` success. Post-release `/health`: `status:"healthy"`, `commit_sha:"8cd47ffa6ab26d1b481a6ffdbe4ac554ba56dcf5"`, hold false; `/readyz` ready (database/redis/cache OK); all six queues zero, in-flight/backlog zero, pool `region:"us-east"`, `cpu:1.0`, `memory:2048`.
+- Warm 10-sample benchmark on `8cd47ffa`: total p50 **28.97 s** / p95 **41.75 s**; finalization p50 **335 ms** / p95 **372 ms**; `finalize_db_connect` p50 60 ms / p95 81 ms; `worker_claim` p50 734 ms / p95 1,808 ms; queue wait p50 5.10 s / p95 15.68 s; pdflatex p50 6.18 s / p95 7.11 s; R2 put p50 3.68 s / p95 5.19 s with one 17.5 s stall.
+- 5-concurrent warm: total p50 **29.88 s** / p95 **39.32 s**; finalization p95 688 ms. 5-concurrent cold: total p50 **40.68 s** / p95 **45.80 s**; finalization p95 466 ms; queue p95 14.56 s.
+- 15/15 benchmark jobs emitted exactly one terminal event and exactly one PDF, SyncTeX, geometry, manifest and database-marker PUT. A separate integrity job emitted one terminal with a signed `pdf_url`; the download returned `200 application/pdf`, `%PDF-`, 14,505 bytes and `X-Amz-Expires=300`.
+- Edge floor (`Server-Timing`, IST keep-alive): `/health` TTFB 831-845 ms, app 545-557 ms, edge 285-291 ms; `/readyz` 813-818 ms / 520-523 ms / 290 ms; `/developer/usage` 497 ms / 220 ms / 275 ms; `/jobs/health` 4.53 s / 4.23 s / 292 ms. Fresh connections add ~0.8-0.9 s.
+- Resend live verification: production sends from `Latexy <support@latexy.xyz>` to `delivered@resend.dev`, `bounced@resend.dev` and `complained@resend.dev` all returned HTTP 200; the production webhook received and verified `email.sent`, `email.delivered`, `email.bounced` (permanent) and `email.complained`; the ledger reconciled to delivered/bounced/complained and a local suppression was created. A signed synthetic `email.delivery_delayed` event was also accepted. Test rows were deleted afterwards; provider ids were `01a24091-d5ec-7e90-955b-76f2e696b002`, `01a24091-d60c-7495-83c5-91229bdbe347` and `01a24091-d62f-7420-be4b-5941b364f4fd`.
+- Issues: #2310 and #2321 closed against `8cd47ffa`; #2309/#2337 remain open for warm/5-concurrent/complex-10 targets; #2300 remains open for the 7-day real-traffic window and live Better Auth verification/reset; #2341 remains closed as the archival index.
+- Residual latency: Modal spawn/dispatch 3.4 s (submit handler 5.5 s), pdflatex ~6.2 s, APAC R2 PUT stalls up to 17.5 s in 2/20 jobs, cold queue p95 14.6 s, and `/jobs/health` handler 4.2 s. These are recorded under #2309/#2337, not regressions in the closed finalization criteria.
+- SHA-scoped approvals are now at `8cd47ffa`; rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
+
 ## Cleanup
 
 - Plan catalog, pricing, role grants and deployment configuration were unchanged by this record.
