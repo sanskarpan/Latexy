@@ -341,6 +341,7 @@ def test_real_admission_dispatches_canonical_selected_provider_and_only_its_key(
     async def submit(db):
         result = await routes.submit_job(routes.JobSubmissionRequest(job_type="combined", metadata=metadata,
             latex_content=args["document"]["_source"], job_description="Python required"), Obj(client=Obj(host="127.0.0.1")), db, user_id)
+        await routes.drain_background_dispatches()
         assert result.success
     database(submit)
     quota.assert_awaited_once()
