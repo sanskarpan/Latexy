@@ -47,6 +47,16 @@ jobs:
       MODAL_ENGINE_VM_CERTIFIED: ${{ vars.MODAL_ENGINE_VM_CERTIFIED }}
       MODAL_ENGINE_VM_IMAGE_ID: ${{ vars.MODAL_ENGINE_VM_IMAGE_ID }}
       MODAL_ENGINE_VM_ASSETS_FINGERPRINT: ${{ vars.MODAL_ENGINE_VM_ASSETS_FINGERPRINT }}
+      # Compile-pool placement and sizing are decorator-time inputs. Pass the
+      # optional operator variables through explicitly: GitHub does not export
+      # repository variables to the deploy environment automatically.
+      MODAL_ENGINE_REGION: ${{ vars.MODAL_ENGINE_REGION }}
+      MODAL_LATEX_MIN_CONTAINERS: ${{ vars.MODAL_LATEX_MIN_CONTAINERS }}
+      MODAL_LATEX_BUFFER_CONTAINERS: ${{ vars.MODAL_LATEX_BUFFER_CONTAINERS }}
+      MODAL_LATEX_MAX_CONTAINERS: ${{ vars.MODAL_LATEX_MAX_CONTAINERS }}
+      MODAL_LATEX_SCALEDOWN_SECONDS: ${{ vars.MODAL_LATEX_SCALEDOWN_SECONDS }}
+      MODAL_LATEX_CPU: ${{ vars.MODAL_LATEX_CPU }}
+      MODAL_LATEX_MEMORY: ${{ vars.MODAL_LATEX_MEMORY }}
       # Optional name of a dedicated Modal secret containing Dodo settings.
       MODAL_BILLING_SECRET_NAME: ${{ vars.MODAL_BILLING_SECRET_NAME }}
       # Optional name of a dedicated Modal secret that overrides platform LLM
