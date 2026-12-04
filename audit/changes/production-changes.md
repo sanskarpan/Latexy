@@ -179,12 +179,29 @@ Purpose: deploy the residual audit remediation (#2409-#2415), the peripheral adm
 - Frontend Vercel identity: `06eceb2e80d20d9b369c87e6ffd28e103eef0485`; `/pricing` 200.
 - SHA-scoped approval variables remain at `06eceb2e`; rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
 
+### `2800a452` - residual frontend, OpenAI override and cleanup release
+
+- PRs #2425 (admin cohort UI, marketing a11y/typography, builder PDF contacts), #2427 (OpenAI override support, bounded cleanup sweep, 12px floor), #2429 (DOMPurify 3.4.18) and #2430 (override image-env binding). Lane PRs #2422/#2423/#2426 were closed as superseded.
+- Incident while first deploying `fdd85662`: held runs `47215791731`/`47219586685` hung in `billing_preflight` with `Function has 8 dependencies but container got 9 object ids`. The local run saw the LLM override secret; the remote image did not see the label. Production was stopped and restored to `852c1584` via held `47220350266` and release `47221021419` while #2430 bound `MODAL_LLM_OVERRIDE_SECRET_NAME` into every image env.
+- Canonical CI `47237924631` success on `2800a452` (fresh run after a Cross-Browser runner hang; the identical PR CI had passed).
+- Drain: stopped `ap-eSopLxLI5phWRp3HYIFlAL` at `2026-12-04T01:34:19Z` after `/health` healthy on `852c1584`, `/readyz` 200, `/jobs/health` zero queues/in-flight, no active compilations/finalizations and zero compiles in 30 minutes; 4 stale pending spawn markers were not live work.
+- Held deploy `47244606628` success (3m38s); release deploy `47245207869` success (3m12s). Post-release `/health`: `commit_sha:"2800a452..."`, hold false; queues zero, worker healthy, fresh snapshot.
+- OpenAI override: `latexy-llm-override` contains the approved OpenAI key, `OPENAI_BASE_URL=https://api.openai.com/v1`, `OPENAI_MODEL=gpt-6-luna` and `OPENAI_MAX_TOKENS=4000`; the repo variable `MODAL_LLM_OVERRIDE_SECRET_NAME` selects it. GPT-6 requests use `max_completion_tokens` and default temperature.
+- Live optimization canary: job `61248f57-af07-4380-b708-241e491fba27` completed successfully with optimized LaTeX and 3 changes (1,311 tokens in the local preflight). The earlier Gemini 403 is bypassed by the approved override.
+- Cleanup: `scheduled_cleanup_expired_jobs` now bounds the render sweep to 128 objects per hourly run with cursor resume and a 900s timeout. A one-off run completed `0/481 jobs cleaned, 0 timed out` in 336s; the previous 600s timeout failures are resolved.
+- Admin cohort UI: Vercel `2800a452` renders 16 "Include test/internal accounts" toggles with cohort summaries across Analytics, Product, Revenue, Subscriptions, Quality and Growth & Cost; the API verification on `852c1584` confirmed default exclusion and `include_internal=true`.
+- Public axe/typography audit on Vercel `2800a452`: 8 routes (`/`, `/pricing`, `/try`, `/templates`, `/sign-in`, `/sign-up`, `/privacy`, `/terms`) returned **0 WCAG A/AA violations**, exactly one H1, no skipped heading levels and **0 visible text nodes below 12px**.
+- Builder contact URLs (#2334): 40-character URLs are split into `\mbox` chunks only at safe separators; the trusted render-profile snapshot was updated for the intentional source change.
+- 100-job terminal soak (#2321): 100/100 accepted jobs published exactly one `job.completed`; duplicate/missing terminal count 0. Stage timings: finalization p50 962ms / p95 3.29s; pdflatex p95 7.25s; queue wait p95 25.6s; R2 put p95 5.16s.
+- DOMPurify `GHSA-qm7q-q8h9-jg8q` fixed by 3.4.18; dependency audit reports 0 advisories.
+- SHA-scoped approval variables remain at `2800a452`; rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
+
 ## Cleanup
 
 - Plan catalog, pricing, role grants and deployment configuration were unchanged by this record.
 - Collab soak fixtures, the peripheral-cohort admin and the developer-header user/session were deleted by their verification scripts.
 - The 18 accepted jobs from the 429 probe were cancelled; queues and in-flight work drained to zero.
 - Terminal anonymous compile jobs from the performance probes remain as audit artifacts.
-- External blockers remain: live Dodo/payment and card flows, Resend domain/DKIM/SPF/DMARC and 7-day delivery, live OpenAI/platform-provider canary, and the 58 HTTP rows recorded in `audit/inventory/http-disposition.csv`.
-- Remaining latency SLOs (#2309/#2310/#2337) and the absolute `/developer/usage` p95 target remain network/edge-bound or require further production load measurement; #2321's 100-job duplicate-terminal run is not part of this release evidence.
+- External blockers remain: live Dodo/payment and card flows, Resend live delivery (DNS has DMARC, Resend DKIM and the `send.latexy.xyz` SPF/MX; the API key was unavailable for domain/delivery checks), the 58 HTTP rows recorded in `audit/inventory/http-disposition.csv`, and the manual screen-reader/keyboard pass for #2330.
+- Remaining latency SLOs (#2309/#2310/#2337) and the absolute `/developer/usage` p95 target remain network/edge-bound; #2321's duplicate-terminal criterion is met, while edge-floor separation and per-region p95 targets remain open.
 
