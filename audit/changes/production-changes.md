@@ -213,6 +213,17 @@ Purpose: deploy the residual audit remediation (#2409-#2415), the peripheral adm
 - Residual latency: Modal spawn/dispatch 3.4 s (submit handler 5.5 s), pdflatex ~6.2 s, APAC R2 PUT stalls up to 17.5 s in 2/20 jobs, cold queue p95 14.6 s, and `/jobs/health` handler 4.2 s. These are recorded under #2309/#2337, not regressions in the closed finalization criteria.
 - SHA-scoped approvals are now at `8cd47ffa`; rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
 
+### `26f9d060` - bounded R2 upload tail
+
+- PR #2436 changed the storage client to `connect_timeout=3`, `read_timeout=6`, `max_pool_connections=32`, `tcp_keepalive=True` and four standard attempts. The APAC bucket had produced two ~17.5 s PDF/SyncTeX PUT stalls in 20 benchmark jobs, consistent with the old 15 s read timeout plus retry.
+- Main CI `47347581262` succeeded.
+- Drain: stopped `ap-4l9lBqPpHFPgLuNXpGklcq` at `2026-12-04T14:11:12Z` after `/health` healthy on `8cd47ffa`, `/readyz` 200, `/jobs/health` zero queues/in-flight/backlog, zero processing compilations/finalizations and zero compiles in the prior 30 minutes; product unused.
+- Held deploy `47351320414` success; app `ap-Mkd1AXBlgDPxIo8MwA7O5y`; `/health` `commit_sha:"26f9d060..."` hold true, `/readyz` ready, pool `region:"us-east"`.
+- Release deploy `47352214759` success. Post-release `/health`: `status:"healthy"`, `commit_sha:"26f9d060c00d2a76f8b31f9e49e3b7814fc95c36"`, hold false; `/readyz` ready; queues zero; pool `region:"us-east"`.
+- Warm 10-sample: total p50 32.28 s / p95 44.80 s; finalization p50 390 ms / p95 1.00 s; R2 put p50 3.49 s / p95 5.97 s, **max 5.97 s**. 5-concurrent warm: total p50 16.65 s / p95 40.18 s; R2 max 5.27 s. Cold 5-concurrent: total p50 34.44 s / p95 43.61 s; R2 max 5.10 s.
+- No R2 PUT exceeded 8 s in the post-change logs (previously two 17.5 s stalls). The provider tail is bounded; the remaining total is dominated by queue wait (p95 13-15 s), Modal dispatch/submit (~6.9 s) and pdflatex (~6.5-7.1 s).
+- R2 timeout change is a small increase in retry robustness, not a change to artifact semantics. Rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
+
 ## Cleanup
 
 - Plan catalog, pricing, role grants and deployment configuration were unchanged by this record.
