@@ -236,6 +236,30 @@ Purpose: deploy the residual audit remediation (#2409-#2415), the peripheral adm
 - #2439 raises the CI browser audit/builder steps to a 45-minute bound so a normal 31-50 minute suite is not mistaken for a hang. The action bumps are consolidated in #2440 (main `409d0d0a`).
 - SHA-scoped approvals are at `06ccdd3` (serving backend); the frontend Vercel identity is `409d0d0a`. Rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
 
+### `f42753bd` - cancellation poll latency fix
+
+- PR #2442 (`f42753bd`): the worker's stdout loop called `is_cancelled()` on every compiler log line; that helper made two sequential Redis reads at ~200 ms RTT each. `CancellationPoll` now checks every 1 s and `is_cancelled()` reads the cancel key and lifecycle flag in one non-transactional pipeline; `ProcessWatchdog` polls at 1 s. A container probe of the same 18-line pdflatex run fell from 8.2 s to 0.52 s.
+- PR #2443 (background dispatch for the watermarked and batch submit paths) is open against this release; those two endpoints still await the Modal spawn.
+- The initial held run `47515468073` hung in its post-deploy serving-revision verification step. The candidate itself was healthy (`commit_sha:"f42753bd..."`, hold true, `/readyz` ready, pool 3/2/10/CPU 2.0), so only that verification run was cancelled and release run `47515680714` was dispatched.
+- Drain: app `ap-VNk0ND9gfcvBWqqjkKAiKh` stopped at `2026-12-05T11:37:40Z` after `/health` healthy on `06ccdd3`, `/readyz` 200, `/jobs/health` zero queues/in-flight/backlog, zero processing compilations/finalizations and zero compiles in the prior 30 minutes; product unused.
+- Post-release `/health`: `status:"healthy"`, `commit_sha:"f42753bd28af997a1331e7117994a8351c99a998"`, hold false; `/readyz` ready (database/redis/cache OK); all six queues zero, in-flight/backlog zero; pool **min 3 / buffer 2 / max 10 / CPU 2.0 / us-east**; app `ap-30Yib1FpEZ4rTif5SuZUqX`.
+- Warm 10-sample client probe: total p50 **25.39 s** / p95 **34.29 s** (previous 31.58 / 42.98); pdflatex p50 **435 ms** / p95 **578 ms** (previous ~7 s); queue wait p50 5.26 / p95 13.83 s; finalization p50 0.47 / p95 0.73 s; R2 put p50 3.10 / p95 4.85 s.
+- Server-side submit-to-terminal (state timestamps + completed event): warm p50 **16.88 s** / p95 **27.26 s**; 5-concurrent warm p50 **17.68 s** / p95 **24.73 s**; cold p50 **18.08 s** / p95 **24.75 s**. The client probe's `/state` calls took 1.8-1.95 s each and added ~8-10 s that the SSE product path does not pay.
+- Split: submitted -> spawned ~3.8-4.2 s; spawn -> accepted 0.32 s; accepted -> booted 0.05-0.38 s normally but 5.2-8.7 s in 3/10 warm and 2/5 burst jobs; booted -> claimed 1.0-1.4 s; claimed -> terminal p50 ~11 s (R2 PUTs 3-5 s, finalization 0.5-0.7 s, `terminal_publish` 0.6-0.7 s).
+- 15/15 benchmark jobs completed with exactly one terminal event and one PDF; no R2 PUT exceeded 8 s in the warm/burst runs. Complex-10 re-measured on the same release at p50 **24.95 s** / p95 **33.23 s** (previous 36.32 / 37.20), still within <45 s; one complex job hit a bounded 19.1 s R2 retry stall on the APAC bucket. The 5-concurrent and cold server p95 are now below 30 s. The warm p95 <15 s criterion remains open under #2309/#2337.
+- SHA-scoped approvals are at `f42753bd`; rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
+
+### `098b9f45` - batch fast path, geometry overlap, dispatch spans
+
+- PRs #2444 (dependency audit and date-bound retention test), #2445 (geometry PUT overlap plus Modal dispatch spans) and #2443 (background dispatch for the watermarked and batch submit paths). Post-merge main CI `47528406597` succeeded.
+- Drain: app `ap-30Yib1FpEZ4rTif5SuZUqX` (serving `f42753bd`) stopped at `2026-12-05T14:53:56Z` after `/health` healthy, `/readyz` 200, `/jobs/health` zero queues/in-flight/backlog and zero processing compilations/finalizations; product unused.
+- First release used the pre-approved min=5 A/B: held `47533112778`, app `ap-Pinb2MCEGYlYGWoKBVeeqO`, release `47533485891`, hold false, pool **min 5** / buffer 2 / max 10 / CPU 2.0 / us-east.
+- Warm 10 client totals: p50 25.82 / p95 33.30 s; server submit-to-terminal all p50 15.88 / p95 25.60 s, warm-only p50 15.49 / p95 **16.65 s**. Four of ten warm jobs still paid the **3.35-3.85 s first-task module import** (`worker_start`), versus 3/10 at min=3. The 5-concurrent warm burst was client p50 17.64 / p95 28.84 s and server p50 16.19 / p95 24.40 s; a separate 5-job stress run was client p95 33.05 s / server p95 25.06 s. Complex-10 p50 22.66 / p95 24.36 s (pdflatex 0.47 s, finalization p95 0.68 s), still <45 s.
+- The min=5 A/B did not reduce the first-task tail and increased the number of containers that pay the import; the 5-concurrent client p95 was worse than the min=3 baseline. Per the approved fallback, `MODAL_LATEX_MIN_CONTAINERS` was reverted to **3** and redeployed: held `47535160081`, app `ap-eHIgKKX89MvZDUoFuhc4kT`, release `47535620320`, pool min 3 / buffer 2 / max 10 / CPU 2.0 / us-east.
+- Dispatch spans on the 25 benchmark jobs: `dispatch_call` p50 **3.00 s** (2.89-4.33); `modal_spawn` exceeded 250 ms once at 0.298 s; `modal_record_spawn` exceeded 250 ms three times at 1.31-1.34 s (first concurrent dispatches, cold Redis); no `modal_hydrate` or `modal_authority` observation exceeded 250 ms. The ~3 s is therefore not the spawn RPC; it is inside the dispatch thread before/around the measured SDK call (executor queue or first-use work) and needs a `dispatch_submit` sub-span.
+- Other measured costs: `terminal_publish` 0.59 s, `worker_claim` 1.08 s, `cache_coalesce_wait` 0.40 s, R2 PUTs 0.75-1.13 s overlapping plus a manifest PUT ~0.8 s. 25/25 jobs completed with one terminal event.
+- SHA-scoped approvals are at `098b9f45`; rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
+
 ## Cleanup
 
 - Plan catalog, pricing, role grants and deployment configuration were unchanged by this record.
