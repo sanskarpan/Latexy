@@ -369,7 +369,8 @@ api_image = (
 latex_image = (
     texlive_image.pip_install_from_requirements("requirements.lock", extra_options="--require-hashes")
     .add_local_dir(str(_BACKEND_DIR), remote_path="/backend", copy=True, ignore=_IGNORE)
-    .env({"PYTHONPATH": "/backend", "DEPLOY_TARGET": "modal", **_renderer_capability_env,
+    .env({"PYTHONPATH": "/backend", "DEPLOY_TARGET": "modal", "LATEXY_COMPILE_WORKER": "1",
+          **_renderer_capability_env,
           **_serve_identity_env,
           **_billing_secret_binding_env,
           **_llm_override_secret_binding_env,
@@ -521,7 +522,6 @@ def _init_worker_redis(job_id: str | None = None) -> None:
     secrets=_secrets,
     timeout=300,
     retries=_JOB_WORKER_RETRY_POLICY,
-    env={"LATEXY_COMPILE_WORKER": "1"},
     # Explicit compile-worker warm pool (#2337 decision 4): min=2, buffer=2 and
     # a bounded max=10 by default. The texlive image cold-starts in ~40-45s, so
     # the warm minimum covers the common path and buffer keeps a burst warm.
