@@ -230,9 +230,10 @@ class TestBatchTailorQuotaRefund:
 
         assert resp.status_code == 201
         snapshot = await entitlement_service.quota_snapshot(user_id, "pro")
-        # The first marked dispatch is ambiguous and remains charged until
-        # lifecycle cleanup proves it never ran; only the second is refunded.
-        assert snapshot["dimensions"]["optimizations"]["used"] == 1
+        # Both broker calls reached the dispatch marker. Their failures are
+        # ambiguous: lifecycle cleanup must prove no worker claimed them before
+        # any refund, so the batch stays charged and trackable.
+        assert snapshot["dimensions"]["optimizations"]["used"] == 2
         variants = await client.get(
             f"/resumes/{resume['id']}/variants", headers=pro_auth_headers
         )

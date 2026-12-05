@@ -1599,7 +1599,8 @@ async def compile_watermarked(
         await _mark_dispatch_started(job_id)
         dispatch_attempted = True
 
-        await submit_async(
+        _schedule_background_dispatch(
+            job_id,
             submit_latex_compilation,
             latex_content=request.latex_content,
             job_id=job_id,
@@ -1611,7 +1612,6 @@ async def compile_watermarked(
             watermark=watermark,
             quota_refund=quota_ticket.refund_payload() if quota_ticket else None,
         )
-        await _mark_dispatch_accepted(job_id)
         dispatched = True
 
         return JobSubmissionResponse(
@@ -1853,7 +1853,8 @@ async def create_batch_tailor(
                 if stored_compiler in settings.ALLOWED_LATEX_COMPILERS
                 else settings.DEFAULT_LATEX_COMPILER
             )
-            await submit_async(
+            _schedule_background_dispatch(
+                job_id,
                 submit_optimize_and_compile,
                 latex_content=fork.latex_content,
                 job_description=item.job_description,
@@ -1875,7 +1876,6 @@ async def create_batch_tailor(
                 },
                 quota_refund=quota_tickets[job_id].refund_payload(),
             )
-            await _mark_dispatch_accepted(job_id)
             dispatched += 1
             pending_state_job_id = None
             pending_dispatch_attempted = False
