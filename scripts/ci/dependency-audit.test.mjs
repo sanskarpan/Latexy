@@ -117,8 +117,8 @@ test('writes a validated summary artifact and fixed-prefix JSON finding logs', (
   assert.equal(result.status, 'unresolved')
   assert.equal(artifact.unresolvedCount, 1)
   assert.equal(artifact.findings.length, 2)
-  assert.equal(calls.length, 5)
-  assert.deepEqual(options.map(value => value.cwd), [safeCwd, safeCwd, safeCwd, safeCwd, safeCwd])
+  assert.equal(calls.length, 6)
+  assert.deepEqual(options.map(value => value.cwd), [safeCwd, safeCwd, safeCwd, safeCwd, safeCwd, safeCwd])
   assert.equal(logs.length, 3)
   for (const line of logs.slice(0, 2)) {
     const prefix = 'Dependency audit finding: '
@@ -204,6 +204,36 @@ test('fails closed when only the deepmerge mitigation regression fails', () => {
   assert.deepEqual(artifact, {
     schemaVersion: 1, status: 'error',
     error: { code: 'Installed deepmerge mitigation regression failed' },
+  })
+})
+
+test('recognizes only the exact verified-unaffected glob version', () => {
+  const finding = version => ({
+    github_advisory_id: 'GHSA-c6wh-w8c3-cv3g', module_name: 'glob', severity: 'moderate',
+    findings: [{ version, paths: ['frontend>workbox-build>glob'] }],
+  })
+  assert.deepEqual(classifyAudit(report(finding('7.2.3'))), { mitigated: 1, unresolved: 0 })
+  for (const change of [
+    { github_advisory_id: 'GHSA-another-advisory' }, { module_name: 'another-package' },
+    { severity: 'high' },
+    { findings: [{ version: '7.2.4', paths: ['frontend>workbox-build>glob'] }] },
+  ]) {
+    assert.deepEqual(classifyAudit(report({ ...finding('7.2.3'), ...change })), { mitigated: 0, unresolved: 1 })
+  }
+})
+
+test('fails closed when only the glob ignore mitigation regression fails', () => {
+  const reportPath = join(mkdtempSync(join(tmpdir(), 'latexy-audit-glob-')), 'summary.json')
+  assert.throws(() => runAudit({
+    reportPath,
+    spawn: (_command, args) => args[1].includes('glob-brace-ignore')
+      ? { status: 1, error: undefined }
+      : { status: 0, error: undefined },
+  }), /Installed glob ignore mitigation regression failed/)
+  const artifact = JSON.parse(readFileSync(reportPath, 'utf8'))
+  assert.deepEqual(artifact, {
+    schemaVersion: 1, status: 'error',
+    error: { code: 'Installed glob ignore mitigation regression failed' },
   })
 })
 

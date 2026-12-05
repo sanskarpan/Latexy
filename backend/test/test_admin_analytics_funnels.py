@@ -331,7 +331,10 @@ class TestRetentionCohorts:
     ):
         headers = await _admin_headers(db_session)
         anchor = NOW - timedelta(days=350)
-        signup = datetime(anchor.year, anchor.month, 5, 12, tzinfo=timezone.utc)
+        # Keep the cohort inside the endpoint's rolling 365-day window. Pinning
+        # the day to 5 could place signup a few minutes before `now - 365d` on
+        # the anniversary date, dropping the month from the selector.
+        signup = datetime(anchor.year, anchor.month, anchor.day, 12, tzinfo=timezone.utc)
         month = signup.strftime("%Y-%m")
         users = [await _create_user(db_session, created_at=signup) for _ in range(5)]
         await _insert_activity(db_session, users[0], signup + timedelta(days=1))
