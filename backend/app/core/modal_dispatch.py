@@ -47,8 +47,15 @@ async def submit_async(submission: Callable[..., Any], *args: Any, **kwargs: Any
 
     async def run() -> Any:
         try:
+            def execute() -> Any:
+                # The difference between dispatch_call and dispatch_submit is
+                # the default-executor queue delay; sub-spans inside the
+                # submission cover the SDK/payload work.
+                with engine_span("dispatch_submit"):
+                    return submission(*args, **kwargs)
+
             with engine_span("dispatch_call"):
-                return await asyncio.to_thread(submission, *args, **kwargs)
+                return await asyncio.to_thread(execute)
         finally:
             limit.release()
 

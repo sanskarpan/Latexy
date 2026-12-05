@@ -24,6 +24,12 @@ import modal
 from app.core.deployment_hold import deployment_traffic_held, modal_redis_secret_name
 from app.core.engine_capacity import capacity_options, compile_pool_options
 
+# Compile workers pay a ~3.5 s module import. Do it when the container starts,
+# before Modal delivers the first input, instead of inside queue_wait. The env
+# is set only on run_latex_task; local/deploy imports skip the warm-up.
+if os.environ.get("LATEXY_COMPILE_WORKER") == "1":
+    import app.workers.latex_worker  # noqa: F401  (startup import)
+
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
@@ -515,6 +521,7 @@ def _init_worker_redis(job_id: str | None = None) -> None:
     secrets=_secrets,
     timeout=300,
     retries=_JOB_WORKER_RETRY_POLICY,
+    env={"LATEXY_COMPILE_WORKER": "1"},
     # Explicit compile-worker warm pool (#2337 decision 4): min=2, buffer=2 and
     # a bounded max=10 by default. The texlive image cold-starts in ~40-45s, so
     # the warm minimum covers the common path and buffer keeps a burst warm.
