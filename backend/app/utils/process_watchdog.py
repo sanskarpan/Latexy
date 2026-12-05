@@ -26,7 +26,7 @@ class ProcessWatchdog:
         *,
         timeout: Optional[float],
         is_cancelled: Optional[Callable[[], bool]] = None,
-        poll_interval: float = 0.1,
+        poll_interval: float = 1.0,
     ) -> None:
         self._process = process
         self._timeout = timeout

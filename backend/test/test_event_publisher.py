@@ -582,25 +582,45 @@ class TestStoreJobMeta:
 class TestIsCancelled:
 
     def test_returns_false_if_no_key(self, mock_r, job_id):
-        mock_r.exists.return_value = 0
+        mock_r.pipeline.return_value.execute.return_value = (0, None)
         assert is_cancelled(job_id) is False
 
     def test_returns_true_if_key_exists(self, mock_r, job_id):
-        mock_r.exists.return_value = 1
+        mock_r.pipeline.return_value.execute.return_value = (1, None)
         assert is_cancelled(job_id) is True
 
-    def test_checks_correct_key(self, mock_r, job_id):
-        mock_r.exists.return_value = 0
+    def test_checks_correct_keys_in_one_pipeline(self, mock_r, job_id):
+        pipeline = mock_r.pipeline.return_value
+        pipeline.execute.return_value = (0, None)
         is_cancelled(job_id)
-        mock_r.exists.assert_called_once_with(f"latexy:job:{job_id}:cancel")
+        pipeline.exists.assert_called_once_with(f"latexy:job:{job_id}:cancel")
+        pipeline.hget.assert_called_once_with(
+            f"latexy:job:{job_id}:lifecycle", "cancel_requested"
+        )
+        pipeline.execute.assert_called_once_with()
 
     def test_nonzero_value_is_truthy(self, mock_r, job_id):
-        mock_r.exists.return_value = 5
+        mock_r.pipeline.return_value.execute.return_value = (5, None)
+        assert is_cancelled(job_id) is True
+
+    def test_lifecycle_flag_is_truthy(self, mock_r, job_id):
+        mock_r.pipeline.return_value.execute.return_value = (0, "1")
         assert is_cancelled(job_id) is True
 
     def test_different_jobs_independent(self, mock_r):
         job_a = str(uuid.uuid4())
         job_b = str(uuid.uuid4())
-        mock_r.exists.side_effect = lambda key: 1 if job_a in key else 0
+        pipeline = mock_r.pipeline.return_value
+        seen = {}
+
+        def exists(key):
+            seen["key"] = key
+            return pipeline
+
+        def execute():
+            return (1 if job_a in seen.get("key", "") else 0, None)
+
+        pipeline.exists.side_effect = exists
+        pipeline.execute.side_effect = execute
         assert is_cancelled(job_a) is True
         assert is_cancelled(job_b) is False

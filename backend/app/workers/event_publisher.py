@@ -779,12 +779,18 @@ def store_job_meta(
 # ------------------------------------------------------------------ #
 
 def is_cancelled(job_id: str) -> bool:
-    """Return True if the user has requested cancellation of this job."""
+    """Return True if the user has requested cancellation of this job.
+
+    One pipeline round trip is deliberate: worker stdout loops poll this helper
+    while the compiler is producing output, and a Redis RTT of ~200 ms per
+    command made an 18-line compile log cost ~7 seconds.
+    """
     r = get_worker_redis()
-    return bool(
-        r.exists(f"latexy:job:{job_id}:cancel")
-        or r.hget(f"latexy:job:{job_id}:lifecycle", "cancel_requested")
-    )
+    pipeline = r.pipeline(transaction=False)
+    pipeline.exists(f"latexy:job:{job_id}:cancel")
+    pipeline.hget(f"latexy:job:{job_id}:lifecycle", "cancel_requested")
+    exists, requested = pipeline.execute()
+    return bool(exists or requested)
 
 
 def publish_cancel_event(
