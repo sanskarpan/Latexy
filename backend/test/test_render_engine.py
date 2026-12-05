@@ -12,7 +12,7 @@ SOURCE = r"\documentclass{article}\begin{document}Hello\end{document}"
 def test_cancellation_poll_bounds_reads_and_retains_cancellation():
     check = MagicMock(side_effect=[False, True])
     with patch("app.services.render_engine.cancellation.time.monotonic", side_effect=[1.0, 1.01, 1.09, 1.11, 1.12]):
-        poll = CancellationPoll(check)
+        poll = CancellationPoll(check, interval=0.1)
         assert [poll() for _ in range(5)] == [False, False, False, True, True]
     assert check.call_count == 2
 

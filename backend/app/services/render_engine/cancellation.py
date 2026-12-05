@@ -10,7 +10,7 @@ class CancellationPoll:
     bounds only the redundant per-line Redis reads, without delaying the first read.
     """
 
-    def __init__(self, check: Callable[[], bool], interval: float = 0.1):
+    def __init__(self, check: Callable[[], bool], interval: float = 1.0):
         self.check = check
         self.interval = interval
         self.next_check = 0.0
