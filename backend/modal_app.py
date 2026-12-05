@@ -1477,6 +1477,12 @@ def sync_templates() -> None:
     min_containers=1,
     timeout=3600,
     scaledown_window=300,
+    # The submit handler, admission write and background Modal dispatch all run
+    # in this single warm container. Modal's default fractional CPU made the
+    # admission phase 1.2 s and dispatch_call 3.0 s while modal_spawn itself was
+    # only 0.3 s; give the API a full core instead of CPU-starving Python work.
+    cpu=1.0,
+    memory=1024,
     # Keep the API next to the us-east-1 Neon primary. The database host is
     # regional, so an unpinned API container can add tens of milliseconds to
     # every request and seconds to a cold connection.
