@@ -12,6 +12,13 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const mitigations = [
   { ghsa: 'GHSA-vfj7-8cjw-p6xm', package: 'braces', severity: 'high', version: '3.0.3' },
   { ghsa: 'GHSA-gcqx-w48m-w2h4', package: 'deepmerge', severity: 'low', version: '4.3.1' },
+  // GHSA-c6wh-w8c3-cv3g (glob absolute-ignore bypass when root/cwd contains
+  // braces, moderate) affects the Ignore class that composes root/cwd into an
+  // absolute ignore glob. glob 7.2.3 predates that API: ignore patterns are
+  // matched against the reported path and never composed with root/cwd, so the
+  // trigger cannot be constructed. The regression test proves the vulnerable
+  // API is absent and that braces in cwd cannot drop a relative ignore rule.
+  { ghsa: 'GHSA-c6wh-w8c3-cv3g', package: 'glob', severity: 'moderate', version: '7.2.3' },
   // GHSA-g3hv-75wg-m249 (minimatch quadratic preprocessing, moderate) is
   // recognized per locked version with different evidence each:
   // - 10.2.6 carries a committed pnpm patch backporting upstream 77a0f5c
@@ -168,6 +175,10 @@ export function runAudit({
     cwd, stdio: 'inherit', timeout: 30_000,
   })
   if (protoRegression.error || protoRegression.status !== 0) fail('Installed deepmerge mitigation regression failed')
+  const globRegression = spawn(process.execPath, ['--test', 'scripts/ci/glob-brace-ignore.test.cjs'], {
+    cwd, stdio: 'inherit', timeout: 30_000,
+  })
+  if (globRegression.error || globRegression.status !== 0) fail('Installed glob ignore mitigation regression failed')
   const minimatchRegression = spawn(process.execPath, ['--test', 'scripts/ci/minimatch-dos.test.cjs'], {
     cwd, stdio: 'inherit', timeout: 120_000,
   })
