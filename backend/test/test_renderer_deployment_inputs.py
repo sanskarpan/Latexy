@@ -151,14 +151,17 @@ def test_invoking_tuple_reaches_both_api_and_compile_worker_images(monkeypatch, 
                  "_compile_pool_binding_env": {},
                  "_BACKEND_DIR": ROOT / "backend", "_IGNORE": []}
     exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), "image_inputs", "exec"), namespace)
-    for image_name in ("api_image", "latex_image"):
-        assert namespace[image_name].values == {
-            "PYTHONPATH": "/backend", "DEPLOY_TARGET": "modal",
-            "MODAL_DEPLOYMENT_TRAFFIC_HOLD": traffic_hold,
-            "MODAL_BILLING_SECRET_NAME": "synthetic-billing-secret", **VALID,
-            "MODAL_REDIS_SECRET_NAME": redis_secret_name,
-            "MODAL_LLM_OVERRIDE_SECRET_NAME": "synthetic-llm-override",
-        }
+    expected = {
+        "PYTHONPATH": "/backend", "DEPLOY_TARGET": "modal",
+        "MODAL_DEPLOYMENT_TRAFFIC_HOLD": traffic_hold,
+        "MODAL_BILLING_SECRET_NAME": "synthetic-billing-secret", **VALID,
+        "MODAL_REDIS_SECRET_NAME": redis_secret_name,
+        "MODAL_LLM_OVERRIDE_SECRET_NAME": "synthetic-llm-override",
+    }
+    assert namespace["api_image"].values == expected
+    # The compile image warms the task-module import at container startup; the
+    # API image does not need the worker task graph.
+    assert namespace["latex_image"].values == {**expected, "LATEXY_COMPILE_WORKER": "1"}
     for function_name in ("run_latex_task", "run_orchestrator_task"):
         function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == function_name)
         decorator = function.decorator_list[0]
