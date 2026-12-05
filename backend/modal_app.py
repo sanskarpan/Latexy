@@ -539,8 +539,10 @@ def run_latex_task(payload: dict) -> None:
     from app.core.tracing import worker_trace
     task_payload = dict(payload)
     with worker_trace(task_payload.pop("_trace_context", None)):
+        from app.workers.latex_worker import compile_latex_task, mark_invocation_started
+
+        mark_invocation_started()
         _init_worker_redis(task_payload.get("job_id"))
-        from app.workers.latex_worker import compile_latex_task
         compile_latex_task.apply(kwargs=task_payload, throw=False)
 
 

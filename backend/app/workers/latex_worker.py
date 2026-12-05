@@ -198,10 +198,11 @@ def _refund_compile_quota_once(
 #  the next measurement shows which phase actually dominates:        #
 #    - queue_wait_seconds: job creation (API writes :meta.submitted_at)  #
 #      to this worker picking the task up.                            #
-#    - worker_import_to_first_task_seconds: first task only; the gap   #
-#      between module import and task start. This includes idle wait, #
-#      excludes image pull before import, and is not a cold-boot      #
-#      measurement. cold_start_seconds remains a legacy alias.        #
+#    - worker_import_to_first_task_seconds: first task only; the gap between the
+#      invocation reset and task start. The task module import is warmed at
+#      container startup, so this is per-invocation setup (not module import)
+#      and is not a cold-boot or image-pull measurement.
+#      cold_start_seconds remains a legacy alias.
 #    - compile_subprocess_seconds: the pdflatex/xelatex/lualatex        #
 #      subprocess itself (already computed elsewhere as                #
 #      compilation_time — reused, not duplicated).                     #
@@ -210,12 +211,24 @@ def _refund_compile_quota_once(
 #      row reconcile (+ MinIO upload), event publishing.               #
 # ------------------------------------------------------------------ #
 
-# Stamped once, at import time — this module is imported fresh in every worker
-# OS process (a Celery worker fork, or a Modal container for run_latex_task /
-# run_orchestrator_task), so this is a reliable proxy for "this process started".
+# Stamped at import and reset by mark_invocation_started() when a warmed worker
+# receives a Modal input. This module is imported fresh in every worker OS
+# process (a Celery worker fork, or a Modal container for run_latex_task /
+# run_orchestrator_task), so the reset is a reliable proxy for invocation start.
 _PROCESS_STARTED_AT = time.monotonic()
 _first_task_lock = threading.Lock()
 _first_task_seen = False
+
+
+def mark_invocation_started() -> None:
+    """Restart the worker-start clock when a Modal input arrives.
+
+    Compile workers now warm the task-module import at container startup, so
+    the old import-to-first-task measurement would include idle pool time.
+    Measure the per-invocation setup instead.
+    """
+    global _PROCESS_STARTED_AT
+    _PROCESS_STARTED_AT = time.monotonic()
 
 
 def consume_cold_start_seconds() -> Optional[float]:
