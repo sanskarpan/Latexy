@@ -22,6 +22,8 @@ PHASES = frozenset({
     "finalize_db_connect", "finalize_query", "finalize_authority_lock_wait",
     "finalize_advisory_lock_wait", "finalize_manifest_commit", "finalize_durable_commit",
     "finalization_total", "terminal_publish",
+    # Modal control-plane split (#2309). Additive diagnostics only.
+    "modal_authority", "modal_hydrate", "modal_spawn", "modal_record_spawn",
 })
 OUTCOMES = frozenset({"success", "error", "cancelled", "cache_hit", "cache_miss"})
 ENGINE_PHASE_SECONDS = Histogram(

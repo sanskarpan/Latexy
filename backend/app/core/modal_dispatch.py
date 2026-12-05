@@ -38,7 +38,8 @@ async def submit_async(submission: Callable[..., Any], *args: Any, **kwargs: Any
     """
     # Check before creating a permit or scheduling any broker/provider call.
     # The check itself performs a bounded read in a worker thread.
-    await asyncio.to_thread(_require_active_authority)
+    with engine_span("modal_authority"):
+        await asyncio.to_thread(_require_active_authority)
     loop = asyncio.get_running_loop()
     limit = _submission_limits.setdefault(loop, asyncio.Semaphore(_SUBMISSION_CONCURRENCY))
     with engine_span("dispatch_wait"):
@@ -65,15 +66,18 @@ async def submit_async(submission: Callable[..., Any], *args: Any, **kwargs: Any
 
 def spawn(function_name: str, payload: dict) -> None:
     """Fire-and-forget a Modal function by name."""
-    _require_active_authority()
+    with engine_span("modal_authority"):
+        _require_active_authority()
     import modal  # noqa: PLC0415 — intentionally lazy
-    fn = modal.Function.from_name(_APP_NAME, function_name)
+    with engine_span("modal_hydrate"):
+        fn = modal.Function.from_name(_APP_NAME, function_name)
     if function_name in {"run_latex_task", "run_orchestrator_task", "run_llm_task"}:
         carrier = inject_trace_context({})
         safe_carrier = {key: value for key, value in carrier.items() if key in {"traceparent", "tracestate"}}
         if safe_carrier:
             payload = {**payload, "_trace_context": safe_carrier}
-    call = fn.spawn(payload)
+    with engine_span("modal_spawn"):
+        call = fn.spawn(payload)
     # Record the accepted spawn before the request returns. The worker removes
     # it on start; recovery can then cancel the abandoned Modal call instead of
     # issuing a Celery revoke that has no consumer in production.
@@ -82,7 +86,8 @@ def spawn(function_name: str, payload: dict) -> None:
 
         job_id = payload.get("job_id") if isinstance(payload, dict) else None
         if isinstance(job_id, str) and job_id:
-            record_spawn(job_id, function_name, getattr(call, "object_id", None))
+            with engine_span("modal_record_spawn"):
+                record_spawn(job_id, function_name, getattr(call, "object_id", None))
     except Exception:  # noqa: BLE001 - telemetry must never fail a spawn
         logger.debug("Modal spawn telemetry unavailable", exc_info=True)
     logger.debug("Modal spawn: %s", function_name)
