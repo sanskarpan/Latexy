@@ -1,5 +1,6 @@
 """Independent storage RTTs overlap without weakening the publication gate."""
 import threading
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -99,3 +100,41 @@ def test_pdf_only_does_not_create_an_auxiliary_upload(monkeypatch):
     monkeypatch.setattr(artifacts, "_put", put)
     assert artifacts._put_render_binaries("scope", b"pdf", None) == ("pdf-ref", None)
     put.assert_called_once_with("scope", "pdf", b"pdf", "application/pdf")
+
+
+def test_geometry_upload_overlaps_binary_uploads_before_manifest(monkeypatch):
+    barrier = threading.Barrier(2, timeout=5)
+
+    def binaries(scope, pdf, synctex):
+        barrier.wait()
+        return "pdf-ref", "synctex-ref"
+
+    def geometry(scope, job_dir, request, digest):
+        barrier.wait()
+        return "geometry-ref"
+
+    monkeypatch.setattr(artifacts, "_put_render_binaries", binaries)
+    monkeypatch.setattr(artifacts, "_geometry_and_put", geometry)
+    assert artifacts._put_render_artifacts(
+        "scope", b"pdf", b"synctex", Path("."), {}, "digest"
+    ) == ("pdf-ref", "synctex-ref", "geometry-ref")
+
+
+def test_geometry_upload_failure_joins_binary_before_raise(monkeypatch):
+    barrier = threading.Barrier(2, timeout=5)
+    completed = threading.Event()
+
+    def binaries(scope, pdf, synctex):
+        barrier.wait()
+        completed.set()
+        return "pdf-ref", "synctex-ref"
+
+    def geometry(scope, job_dir, request, digest):
+        barrier.wait()
+        raise OSError("geometry upload failed")
+
+    monkeypatch.setattr(artifacts, "_put_render_binaries", binaries)
+    monkeypatch.setattr(artifacts, "_geometry_and_put", geometry)
+    with pytest.raises(OSError, match="geometry upload failed"):
+        artifacts._put_render_artifacts("scope", b"pdf", b"synctex", Path("."), {}, "digest")
+    assert completed.is_set()

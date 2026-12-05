@@ -216,6 +216,52 @@ def _geometry_payload(
         return None
 
 
+def _geometry_and_put(
+    scope: str,
+    job_dir: Path,
+    request: dict[str, Any],
+    pdf_sha256: str,
+) -> ObjectRef | None:
+    """Project geometry and publish it while the binary uploads are in flight."""
+    data = _geometry_payload(job_dir, request, pdf_sha256)
+    if data is None:
+        return None
+    return _put(scope, "geometry", data, "application/json")
+
+
+def _put_render_artifacts(
+    scope: str,
+    pdf_bytes: bytes,
+    synctex_bytes: bytes | None,
+    job_dir: Path,
+    request: dict[str, Any],
+    pdf_digest: str,
+) -> tuple[ObjectRef, ObjectRef | None, ObjectRef | None]:
+    """Run binary and geometry publication concurrently, then join both.
+
+    Geometry extraction is local CPU/Poppler work and its upload is independent
+    of the PDF/SyncTeX keys. Running extraction *and* the PUT in the concurrent
+    branch removes one serialized cross-region R2 round trip from the critical
+    path without changing manifest ordering.
+    """
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="render-finalize") as pool:
+        binaries = pool.submit(
+            compile_spans.with_active(_put_render_binaries),
+            scope,
+            pdf_bytes,
+            synctex_bytes,
+        )
+        geometry = pool.submit(
+            compile_spans.with_active(_geometry_and_put),
+            scope,
+            job_dir,
+            request,
+            pdf_digest,
+        )
+        pdf, synctex = binaries.result()
+        return pdf, synctex, geometry.result()
+
+
 def bind_manifest(
     redis_client: Any, job_id: str, request: dict[str, Any], pdf: ObjectRef,
     synctex: ObjectRef | None = None, geometry: ObjectRef | None = None,
@@ -306,33 +352,19 @@ def persist_render(
             raise BoundedReadError("SyncTeX compressed artifact exceeds limit")
     pdf_digest = sha256(pdf_bytes)
     if finalize_stage_a_enabled():
-        # Geometry projection is local CPU/Poppler work and is independent of
-        # the two object uploads. Join both branches before the manifest is
-        # bound, so artifact-before-terminal and exactly-once are unchanged.
-        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="render-finalize") as pool:
-            puts = pool.submit(
-                compile_spans.with_active(_put_render_binaries),
-                scope,
-                pdf_bytes,
-                synctex_bytes,
+        with engine_span("artifact_storage"):
+            pdf, synctex, geometry = _put_render_artifacts(
+                scope, pdf_bytes, synctex_bytes, job_dir, request, pdf_digest
             )
-            geometry_future = pool.submit(
-                compile_spans.with_active(_geometry_payload),
-                job_dir,
-                request,
-                pdf_digest,
-            )
-            with engine_span("artifact_storage"):
-                pdf, synctex = puts.result()
-            geometry_data = geometry_future.result()
     else:
         with engine_span("artifact_storage"):
             pdf, synctex = _put_render_binaries(scope, pdf_bytes, synctex_bytes)
         geometry_data = _geometry_payload(job_dir, request, pdf_digest)
-    geometry = None
-    if geometry_data is not None:
-        with engine_span("artifact_storage"):
-            geometry = _put(scope, "geometry", geometry_data, "application/json")
+        geometry = (
+            _put(scope, "geometry", geometry_data, "application/json")
+            if geometry_data is not None
+            else None
+        )
     fresh_keys = {pdf.key}
     if synctex is not None:
         fresh_keys.add(synctex.key)
