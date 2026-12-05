@@ -24,6 +24,12 @@ import modal
 from app.core.deployment_hold import deployment_traffic_held, modal_redis_secret_name
 from app.core.engine_capacity import capacity_options, compile_pool_options
 
+# Compile workers pay a ~3.5 s module import. Do it when the container starts,
+# before Modal delivers the first input, instead of inside queue_wait. The env
+# is set only on run_latex_task; local/deploy imports skip the warm-up.
+if os.environ.get("LATEXY_COMPILE_WORKER") == "1":
+    import app.workers.latex_worker  # noqa: F401  (startup import)
+
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
@@ -363,7 +369,8 @@ api_image = (
 latex_image = (
     texlive_image.pip_install_from_requirements("requirements.lock", extra_options="--require-hashes")
     .add_local_dir(str(_BACKEND_DIR), remote_path="/backend", copy=True, ignore=_IGNORE)
-    .env({"PYTHONPATH": "/backend", "DEPLOY_TARGET": "modal", **_renderer_capability_env,
+    .env({"PYTHONPATH": "/backend", "DEPLOY_TARGET": "modal", "LATEXY_COMPILE_WORKER": "1",
+          **_renderer_capability_env,
           **_serve_identity_env,
           **_billing_secret_binding_env,
           **_llm_override_secret_binding_env,
@@ -532,8 +539,10 @@ def run_latex_task(payload: dict) -> None:
     from app.core.tracing import worker_trace
     task_payload = dict(payload)
     with worker_trace(task_payload.pop("_trace_context", None)):
+        from app.workers.latex_worker import compile_latex_task, mark_invocation_started
+
+        mark_invocation_started()
         _init_worker_redis(task_payload.get("job_id"))
-        from app.workers.latex_worker import compile_latex_task
         compile_latex_task.apply(kwargs=task_payload, throw=False)
 
 
