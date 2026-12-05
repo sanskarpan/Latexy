@@ -16,6 +16,7 @@ import base64
 import hashlib
 import os
 import re
+import threading
 from functools import wraps
 from pathlib import Path
 
@@ -24,11 +25,16 @@ import modal
 from app.core.deployment_hold import deployment_traffic_held, modal_redis_secret_name
 from app.core.engine_capacity import capacity_options, compile_pool_options
 
-# Compile workers pay a ~3.5 s module import. Do it when the container starts,
-# before Modal delivers the first input, instead of inside queue_wait. The env
-# is set only on run_latex_task; local/deploy imports skip the warm-up.
+# Compile workers pay a multi-second task-module import plus ORM preparation.
+# Do both when the container starts, before Modal delivers the first input,
+# instead of inside queue_wait. The flag is set on latex_image; local/deploy
+# imports skip the warm-up.
 if os.environ.get("LATEXY_COMPILE_WORKER") == "1":
     import app.workers.latex_worker  # noqa: F401  (startup import)
+    from app.core.config import settings as _startup_settings
+    from app.core.worker_runtime import prepare_worker_runtime as _prepare_worker_runtime
+
+    _prepare_worker_runtime(_startup_settings.RESUME_SEMANTIC_ENGINE_ENABLED is True)
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -501,13 +507,18 @@ def _init_worker_redis(job_id: str | None = None) -> None:
             pass
     try:
         # Every Modal worker invocation and scheduled maintenance run publishes
-        # an aggregate heartbeat for the admin operations view. It never raises.
+        # an aggregate heartbeat for the admin operations view. It is advisory:
+        # run it off the first-task critical path. One logical Modal component:
+        # job containers and scheduled runners share the heartbeat so
+        # scaled-down ephemeral containers do not accumulate as stale workers.
         from app.services.worker_health_service import record_worker_heartbeat
 
-        # One logical Modal component: job containers and scheduled runners
-        # update the same heartbeat so scaled-down ephemeral containers do not
-        # accumulate as false stale workers.
-        record_worker_heartbeat(kind="modal", worker_id="modal-runtime")
+        threading.Thread(
+            target=record_worker_heartbeat,
+            kwargs={"kind": "modal", "worker_id": "modal-runtime"},
+            name="modal-worker-heartbeat",
+            daemon=True,
+        ).start()
     except Exception:
         pass
 
