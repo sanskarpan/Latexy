@@ -506,7 +506,6 @@
       ],
       "clientControls": [
         "frontend/src/app/not-found.tsx",
-        "frontend/src/app/pricing/page.tsx",
         "frontend/src/app/try/page.tsx",
         "frontend/src/components/GlobalHeader.tsx",
         "frontend/src/components/marketing/LandingExperience.tsx",
@@ -596,7 +595,6 @@
         "backend/app/api/template_routes.py:use_template (before creating a resume)"
       ],
       "clientControls": [
-        "frontend/src/app/pricing/page.tsx",
         "frontend/src/app/templates/page.tsx",
         "frontend/src/app/workspace/[resumeId]/edit/page.tsx",
         "frontend/src/app/workspace/[resumeId]/optimize/page.tsx",
@@ -1604,7 +1602,6 @@
         "backend/app/services/collab_manager.py:handle_collab_message (before Yjs source persistence and relay)"
       ],
       "clientControls": [
-        "frontend/src/app/pricing/page.tsx",
         "frontend/src/app/templates/page.tsx",
         "frontend/src/app/try/page.tsx",
         "frontend/src/app/workspace/[resumeId]/cover-letter/page.tsx",
@@ -8525,8 +8522,7 @@
         "backend/app/services/plan_catalog_service.py:require_new_purchase (new target-SKU checkout and token-owner Student verification)"
       ],
       "clientControls": [
-        "frontend/src/app/billing/page.tsx",
-        "frontend/src/app/pricing/page.tsx"
+        "frontend/src/app/billing/page.tsx"
       ],
       "verification": {
         "status": "automated_backend_policy_coverage",
