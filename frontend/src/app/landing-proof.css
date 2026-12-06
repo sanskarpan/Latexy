@@ -31,7 +31,7 @@
     --pf-display: var(--font-proof-display), 'Iowan Old Style', 'Palatino Linotype',
         Georgia, serif;
     --pf-sans: var(--font-geist-sans), 'Helvetica Neue', Arial, sans-serif;
-    --pf-mono: var(--font-geist-mono), 'SFMono-Regular', Consolas, 'Liberation Mono',
+    --pf-mono: var(--font-jetbrains), 'SFMono-Regular', Consolas, 'Liberation Mono',
         monospace;
     color: var(--pf-text);
     font-family: var(--pf-sans);
@@ -155,7 +155,7 @@ body:has(.pf-page) {
     gap: 12px;
     margin: 0;
     font-family: var(--pf-mono);
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 500;
     line-height: 1.4;
     letter-spacing: 0.14em;
@@ -182,7 +182,7 @@ body:has(.pf-page) {
 .pf-fineprint {
     max-width: 58ch;
     margin: 22px 0 0;
-    font-size: 11.5px;
+    font-size: 12px;
     line-height: 1.6;
     color: var(--pf-faint);
 }
@@ -194,7 +194,7 @@ body:has(.pf-page) {
     min-height: 44px;
     margin-top: 20px;
     font-family: var(--pf-mono);
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 500;
     letter-spacing: 0.08em;
     text-transform: uppercase;
@@ -243,7 +243,7 @@ body:has(.pf-page) {
     align-items: center;
     min-height: 44px;
     font-family: var(--pf-mono);
-    font-size: 10px;
+    font-size: 12px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--pf-muted) !important;
@@ -270,7 +270,7 @@ body:has(.pf-page) {
     min-height: 44px;
     padding-inline: 10px;
     font-family: var(--pf-mono);
-    font-size: 10px;
+    font-size: 12px;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--pf-muted) !important;
@@ -322,7 +322,7 @@ body:has(.pf-page) {
     color: var(--pf-lime-ink) !important;
     box-shadow: none;
     font-family: var(--pf-mono);
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
@@ -345,7 +345,7 @@ body:has(.pf-page) {
     gap: 6px;
     min-height: 44px;
     font-family: var(--pf-mono);
-    font-size: 9px;
+    font-size: 12px;
     line-height: 1.45;
     color: var(--pf-muted);
 }
@@ -377,7 +377,7 @@ body:has(.pf-page) {
     background: transparent;
     color: var(--pf-text);
     font-family: var(--pf-mono);
-    font-size: 9px;
+    font-size: 12px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     cursor: pointer;
@@ -460,7 +460,7 @@ body:has(.pf-page) {
     margin: 0 0 8px;
     color: var(--pf-faint);
     font-family: var(--pf-mono);
-    font-size: 8px;
+    font-size: 12px;
     letter-spacing: 0.14em;
     text-transform: uppercase;
 }
@@ -478,7 +478,7 @@ body:has(.pf-page) {
     background: transparent;
     color: var(--pf-text);
     font-family: var(--pf-mono);
-    font-size: 10px;
+    font-size: 12px;
     text-align: left;
     cursor: pointer;
 }
@@ -578,7 +578,7 @@ body:has(.pf-page) {
     gap: 8px;
     min-height: 46px;
     font-family: var(--pf-mono);
-    font-size: 10px;
+    font-size: 12px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--pf-text) !important;
@@ -595,7 +595,7 @@ body:has(.pf-page) {
     max-width: 46ch;
     margin: 22px 0 0;
     font-family: var(--pf-mono);
-    font-size: 9px;
+    font-size: 12px;
     line-height: 1.6;
     letter-spacing: 0.02em;
     color: var(--pf-faint);
@@ -616,7 +616,7 @@ body:has(.pf-page) {
     align-items: center;
     gap: 8px;
     font-family: var(--pf-mono);
-    font-size: 8px;
+    font-size: 12px;
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--pf-faint);
@@ -640,7 +640,7 @@ body:has(.pf-page) {
 .pf-hero-index > p {
     margin: 0 0 8px;
     font-family: var(--pf-mono);
-    font-size: 8px;
+    font-size: 12px;
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--pf-faint);
@@ -662,7 +662,7 @@ body:has(.pf-page) {
     min-height: 30px;
     border-bottom: 1px solid transparent;
     font-family: var(--pf-mono);
-    font-size: 8.5px;
+    font-size: 12px;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--pf-muted) !important;
@@ -672,7 +672,7 @@ body:has(.pf-page) {
 
 .pf-hero-index a span {
     color: var(--pf-faint);
-    font-size: 7px;
+    font-size: 12px;
 }
 
 .pf-hero-index a:hover {
@@ -695,7 +695,7 @@ body:has(.pf-page) {
     margin: 0;
     padding: 13px 0;
     font-family: var(--pf-mono);
-    font-size: 8.5px;
+    font-size: 12px;
     letter-spacing: 0.14em;
     text-transform: uppercase;
     color: var(--pf-faint);
@@ -728,7 +728,7 @@ body:has(.pf-page) {
     gap: 6px;
     margin: 11px 2px 0;
     font-family: var(--pf-mono);
-    font-size: 8px;
+    font-size: 12px;
     letter-spacing: 0.1em;
     text-transform: uppercase;
     color: var(--pf-faint);
@@ -778,7 +778,7 @@ body:has(.pf-page) {
     margin: 0;
     overflow: hidden;
     font-family: var(--pf-mono);
-    font-size: 9px;
+    font-size: 12px;
     letter-spacing: 0.07em;
     color: var(--pf-muted);
     text-overflow: ellipsis;
@@ -798,7 +798,7 @@ body:has(.pf-page) {
     align-items: center;
     gap: 7px;
     font-family: var(--pf-mono);
-    font-size: 8.5px;
+    font-size: 12px;
     letter-spacing: 0.06em;
     color: var(--pf-faint);
 }
@@ -846,7 +846,7 @@ body:has(.pf-page) {
     background: transparent;
     color: var(--pf-muted);
     font-family: var(--pf-mono);
-    font-size: 8.5px;
+    font-size: 12px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     cursor: pointer;
@@ -868,7 +868,7 @@ body:has(.pf-page) {
 .pf-desk-toolbar-note {
     margin: 0;
     font-family: var(--pf-mono);
-    font-size: 8px;
+    font-size: 12px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--pf-faint);
@@ -888,7 +888,7 @@ body:has(.pf-page) {
 .pf-desk-job-label {
     flex: 0 0 auto;
     font-family: var(--pf-mono);
-    font-size: 7px;
+    font-size: 12px;
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--pf-faint);
@@ -917,7 +917,7 @@ body:has(.pf-page) {
     border: 1px solid var(--pf-rule);
     border-radius: 999px;
     font-family: var(--pf-mono);
-    font-size: 6.5px;
+    font-size: 12px;
     letter-spacing: 0.04em;
     text-transform: uppercase;
     color: var(--pf-muted);
@@ -941,7 +941,7 @@ body:has(.pf-page) {
     background: transparent;
     color: var(--pf-muted);
     font-family: var(--pf-mono);
-    font-size: 7.5px;
+    font-size: 12px;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     cursor: pointer;
@@ -986,7 +986,7 @@ body:has(.pf-page) {
     min-width: 0;
     padding-top: 6px;
     font-family: var(--pf-mono);
-    font-size: 8px;
+    font-size: 12px;
     letter-spacing: 0.1em;
     text-transform: uppercase;
     color: var(--pf-faint);
@@ -1037,14 +1037,14 @@ body:has(.pf-page) {
 .pf-rail-note span {
     display: block;
     color: var(--pf-red-text);
-    font-size: 7px;
+    font-size: 12px;
     letter-spacing: 0.12em;
 }
 
 .pf-rail-note p {
     margin: 6px 0 0;
     font-family: var(--pf-sans);
-    font-size: 9.5px;
+    font-size: 12px;
     line-height: 1.5;
     letter-spacing: 0;
     text-transform: none;
@@ -1102,7 +1102,7 @@ body:has(.pf-page) {
     background: var(--pf-paper);
     color: var(--pf-paper-muted);
     font-family: var(--pf-mono);
-    font-size: 5.5px;
+    font-size: 12px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     white-space: nowrap;
@@ -1190,7 +1190,7 @@ body:has(.pf-page) {
 .pf-score-stamp span {
     margin-top: 2px;
     font-family: var(--pf-mono);
-    font-size: 6px;
+    font-size: 12px;
     font-weight: 500;
     letter-spacing: 0.1em;
     text-transform: uppercase;
@@ -1220,7 +1220,7 @@ body:has(.pf-page) {
 .pf-paper-role {
     margin: 5px 0 0;
     font-family: var(--pf-mono);
-    font-size: 7.5px;
+    font-size: 12px;
     letter-spacing: 0.14em;
     text-transform: uppercase;
     color: var(--pf-paper-muted);
@@ -1229,7 +1229,7 @@ body:has(.pf-page) {
 .pf-paper-contact {
     margin: 5px 0 0;
     font-family: var(--pf-mono);
-    font-size: 8px;
+    font-size: 12px;
     line-height: 1.5;
     letter-spacing: 0.015em;
     color: var(--pf-paper-muted);
@@ -1245,7 +1245,7 @@ body:has(.pf-page) {
     padding-bottom: 4px;
     border-bottom: 1px solid var(--pf-paper-rule);
     font-family: var(--pf-mono);
-    font-size: 7px;
+    font-size: 12px;
     font-weight: 500;
     letter-spacing: 0.16em;
     text-transform: uppercase;
@@ -1260,13 +1260,13 @@ body:has(.pf-page) {
 }
 
 .pf-paper-entry strong {
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 600;
 }
 
 .pf-paper-entry span {
     grid-column: 1;
-    font-size: 9px;
+    font-size: 12px;
     color: var(--pf-paper-muted);
 }
 
@@ -1274,7 +1274,7 @@ body:has(.pf-page) {
     grid-row: 1;
     grid-column: 2;
     font-family: var(--pf-mono);
-    font-size: 7px;
+    font-size: 12px;
     color: var(--pf-paper-muted);
     white-space: nowrap;
 }
@@ -1289,7 +1289,7 @@ body:has(.pf-page) {
     position: relative;
     margin-bottom: 4px;
     padding-left: 10px;
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.55;
     color: var(--pf-paper-ink);
 }
@@ -1306,7 +1306,7 @@ body:has(.pf-page) {
 
 .pf-paper-section > p {
     margin: 0;
-    font-size: 9.5px;
+    font-size: 12px;
     line-height: 1.5;
     color: var(--pf-paper-ink);
 }
@@ -1462,7 +1462,7 @@ body:has(.pf-page) {
     z-index: 1;
     margin: 0;
     font-family: var(--pf-mono);
-    font-size: 6px;
+    font-size: 12px;
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--pf-paper-muted);
@@ -1497,7 +1497,7 @@ body:has(.pf-page) {
     padding: 11px 18px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.12);
     font-family: var(--pf-mono);
-    font-size: 7.5px;
+    font-size: 12px;
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: #8d9180;
@@ -1514,7 +1514,7 @@ body:has(.pf-page) {
     padding: 14px 12px 14px 16px;
     overflow: auto;
     font-family: var(--pf-mono);
-    font-size: 10px;
+    font-size: 12px;
     line-height: 1.65;
     color: #b9bcaa;
     scrollbar-width: thin;
@@ -1567,7 +1567,7 @@ body:has(.pf-page) {
     gap: 12px;
     padding-bottom: 10px;
     border-bottom: 1px solid var(--pf-paper-rule);
-    font-size: 7px;
+    font-size: 12px;
     letter-spacing: 0.1em;
     text-transform: uppercase;
     color: var(--pf-paper-muted);
@@ -1590,14 +1590,14 @@ body:has(.pf-page) {
 
 .pf-ats-number {
     padding-top: 1px;
-    font-size: 7.5px;
+    font-size: 12px;
     color: var(--pf-paper-muted);
 }
 
 .pf-ats-kind {
     display: inline-block;
     margin-bottom: 1px;
-    font-size: 6px;
+    font-size: 12px;
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--pf-red-text);
@@ -1605,7 +1605,7 @@ body:has(.pf-page) {
 
 .pf-ats-lines p {
     margin: 0;
-    font-size: 10.5px;
+    font-size: 12px;
     line-height: 1.45;
     color: var(--pf-paper-ink);
     overflow-wrap: anywhere;
@@ -1622,7 +1622,7 @@ body:has(.pf-page) {
 }
 
 .pf-ats-keywords span {
-    font-size: 6.5px;
+    font-size: 12px;
     letter-spacing: 0.1em;
     text-transform: uppercase;
     color: var(--pf-paper-muted);
@@ -1633,14 +1633,14 @@ body:has(.pf-page) {
     border: 1px solid rgba(18, 20, 14, 0.16);
     background: color-mix(in srgb, var(--pf-lime) 42%, transparent);
     color: var(--pf-paper-ink);
-    font-size: 7px;
+    font-size: 12px;
     font-style: normal;
     line-height: 1;
 }
 
 .pf-ats-note {
     margin: 10px 0 0;
-    font-size: 8px;
+    font-size: 12px;
     line-height: 1.5;
     color: var(--pf-paper-muted);
 }
@@ -1681,7 +1681,7 @@ body:has(.pf-page) {
 .pf-target-chip strong {
     color: var(--pf-text);
     font-family: var(--pf-mono);
-    font-size: 8.5px;
+    font-size: 12px;
     font-weight: 500;
     letter-spacing: 0.04em;
 }
@@ -1689,7 +1689,7 @@ body:has(.pf-page) {
 .pf-target-chip span {
     color: var(--pf-faint);
     font-family: var(--pf-mono);
-    font-size: 6.5px;
+    font-size: 12px;
     letter-spacing: 0.04em;
     text-transform: uppercase;
 }
@@ -1723,7 +1723,7 @@ body:has(.pf-page) {
     background: transparent;
     color: var(--pf-muted);
     font-family: var(--pf-mono);
-    font-size: 8.5px;
+    font-size: 12px;
     letter-spacing: 0.07em;
     text-transform: uppercase;
     cursor: pointer;
@@ -1759,7 +1759,7 @@ body:has(.pf-page) {
 .pf-desk-score span {
     margin-top: 3px;
     font-family: var(--pf-mono);
-    font-size: 6.5px;
+    font-size: 12px;
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--pf-faint);
@@ -1772,7 +1772,7 @@ body:has(.pf-page) {
     margin: 0;
     padding: 10px 16px 0;
     font-family: var(--pf-mono);
-    font-size: 8px;
+    font-size: 12px;
     line-height: 1.5;
     color: var(--pf-muted);
 }
@@ -1794,7 +1794,7 @@ body:has(.pf-page) {
     margin: 0;
     padding: 5px 16px 14px;
     font-family: var(--pf-mono);
-    font-size: 7px;
+    font-size: 12px;
     line-height: 1.55;
     letter-spacing: 0.015em;
     color: var(--pf-faint);
@@ -1883,7 +1883,7 @@ body:has(.pf-page) {
 
 .pf-step-number {
     font-family: var(--pf-mono);
-    font-size: 9px;
+    font-size: 12px;
     letter-spacing: 0.1em;
     color: var(--pf-faint);
 }
@@ -1976,7 +1976,7 @@ body:has(.pf-page) {
     background: transparent;
     color: var(--pf-muted);
     font-family: var(--pf-mono);
-    font-size: 8.5px;
+    font-size: 12px;
     letter-spacing: 0.07em;
     text-transform: uppercase;
     cursor: pointer;
@@ -2026,7 +2026,7 @@ body:has(.pf-page) {
 .pf-galley header p {
     margin: 4px 0 0;
     font-family: var(--pf-mono);
-    font-size: 7px;
+    font-size: 12px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--pf-paper-muted);
@@ -2037,7 +2037,7 @@ body:has(.pf-page) {
     padding-bottom: 4px;
     border-bottom: 1px solid var(--pf-paper-rule);
     font-family: var(--pf-mono);
-    font-size: 7px;
+    font-size: 12px;
     letter-spacing: 0.14em;
     text-transform: uppercase;
     color: var(--pf-paper-muted);
@@ -2053,7 +2053,7 @@ body:has(.pf-page) {
     position: relative;
     padding: 7px 7px 7px 13px;
     border-left: 1px solid transparent;
-    font-size: 10.5px;
+    font-size: 12px;
     line-height: 1.55;
     transition: background 200ms ease, border-color 200ms ease;
 }
@@ -2083,7 +2083,7 @@ body:has(.pf-page) {
     padding-top: 10px;
     border-top: 1px solid var(--pf-paper-rule);
     font-family: var(--pf-mono);
-    font-size: 7px;
+    font-size: 12px;
     line-height: 1.5;
     color: var(--pf-paper-muted);
 }
@@ -2099,7 +2099,7 @@ body:has(.pf-page) {
 .pf-note-kicker {
     margin: 0;
     font-family: var(--pf-mono);
-    font-size: 7.5px;
+    font-size: 12px;
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--pf-red-text);
@@ -2116,7 +2116,7 @@ body:has(.pf-page) {
 
 .pf-review-note > p:not(.pf-note-kicker) {
     margin: 10px 0 0;
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.6;
     color: var(--pf-muted);
 }
@@ -2131,7 +2131,7 @@ body:has(.pf-page) {
 
 .pf-suggestion span {
     font-family: var(--pf-mono);
-    font-size: 6.5px;
+    font-size: 12px;
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--pf-faint);
@@ -2164,7 +2164,7 @@ body:has(.pf-page) {
     border: 1px solid transparent;
     border-radius: 4px;
     font-family: var(--pf-mono);
-    font-size: 8px;
+    font-size: 12px;
     font-weight: 500;
     letter-spacing: 0.06em;
     text-transform: uppercase;
@@ -2200,7 +2200,7 @@ body:has(.pf-page) {
     margin: 0;
     padding: 6px 3px 0;
     font-family: var(--pf-mono);
-    font-size: 7.5px;
+    font-size: 12px;
     line-height: 1.5;
     color: var(--pf-muted);
 }
@@ -2256,7 +2256,7 @@ body:has(.pf-page) {
 
 .pf-version-index {
     font-family: var(--pf-mono);
-    font-size: 8px;
+    font-size: 12px;
     letter-spacing: 0.08em;
     color: var(--pf-faint);
 }
@@ -2277,7 +2277,7 @@ body:has(.pf-page) {
 
 .pf-version-name small {
     font-family: var(--pf-mono);
-    font-size: 7.5px;
+    font-size: 12px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--pf-faint);
@@ -2302,7 +2302,7 @@ body:has(.pf-page) {
     gap: 12px 16px;
     margin-bottom: 12px;
     font-family: var(--pf-mono);
-    font-size: 7.5px;
+    font-size: 12px;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--pf-faint);
@@ -2350,14 +2350,14 @@ body:has(.pf-page) {
     gap: 2px;
     margin-bottom: 7px;
     font-family: var(--pf-mono);
-    font-size: 7.5px;
+    font-size: 12px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--pf-muted);
 }
 
 .pf-mini figcaption small {
-    font-size: 7px;
+    font-size: 12px;
     letter-spacing: 0.03em;
     text-transform: none;
     color: var(--pf-faint);
@@ -2377,7 +2377,7 @@ body:has(.pf-page) {
     right: 15px;
     bottom: 10px;
     font-family: var(--pf-mono);
-    font-size: 6px;
+    font-size: 12px;
     letter-spacing: 0.1em;
     color: var(--pf-paper-muted);
 }
@@ -2400,7 +2400,7 @@ body:has(.pf-page) {
     display: block;
     margin-top: 3px;
     font-family: var(--pf-mono);
-    font-size: 6.5px;
+    font-size: 12px;
     letter-spacing: 0.1em;
     text-transform: uppercase;
     color: var(--pf-paper-muted);
@@ -2409,7 +2409,7 @@ body:has(.pf-page) {
 .pf-mini-label {
     margin: 12px 0 6px;
     font-family: var(--pf-mono);
-    font-size: 6.5px;
+    font-size: 12px;
     letter-spacing: 0.14em;
     text-transform: uppercase;
     color: var(--pf-paper-muted);
@@ -2425,7 +2425,7 @@ body:has(.pf-page) {
     position: relative;
     margin-bottom: 6px;
     padding: 1px 3px 1px 9px;
-    font-size: 10px;
+    font-size: 12px;
     line-height: 1.5;
 }
 
@@ -2457,7 +2457,7 @@ body:has(.pf-page) {
 
 .pf-mini-note {
     margin: 8px 0 0;
-    font-size: 9.5px;
+    font-size: 12px;
     line-height: 1.5;
     color: var(--pf-muted);
 }
@@ -2466,7 +2466,7 @@ body:has(.pf-page) {
     min-height: 20px;
     margin: 10px 0 0;
     font-family: var(--pf-mono);
-    font-size: 9px;
+    font-size: 12px;
     line-height: 1.5;
     color: var(--pf-faint);
 }
@@ -2489,7 +2489,7 @@ body:has(.pf-page) {
 .pf-checks li {
     position: relative;
     padding-left: 16px;
-    font-size: 11.5px;
+    font-size: 12px;
     line-height: 1.5;
     color: var(--pf-muted);
 }
@@ -2540,7 +2540,7 @@ body:has(.pf-page) {
     margin: 0;
     overflow: hidden;
     font-family: var(--pf-mono);
-    font-size: 8.5px;
+    font-size: 12px;
     letter-spacing: 0.06em;
     color: var(--pf-muted);
     text-overflow: ellipsis;
@@ -2552,7 +2552,7 @@ body:has(.pf-page) {
     align-items: center;
     gap: 7px;
     font-family: var(--pf-mono);
-    font-size: 7px;
+    font-size: 12px;
     letter-spacing: 0.1em;
     text-transform: uppercase;
     color: var(--pf-faint);
@@ -2566,7 +2566,7 @@ body:has(.pf-page) {
     background: var(--pf-page);
     color: var(--pf-text);
     font-family: var(--pf-mono);
-    font-size: 8px;
+    font-size: 12px;
     cursor: pointer;
 }
 
@@ -2591,7 +2591,7 @@ body:has(.pf-page) {
     padding: 9px 13px;
     border-bottom: 1px solid var(--pf-rule);
     font-family: var(--pf-mono);
-    font-size: 7px;
+    font-size: 12px;
     letter-spacing: 0.1em;
     text-transform: uppercase;
     color: var(--pf-faint);
@@ -2603,7 +2603,7 @@ body:has(.pf-page) {
     padding: 12px 10px 12px 14px;
     overflow: auto;
     font-family: var(--pf-mono);
-    font-size: 9.5px;
+    font-size: 12px;
     line-height: 1.65;
     color: var(--pf-text);
     white-space: pre-wrap;
@@ -2651,7 +2651,7 @@ body:has(.pf-page) {
     display: block;
     margin-top: 3px;
     font-family: var(--pf-mono);
-    font-size: 5.5px;
+    font-size: 12px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--pf-paper-muted);
@@ -2665,7 +2665,7 @@ body:has(.pf-page) {
 .pf-pdf-label {
     margin: 11px 0 4px;
     font-family: var(--pf-mono);
-    font-size: 5.5px;
+    font-size: 12px;
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--pf-paper-muted);
@@ -2676,13 +2676,13 @@ body:has(.pf-page) {
     flex-wrap: wrap;
     gap: 2px 5px;
     margin: 0 0 4px;
-    font-size: 6.5px;
+    font-size: 12px;
     line-height: 1.4;
 }
 
 .pf-pdf-entry span {
     font-family: var(--pf-mono);
-    font-size: 5.5px;
+    font-size: 12px;
     color: var(--pf-paper-muted);
 }
 
@@ -2695,7 +2695,7 @@ body:has(.pf-page) {
 .pf-pdf-page li,
 .pf-pdf-page p {
     margin: 0 0 3px;
-    font-size: 6.5px;
+    font-size: 12px;
     line-height: 1.45;
 }
 
@@ -2717,7 +2717,7 @@ body:has(.pf-page) {
 
 .pf-pdf-facts dt {
     font-family: var(--pf-mono);
-    font-size: 6px;
+    font-size: 12px;
     letter-spacing: 0.1em;
     text-transform: uppercase;
     color: var(--pf-faint);
@@ -2726,7 +2726,7 @@ body:has(.pf-page) {
 .pf-pdf-facts dd {
     margin: 2px 0 0;
     font-family: var(--pf-mono);
-    font-size: 8px;
+    font-size: 12px;
     color: var(--pf-text);
 }
 
@@ -2742,7 +2742,7 @@ body:has(.pf-page) {
 .pf-log > span {
     padding-top: 1px;
     font-family: var(--pf-mono);
-    font-size: 7px;
+    font-size: 12px;
     letter-spacing: 0.1em;
     text-transform: uppercase;
     color: var(--pf-red-text);
@@ -2750,7 +2750,7 @@ body:has(.pf-page) {
 
 .pf-log code {
     font-family: var(--pf-mono);
-    font-size: 8px;
+    font-size: 12px;
     line-height: 1.55;
     color: var(--pf-muted);
     white-space: pre-wrap;
@@ -2779,7 +2779,7 @@ body:has(.pf-page) {
     padding: 11px 15px;
     border-bottom: 1px solid var(--pf-rule);
     font-family: var(--pf-mono);
-    font-size: 8px;
+    font-size: 12px;
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--pf-muted);
@@ -2796,7 +2796,7 @@ body:has(.pf-page) {
     padding: 7px 15px;
     border-bottom: 1px solid var(--pf-rule);
     font-family: var(--pf-mono);
-    font-size: 6.5px;
+    font-size: 12px;
     letter-spacing: 0.1em;
     text-transform: uppercase;
     color: var(--pf-faint);
@@ -2852,7 +2852,7 @@ body:has(.pf-page) {
 
 .pf-ledger-role span {
     overflow: hidden;
-    font-size: 10px;
+    font-size: 12px;
     color: var(--pf-muted);
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -2860,7 +2860,7 @@ body:has(.pf-page) {
 
 .pf-ledger-version {
     font-family: var(--pf-mono);
-    font-size: 8.5px;
+    font-size: 12px;
     letter-spacing: 0.02em;
     color: var(--pf-muted);
 }
@@ -2875,7 +2875,7 @@ body:has(.pf-page) {
     border: 1px solid var(--pf-rule);
     border-radius: 999px;
     font-family: var(--pf-mono);
-    font-size: 6.5px;
+    font-size: 12px;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--pf-muted);
@@ -2894,7 +2894,7 @@ body:has(.pf-page) {
 
 .pf-ledger-board li small {
     font-family: var(--pf-mono);
-    font-size: 6.5px;
+    font-size: 12px;
     color: var(--pf-faint);
     text-align: right;
 }
@@ -2904,7 +2904,7 @@ body:has(.pf-page) {
     padding: 10px 15px;
     border-top: 1px solid var(--pf-rule);
     font-family: var(--pf-mono);
-    font-size: 7px;
+    font-size: 12px;
     line-height: 1.5;
     color: var(--pf-faint);
 }
@@ -3037,7 +3037,7 @@ body:has(.pf-page) {
     padding-top: 12px;
     border-top: 1px solid var(--pf-rule);
     font-family: var(--pf-mono);
-    font-size: 7.5px;
+    font-size: 12px;
     letter-spacing: 0.1em;
     text-transform: uppercase;
     color: var(--pf-faint);
@@ -3069,7 +3069,7 @@ body:has(.pf-page) {
 .pf-footer-brand p {
     max-width: 34ch;
     margin: 14px 0 0;
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.65;
     color: var(--pf-muted);
 }
@@ -3089,7 +3089,7 @@ body:has(.pf-page) {
 .pf-footer-links h3 {
     margin: 0 0 10px;
     font-family: var(--pf-mono);
-    font-size: 7.5px;
+    font-size: 12px;
     font-weight: 500;
     letter-spacing: 0.12em;
     text-transform: uppercase;
@@ -3124,7 +3124,7 @@ body:has(.pf-page) {
     gap: 12px 24px;
     padding-top: 20px;
     font-family: var(--pf-mono);
-    font-size: 9.5px;
+    font-size: 12px;
     letter-spacing: 0.03em;
     color: var(--pf-faint);
 }
@@ -3225,7 +3225,14 @@ body:has(.pf-page) {
     }
 
     .pf-rail-note p {
-        font-size: 8.5px;
+        font-size: 12px;
+    }
+}
+
+@media (min-width: 1021px) {
+    .pf-menu-trigger,
+    .pf-mobile-nav {
+        display: none;
     }
 }
 
@@ -3420,7 +3427,7 @@ body:has(.pf-page) {
     }
 
     .pf-paper li {
-        font-size: 11px;
+        font-size: 12px;
     }
 
     .pf-desk-score strong {
@@ -3534,11 +3541,11 @@ body:has(.pf-page) {
 
     .pf-review-tabs button {
         padding-inline: 10px;
-        font-size: 8px;
+        font-size: 12px;
     }
 
     .pf-galley li {
-        font-size: 11px;
+        font-size: 12px;
     }
 
     .pf-ledger-board li {
@@ -3556,7 +3563,7 @@ body:has(.pf-page) {
     .pf-stage {
         min-height: 22px;
         padding-inline: 6px;
-        font-size: 6px;
+        font-size: 12px;
     }
 
     .pf-ledger-board li small {
@@ -3572,7 +3579,7 @@ body:has(.pf-page) {
 
     .pf-faq-list details > p {
         padding-right: 0;
-        font-size: 11.5px;
+        font-size: 12px;
     }
 
     .pf-footer-row {
@@ -3647,11 +3654,11 @@ body:has(.pf-page) {
 
     .pf-hero-actions a[data-marketing-action] {
         padding-inline: 16px;
-        font-size: 9px;
+        font-size: 12px;
     }
 
     .pf-hero-secondary {
-        font-size: 9px;
+        font-size: 12px;
     }
 
     .pf-paper {
@@ -3677,11 +3684,11 @@ body:has(.pf-page) {
     }
 
     .pf-score-stamp span {
-        font-size: 5px;
+        font-size: 12px;
     }
 
     .pf-paper-contact {
-        font-size: 6.5px;
+        font-size: 12px;
     }
 
     .pf-desk-stage {
@@ -3742,7 +3749,7 @@ body:has(.pf-page) {
 
     .pf-menu-trigger {
         padding-inline: 9px;
-        font-size: 8px;
+        font-size: 12px;
     }
 
     .pf-hero-actions a[data-marketing-action] {
@@ -3753,6 +3760,18 @@ body:has(.pf-page) {
         justify-content: center;
         width: 100%;
     }
+}
+
+/* ----------------------------------------------------------- accent rhythm */
+
+/* Keep the italic display accent for the opening and the closing. Section
+   headings stay ink, except the review pass, where correction is the point. */
+.pf-section h2 em {
+    color: var(--pf-text);
+}
+
+.pf-review h2 em {
+    color: var(--pf-red-text);
 }
 
 /* ----------------------------------------------------------- forced colors */

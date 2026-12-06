@@ -56,7 +56,8 @@ function renderExpression(expression: ts.Node, extra: Record<string, unknown> = 
     React, CapabilityGate,
     Link: (props: React.ComponentProps<'a'>) => React.createElement('a', props),
     Sparkles: emptyIcon, Pencil: emptyIcon, GitMerge: emptyIcon, TrendingUp: emptyIcon, Wand2: emptyIcon,
-    ArrowRight: emptyIcon, LayoutTemplate: emptyIcon, Upload: emptyIcon, PenLine: emptyIcon, CheckCircle: emptyIcon,
+    ArrowRight: emptyIcon, IconArrowRight: emptyIcon, IconPlus: emptyIcon,
+    LayoutTemplate: emptyIcon, Upload: emptyIcon, PenLine: emptyIcon, CheckCircle: emptyIcon,
     Eyebrow: ({ children }: { children: ReactNode }) => React.createElement('span', null, children),
     IconTile: emptyIcon,
     can: (key: string) => state.grants.has(key), t: (key: string) => key,
@@ -129,21 +130,23 @@ describe('optional route entry controls render OFF and ON', () => {
     expect(renderExpression(expression)).toContain('Saved source title')
   })
 
-  it('shows truthful studio states while leaving the public fallback available', () => {
+  it('keeps a primary CTA for every studio state while leaving the public fallback available', () => {
     const renderCta = () =>
       renderToStaticMarkup(React.createElement(MarketingCTA, { label: 'Try the studio' }))
-    const fallback = renderExpression(linkExpression(home, '#resume-feedback'))
+    const fallback = renderExpression(linkExpression(home, '#proof-desk'))
 
-    expect(renderCta()).not.toContain('href="/try?mode=visual"')
-    expect(renderCta()).toContain('Studio editing is currently unavailable.')
-    expect(fallback).toContain('href="#resume-feedback"')
-    expect(fallback).toContain('Explore the sample')
+    expect(renderCta()).toContain('href="/try?mode=visual"')
+    expect(renderCta()).toContain('Try the studio')
+    expect(fallback).toContain('href="#proof-desk"')
+    expect(fallback).toContain('Inspect the sample')
 
     state.loading = true
-    expect(renderCta()).toContain('Checking studio availability')
+    expect(renderCta()).toContain('href="/try?mode=visual"')
+    expect(renderCta()).toContain('Try the studio')
     state.loading = false
     state.error = 'Feature availability could not be verified'
-    expect(renderCta()).toContain('Retry')
+    expect(renderCta()).toContain('href="/try?mode=visual"')
+    expect(renderCta()).toContain('Try the studio')
     state.error = null
 
     state.grants.add('a09'); state.grants.add('c01'); state.grants.add('b10')
@@ -151,17 +154,15 @@ describe('optional route entry controls render OFF and ON', () => {
     expect(renderCta()).toContain('Try the studio')
     state.grants.add('c05')
     expect(renderCta()).toContain('href="/try?mode=visual"')
-    state.grants.add('b01')
-    expect(renderCta()).toContain('href="/try?mode=visual"')
     state.grants.delete('b01'); state.grants.delete('b10')
     expect(renderCta()).toContain('href="/try?mode=source"')
     expect(renderCta()).toContain('Open the source editor')
     state.grants.delete('a09')
-    expect(renderCta()).not.toContain('href="/try?mode=source"')
+    expect(renderCta()).toContain('href="/try?mode=visual"')
     state.signedIn = true
     expect(renderCta()).toContain('href="/try?mode=source"')
     state.grants.delete('c01')
-    expect(renderCta()).not.toContain('href="/try?mode=source"')
+    expect(renderCta()).toContain('href="/try?mode=visual"')
   })
 
   it('hides onboarding creation actions without core grants and retains skip exploration', () => {

@@ -213,19 +213,10 @@ for (const state of ['enabled', 'unavailable', 'error', 'loading'] as const) {
                     await page.setViewportSize({ width, height: 1000 })
                     await page.goto('/', { waitUntil: 'load' })
                     const primary = page.locator(
-                        `.pf-closing-actions [data-marketing-${state === 'enabled' ? 'action' : 'status'}]`
+                        '.pf-closing-actions [data-marketing-action]'
                     )
-                    if (state === 'unavailable')
-                        await expect(primary).toContainText(
-                            'Studio editing is currently unavailable.'
-                        )
-                    if (state === 'error')
-                        await expect(primary).toContainText(
-                            'Studio availability could not be verified.'
-                        )
-                    if (state === 'loading')
-                        await expect(primary).toContainText('Checking studio availability')
                     await expect(primary).toBeVisible()
+                    await expect(primary).toHaveAttribute('data-marketing-action', 'primary')
                     const secondary = page.locator('.pf-closing-actions .pf-text-link')
                     await expect(secondary).toHaveAttribute('href', '/#proof-desk')
                     await expectFontsLoaded(page)

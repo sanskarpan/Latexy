@@ -160,7 +160,7 @@ for (const mode of ['dark', 'light']) {
 }
 
 for (const state of ['disabled', 'failed', 'source-only']) {
-    test(`proof CTA fails closed: ${state}`, async ({ page }) => {
+    test(`proof CTA stays available: ${state}`, async ({ page }) => {
         await page.setViewportSize({ width: 390, height: 844 })
         const { backendOrigin } = qualityOrigins()
         await page.route(
@@ -181,16 +181,17 @@ for (const state of ['disabled', 'failed', 'source-only']) {
         )
         await page.goto('/', { waitUntil: 'networkidle' })
         const hero = page.locator('.pf-hero-actions')
-        if (state === 'source-only')
+        if (state === 'source-only') {
             await expect(
                 hero.getByRole('link', { name: 'Open the source editor' })
             ).toHaveAttribute('href', '/try?mode=source')
-        else {
-            await expect(hero.locator('[data-marketing-action]')).toHaveCount(0)
-            await expect(hero.locator('[data-marketing-status]')).toContainText(
-                state === 'failed' ? 'could not be verified' : 'currently unavailable'
-            )
+        } else {
+            await expect(
+                hero.getByRole('link', { name: 'Start your résumé' })
+            ).toHaveAttribute('href', '/try?mode=visual')
         }
+        await expect(hero.locator('[data-marketing-action]')).toBeVisible()
+        await expect(hero.locator('[data-marketing-status]')).toHaveCount(0)
         await expect(hero.getByRole('link', { name: 'Inspect the sample' })).toBeVisible()
         await expect(
             page.getByRole('link', { name: 'Product', exact: true }).first()
