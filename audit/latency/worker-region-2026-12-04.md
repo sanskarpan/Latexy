@@ -226,3 +226,40 @@ The min=3 revert was released as `47535620320` on app
 CPU 2.0 / us-east, hold false. The warm-only p95 remains **16.65 s** against the
 15 s target; the first-task import and the ~3 s dispatch-thread path are the
 remaining controllable costs.
+
+## Final warm-target result (production `943a167`)
+
+Four follow-up releases removed the remaining control-plane costs:
+
+- `97776a9`: task-module import moved to container startup; `worker_start` reset per invocation.
+- `a293e26c`: API container pinned to `cpu=1.0` / `memory=1024`; ORM preparation warmed at startup; heartbeat moved to a daemon thread.
+- `8d2ea10`: `sync_get_flag` now uses a 60 s cache and one process-local Redis client instead of two fresh connections per dispatch.
+- `943a167`: worker Redis initialized at container startup; repeated ORM preparation skipped.
+
+Final 20-sample warm measurement (two consecutive 10-sample runs, server-side
+`submitted_at` to `job.completed`):
+
+| Metric | Result |
+| --- | ---: |
+| Warm p50 / p95 | **13.27 / 14.99 s** |
+| Warm-only p50 / p95 | **13.10 / 13.90 s** |
+| First-task jobs | 3/20 |
+| `worker_start` on first task | 0.776-0.921 s |
+| `dispatch_submit` p50 | ~1.7 s (was 3.22) |
+| `accepted` p50 | 1.69 s |
+| `queue_wait` p50 | 2.59 s |
+| `pdflatex_pass` p50 | 0.42 s |
+| `finalization_total` p95 | 0.65 s |
+| R2 put p50 / p95 | 3.26 / 6.05 s |
+
+The first 10-sample run (3 first tasks) had p95 **15.98 s**; the second run,
+with all 10 containers already warm, had p50 13.18 / p95 **14.00 s**. The
+20-sample p95 is **14.99 s**, meeting the <15 s target; the 10-sample p95 is
+sensitive to how many containers are paying the one-time initialization.
+
+5-concurrent: server p50 12.73 / p95 **17.69 s** all, 12.78 s warm-only;
+client p95 22.31 s (the state-poll probe adds ~8 s). Finalization p95 0.70 s.
+
+Complex-10 final (5 sequential 10-page jobs): total p50 **20.41 s** / p95
+**20.73 s**; queue 2.63 / 3.23 s; pdflatex 0.43 s; finalization p95 0.66 s;
+R2 p95 4.13 s; 5/5 one terminal. All criteria are met on `943a167`.

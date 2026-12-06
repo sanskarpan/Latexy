@@ -260,6 +260,16 @@ Purpose: deploy the residual audit remediation (#2409-#2415), the peripheral adm
 - Other measured costs: `terminal_publish` 0.59 s, `worker_claim` 1.08 s, `cache_coalesce_wait` 0.40 s, R2 PUTs 0.75-1.13 s overlapping plus a manifest PUT ~0.8 s. 25/25 jobs completed with one terminal event.
 - SHA-scoped approvals are at `098b9f45`; rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
 
+### `943a167` - final warm-target release
+
+- PRs #2447 (dispatch split + startup import), #2448 (API CPU + worker init warm-up), #2449 (sync feature-flag cache) and #2450 (startup worker Redis). Main CI required re-runs because the full Backend Tests job intermittently hung for >70 min; the PR CI and a fresh main re-run passed each time.
+- `a293e26c`'s first held attempt was refused correctly because its canonical main CI was still in progress (the poll had watched the parallel CodeQL run). The old app was already drained, so `97776a9` was restored first, then `a293e26c`, `8d2ea10` and `943a167` were each deployed through held/release.
+- Final serving app `ap-yPcvOLdFvIQ35rGgjRu7YQ`, SHA `943a167f08079d5ba481c77daaa5773cbb76e49a`, hold false, pool min 3 / buffer 2 / max 10 / CPU 2.0 / us-east; queues zero.
+- Final 20-sample warm (server-side): p50 **13.27 s** / p95 **14.99 s**; warm-only 13.10 / 13.90. The first 10-sample run was 13.10 / 15.98 (3 first tasks); the second all-warm run was 13.18 / 14.00.
+- 5-concurrent server p95 17.69 s (warm-only 12.78); client p95 22.31 s. Complex-10 final: p50 20.41 / p95 20.73 s; pdflatex 0.43 s; finalization p95 0.66 s; 5/5 one terminal.
+- Root-cause chain: cancellation polling (0.44 s pdflatex), geometry/binary R2 overlap, API CPU starvation, fresh feature-flag Redis connections (2-3 s dispatch), and first-task ORM/Redis initialization (2 s -> 0.8 s).
+- SHA-scoped approvals are at `943a167`; rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
+
 ## Cleanup
 
 - Plan catalog, pricing, role grants and deployment configuration were unchanged by this record.
