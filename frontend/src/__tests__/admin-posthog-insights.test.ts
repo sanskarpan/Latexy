@@ -79,15 +79,13 @@ describe('admin PostHog saved insights panel', () => {
     const supportBlock = page.slice(page.indexOf('const SUPPORT_TABS'))
     expect(supportBlock.slice(0, 250)).not.toContain("id: 'analytics'")
 
-    expect(analytics).toContain(
+    const adminPage = read('../app/admin/page.tsx')
+    expect(adminPage).toContain(
       "import AdminPostHogInsights from '@/components/admin/AdminPostHogInsights'",
     )
-    expect(analytics).toContain('<AdminPostHogInsights days={days} />')
+    expect(adminPage).toContain('<AdminPostHogInsights days={analyticsDays} />')
     expect(analytics).toContain('await apiClient.getAdminAnalyticsOverview(range, withInternal)')
-    const kpiIndex = analytics.indexOf('<KpiCard label="Total users"')
-    const panelIndex = analytics.indexOf('<AdminPostHogInsights days={days} />')
-    expect(kpiIndex).toBeGreaterThan(-1)
-    expect(panelIndex).toBeGreaterThan(kpiIndex)
+    expect(analytics).toContain('<KpiCard label="Total users"')
   })
 
   it('never embeds PostHog, requests person rows, or adds a public share action', () => {

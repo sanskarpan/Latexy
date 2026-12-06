@@ -136,16 +136,16 @@ describe('consent-first initialization and withdrawal', () => {
 
 describe('admin consent dashboard boundary', () => {
   const component = read('../components/admin/AdminConsentAnalytics.tsx')
-  const analytics = read('../components/admin/AdminAnalytics.tsx')
+  const adminPage = read('../app/admin/page.tsx')
   const apiClient = read('../lib/api-client.ts')
   const banner = read('../components/analytics/AnalyticsConsentBanner.tsx')
   const privacyButton = read('../components/analytics/PrivacyChoicesButton.tsx')
 
   it('is mounted in the admin analytics tab and reads the aggregate endpoint', () => {
-    expect(analytics).toContain(
+    expect(adminPage).toContain(
       "import AdminConsentAnalytics from '@/components/admin/AdminConsentAnalytics'",
     )
-    expect(analytics).toContain('<AdminConsentAnalytics days={days} />')
+    expect(adminPage).toContain('<AdminConsentAnalytics days={analyticsDays} />')
     expect(apiClient).toContain('/admin/analytics/consent')
     expect(component).toContain('getAdminConsentAnalytics')
     expect(component).toContain('by_day')

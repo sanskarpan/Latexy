@@ -4,15 +4,15 @@ import { readFileSync } from 'node:fs'
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 describe('admin AI latency and retry report', () => {
-  const analytics = read('../components/admin/AdminAnalytics.tsx')
+  const adminPage = read('../app/admin/page.tsx')
   const latency = read('../components/admin/AdminAiLatencyRetry.tsx')
   const apiClient = read('../lib/api-client.ts')
 
   it('wires the aggregate latency card into admin analytics', () => {
-    expect(analytics).toContain(
+    expect(adminPage).toContain(
       "import AdminAiLatencyRetry from '@/components/admin/AdminAiLatencyRetry'",
     )
-    expect(analytics).toContain('<AdminAiLatencyRetry days={days} />')
+    expect(adminPage).toContain('<AdminAiLatencyRetry days={analyticsDays} />')
     expect(apiClient).toContain('/admin/analytics/ai-latency-retry')
     expect(apiClient).toContain('AdminAiLatencyRetryResponse')
     expect(apiClient).toContain('p50_ms')
