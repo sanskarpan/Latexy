@@ -198,6 +198,34 @@ for (const state of ['disabled', 'failed', 'source-only']) {
     })
 }
 
+test('proof replay shows the revision and retargets the sample', async ({ page }) => {
+    await page.goto('/', { waitUntil: 'networkidle' })
+    const desk = page.getByTestId('proof-desk')
+    const paper = desk.locator('.pf-paper')
+    await expect(paper.locator('.pf-paper-old')).toContainText(
+        'Worked with engineering to ship the checkout flow.'
+    )
+    await expect(paper.locator('.pf-paper-changed')).toContainText(
+        'Designed the checkout flow with research and engineering.'
+    )
+
+    await desk.getByTestId('proof-replay').click()
+    await expect(desk).toHaveAttribute('data-sequence', 'replaying')
+    await expect(desk).toHaveAttribute('data-variant', 'general')
+    await expect(paper.locator('.pf-paper-old')).toHaveCount(0)
+    await expect(desk).toHaveAttribute('data-variant', 'tailored', { timeout: 5000 })
+    await expect(desk.getByTestId('proof-score')).toHaveText('87', { timeout: 5000 })
+    await expect(desk).toHaveAttribute('data-sequence', 'idle', { timeout: 5000 })
+    await expect(paper.locator('.pf-paper-old')).toHaveCount(1)
+
+    await desk.getByRole('button', { name: 'Design Systems Lead at Vercel' }).click()
+    await expect(desk.getByTestId('proof-score')).toHaveText('84')
+    await expect(desk.locator('.pf-desk-keywords')).toContainText('design systems')
+    await expect(desk.locator('.pf-paper-changed')).toContainText(
+        'Maintained the design system and accessible component library.'
+    )
+})
+
 for (const mode of ['dark', 'light']) {
     test(`proof landing ${mode}: forced colors, reduced motion and keyboard controls`, async ({
         page,
@@ -212,6 +240,7 @@ for (const mode of ['dark', 'light']) {
         const desk = page.getByTestId('proof-desk')
 
         const general = desk.getByRole('button', { name: 'General', exact: true })
+        await expect(general).toBeEnabled()
         await general.focus()
         await expect(general).toBeFocused()
         const focus = await general.evaluate(element => {

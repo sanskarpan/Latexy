@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { IconRefresh } from '@tabler/icons-react'
 
 const generalLine = 'Worked with engineering to ship the checkout flow.'
 
@@ -36,6 +37,7 @@ const roles = [
 
 type Variant = 'general' | 'tailored'
 type View = 'pdf' | 'tex' | 'ats'
+type Sequence = 'idle' | 'replaying'
 
 function TexLine({ line }: { line: string }) {
     const parts = line.split(/(\\[a-zA-Z]+|[{]|[}]|%.*)/g)
@@ -75,14 +77,120 @@ export default function ProofDesk() {
     const [variant, setVariant] = useState<Variant>('tailored')
     const [view, setView] = useState<View>('pdf')
     const [roleIndex, setRoleIndex] = useState(0)
+    const [sequence, setSequence] = useState<Sequence>('idle')
     const [message, setMessage] = useState(
         'Sample tailored for Linear. Same experience, new emphasis.'
     )
+    const [displayScore, setDisplayScore] = useState(87)
+    const deskRef = useRef<HTMLDivElement>(null)
+    const timers = useRef<number[]>([])
+    const displayScoreRef = useRef(87)
 
     const role = roles[roleIndex]
     const score = variant === 'general' ? 62 : role.score
     const activeLine = variant === 'general' ? generalLine : role.line
     const keywords = variant === 'general' ? ['design systems'] : role.keywords
+
+    // Start the proof choreography only when the sheet is actually on screen.
+    useEffect(() => {
+        const node = deskRef.current
+        if (!node) return
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+        const observer = new IntersectionObserver(
+            entries => {
+                if (entries.some(entry => entry.isIntersecting)) {
+                    node.dataset.entrance = 'play'
+                    observer.disconnect()
+                }
+            },
+            { threshold: 0.35 }
+        )
+        observer.observe(node)
+        return () => observer.disconnect()
+    }, [])
+
+    useEffect(() => {
+        displayScoreRef.current = displayScore
+    }, [displayScore])
+
+    // Animate the score toward its state without making the live region noisy.
+    useEffect(() => {
+        if (!interactive || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            setDisplayScore(score)
+            return
+        }
+        const from = displayScoreRef.current
+        if (from === score) {
+            setDisplayScore(score)
+            return
+        }
+        const start = performance.now()
+        const duration = 620
+        let frame = 0
+        const step = (now: number) => {
+            const progress = Math.min(1, (now - start) / duration)
+            const eased = 1 - Math.pow(1 - progress, 3)
+            setDisplayScore(Math.round(from + (score - from) * eased))
+            if (progress < 1) frame = requestAnimationFrame(step)
+        }
+        frame = requestAnimationFrame(step)
+        return () => cancelAnimationFrame(frame)
+    }, [score, interactive])
+
+    useEffect(
+        () => () => {
+            timers.current.forEach(window.clearTimeout)
+            timers.current = []
+        },
+        []
+    )
+
+    function clearSequence() {
+        timers.current.forEach(window.clearTimeout)
+        timers.current = []
+        setSequence('idle')
+    }
+
+    function chooseVariant(next: Variant) {
+        clearSequence()
+        setVariant(next)
+        setMessage(
+            next === 'general'
+                ? 'General version. The base document, with no tailoring applied.'
+                : `Sample tailored for ${role.company}. Every change stays visible.`
+        )
+    }
+
+    function chooseRole(nextIndex: number) {
+        clearSequence()
+        const next = roles[nextIndex]
+        setRoleIndex(nextIndex)
+        setVariant('tailored')
+        setView('pdf')
+        setMessage(`Sample tailored for ${next.company}. Same experience, new emphasis.`)
+    }
+
+    function replay() {
+        if (!interactive) return
+        clearSequence()
+        setSequence('replaying')
+        setView('pdf')
+        setVariant('general')
+        setMessage('The general version. Watch the proof tailor.')
+        timers.current.push(
+            window.setTimeout(() => {
+                setVariant('tailored')
+                setMessage(
+                    `Sample tailored for ${roles[roleIndex].company}. Same experience, new emphasis.`
+                )
+            }, 1050)
+        )
+        timers.current.push(
+            window.setTimeout(() => {
+                setSequence('idle')
+            }, 2800)
+        )
+    }
 
     const sourceLines = [
         '\\documentclass[11pt]{article}',
@@ -124,32 +232,18 @@ export default function ProofDesk() {
         },
     ]
 
-    const file = view === 'pdf' ? 'alex-morgan.pdf' : view === 'tex' ? 'alex-morgan.tex' : 'ats-parse.txt'
-
-    function chooseVariant(next: Variant) {
-        setVariant(next)
-        setMessage(
-            next === 'general'
-                ? 'General version. The base document, with no tailoring applied.'
-                : `Sample tailored for ${role.company}. Every change stays visible.`
-        )
-    }
-
-    function chooseRole(nextIndex: number) {
-        const next = roles[nextIndex]
-        setRoleIndex(nextIndex)
-        setVariant('tailored')
-        setView('pdf')
-        setMessage(`Sample tailored for ${next.company}. Same experience, new emphasis.`)
-    }
+    const file =
+        view === 'pdf' ? 'alex-morgan.pdf' : view === 'tex' ? 'alex-morgan.tex' : 'ats-parse.txt'
 
     return (
         <div
+            ref={deskRef}
             className="pf-desk"
             data-testid="proof-desk"
             data-view={view}
             data-variant={variant}
             data-target={role.id}
+            data-sequence={sequence}
         >
             <div className="pf-desk-bar">
                 <div className="pf-desk-lights" aria-hidden="true">
@@ -175,13 +269,58 @@ export default function ProofDesk() {
                             type="button"
                             disabled={!interactive}
                             aria-pressed={view === value}
-                            onClick={() => setView(value)}
+                            onClick={() => {
+                                clearSequence()
+                                setView(value)
+                            }}
                         >
                             {value === 'pdf' ? 'PDF' : value === 'tex' ? 'LaTeX' : 'ATS'}
                         </button>
                     ))}
                 </div>
                 <p className="pf-desk-toolbar-note">Illustrative sample · edits stay here</p>
+            </div>
+
+            <div className="pf-desk-job">
+                <span className="pf-desk-job-label">Tailoring for</span>
+                <div
+                    className="pf-target-chips"
+                    role="group"
+                    aria-label="Choose a target role"
+                >
+                    {roles.map((item, index) => (
+                        <button
+                            type="button"
+                            key={item.id}
+                            className="pf-target-chip"
+                            disabled={!interactive}
+                            aria-pressed={roleIndex === index}
+                            aria-label={`${item.title} at ${item.company}`}
+                            title={`${item.title} · ${item.company}`}
+                            onClick={() => chooseRole(index)}
+                        >
+                            <strong>{item.company}</strong>
+                            <span>{item.short}</span>
+                        </button>
+                    ))}
+                </div>
+                <ul className="pf-desk-keywords" aria-label="Sample matched keywords">
+                    {keywords.map(keyword => (
+                        <li key={keyword}>{keyword}</li>
+                    ))}
+                </ul>
+                <button
+                    type="button"
+                    className="pf-replay"
+                    data-testid="proof-replay"
+                    data-replaying={sequence === 'replaying'}
+                    disabled={!interactive}
+                    onClick={replay}
+                    aria-label="Replay the tailoring proof"
+                >
+                    <IconRefresh size={12} aria-hidden="true" />
+                    <span>{sequence === 'replaying' ? 'Replaying' : 'Replay proof'}</span>
+                </button>
             </div>
 
             <div className="pf-desk-stage">
@@ -193,14 +332,33 @@ export default function ProofDesk() {
                 </aside>
 
                 <div className="pf-paper-wrap">
+                    <div className="pf-sheet-stack" aria-hidden="true">
+                        <div className="pf-sheet pf-sheet-general">
+                            <span>General</span>
+                        </div>
+                        <div className="pf-sheet pf-sheet-vercel">
+                            <span>Vercel</span>
+                        </div>
+                    </div>
+                    <span className="pf-paper-crop pf-paper-crop-tl" aria-hidden="true">
+                        +
+                    </span>
+                    <span className="pf-paper-crop pf-paper-crop-br" aria-hidden="true">
+                        +
+                    </span>
+
                     {view === 'pdf' && (
                         <article
                             className="pf-paper"
                             data-variant={variant}
-                            aria-label={`Illustrative ${variant} résumé proof for Alex Morgan`}
+                            aria-label={
+                                variant === 'tailored'
+                                    ? 'Illustrative tailored résumé proof for Alex Morgan, with one revised line'
+                                    : 'Illustrative general résumé proof for Alex Morgan'
+                            }
                         >
                             <div className="pf-score-stamp" aria-hidden="true">
-                                <strong>{score}</strong>
+                                <strong>{displayScore}</strong>
                                 <span>sample match</span>
                             </div>
                             <header className="pf-paper-head">
@@ -220,6 +378,11 @@ export default function ProofDesk() {
                                 </div>
                                 <ul>
                                     <li>Led the onboarding redesign from research to delivery.</li>
+                                    {variant === 'tailored' && (
+                                        <li className="pf-paper-old" title="Original line">
+                                            {generalLine}
+                                        </li>
+                                    )}
                                     <li
                                         className={
                                             variant === 'tailored' ? 'pf-paper-changed' : undefined
@@ -331,7 +494,7 @@ export default function ProofDesk() {
                         <p>
                             {variant === 'general'
                                 ? 'Base version. No tailoring applied.'
-                                : 'Phrase rewritten from your own line.'}
+                                : 'One line rewritten from your own history.'}
                         </p>
                     </div>
                     <div className="pf-rail-note">
@@ -346,31 +509,6 @@ export default function ProofDesk() {
             </div>
 
             <div className="pf-desk-controls">
-                <div className="pf-target">
-                    <span className="pf-target-label" id="proof-target-label">
-                        Tailoring to
-                    </span>
-                    <div
-                        className="pf-target-chips"
-                        role="group"
-                        aria-labelledby="proof-target-label"
-                    >
-                        {roles.map((item, index) => (
-                            <button
-                                type="button"
-                                key={item.id}
-                                className="pf-target-chip"
-                                disabled={!interactive}
-                                aria-pressed={roleIndex === index}
-                                aria-label={`${item.title} at ${item.company}`}
-                                onClick={() => chooseRole(index)}
-                            >
-                                <strong>{item.company}</strong>
-                                <span>{item.short}</span>
-                            </button>
-                        ))}
-                    </div>
-                </div>
                 <div className="pf-variant" role="group" aria-label="Document version">
                     <button
                         type="button"
@@ -389,9 +527,14 @@ export default function ProofDesk() {
                         Tailored
                     </button>
                 </div>
-                <p className="pf-desk-score" aria-live="polite" aria-atomic="true">
-                    <strong data-testid="proof-score">{score}</strong>
-                    <span>sample match</span>
+                <p className="pf-desk-score">
+                    <strong data-testid="proof-score" aria-hidden="true">
+                        {displayScore}
+                    </strong>
+                    <span aria-hidden="true">sample match</span>
+                    <span className="sr-only" aria-live="polite">
+                        Sample match: {score}.
+                    </span>
                 </p>
             </div>
 

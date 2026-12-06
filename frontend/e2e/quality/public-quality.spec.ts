@@ -568,7 +568,9 @@ test('landing sends native proof content and matching FAQ data in the HTML respo
     const html = await response.text()
     expect(html).toContain('<h1 id="landing-title"')
     expect(html).toContain('Your experience')
-    expect(html).toContain('aria-label="Illustrative tailored résumé proof for Alex Morgan"')
+    expect(html).toContain(
+        'aria-label="Illustrative tailored résumé proof for Alex Morgan, with one revised line"'
+    )
     expect(html).toContain('alex-morgan.pdf')
     expect(html).toContain('Designed the checkout flow with research and engineering.')
     const scripts = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]

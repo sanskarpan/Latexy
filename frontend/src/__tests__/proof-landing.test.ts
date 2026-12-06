@@ -23,7 +23,12 @@ describe('Proof landing public HTML', () => {
         const desk = renderToStaticMarkup(createElement(ProofDesk))
         expect(desk).toContain('Alex Morgan')
         expect(desk).toContain('Designed the checkout flow with research and engineering.')
-        expect(desk).toContain('aria-label="Illustrative tailored résumé proof for Alex Morgan"')
+        expect(desk).toContain('Worked with engineering to ship the checkout flow.')
+        expect(desk).toContain('pf-paper-old')
+        expect(desk).toContain('aria-label="Replay the tailoring proof"')
+        expect(desk).toContain(
+            'aria-label="Illustrative tailored résumé proof for Alex Morgan, with one revised line"'
+        )
         expect(desk).toContain('role="status"')
         expect(desk).toContain('Illustrative sample. ATS feedback is guidance')
         expect(desk).not.toMatch(/<(img|canvas)\b/)

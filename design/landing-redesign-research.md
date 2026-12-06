@@ -179,7 +179,7 @@ Linear, Vercel, Supabase, Resend, Clerk, Warp, Cursor, Retool, Webflow, OpenAI, 
 The PROOF direction is now the production landing page:
 
 - `frontend/src/app/page.tsx` renders the proof-sheet hero, workflow, review, versions, source, ledger, and FAQ as server HTML.
-- `frontend/src/components/marketing/ProofDesk.tsx` owns the hero states: General / Tailored, PDF / LaTeX / ATS, and three target roles. Every control is disabled before hydration and the document remains selectable HTML.
+- `frontend/src/components/marketing/ProofDesk.tsx` owns the hero states: General / Tailored, PDF / LaTeX / ATS, and three target roles. Every control is disabled before hydration and the document remains selectable HTML. The tailored sheet keeps the original line visible as a struck-through proof mark, with the revision highlighted. Entering the viewport choreographs the strike, highlight, score and stamp; **Replay proof** runs the full General → Tailored transition with a counting score. Sheet-stack tabs, crop marks and a target/keyword strip make the artifact feel physical rather than like a dashboard card.
 - `ProofReview`, `ProofVersions`, and `ProofSource` carry the review, version-diff, and compile demonstrations. `ProofWorkflow` and `ProofLedger` are server components.
 - `frontend/src/app/landing-proof.css` contains the ink/paper token scope, type scale, registration marks, responsive rules, high-contrast/forced-colors treatment, and reduced-motion floor.
 - `frontend/src/components/marketing/proof-fonts.ts` self-hosts Instrument Serif and Geist Mono through `next/font`; Geist Sans remains the existing UI face.
