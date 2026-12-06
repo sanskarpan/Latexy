@@ -270,6 +270,14 @@ Purpose: deploy the residual audit remediation (#2409-#2415), the peripheral adm
 - Root-cause chain: cancellation polling (0.44 s pdflatex), geometry/binary R2 overlap, API CPU starvation, fresh feature-flag Redis connections (2-3 s dispatch), and first-task ORM/Redis initialization (2 s -> 0.8 s).
 - SHA-scoped approvals are at `943a167`; rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
 
+### `f1e7e282` - landing proof-sheet homepage
+
+- PR #2453 (four design commits plus CI evidence and Redis-test-isolation fixes) was squash-merged as `f1e7e282` after the aggregate Required Gate passed. Frontend Build, Frontend Lint, Cross-Browser Quality, Backend Tests and Isolated Real Compile were green on the final head `2c8600c6`.
+- Vercel production `/api/deployment-identity` reports `f1e7e2828edcb0e6afd74074bf48bc91d3e709f1`; live `https://latexy.xyz/` serves the proof sheet (`Alex Rivera`, `proof-desk`, primary CTA `/try?mode=visual`) with no old `Alex Morgan` or “In this edition” content.
+- Verified the live page at 1440 and 390 in light/dark: no horizontal overflow, 44px contrast control at desktop, 46px primary action on phone, and the complete PDF/LaTeX/ATS sample.
+- The first Cross-Browser Quality failure was an evidence-extraction contract, not a test failure: 537 browser cases passed. `frontend/scripts/extract-landing-evidence.py` now extracts the 12 `proof-page`/`proof-hero` images and the stale ReviewDesk screenshot upload step was removed.
+- Backend Tests exposed a cache-order leak in `test_service_redis_lifecycle.py` after the sync feature-flag client became process-wide. `2c8600c6` resets the sync cache/client per test; the lifecycle module and ruff pass locally.
+
 ## Cleanup
 
 - Plan catalog, pricing, role grants and deployment configuration were unchanged by this record.
