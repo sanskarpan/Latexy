@@ -6,7 +6,7 @@ import ModeToggle from '@/components/theme/ModeToggle'
 import CapabilityGate from '@/components/CapabilityGate'
 import { useFeatureFlags } from '@/contexts/FeatureFlagsContext'
 import type { ReactNode, RefObject } from 'react'
-import { reviewFonts } from './review-fonts'
+import { proofFonts } from './proof-fonts'
 import { MarketingCTA } from './MarketingCTA'
 
 export default function LandingHeader({
@@ -30,11 +30,11 @@ export default function LandingHeader({
 }) {
     const { billing } = useFeatureFlags()
     return (
-        <header className={`lp-header ${reviewFonts}`}>
-            <Link href="/" aria-label="Latexy home">
+        <header className={`pf-header ${proofFonts}`}>
+            <Link className="pf-brand" href="/" aria-label="Latexy home">
                 <BrandLogo small />
             </Link>
-            <nav aria-label="Main navigation" className="lp-navigation">
+            <nav aria-label="Main navigation" className="pf-nav">
                 <Link href="/platform">Product</Link>
                 <CapabilityGate feature="b04">
                     <Link href="/templates">Templates</Link>
@@ -42,29 +42,35 @@ export default function LandingHeader({
                 <Link href="/resources">Resources</Link>
                 {billing && <Link href="/pricing">Pricing</Link>}
             </nav>
-            <div className="lp-header-actions">
-                <ModeToggle className="lp-header-control" />
+            <div className="pf-header-actions">
+                <ModeToggle className="pf-header-control" />
                 <Link
-                    className="lp-account-link lp-header-control"
+                    className="pf-header-link"
                     href={signedIn ? '/dashboard' : '/login'}
                 >
                     {signedIn ? 'Dashboard' : 'Sign in'}
                 </Link>
-                <div className="ts-header-cta"><MarketingCTA label="Get started" /></div>
+                <div className="pf-header-cta">
+                    <MarketingCTA label="Start free" />
+                </div>
                 <button
                     ref={menuTriggerRef}
                     type="button"
                     disabled={!ready}
-                    className="lp-menu-trigger lp-header-control"
+                    className="pf-menu-trigger"
                     aria-label={menuLabel}
                     aria-expanded={menuOpen}
                     aria-controls="landing-navigation"
                     onClick={onMenuToggle}
                 >
-                    {menuText}
+                    <span className="pf-menu-icon" aria-hidden="true">
+                        <i />
+                        <i />
+                    </span>
+                    <span>{menuText}</span>
                 </button>
             </div>
-            <div className="lp-mobile-navigation">{mobileNavigation}</div>
+            <div className="pf-mobile-nav">{mobileNavigation}</div>
         </header>
     )
 }

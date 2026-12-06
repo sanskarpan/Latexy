@@ -213,7 +213,7 @@ for (const state of ['enabled', 'unavailable', 'error', 'loading'] as const) {
                     await page.setViewportSize({ width, height: 1000 })
                     await page.goto('/', { waitUntil: 'load' })
                     const primary = page.locator(
-                        `.lp-footer-message [data-marketing-${state === 'enabled' ? 'action' : 'status'}]`
+                        `.pf-closing-actions [data-marketing-${state === 'enabled' ? 'action' : 'status'}]`
                     )
                     if (state === 'unavailable')
                         await expect(primary).toContainText(
@@ -226,8 +226,8 @@ for (const state of ['enabled', 'unavailable', 'error', 'loading'] as const) {
                     if (state === 'loading')
                         await expect(primary).toContainText('Checking studio availability')
                     await expect(primary).toBeVisible()
-                    const secondary = page.locator('.ts-closing-secondary')
-                    await expect(secondary).toHaveAttribute('href', '/#resume-feedback')
+                    const secondary = page.locator('.pf-closing-actions .pf-text-link')
+                    await expect(secondary).toHaveAttribute('href', '/#proof-desk')
                     await expectFontsLoaded(page)
                     const first = (await primary.boundingBox())!
                     const second = (await secondary.boundingBox())!
@@ -241,7 +241,7 @@ for (const state of ['enabled', 'unavailable', 'error', 'loading'] as const) {
                     expect(
                         await page.evaluate(() => document.documentElement.scrollWidth)
                     ).toBeLessThanOrEqual(width)
-                    await screenshot(page, `${width}-footer-${state}-${mode}`, '.lp-footer')
+                    await screenshot(page, `${width}-footer-${state}-${mode}`, '.pf-footer')
                 })
             }
         })

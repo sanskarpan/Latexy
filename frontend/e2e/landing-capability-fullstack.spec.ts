@@ -153,10 +153,10 @@ test('live anonymous landing gates reflect each capability and recover after fet
         }
 
         const page = await guestContext.newPage()
-        const hero = page.locator('.lp-hero-actions')
+        const hero = page.locator('.pf-hero-actions')
         const studio = hero.getByRole('link', { name: 'Start your résumé', exact: true })
         const templates = page.getByRole('navigation', { name: 'Footer navigation', exact: true }).getByRole('link', { name: 'Templates', exact: true })
-        const publicFallback = hero.getByRole('link', { name: 'Explore the sample', exact: true })
+        const publicFallback = hero.getByRole('link', { name: 'Inspect the sample', exact: true })
         const initialEntitlements = page.waitForResponse(
             response => isEntitlementResponse(response) && response.status() === 200
         )
@@ -190,30 +190,23 @@ test('live anonymous landing gates reflect each capability and recover after fet
         })
 
         await page.setViewportSize({ width: 390, height: 844 })
-        const mobileDesk = page.getByTestId('review-desk')
-        const mobilePaper = mobileDesk.locator('.rd-paper')
+        const mobileDesk = page.getByTestId('proof-desk')
+        const mobilePaper = mobileDesk.locator('.pf-paper')
         await expect(mobileDesk).toBeVisible()
         await expect(mobilePaper.getByRole('heading', { name: 'Alex Morgan' })).toBeVisible()
-        await expect(mobileDesk.getByRole('tab', { name: 'Review', exact: true })).toHaveAttribute(
-            'aria-selected',
-            'true'
-        )
-        await mobileDesk.getByRole('button', { name: 'Use suggestion', exact: true }).click()
-        await expect(mobilePaper).toContainText(
-            'Designed the checkout flow with research and engineering.'
-        )
-        await mobileDesk.getByRole('button', { name: 'Undo', exact: true }).click()
+        await expect(mobileDesk.getByTestId('proof-score')).toHaveText('87')
+        await mobileDesk.getByRole('button', { name: 'General', exact: true }).click()
+        await expect(mobileDesk.getByTestId('proof-score')).toHaveText('62')
         await expect(mobilePaper).toContainText(
             'Worked with engineering to ship the checkout flow.'
         )
-
-        await mobileDesk.getByRole('tab', { name: 'Write', exact: true }).click()
-        const mobileContribution = 'Improved a mobile application flow with product research.'
-        await page.getByLabel('Your role', { exact: true }).fill('Mobile Product Designer')
-        await page.getByLabel('One contribution', { exact: true }).fill(mobileContribution)
-        await mobileDesk.getByRole('button', { name: 'Update sample', exact: true }).click()
-        await expect(mobilePaper).toContainText('Mobile Product Designer')
-        await expect(mobilePaper).toContainText(mobileContribution)
+        await mobileDesk.getByRole('button', { name: 'Tailored', exact: true }).click()
+        await expect(mobilePaper).toContainText(
+            'Designed the checkout flow with research and engineering.'
+        )
+        await mobileDesk.getByRole('button', { name: 'Design Systems Lead at Vercel' }).click()
+        await expect(mobileDesk.getByTestId('proof-score')).toHaveText('84')
+        await expect(mobilePaper).toContainText('Maintained the design system and accessible')
 
         const mobileWidth = await page.evaluate(() => ({
             viewport: document.documentElement.clientWidth,
@@ -255,7 +248,7 @@ test('live anonymous landing gates reflect each capability and recover after fet
             if (key === 'a09' || key === 'c01') {
                 await expect(studio, `${key} individually hides the studio CTA`).toHaveCount(0)
                 await expect(publicFallback).toBeVisible()
-                await expect(publicFallback).toHaveAttribute('href', '#resume-feedback')
+                await expect(publicFallback).toHaveAttribute('href', '#proof-desk')
             } else if (key === 'b10') {
                 await expect(studio).toHaveCount(0)
                 await expect(hero.getByRole('link', { name: 'Open the source editor' })).toHaveAttribute('href', '/try?mode=source')

@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Latexy — landing concepts</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap');
+
+:root{
+  --serif:'Instrument Serif', Georgia, serif;
+  --sans:'Geist', ui-sans-serif, system-ui, sans-serif;
+  --mono:'Geist Mono', ui-monospace, SFMono-Regular, monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:#0a0b09;color:#f3f0e6;font-family:var(--sans)}
+body{overflow-x:hidden}
+button{font:inherit;cursor:pointer}
+a{color:inherit;text-decoration:none}
+.switcher{position:fixed;z-index:99;left:50%;bottom:18px;transform:translateX(-50%);display:flex;gap:4px;padding:5px;border:1px solid rgba(255,255,255,.16);border-radius:999px;background:rgba(12,13,10,.86);backdrop-filter:blur(12px);box-shadow:0 12px 40px rgba(0,0,0,.45)}
+.switcher button{border:0;background:transparent;color:#a8aa9e;padding:9px 14px;border-radius:999px;font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase}
+.switcher button[aria-pressed="true"]{background:#f3f0e6;color:#0a0b09}
+.concept{display:none;min-height:0}
+.concept.active{display:block}
+
+/* ---------- shared bits ---------- */
+.wrap{width:min(1360px,calc(100% - 72px));margin:0 auto}
+.nav{display:flex;align-items:center;justify-content:space-between;padding:20px 0;font-size:12px}
+.wordmark{font-family:var(--mono);font-weight:600;letter-spacing:.24em;font-size:13px}
+.navlinks{display:flex;gap:26px;align-items:center;opacity:.75}
+.navlinks a{font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+.navcta{border:1px solid currentColor;border-radius:999px;padding:11px 16px;font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase}
+.hair{height:1px;background:currentColor;opacity:.16}
+.eyebrow{display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:10px;letter-spacing:.16em;text-transform:uppercase}
+.eyebrow:before{content:"";width:22px;height:1px;background:currentColor;display:block}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;border:0;border-radius:999px;padding:16px 22px;font-size:12px;font-weight:600;letter-spacing:.02em}
+.btn.ghost{background:transparent;border:1px solid currentColor;color:inherit}
+.mono{font-family:var(--mono)}
+.small{font-family:var(--mono);font-size:9px;letter-spacing:.1em;text-transform:uppercase;opacity:.55}
+.marquee{overflow:hidden;white-space:nowrap;border-top:1px solid;border-bottom:1px solid;border-color:rgba(255,255,255,.14);padding:12px 0;font-family:var(--mono);font-size:10px;letter-spacing:.18em;text-transform:uppercase;opacity:.65}
+.marquee span{display:inline-block;animation:slide 24s linear infinite}
+@keyframes slide{to{transform:translateX(-50%)}}
+
+/* ---------- 1 PROOF ---------- */
+#proof{background:#0a0b09;color:#f3f0e6}
+#proof .wrap{width:min(1440px,calc(100% - 64px))}
+#proof .hero{display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr);gap:52px;padding:44px 0 54px;align-items:start}
+#proof h1{font-family:var(--serif);font-weight:400;font-size:clamp(58px,7.1vw,112px);line-height:.92;letter-spacing:-.045em;margin:26px 0 24px}
+#proof h1 em{font-style:italic;color:#d8ff4f}
+#proof h1 .rule{position:relative;display:inline-block}
+#proof h1 .rule:after{content:"";position:absolute;left:0;right:0;bottom:-6px;height:2px;background:#ff5c35}
+#proof .sub{max-width:470px;color:#b9b9ab;font-size:15px;line-height:1.65;margin:0 0 28px}
+#proof .actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+#proof .btn.primary{background:#d8ff4f;color:#0a0b09}
+#proof .trust{display:flex;gap:16px;margin-top:22px;color:#7f8174;font-family:var(--mono);font-size:9px;letter-spacing:.08em;text-transform:uppercase}
+#proof .chips{display:flex;flex-wrap:wrap;gap:6px;margin:22px 0 0}
+#proof .chips button{border:1px solid rgba(255,255,255,.14);background:transparent;color:#9b9d90;border-radius:999px;padding:7px 11px;font-family:var(--mono);font-size:9px;letter-spacing:.04em}
+#proof .chips button:hover{border-color:#d8ff4f;color:#d8ff4f}
+#proof .desk{position:relative;min-height:560px;border:1px solid rgba(255,255,255,.14);background:#11130e;border-radius:14px;overflow:hidden;box-shadow:0 30px 90px rgba(0,0,0,.45)}
+#proof .deskbar{display:flex;align-items:center;justify-content:space-between;padding:11px 14px;border-bottom:1px solid rgba(255,255,255,.1);font-family:var(--mono);font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:#8b8d80}
+#proof .dots{display:flex;gap:5px}
+#proof .dots i{width:6px;height:6px;border-radius:50%;background:#3c3e34;display:block}
+#proof .deskbody{display:grid;grid-template-columns:minmax(0,.78fr) minmax(0,1.22fr);min-height:520px}
+#proof .source{border-right:1px solid rgba(255,255,255,.09);padding:18px 16px;background:#0d0f0a;position:relative}
+#proof .srctitle{font-family:var(--mono);font-size:8px;letter-spacing:.16em;color:#696b60;text-transform:uppercase;margin-bottom:14px}
+#proof .code{font-family:var(--mono);font-size:10.5px;line-height:1.75;color:#a8aa9d;white-space:pre-wrap}
+#proof .code b{color:#d8ff4f;font-weight:500}
+#proof .code i{color:#ff8a6a;font-style:normal}
+#proof .code u{color:#8fb8ff;text-decoration:none}
+#proof .code .dim{color:#55574d}
+#proof .cursor{display:inline-block;width:6px;height:12px;background:#d8ff4f;vertical-align:-2px;animation:blink 1.2s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+#proof .compile{position:absolute;left:16px;right:16px;bottom:14px;border-top:1px solid rgba(255,255,255,.09);padding-top:10px;font-family:var(--mono);font-size:8px;letter-spacing:.06em;color:#727469;display:flex;justify-content:space-between}
+#proof .paperwrap{padding:18px 18px 0;display:flex;justify-content:center;perspective:1200px}
+#proof .paper{width:100%;max-width:390px;background:#f7f2e6;color:#171812;padding:26px 26px 30px;box-shadow:0 24px 60px rgba(0,0,0,.45);transform:rotateX(1.5deg);position:relative}
+#proof .paper:before{content:"";position:absolute;inset:10px;border:1px solid rgba(23,24,18,.12);pointer-events:none}
+#proof .paper h3{font-family:var(--serif);font-size:31px;font-weight:400;margin:0 0 2px;letter-spacing:-.02em}
+#proof .paper .role{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#5f604f;margin:0 0 3px}
+#proof .paper .contact{font-family:var(--mono);font-size:7.5px;color:#77786a;letter-spacing:.03em}
+#proof .paper h4{font-family:var(--mono);font-size:7.5px;letter-spacing:.15em;text-transform:uppercase;border-bottom:1px solid #c9c3b2;padding-bottom:4px;margin:18px 0 8px;color:#4e4f42}
+#proof .paper p,#proof .paper li{font-size:9.5px;line-height:1.55;color:#36382e;margin:0 0 5px}
+#proof .paper ul{margin:0;padding-left:12px}
+#proof .paper .hl{background:linear-gradient(transparent 52%,rgba(216,255,79,.62) 52%);font-weight:500}
+#proof .paper .miss{text-decoration:line-through;text-decoration-color:#ff5c35;opacity:.55}
+#proof .tag{position:absolute;font-family:var(--mono);font-size:8px;letter-spacing:.05em;padding:5px 7px;border-radius:3px;box-shadow:0 6px 18px rgba(0,0,0,.22);z-index:2}
+#proof .tag.ats{right:-14px;top:74px;background:#d8ff4f;color:#0a0b09;transform:rotate(2deg)}
+#proof .tag.review{left:-28px;top:196px;background:#ff5c35;color:#fff;transform:rotate(-2deg)}
+#proof .tag.role{right:-20px;bottom:150px;background:#f7f2e6;color:#0a0b09;border:1px solid #0a0b09}
+#proof .tailor{margin:12px 18px 18px;border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:12px;display:flex;align-items:center;justify-content:space-between;gap:14px;background:#151711}
+#proof .tailor .label{font-family:var(--mono);font-size:8px;letter-spacing:.14em;text-transform:uppercase;color:#727469;margin-bottom:5px}
+#proof .tailor input{border:0;background:transparent;color:#f3f0e6;font-family:var(--sans);font-size:12px;outline:none;width:100%}
+#proof .score{font-family:var(--mono);font-size:24px;font-weight:500;color:#d8ff4f;letter-spacing:-.04em;transition:color .25s}
+#proof .score small{display:block;font-size:7px;letter-spacing:.12em;color:#727469;text-align:right}
+#proof .variants{display:flex;gap:5px;margin-top:7px}
+#proof .variants button{border:1px solid rgba(255,255,255,.14);background:transparent;color:#8f9184;border-radius:999px;padding:5px 9px;font-family:var(--mono);font-size:8px;letter-spacing:.06em}
+#proof .variants button.on{background:#d8ff4f;border-color:#d8ff4f;color:#0a0b09}
+#proof .desk[data-variant="general"] .hl{background:transparent;font-weight:400}
+#proof .desk[data-variant="general"] .miss{text-decoration:none;opacity:1;color:#36382e}
+#proof .desk[data-variant="general"] .score{color:#ff8a6a}
+#proof .desk[data-variant="general"] .tag.ats{background:#ff8a6a;color:#0a0b09}
+#proof .desk[data-variant="general"] .tag.role{opacity:0}
+#proof .desk .tag.role,#proof .desk .hl,#proof .desk .miss,#proof .desk .score{transition:all .28s ease}
+#proof .steps{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:rgba(255,255,255,.1);border-top:1px solid rgba(255,255,255,.1);border-bottom:1px solid rgba(255,255,255,.1);margin-top:8px}
+#proof .step{background:#0a0b09;padding:22px 16px}
+#proof .step b{display:block;font-family:var(--mono);font-size:9px;letter-spacing:.14em;color:#d8ff4f;margin-bottom:10px}
+#proof .step h4{margin:0 0 6px;font-size:13px;font-weight:500}
+#proof .step p{margin:0;color:#8f9184;font-size:11px;line-height:1.5}
+#proof .lower{display:grid;grid-template-columns:1.1fr .9fr;gap:48px;padding:54px 0 80px}
+#proof .lower h2{font-family:var(--serif);font-size:clamp(36px,4vw,58px);font-weight:400;line-height:1;letter-spacing:-.035em;margin:14px 0 18px}
+#proof .lower p{color:#a9aa9d;font-size:14px;line-height:1.7;max-width:440px}
+#proof .quote{border-left:1px solid rgba(255,255,255,.16);padding-left:22px;display:flex;flex-direction:column;justify-content:center}
+#proof .quote blockquote{font-family:var(--serif);font-size:25px;line-height:1.18;margin:0 0 12px;letter-spacing:-.02em}
+#proof .quote cite{font-family:var(--mono);font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:#7f8174;font-style:normal}
+
+/* ---------- 2 PRESS ---------- */
+#press{background:#f1ede2;color:#13140f}
+#press .nav{border-bottom:1px solid rgba(19,20,15,.25)}
+#press .masthead{display:flex;align-items:flex-end;justify-content:space-between;border-bottom:4px solid #13140f;padding:26px 0 14px}
+#press .masthead h1{font-family:var(--serif);font-size:clamp(70px,12vw,170px);font-weight:400;line-height:.72;letter-spacing:-.055em;margin:0}
+#press .masthead .meta{text-align:right;font-family:var(--mono);font-size:9px;line-height:1.9;letter-spacing:.08em;text-transform:uppercase}
+#press .hero{display:grid;grid-template-columns:1.25fr .75fr;gap:36px;padding:30px 0 42px;border-bottom:1px solid rgba(19,20,15,.3)}
+#press .kicker{font-family:var(--mono);font-size:9px;letter-spacing:.16em;text-transform:uppercase;margin-bottom:12px}
+#press .hero h2{font-family:var(--serif);font-size:clamp(42px,5.3vw,84px);line-height:.94;letter-spacing:-.04em;font-weight:400;margin:0 0 20px;max-width:12ch}
+#press .hero h2 em{font-style:italic;color:#d63d22}
+#press .hero .lede{columns:2;column-gap:28px;font-size:12px;line-height:1.62;color:#414236;max-width:740px}
+#press .hero .lede p{margin:0 0 12px}
+#press .hero .actions{display:flex;gap:10px;margin-top:18px}
+#press .btn.primary{background:#13140f;color:#f1ede2}
+#press .btn.ghost{border:1px solid #13140f}
+#press .paperstack{position:relative;min-height:420px}
+#press .sheet{position:absolute;inset:0;background:#fffdf6;border:1px solid #13140f;padding:22px;box-shadow:10px 10px 0 #13140f;font-size:9px;line-height:1.5}
+#press .sheet:nth-child(2){transform:translate(14px,-14px) rotate(1.2deg);box-shadow:8px 8px 0 #d63d22;z-index:-1}
+#press .sheet:nth-child(3){transform:translate(28px,-28px) rotate(2.2deg);box-shadow:6px 6px 0 #13140f;z-index:-2;opacity:.7}
+#press .sheet h3{font-family:var(--serif);font-size:28px;margin:0 0 2px;font-weight:400}
+#press .sheet .role{font-family:var(--mono);font-size:7px;letter-spacing:.12em;text-transform:uppercase;color:#5b5c4d}
+#press .sheet .rule{height:1px;background:#13140f;margin:10px 0}
+#press .sheet h4{font-family:var(--mono);font-size:7px;letter-spacing:.14em;text-transform:uppercase;margin:0 0 3px}
+#press .sheet p{margin:0 0 4px}
+#press .sheet .edit{background:#ffe27a;outline:1px dashed #d63d22;outline-offset:2px}
+#press .sheet .marginnote{position:absolute;right:-86px;top:118px;width:96px;font-family:var(--mono);font-size:7px;line-height:1.5;color:#d63d22;transform:rotate(2deg)}
+#press .strip{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid rgba(19,20,15,.3)}
+#press .strip div{padding:20px 16px;border-right:1px solid rgba(19,20,15,.25);font-family:var(--mono);font-size:9px;letter-spacing:.1em;text-transform:uppercase}
+#press .strip div:last-child{border-right:0}
+#press .strip b{display:block;font-family:var(--serif);font-size:24px;letter-spacing:-.02em;text-transform:none;margin-bottom:2px}
+#press .section{padding:48px 0;border-bottom:1px solid rgba(19,20,15,.3);display:grid;grid-template-columns:.8fr 1.2fr;gap:40px}
+#press .section h2{font-family:var(--serif);font-size:clamp(34px,4vw,58px);line-height:1;letter-spacing:-.03em;font-weight:400;margin:0}
+#press .featurelist{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:rgba(19,20,15,.25);border:1px solid rgba(19,20,15,.25)}
+#press .feature{background:#f1ede2;padding:20px}
+#press .feature b{display:block;font-family:var(--mono);font-size:8px;letter-spacing:.12em;margin-bottom:8px;color:#d63d22}
+#press .feature h3{font-family:var(--serif);font-size:24px;font-weight:400;margin:0 0 5px}
+#press .feature p{margin:0;font-size:11px;line-height:1.55;color:#4a4b3f}
+
+/* ---------- 3 SIGNAL ---------- */
+#signal{background:#06090f;color:#e9f0ff}
+#signal .gridbg{position:absolute;inset:0;background-image:linear-gradient(rgba(120,180,255,.06) 1px,transparent 1px),linear-gradient(90deg,rgba(120,180,255,.06) 1px,transparent 1px);background-size:64px 64px;mask-image:linear-gradient(#000 60%,transparent);pointer-events:none}
+#signal .hero{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:48px;padding:56px 0 50px;align-items:center}
+#signal h1{font-family:var(--sans);font-weight:600;font-size:clamp(48px,6vw,92px);line-height:.92;letter-spacing:-.055em;margin:18px 0 22px}
+#signal h1 span{color:#8dffb0}
+#signal .sub{color:#93a0b5;font-size:15px;line-height:1.65;max-width:430px;margin-bottom:26px}
+#signal .btn.primary{background:#8dffb0;color:#06090f}
+#signal .panel{border:1px solid rgba(130,170,230,.2);background:rgba(9,14,23,.82);border-radius:12px;overflow:hidden;box-shadow:0 30px 100px rgba(0,0,0,.5)}
+#signal .panelbar{display:flex;justify-content:space-between;padding:11px 14px;border-bottom:1px solid rgba(130,170,230,.14);font-family:var(--mono);font-size:9px;letter-spacing:.1em;color:#7d8ba1;text-transform:uppercase}
+#signal .panelmix{display:grid;grid-template-columns:1.1fr .9fr}
+#signal .doc{padding:16px;border-right:1px solid rgba(130,170,230,.12)}
+#signal .docline{height:8px;border-radius:2px;background:#1a2433;margin-bottom:7px}
+#signal .docline.hot{background:linear-gradient(90deg,#8dffb0,#4dffce)}
+#signal .docline.miss{background:#2a2020;border:1px dashed #ff6b6b;height:9px}
+#signal .docline.w80{width:80%}.docline.w60{width:60%}.docline.w90{width:90%}.docline.w40{width:40%}
+#signal .gauge{padding:16px;display:flex;flex-direction:column;justify-content:center;align-items:center}
+#signal .ring{width:128px;height:128px;border-radius:50%;background:conic-gradient(#8dffb0 0 82%,#1a2433 82% 100%);display:grid;place-items:center;position:relative}
+#signal .ring:before{content:"";position:absolute;inset:9px;border-radius:50%;background:#0b111a}
+#signal .ring b{position:relative;font-size:36px;letter-spacing:-.05em}
+#signal .gauge small{font-family:var(--mono);font-size:8px;letter-spacing:.12em;color:#7d8ba1;margin-top:10px;text-transform:uppercase}
+#signal .feed{padding:12px 16px;border-top:1px solid rgba(130,170,230,.12);font-family:var(--mono);font-size:9px;line-height:1.8;color:#8b99ae}
+#signal .feed b{color:#8dffb0;font-weight:500}
+#signal .pipeline{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:16px}
+#signal .pipe{border:1px solid rgba(130,170,230,.18);border-radius:8px;padding:12px;background:rgba(9,14,23,.6)}
+#signal .pipe h4{font-family:var(--mono);font-size:8px;letter-spacing:.12em;text-transform:uppercase;color:#7d8ba1;margin:0 0 9px}
+#signal .card{background:#101a26;border:1px solid rgba(130,170,230,.16);border-radius:5px;padding:8px;font-size:9px;margin-bottom:6px;color:#c8d4e6}
+#signal .card.hot{border-color:#8dffb0}
+#signal .metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:rgba(130,170,230,.15);margin-top:34px}
+#signal .metric{background:#06090f;padding:22px 18px}
+#signal .metric b{font-size:30px;letter-spacing:-.05em;display:block}
+#signal .metric span{font-family:var(--mono);font-size:8px;letter-spacing:.12em;text-transform:uppercase;color:#7d8ba1}
+#signal .section{padding:54px 0;display:grid;grid-template-columns:.9fr 1.1fr;gap:44px;border-top:1px solid rgba(130,170,230,.15)}
+#signal h2{font-size:clamp(34px,4vw,58px);letter-spacing:-.05em;line-height:.98;margin:12px 0 16px;font-weight:600}
+#signal .section p{color:#93a0b5;font-size:14px;line-height:1.7}
+#signal .list{border-top:1px solid rgba(130,170,230,.18)}
+#signal .row{display:flex;justify-content:space-between;padding:14px 0;border-bottom:1px solid rgba(130,170,230,.18);font-size:12px}
+#signal .row span{color:#8dffb0;font-family:var(--mono);font-size:9px}
+
+@media (max-width:960px){
+  .wrap{width:calc(100% - 36px)}
+  #proof .hero,#press .hero,#signal .hero{grid-template-columns:1fr}
+  #proof .desk{min-height:0}
+  #proof .steps{grid-template-columns:1fr 1fr}
+  #proof .lower,#press .section,#signal .section{grid-template-columns:1fr}
+  #press .hero .lede{columns:1}
+  #press .paperstack{min-height:380px;margin-top:24px}
+  #press .featurelist{grid-template-columns:1fr}
+  #signal .pipeline{grid-template-columns:1fr 1fr}
+}
+@media (max-width:560px){
+  #proof h1,#press .hero h2{font-size:clamp(44px,13vw,64px)}
+  #proof .deskbody{grid-template-columns:1fr}
+  #proof .source{border-right:0;border-bottom:1px solid rgba(255,255,255,.09)}
+  #proof .tailor{flex-direction:column;align-items:flex-start}
+  #press .masthead h1{font-size:24vw}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<!-- ============ 1 PROOF ============ -->
+<section class="concept active" id="proof" aria-label="Concept one: Proof">
+  <div class="gridbg" aria-hidden="true"></div>
+  <div class="wrap">
+    <nav class="nav">
+      <div class="wordmark">LATEXY</div>
+      <div class="navlinks"><a href="#">Product</a><a href="#">Templates</a><a href="#">Pricing</a><a href="#">Resources</a></div>
+      <div class="navlinks"><a href="#">Log in</a><a class="navcta" href="#">Start free</a></div>
+    </nav>
+    <div class="hair"></div>
+
+    <div class="hero">
+      <div>
+        <div class="eyebrow">The proof sheet · 01</div>
+        <h1>Your experience,<br/><em>set in type.</em></h1>
+        <p class="sub">Write once. Review every line. Tailor it to the role. Export a document that reads beautifully to a person and parses cleanly for the machine.</p>
+        <div class="actions">
+          <a class="btn primary" href="#">Start your résumé <span aria-hidden="true">→</span></a>
+          <a class="btn ghost" href="#">Open a live proof</a>
+        </div>
+        <div class="trust"><span>LaTeX underneath</span><span>PDF output</span><span>No credit card</span></div>
+        <div class="chips" role="group" aria-label="Sample roles">
+          <button type="button">Product designer at Linear</button>
+          <button type="button">New grad, SWE</button>
+          <button type="button">Academic CV</button>
+          <button type="button">Career switch to UX</button>
+        </div>
+      </div>
+
+      <div class="desk" data-variant="tailored" aria-label="A LaTeX source panel compiling into a typeset résumé proof">
+        <div class="deskbar"><div class="dots"><i></i><i></i><i></i></div><div>proof — alex-morgan.tex</div><div>lualatex</div></div>
+        <div class="deskbody">
+          <div class="source">
+            <div class="srctitle">Source / editable</div>
+            <div class="code"><span class="dim">\documentclass</span>{article}
+<span class="dim">\usepackage</span>{latexy}
+
+<b>\name</b>{Alex Morgan}
+<b>\role</b>{Product Designer}
+
+<span class="dim">\begin</span>{experience}
+  <i>\item</i> Led onboarding
+      redesign, research
+      <u>→ delivery.</u>
+  <i>\item</i> Designed checkout
+      with engineering.
+  <i>\item</i> Owned the design
+      system.
+<span class="dim">\end</span>{experience}
+
+<span class="dim">\tailor</span>{job-description}
+<span class="dim">\review</span>{ats, clarity}
+<span class="dim">\compile</span><span class="cursor"></span></div>
+            <div class="compile"><span>compiled · 2.1s</span><span>0 errors · 1 warning</span></div>
+          </div>
+          <div class="paperwrap">
+            <article class="paper">
+              <span class="tag ats">ATS 87 · parsed</span>
+              <span class="tag review">line review</span>
+              <h3>Alex Morgan</h3>
+              <p class="role">Product Designer</p>
+              <p class="contact">London, UK · alex@example.com · alexmorgan.design</p>
+              <h4>Experience</h4>
+              <p><strong>Product Designer · Nova Systems</strong> <span class="mono">2022—now</span></p>
+              <ul>
+                <li>Led the onboarding redesign from research to delivery.</li>
+                <li class="hl">Designed the checkout flow with research and engineering.</li>
+                <li class="miss">Worked with engineering to ship the checkout flow.</li>
+                <li>Owned the design system and component library.</li>
+              </ul>
+              <h4>Selected work</h4>
+              <p>Checkout conversion +18% · onboarding activation +24%</p>
+              <h4>Skills</h4>
+              <p>Product strategy · interaction design · research · design systems</p>
+              <span class="tag role">tailored · Stripe</span>
+            </article>
+          </div>
+        </div>
+        <div class="tailor">
+          <div style="flex:1">
+            <div class="label">Tailoring to</div>
+            <input value="Senior Product Designer · Stripe · London" aria-label="Target role" />
+            <div class="variants" role="group" aria-label="Document version">
+              <button type="button" data-variant="general">General</button>
+              <button type="button" data-variant="tailored" class="on">Tailored · Stripe</button>
+            </div>
+          </div>
+          <div class="score">87<small>match</small></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="steps">
+      <div class="step"><b>01 / WRITE</b><h4>Start with what you did.</h4><p>Guided fields or LaTeX source. Your document stays yours.</p></div>
+      <div class="step"><b>02 / REVIEW</b><h4>Read it like an editor.</h4><p>Line-level feedback on structure, clarity and evidence.</p></div>
+      <div class="step"><b>03 / TAILOR</b><h4>One experience, many roles.</h4><p>Bring the relevant work forward without inventing claims.</p></div>
+      <div class="step"><b>04 / EXPORT</b><h4>Typeset, not templated.</h4><p>Compile a clean PDF from real LaTeX. ATS-safe by design.</p></div>
+    </div>
+
+    <div class="lower">
+      <div>
+        <div class="eyebrow">Why this exists</div>
+        <h2>Most résumés are written.<br/>Few are <em>edited.</em></h2>
+        <p>Latexy is built around the document, not a form. Every line can be reviewed, every version can be compared, and every export is typeset from source you control.</p>
+      </div>
+      <div class="quote">
+        <blockquote>“The best résumé tool is the one that makes you a better editor of your own experience.”</blockquote>
+        <cite>Latexy product principle · 01</cite>
+      </div>
+    </div>
+  </div>
+  <div class="marquee"><span>LATEX TYPESET · ATS PARSED · VERSIONED · LINE REVIEW · TAILORED · PRIVATE · LATEX TYPESET · ATS PARSED · VERSIONED · LINE REVIEW · TAILORED · PRIVATE · </span></div>
+</section>
+
+<!-- ============ 2 PRESS ============ -->
+<section class="concept" id="press" aria-label="Concept two: Press">
+  <div class="wrap">
+    <nav class="nav">
+      <div class="wordmark">LATEXY</div>
+      <div class="navlinks"><a href="#">Product</a><a href="#">Templates</a><a href="#">Pricing</a><a href="#">Resources</a></div>
+      <div class="navlinks"><a href="#">Log in</a><a class="navcta" href="#">Start free</a></div>
+    </nav>
+    <div class="masthead">
+      <h1>LATEXY</h1>
+      <div class="meta">Vol. 01 · The document issue<br/>Est. 2026 · latexy.xyz<br/>Typeset, not templated</div>
+    </div>
+
+    <div class="hero">
+      <div>
+        <div class="kicker">A résumé is a document. Treat it like one.</div>
+        <h2>Make the page <em>work harder</em> than the template.</h2>
+        <div class="lede">
+          <p>Latexy is a writing and typesetting studio for people who care how their experience reads. Start with guided fields or go straight to LaTeX. Review every line. Tailor a version for the role. Export a PDF that survives the parser and rewards the reader.</p>
+          <p>No stock templates. No invented achievements. No black-box score pretending to be a hiring decision. Just a precise document, a second pair of eyes, and a clean path from draft to application.</p>
+        </div>
+        <div class="actions">
+          <a class="btn primary" href="#">Start your résumé</a>
+          <a class="btn ghost" href="#">Read a sample</a>
+        </div>
+      </div>
+      <div class="paperstack">
+        <div class="sheet"><h3>Alex Morgan</h3><div class="role">Product Designer · London</div><div class="rule"></div><h4>Experience</h4><p><strong>Nova Systems</strong> · 2022—now</p><p class="edit">Led the onboarding redesign from research to delivery.</p><p>Designed the checkout flow with research and engineering.</p><div class="marginnote">“Start with the work you owned.”<br/>— line review, 01</div><div class="rule"></div><h4>Selected work</h4><p>Checkout conversion +18% · activation +24%</p><div class="rule"></div><h4>Skills</h4><p>Product strategy · interaction · research · systems</p></div>
+        <div class="sheet"></div><div class="sheet"></div>
+      </div>
+    </div>
+
+    <div class="strip">
+      <div><b>Write</b>Guided or LaTeX</div>
+      <div><b>Review</b>Line by line</div>
+      <div><b>Tailor</b>Per role</div>
+      <div><b>Export</b>PDF, clean</div>
+    </div>
+
+    <div class="section">
+      <div><div class="kicker">The edition</div><h2>The page is the product.</h2></div>
+      <div class="featurelist">
+        <div class="feature"><b>01 / SOURCE</b><h3>Real LaTeX.</h3><p>Edit visually or in source. Your document is portable, versionable and yours.</p></div>
+        <div class="feature"><b>02 / REVIEW</b><h3>A second read.</h3><p>Structure, evidence and clarity feedback on the lines that matter.</p></div>
+        <div class="feature"><b>03 / TAILOR</b><h3>One story, many roles.</h3><p>Create a version for each application without starting over.</p></div>
+        <div class="feature"><b>04 / EXPORT</b><h3>PDF, properly.</h3><p>Compiled output with a text layer ATS systems can actually read.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 3 SIGNAL ============ -->
+<section class="concept" id="signal" aria-label="Concept three: Signal">
+  <div class="gridbg" aria-hidden="true"></div>
+  <div class="wrap">
+    <nav class="nav">
+      <div class="wordmark">LATEXY</div>
+      <div class="navlinks"><a href="#">Product</a><a href="#">Templates</a><a href="#">Pricing</a><a href="#">Resources</a></div>
+      <div class="navlinks"><a href="#">Log in</a><a class="navcta" href="#">Start free</a></div>
+    </nav>
+    <div class="hero">
+      <div>
+        <div class="eyebrow">Application intelligence · live</div>
+        <h1>Get read.<br/><span>Then remembered.</span></h1>
+        <p class="sub">A résumé studio with a parser on one shoulder and an editor on the other. See what the machine sees, fix what the human feels, and send a document that earns the next conversation.</p>
+        <div class="actions"><a class="btn primary" href="#">Start free</a><a class="btn ghost" href="#">See the live proof</a></div>
+      </div>
+      <div>
+        <div class="panel">
+          <div class="panelbar"><span>parse / review / tailor</span><span>live</span></div>
+          <div class="panelmix">
+            <div class="doc">
+              <div class="docline hot"></div><div class="docline w90"></div><div class="docline w80"></div><div class="docline w60"></div><div class="docline w90"></div><div class="docline hot" style="width:74%"></div><div class="docline w40"></div><div class="docline w80"></div><div class="docline miss w60"></div><div class="docline w90"></div><div class="docline w40"></div>
+            </div>
+            <div class="gauge"><div class="ring"><b>87</b></div><small>ATS match · parsed</small></div>
+          </div>
+          <div class="feed"><div><b>✓</b> 14 keywords matched</div><div><b>!</b> 2 lines need evidence</div><div><b>→</b> tailored for Senior Product Designer</div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pipeline">
+      <div class="pipe"><h4>Saved · 12</h4><div class="card hot">Linear · Product Design</div><div class="card">Vercel · Design Eng</div></div>
+      <div class="pipe"><h4>Tailored · 5</h4><div class="card">Stripe · Senior PD</div><div class="card">Figma · Design Systems</div></div>
+      <div class="pipe"><h4>Applied · 8</h4><div class="card">Notion · Product</div><div class="card hot">Raycast · Design</div></div>
+      <div class="pipe"><h4>Interview · 3</h4><div class="card">Attio · Senior PD</div><div class="card">Mercury · Product</div></div>
+    </div>
+
+    <div class="metrics">
+      <div class="metric"><b>4.2×</b><span>more callbacks when tailored</span></div>
+      <div class="metric"><b>11 min</b><span>median draft-to-export</span></div>
+      <div class="metric"><b>0</b><span>invented claims. ever.</span></div>
+    </div>
+
+    <div class="section">
+      <div><div class="eyebrow">The instrument</div><h2>One document.<br/>Every application.</h2><p>Write your experience once. Review it like an editor. Tailor a version for each role. Track what happened next.</p></div>
+      <div class="list">
+        <div class="row">Line-level review<span>→</span></div>
+        <div class="row">ATS parse preview<span>→</span></div>
+        <div class="row">Role-tailored versions<span>→</span></div>
+        <div class="row">Application ledger<span>→</span></div>
+        <div class="row">LaTeX source + PDF export<span>→</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="switcher" role="group" aria-label="Concept switcher">
+  <button data-target="proof" aria-pressed="true">01 / Proof</button>
+  <button data-target="press" aria-pressed="false">02 / Press</button>
+  <button data-target="signal" aria-pressed="false">03 / Signal</button>
+</div>
+
+<script>
+const buttons=[...document.querySelectorAll('.switcher button')];
+buttons.forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('.concept').forEach(c=>c.classList.remove('active'));
+  document.getElementById(b.dataset.target).classList.add('active');
+  buttons.forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+  window.scrollTo({top:0,behavior:'instant'});
+}));
+
+const desk=document.querySelector('#proof .desk');
+const score=document.querySelector('#proof .score');
+document.querySelectorAll('#proof .variants button').forEach(b=>b.addEventListener('click',()=>{
+  const variant=b.dataset.variant;
+  desk.dataset.variant=variant;
+  document.querySelectorAll('#proof .variants button').forEach(x=>x.classList.toggle('on',x===b));
+  score.innerHTML=(variant==='tailored'?'87':'62')+'<small>match</small>';
+}));
+</script>
+</body>
+</html>

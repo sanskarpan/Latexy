@@ -22,7 +22,7 @@ export default function LandingMotion() {
                 control.matches(':disabled, [aria-disabled="true"]')
             )
                 return
-            if (control.closest('.lp-page, .lp-header, .lp-footer')) void playLandingSound()
+            if (control.closest('.pf-page, .pf-header, .pf-footer')) void playLandingSound()
         }
         const onVisibility = () => {
             if (document.hidden) suspendLandingSound()
@@ -33,7 +33,7 @@ export default function LandingMotion() {
         let observer: IntersectionObserver | undefined
         const sections = Array.from(
             document.querySelectorAll<HTMLElement>(
-                '.lp-gallery, .lp-feature-row, .lp-full-section, .lp-footer'
+                '.pf-hero, .pf-section, .pf-footer'
             )
         )
         const configure = () => {

@@ -297,14 +297,14 @@ test('skip navigation and reduced-motion preferences are honored', async ({ page
     expect(motionAudit.runningAnimations).toBe(0)
 })
 
-test('landing review desk produces desktop and phone evidence in both themes', async ({ page }, testInfo) => {
+test('landing proof sheet produces desktop and phone evidence in both themes', async ({ page }, testInfo) => {
     test.setTimeout(180_000)
     const errors: string[] = []
     page.on('pageerror', error => errors.push(error.message))
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.goto('/', { waitUntil: 'networkidle' })
     await page.evaluate(() => document.fonts.ready)
-    await expect(page.locator('.lp-hero-actions [data-marketing-action="primary"]')).toBeVisible()
+    await expect(page.locator('.pf-hero-actions [data-marketing-action="primary"]')).toBeVisible()
     for (const width of [1440, 1101, 1024, 768, 430, 390, 360, 320]) {
         await page.setViewportSize({ width, height: 1000 })
         for (const theme of ['light', 'dark']) {
@@ -312,31 +312,33 @@ test('landing review desk produces desktop and phone evidence in both themes', a
                 await page.getByRole('button', { name: 'Toggle light or dark mode' }).click()
             }
             await expect(page.locator('html')).toHaveAttribute('data-mode', theme)
-            await expect(page.getByRole('heading', { name: 'Different roles. Sharper résumés.', exact: true })).toBeVisible()
+            await expect(page.getByRole('heading', { level: 1 })).toContainText('Your experience')
             await page.evaluate(() => scrollTo(0, 0))
-            const bounds = await page.locator('.lp-hero-actions > a:visible').evaluateAll(items => items.map(item => {
+            const bounds = await page.locator('.pf-hero-actions > a:visible').evaluateAll(items => items.map(item => {
                 const { x, y, width, height } = item.getBoundingClientRect()
                 return { x, y, width, height }
             }))
             expect(bounds).toHaveLength(2)
-            // The editorial hero may wrap its secondary link on narrow screens.
+            // The proof hero may wrap its secondary link on narrow screens.
             // Both actions must remain large enough and never overlap.
             const separateRows = bounds[1].y >= bounds[0].y + bounds[0].height
             const separateColumns = bounds[1].x >= bounds[0].x + bounds[0].width
             expect(separateRows || separateColumns).toBe(true)
             expect(bounds.every(box => box.height >= 44 && box.width >= 100)).toBe(true)
             expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1)
-            const workflow = page.locator('.ts-workflow ol a')
+            const workflow = page.locator('.pf-steps a')
             await expect(workflow).toHaveCount(4)
             for (const link of await workflow.all()) {
                 const box = await link.boundingBox()
                 expect(box?.width).toBeGreaterThan(44)
                 expect(box?.height).toBeGreaterThan(44)
             }
-            await expect(page.locator('.rd-note').getByRole('button', { name: 'Use suggestion' })).toBeVisible()
+            await expect(
+                page.locator('#resume-feedback').getByRole('button', { name: /Use this revision/ })
+            ).toBeVisible()
             if (width === 1440 || width === 390 || width === 320) {
-                await captureLandingEvidence(page, testInfo, `review-desk-${width}-${theme}`, true)
-                await captureLandingEvidence(page, testInfo, `review-hero-${width}-${theme}`)
+                await captureLandingEvidence(page, testInfo, `proof-page-${width}-${theme}`, true)
+                await captureLandingEvidence(page, testInfo, `proof-hero-${width}-${theme}`)
             }
         }
     }
@@ -424,10 +426,11 @@ test('landing glass controls keep sound opt-in and preserve layout selection', a
     await expect(sound).toHaveAttribute('aria-pressed', 'true')
     await testInfo.attach('landing-glass-menu-dark', { body: await page.screenshot(), contentType: 'image/png' })
     await page.keyboard.press('Escape')
-    await page.getByRole('tab', { name: 'Export', exact: true }).click()
-    await page.getByRole('radio', { name: 'Modern', exact: true }).check()
-    await expect(page.getByRole('radio', { name: 'Modern', exact: true })).toBeChecked()
-    await expect(page.locator('.rd-paper')).toHaveAttribute('data-layout', 'modern')
+    await page.getByRole('button', { name: 'LaTeX', exact: true }).click()
+    await expect(
+        page.getByTestId('proof-desk').getByRole('article', { name: /LaTeX source/ })
+    ).toBeVisible()
+    await page.getByRole('button', { name: 'PDF', exact: true }).click()
     expect((await audioCounts()).created).toBe(1)
     await openPreferences()
     await sound.click()
@@ -435,7 +438,7 @@ test('landing glass controls keep sound opt-in and preserve layout selection', a
     await expect.poll(async () => (await audioCounts()).closed).toBe(1)
     await page.getByRole('button', { name: 'Turn on high contrast mode' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-contrast', 'high')
-    await expect.poll(() => page.locator('.lp-header').evaluate(element => getComputedStyle(element).backdropFilter)).toBe('none')
+    await expect.poll(() => page.locator('.pf-header').evaluate(element => getComputedStyle(element).backdropFilter)).toBe('none')
     expect(mediaRequests).toEqual([])
     await page.keyboard.press('Escape')
 })
@@ -448,13 +451,13 @@ test('landing pricing navigation follows the billing feature flag', async ({ pag
         )
     await featureFlags(false)
     await page.goto('/', { waitUntil: 'networkidle' })
-    const headerPricing = page.locator('.lp-navigation a[href="/pricing"]')
-    const footerPricing = page.locator('.lp-footer-links a[href="/pricing"]')
+    const headerPricing = page.locator('.pf-nav a[href="/pricing"]')
+    const footerPricing = page.locator('.pf-footer-links a[href="/pricing"]')
     await expect(headerPricing).toHaveCount(0)
     await expect(footerPricing).toHaveCount(0)
     if (testInfo.project.metadata.mobile) {
-        await page.locator('.lp-menu-trigger').click()
-        await expect(page.locator('.lp-mobile-navigation a[href="/pricing"]')).toHaveCount(0)
+        await page.locator('.pf-menu-trigger').click()
+        await expect(page.locator('.pf-mobile-nav a[href="/pricing"]')).toHaveCount(0)
     }
 
     await featureFlags(true)
@@ -462,12 +465,12 @@ test('landing pricing navigation follows the billing feature flag', async ({ pag
     await expect(headerPricing).toHaveCount(1)
     await expect(footerPricing).toHaveCount(1)
     if (testInfo.project.metadata.mobile) {
-        await page.locator('.lp-menu-trigger').click()
-        await expect(page.locator('.lp-mobile-navigation a[href="/pricing"]')).toHaveCount(1)
+        await page.locator('.pf-menu-trigger').click()
+        await expect(page.locator('.pf-mobile-nav a[href="/pricing"]')).toHaveCount(1)
     }
 })
 
-test('landing native hero preserves edits, supports review undo and changes layouts without WebGL', async ({ page }) => {
+test('landing proof preserves a real selectable document and every tailored state', async ({ page }) => {
     await page.addInitScript(() => {
         const native = HTMLCanvasElement.prototype.getContext
         HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...args: unknown[]) {
@@ -476,173 +479,98 @@ test('landing native hero preserves edits, supports review undo and changes layo
         } as typeof native
     })
     await page.goto('/', { waitUntil: 'networkidle' })
-    const desk = page.getByTestId('review-desk')
-    const paper = desk.locator('.rd-paper')
+    const desk = page.getByTestId('proof-desk')
+    const paper = desk.locator('.pf-paper')
     await expect(desk.locator('img, canvas')).toHaveCount(0)
     await expect(paper.getByRole('heading', { name: 'Alex Morgan' })).toBeVisible()
-    await expect(desk.getByRole('tab', { name: 'Review', exact: true })).toHaveAttribute('aria-selected', 'true')
-    await desk.getByRole('button', { name: 'Use suggestion' }).click()
+    await expect(desk.getByRole('button', { name: 'PDF', exact: true })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+    )
+    await expect(desk.getByTestId('proof-score')).toHaveText('87')
+
+    await desk.getByRole('button', { name: 'General', exact: true }).click()
+    await expect(desk.getByTestId('proof-score')).toHaveText('62')
+    await expect(paper).toContainText('Worked with engineering to ship the checkout flow.')
+    await desk.getByRole('button', { name: 'Tailored', exact: true }).click()
     await expect(paper).toContainText('Designed the checkout flow with research and engineering.')
-    await desk.getByRole('tab', { name: 'Tailor', exact: true }).click()
-    await desk.getByRole('tab', { name: 'Export', exact: true }).click()
-    await desk.getByRole('tab', { name: 'Review', exact: true }).click()
-    await desk.getByRole('button', { name: 'Undo', exact: true }).click()
-    await expect(paper).toContainText('Worked with engineering to ship the checkout flow.')
-    await desk.getByRole('tab', { name: 'Write', exact: true }).click()
-    await page.getByLabel('Your role', { exact: true }).fill('W'.repeat(60))
-    const contribution = 'Designed a clearer application flow with research and engineering.'
-    await page.getByLabel('One contribution', { exact: true }).fill(contribution)
-    await desk.getByRole('tab', { name: 'Review', exact: true }).click()
-    await expect(paper).toContainText('Worked with engineering to ship the checkout flow.')
-    await desk.getByRole('button', { name: 'Use suggestion' }).click()
-    await desk.getByRole('tab', { name: 'Write', exact: true }).click()
-    const unfinished = 'An unfinished edit that must survive a review undo.'
-    await page.getByLabel('One contribution', { exact: true }).fill(unfinished)
-    await desk.getByRole('tab', { name: 'Review', exact: true }).click()
-    await desk.getByRole('button', { name: 'Undo', exact: true }).click()
-    await expect(paper).toContainText('Worked with engineering to ship the checkout flow.')
-    await desk.getByRole('button', { name: 'Use suggestion' }).click()
-    await desk.getByRole('button', { name: 'Keep original' }).click()
-    await expect(paper).toContainText('Worked with engineering to ship the checkout flow.')
-    await desk.getByRole('tab', { name: 'Write', exact: true }).click()
-    await expect(page.getByLabel('One contribution', { exact: true })).toHaveValue(unfinished)
-    await page.getByLabel('One contribution', { exact: true }).fill(contribution)
-    await desk.getByRole('button', { name: 'Update sample' }).click()
-    await expect(paper).toContainText(contribution)
-    await desk.getByRole('tab', { name: 'Review', exact: true }).click()
-    await expect(desk.getByRole('button', { name: 'Use suggestion' })).toBeDisabled()
-    await expect(desk.getByRole('tabpanel')).toContainText('Your contribution stays unchanged.')
-    await desk.getByRole('button', { name: 'Keep original' }).click()
-    await expect(paper).toContainText(contribution)
-    for (const nextStage of ['Tailor', 'Export', 'Write', 'Review']) {
-        await desk.getByRole('tab', { name: nextStage, exact: true }).click()
-        await expect(paper).toContainText(contribution)
-    }
-    await expect(desk.getByRole('button', { name: 'Use suggestion' })).toBeDisabled()
-    await desk.getByRole('tab', { name: 'Write', exact: true }).click()
-    await expect(page.getByLabel('One contribution', { exact: true })).toHaveValue(contribution)
-    await desk.getByRole('tab', { name: 'Tailor', exact: true }).click()
-    await page.getByLabel('Sample role', { exact: true }).selectOption('Design systems')
-    await expect(desk.getByRole('tabpanel')).toContainText('accessible components')
-    await desk.getByRole('tab', { name: 'Export', exact: true }).click()
-    await expect(page.getByRole('radio', { name: 'Classic', exact: true })).toBeChecked()
-    await expect(page.getByRole('radio').first()).toHaveAccessibleName('Classic')
-    for (const layout of ['Modern', 'Minimal', 'Classic']) {
-        await page.getByRole('radio', { name: layout, exact: true }).check()
-        await expect(paper).toHaveAttribute('data-layout', layout.toLowerCase())
-        await expect(paper).toContainText(contribution)
-    }
+
+    await desk.getByRole('button', { name: 'LaTeX', exact: true }).click()
+    await expect(desk.getByRole('article', { name: /LaTeX source/ })).toContainText(
+        '\\documentclass'
+    )
+    await desk.getByRole('button', { name: 'ATS', exact: true }).click()
+    await expect(desk.getByRole('article', { name: /ATS parse/ })).toContainText('EXPERIENCE')
+    await desk.getByRole('button', { name: 'PDF', exact: true }).click()
+
+    await desk.getByRole('button', { name: 'Design Systems Lead at Vercel' }).click()
+    await expect(desk.getByTestId('proof-score')).toHaveText('84')
+    await expect(paper).toContainText('Maintained the design system and accessible component library.')
+    await desk.getByRole('button', { name: 'UX Researcher at Stripe' }).click()
+    await expect(desk.getByTestId('proof-score')).toHaveText('89')
+
+    const review = page.locator('#resume-feedback')
+    await review.getByRole('tab', { name: 'Clarity', exact: true }).click()
+    await review.getByRole('button', { name: /Use this revision/ }).click()
+    await expect(review.getByRole('status')).toContainText('Revision applied')
+    await review.getByRole('button', { name: 'Keep original', exact: true }).click()
+    await expect(review.getByRole('status')).toContainText('Original wording kept')
+
     expect(await paper.evaluate(element => getComputedStyle(element).userSelect)).not.toBe('none')
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width + 1)
     await page.reload({ waitUntil: 'networkidle' })
-    await expect(paper).toContainText('Worked with engineering to ship the checkout flow.')
+    await expect(desk.getByTestId('proof-score')).toHaveText('87')
+    await expect(paper).toContainText('Designed the checkout flow with research and engineering.')
     await expect(paper).toContainText('Product Designer')
-})
-
-test('landing sample rejects empty role and contribution until corrected, retaining the accepted sample', async ({ page }) => {
-    await page.goto('/', { waitUntil: 'networkidle' })
-    const desk = page.getByTestId('review-desk')
-    const paper = desk.locator('.rd-paper')
-    await desk.getByRole('tab', { name: 'Write', exact: true }).click()
-    const role = page.getByLabel('Your role', { exact: true })
-    const contribution = page.getByLabel('One contribution', { exact: true })
-    await role.fill('   ')
-    await contribution.fill(' \t ')
-    await desk.getByRole('button', { name: 'Update sample' }).click()
-    await expect(desk.getByRole('alert')).toHaveCount(2)
-    await expect(role).toHaveAttribute('aria-invalid', 'true')
-    await expect(contribution).toHaveAttribute('aria-invalid', 'true')
-    await expect(paper).toContainText('Product Designer')
-    await expect(paper).toContainText('Worked with engineering to ship the checkout flow.')
-    await expect(desk.locator('.rd-sample-status')).toHaveText('')
-    await desk.getByRole('tab', { name: 'Review', exact: true }).click()
-    await desk.getByRole('tab', { name: 'Write', exact: true }).click()
-    await expect(role).toHaveValue('   ')
-    await expect(contribution).toHaveValue(' \t ')
-    await role.fill('Design Systems Designer')
-    await desk.getByRole('button', { name: 'Update sample' }).click()
-    await expect(desk.getByRole('alert')).toHaveCount(1)
-    await expect(paper).toContainText('Product Designer')
-    await contribution.fill('Built accessible components with the product team.')
-    await desk.getByRole('button', { name: 'Update sample' }).click()
-    await expect(desk.getByRole('alert')).toHaveCount(0)
-    await expect(paper).toContainText('Design Systems Designer')
-    await expect(paper).toContainText('Built accessible components with the product team.')
-    await expect(desk.getByRole('status')).toContainText('Your wording is now')
-    await role.fill(' \t ')
-    await contribution.fill('  ')
-    await desk.getByRole('button', { name: 'Update sample' }).click()
-    await expect(paper).toContainText('Design Systems Designer')
-    await expect(paper).toContainText('Built accessible components with the product team.')
-    await expect(desk.locator('.rd-sample-status')).toHaveText('')
-    await desk.getByRole('tab', { name: 'Review', exact: true }).click()
-    await expect(desk.getByRole('button', { name: 'Use suggestion' })).toBeDisabled()
 })
 
 test('landing workflow feedback link opens the review it describes', async ({ page }) => {
     await page.goto('/', { waitUntil: 'networkidle' })
-    const link = page.locator('.ts-workflow a[href="#resume-feedback"]')
+    const link = page.locator('.pf-workflow a[href="#resume-feedback"]')
     await expect(link).toContainText('Review')
-    await expect(link).toContainText('Consider suggestions on structure, content, and readability.')
+    await expect(link).toContainText('Read it like an editor')
     await link.click()
     await expect(page).toHaveURL(/#resume-feedback$/)
     await expect(page.locator('#resume-feedback')).toBeInViewport()
     await expect(page.locator('#resume-feedback')).toContainText('ATS feedback is guidance, not a hiring prediction.')
 })
 
-test('landing workflow and supporting tabs align focus, content and selection', async ({ page }) => {
+test('landing review and version controls align focus, content and selection', async ({ page }) => {
     await page.goto('/', { waitUntil: 'networkidle' })
-    const tabs = page.getByRole('tablist', { name: 'Explore the résumé workflow' })
-    await tabs.getByRole('tab', { name: 'Review', exact: true }).focus()
-    for (const name of ['Tailor', 'Export', 'Write', 'Review']) {
+    const review = page.locator('#resume-feedback')
+    const tabs = review.getByRole('tablist', { name: 'Review a line' })
+    await tabs.getByRole('tab', { name: 'Structure', exact: true }).focus()
+    for (const name of ['Evidence', 'Clarity', 'Structure']) {
         await page.keyboard.press('ArrowRight')
         const tab = tabs.getByRole('tab', { name, exact: true })
         await expect(tab).toBeFocused()
         await expect(tab).toHaveAttribute('aria-selected', 'true')
-        const panel = page.getByTestId('review-desk').getByRole('tabpanel')
-        await expect(panel).toHaveAttribute('aria-labelledby', await tab.getAttribute('id') ?? '')
+        await expect(review.getByRole('tabpanel')).toBeVisible()
     }
     await page.keyboard.press('Home')
-    await expect(tabs.getByRole('tab', { name: 'Write', exact: true })).toBeFocused()
+    await expect(tabs.getByRole('tab', { name: 'Structure', exact: true })).toBeFocused()
     await page.keyboard.press('End')
-    await expect(tabs.getByRole('tab', { name: 'Export', exact: true })).toBeFocused()
-    await page.getByRole('tab', { name: 'Keywords', exact: true }).click()
-    await expect(page.locator('#resume-feedback').getByRole('tabpanel')).toContainText('Use relevant terms naturally')
-    await page.getByLabel('Explore a sample focus').selectOption('general')
-    await expect(page.locator('#tailor-application').getByRole('article', { name: 'Illustrative general résumé' })).toHaveCount(2)
-    await page.getByRole('combobox', { name: 'Typeface', exact: true }).selectOption('sans')
-    await expect(page.locator('#source-to-pdf article')).toHaveClass(/ts-document-sans/)
-    await page.getByRole('combobox', { name: 'Spacing', exact: true }).selectOption('relaxed')
-    await expect(page.locator('#source-to-pdf article')).toHaveClass(/ts-document-relaxed/)
+    await expect(tabs.getByRole('tab', { name: 'Clarity', exact: true })).toBeFocused()
+
+    const versions = page.locator('#tailor-application')
+    await versions.getByRole('button', { name: /Design Systems Lead/ }).click()
+    await expect(versions.locator('.pf-mini-tailored .pf-mini-paper')).toContainText(
+        'Owned the design system and component library.'
+    )
+    await expect(versions.getByRole('status')).toContainText('Vercel')
+    await page.locator('#source-to-pdf').getByLabel('Engine').selectOption('XeLaTeX')
+    await expect(page.locator('#source-to-pdf .pf-log')).toContainText('XeTeX')
 })
 
-test('landing phone stages retain edits and usable controls in both themes', async ({ page }, testInfo) => {
-    test.skip(testInfo.project.metadata.mobile !== true, 'Touch composition contract')
-    await page.goto('/', { waitUntil: 'networkidle' })
-    for (const theme of ['light', 'dark']) {
-        if (await page.locator('html').getAttribute('data-mode') !== theme) await page.getByRole('button', { name: 'Toggle light or dark mode' }).click()
-        for (const stage of ['Write', 'Review', 'Tailor', 'Export']) {
-            await page.getByRole('tab', { name: stage, exact: true }).click()
-            const panel = page.getByTestId('review-desk').getByRole('tabpanel')
-            await expect(panel).toBeVisible()
-            if (stage === 'Write') {
-                await page.getByLabel('One contribution', { exact: true }).fill('W'.repeat(240))
-                await panel.getByRole('button', { name: 'Update sample' }).click()
-            }
-            await expect(page.locator('.rd-highlight')).toContainText('W'.repeat(240))
-            expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width + 1)
-            await testInfo.attach(`review-phone-${theme}-${stage.toLowerCase()}`, { body: await panel.screenshot(), contentType: 'image/png' })
-        }
-    }
-})
-
-test('landing sends native résumé content and matching FAQ data in the HTML response', async ({ request }) => {
+test('landing sends native proof content and matching FAQ data in the HTML response', async ({ request }) => {
     const response = await request.get('/')
     expect(response.ok()).toBe(true)
     const html = await response.text()
-    expect(html).toContain('<h1 id="landing-title">A better résumé')
-    expect(html).toContain('aria-label="Classic sample résumé"')
-    expect(html).toContain('<h3>Make the contribution clear</h3>')
+    expect(html).toContain('<h1 id="landing-title"')
+    expect(html).toContain('Your experience')
+    expect(html).toContain('aria-label="Illustrative tailored résumé proof for Alex Morgan"')
+    expect(html).toContain('alex-morgan.pdf')
+    expect(html).toContain('Designed the checkout flow with research and engineering.')
     const scripts = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
     const faq = scripts.map(match => JSON.parse(match[1])).find(schema => schema['@type'] === 'FAQPage')
     expect(faq.mainEntity).toHaveLength(5)
@@ -659,12 +587,12 @@ test('landing keeps a public entry point when capabilities are unavailable', asy
         route => fulfillQualityJson(route, { features: {} })
     )
     await page.goto('/', { waitUntil: 'networkidle' })
-    const hero = page.locator('.lp-hero-actions')
+    const hero = page.locator('.pf-hero-actions')
     await expect(hero.locator('[data-marketing-action="primary"]')).toHaveCount(0)
-    await expect(hero.getByRole('link', { name: 'Explore the sample' })).toBeVisible()
-    await expect(hero.getByRole('link', { name: 'Explore the sample' })).toHaveAttribute(
+    await expect(hero.getByRole('link', { name: 'Inspect the sample' })).toBeVisible()
+    await expect(hero.getByRole('link', { name: 'Inspect the sample' })).toHaveAttribute(
         'href',
-        '#resume-feedback'
+        '#proof-desk'
     )
     await expect(hero.getByRole('link', { name: 'Explore templates' })).toHaveCount(0)
 })

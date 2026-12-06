@@ -16,15 +16,16 @@ import robots from '@/app/robots'
 import { GET as llms } from '@/app/llms.txt/route'
 import { siteUrl } from '@/lib/site-url'
 
-// Next compiles localFont at build time; this test exercises metadata and HTML.
-vi.mock('@/components/marketing/review-fonts', () => ({ reviewFonts: 'review-fonts' }))
+// Next compiles next/font at build time; this test exercises metadata and HTML.
+vi.mock('@/components/marketing/proof-fonts', () => ({ proofFonts: 'proof-fonts' }))
 
 afterEach(() => vi.unstubAllEnvs())
 
 describe('marketing origin consistency', () => {
     it('describes the review section in its workflow link', () => {
         const html = renderToStaticMarkup(createElement(LandingPage))
-        expect(html).toMatch(/href="#resume-feedback"[^>]*>[\s\S]*?Review[\s\S]*?Consider suggestions on structure, content, and readability\.[\s\S]*?<\/a>/)
+        expect(html).toContain('href="#resume-feedback"')
+        expect(html).toContain('Read it like an editor')
         expect(html).toContain('id="resume-feedback"')
         expect(html).toContain('ATS feedback is guidance, not a hiring prediction.')
     })
