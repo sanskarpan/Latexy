@@ -3,14 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { apiClient, type AdminAnalyticsOverviewResponse, type AdminKpiTrend } from '@/lib/api-client'
 import { ActivityAreaChart, FeatureUsageBars } from '@/components/analytics/MetricCharts'
-import AdminActivityFeed from '@/components/admin/AdminActivityFeed'
-import AdminAiLatencyRetry from '@/components/admin/AdminAiLatencyRetry'
-import AdminCompileLatency from '@/components/admin/AdminCompileLatency'
-import AdminCompileErrors from '@/components/admin/AdminCompileErrors'
-import AdminOperations from '@/components/admin/AdminOperations'
-import AdminConsentAnalytics from '@/components/admin/AdminConsentAnalytics'
-import AdminPathAnalysis from '@/components/admin/AdminPathAnalysis'
-import AdminPostHogInsights from '@/components/admin/AdminPostHogInsights'
+
 import { analyticsDashboardLinks, analyticsReplayTriageLinks } from '@/lib/analytics/posthog'
 
 const RANGES = [
@@ -438,12 +431,6 @@ export default function AdminAnalytics({
         </div>
       )}
 
-      <AdminOperations />
-
-      <AdminConsentAnalytics days={days} />
-
-      <AdminPathAnalysis days={days} />
-
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <KpiCard label="Total users" value={formatNumber(system.total_users)} detail={`${formatNumber(system.new_users)} new in period`} trend={trendMap.get('total_users')} />
         <KpiCard
@@ -480,14 +467,6 @@ export default function AdminAnalytics({
 
       <OperationsStrip data={operations} />
 
-      <AdminPostHogInsights days={days} />
-
-      <AdminCompileLatency days={days} />
-
-      <AdminAiLatencyRetry days={days} />
-
-      <AdminCompileErrors days={days} />
-
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="rounded-[var(--radius-lg)] border border-line bg-surface p-5">
           <h3 className="text-sm font-semibold text-fg">Product events per day</h3>
@@ -515,8 +494,6 @@ export default function AdminAnalytics({
           </div>
         </div>
       </div>
-
-      <AdminActivityFeed />
 
       <RecentEvents events={data.recent_events} />
 

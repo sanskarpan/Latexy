@@ -16,6 +16,14 @@ import { useAccountRole } from '@/hooks/useAccountRole'
 import { JobQueue } from '@/components/JobQueue'
 import AdminPlanCatalog from '@/components/admin/AdminPlanCatalog'
 import AdminAnalytics from '@/components/admin/AdminAnalytics'
+import AdminActivityFeed from '@/components/admin/AdminActivityFeed'
+import AdminAiLatencyRetry from '@/components/admin/AdminAiLatencyRetry'
+import AdminCompileLatency from '@/components/admin/AdminCompileLatency'
+import AdminCompileErrors from '@/components/admin/AdminCompileErrors'
+import AdminOperations from '@/components/admin/AdminOperations'
+import AdminConsentAnalytics from '@/components/admin/AdminConsentAnalytics'
+import AdminPathAnalysis from '@/components/admin/AdminPathAnalysis'
+import AdminPostHogInsights from '@/components/admin/AdminPostHogInsights'
 import AdminQualityTriage from '@/components/admin/AdminQualityTriage'
 import AdminErrorFeed from '@/components/admin/AdminErrorFeed'
 import AdminAccessReview from '@/components/admin/AdminAccessReview'
@@ -1172,13 +1180,32 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
             />
             <AdminAtsScoreDistribution />
             <AdminDocumentComplexity />
+            <AdminOperations />
+            <AdminConsentAnalytics days={analyticsDays} />
+            <AdminPathAnalysis days={analyticsDays} />
+            <AdminPostHogInsights days={analyticsDays} />
+            <AdminCompileLatency days={analyticsDays} />
+            <AdminAiLatencyRetry days={analyticsDays} />
+            <AdminCompileErrors days={analyticsDays} />
+            <AdminActivityFeed />
           </div>
         )}
         {tab === 'operations' && <AdminIncidentTimeline />}
         {tab === 'operations' && (
-          <div className="mt-6">
+          <div className="mt-6 space-y-6">
             <AdminArtifactLifecycle />
             <AdminRetentionControls />
+            {canAdmin && (
+              <section>
+                <div className="mb-4">
+                  <p className="text-[10px] uppercase tracking-[0.25em] text-fg-3">System</p>
+                  <h2 className="mt-1 text-xl font-semibold text-fg">Job Queue</h2>
+                </div>
+                <div id="admin-job-queue" className="rounded-[var(--radius-lg)] border border-line bg-surface p-5">
+                  <JobQueue maxJobs={50} showFilters showSearch />
+                </div>
+              </section>
+            )}
           </div>
         )}
         {tab === 'product' && (
@@ -1242,17 +1269,6 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
         {tab === 'views' && <AdminSavedViews onApply={applySavedView} />}
       </div>
 
-      {canAdmin && (
-        <div className="mt-12">
-          <div className="mb-6">
-            <p className="text-[10px] uppercase tracking-[0.25em] text-fg-3">System</p>
-            <h2 className="mt-1 text-xl font-semibold text-fg">Job Queue</h2>
-          </div>
-          <div id="admin-job-queue" className="rounded-[var(--radius-lg)] border border-line bg-surface p-5">
-            <JobQueue maxJobs={50} showFilters showSearch />
-          </div>
-        </div>
-      )}
     </div>
   )
 }
