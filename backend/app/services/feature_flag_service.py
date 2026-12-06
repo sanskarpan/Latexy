@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 # In-memory cache: key → (enabled: bool, expires_at: float)
 _cache: Dict[str, Tuple[bool, float]] = {}
+_sync_cache: Dict[str, Tuple[bool, float]] = {}
 _CACHE_TTL = 60  # seconds
 
 # Process-local synchronous Redis for flag reads from FastAPI helpers. Creating
@@ -175,6 +176,7 @@ class FeatureFlagService:
         # Clear local cache immediately. When the caller defers the DB commit
         # for an audit write, the route calls sync_flag_cache after committing.
         _cache.pop(key, None)
+        _sync_cache.pop(key, None)
         if commit:
             await self._push_to_redis(key, enabled)
 
@@ -183,6 +185,7 @@ class FeatureFlagService:
     async def sync_flag_cache(self, key: str, enabled: bool) -> None:
         """Publish a committed operational flag to Redis workers."""
         _cache.pop(key, None)
+        _sync_cache.pop(key, None)
         await self._push_to_redis(key, enabled)
 
     # ---------------------------------------------------------------- #
@@ -212,7 +215,7 @@ class FeatureFlagService:
         now = time.monotonic()
         cacheable = key != "billing"
         if cacheable:
-            cached = _cache.get(key)
+            cached = _sync_cache.get(key)
             if cached and cached[1] > now:
                 return cached[0]
 
@@ -227,7 +230,7 @@ class FeatureFlagService:
         if not worker_unavailable:
             enabled = True if val is None else val == "1"
             if cacheable:
-                _cache[key] = (enabled, now + _CACHE_TTL)
+                _sync_cache[key] = (enabled, now + _CACHE_TTL)
             return enabled
 
         # 2. Shared process-local client (FastAPI / non-worker context)
@@ -239,7 +242,7 @@ class FeatureFlagService:
             return True  # fail open
         enabled = True if val is None else val == "1"
         if cacheable:
-            _cache[key] = (enabled, now + _CACHE_TTL)
+            _sync_cache[key] = (enabled, now + _CACHE_TTL)
         return enabled
 
     async def _push_to_redis(self, key: str, enabled: bool) -> None:
