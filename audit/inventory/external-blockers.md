@@ -45,3 +45,41 @@ blocked. The 18 rows above still need explicit approval (and, for the public
 fetch/ATS/DNS rows, public fixtures) before they can be exercised; the 5 local
 billing rows and 2 signed Dodo webhook rows are test-environment work, not
 production evidence.
+
+## Browser evidence added (2026-12-06)
+
+The T3 Code preview browser is attached and signed in with the owner account.
+Read-only Resend dashboard evidence:
+
+- `latexy.xyz` is `Verified` (added 2026-11-20), Resend Forge `Ready`, provider
+  GoDaddy, sending region Tokyo. DKIM `resend._domainkey` and the `send` /
+  `rsend` SPF CNAMEs are `Verified`; DMARC is `v=DMARC1; p=quarantine`.
+- Webhook `https://sanskarpandey2004--latexy-backend-fastapi-app.modal.run/webhooks/resend`
+  is `Enabled`. The `Latexy Production` key is sending-only. Suppressions list
+  is empty and no inbound email has been received.
+- 7-day Resend view: 5 `latexy.xyz` sends, 2 delivered, 3 bounced, 1 complaint.
+  Every message is synthetic audit/E2E traffic (`delivered@resend.dev`,
+  `bounced@resend.dev`, `complained@resend.dev`, `example.test`, `latexy.dev`),
+  not a customer. The >98% real-traffic criterion in #2300 therefore remains
+  unmet; the synthetic rows are not production evidence of deliverability.
+- Live Better Auth verification and reset both delivered end-to-end to
+  `sanskarpandey2004+latexy2300a@gmail.com`: verification ID
+  `01a24b6a-a6a9-7e37-b7ca-757cb1ccbb18`, reset ID
+  `01a24b6a-f982-7e18-83cf-07a666367025`, both `Delivered` 2026-12-06 18:23.
+  The verification link reached `/verify-email?verified=1`; the reset POST
+  returned `{"status":true}`.
+- Privacy delivery: a Gmail message to `privacy@latexy.xyz` was sent at 17:23
+  local. The ImprovMX console (signed in as the same Gmail owner) shows the
+  alias forwards to `sanskarpandey2004@gmail.com`, and the domain log records
+  `2.0.0 Email queued for forwarding` at 17:23:52 followed by
+  `2.0.0 OK ... gsmtp` from `mail2.mxpn1.infra.improvmx.com` to
+  `gmail-smtp-in.l.google.com` at 17:23:54. The forwarded copy is absent from
+  this Gmail, including spam and trash, because the sender and forwarding
+  destination are the same mailbox and Gmail de-duplicates the loop; treat the
+  provider log as one-way delivery evidence, not as inbox proof. Two-way reply
+  proof for #1732 remains blocked: ImprovMX SMTP sending is paid-plan only and
+  no `privacy@latexy.xyz` send-as identity is configured.
+
+The Resend dashboard does not unblock rows that need a signed Svix event, a
+real recipient inbox under our control, or provider-side authorization. Those
+rows keep their `blocked` disposition in `http-disposition.csv`.
