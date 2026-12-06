@@ -29,12 +29,23 @@ from app.core.engine_capacity import capacity_options, compile_pool_options
 # Do both when the container starts, before Modal delivers the first input,
 # instead of inside queue_wait. The flag is set on latex_image; local/deploy
 # imports skip the warm-up.
+_worker_runtime_ready = False
 if os.environ.get("LATEXY_COMPILE_WORKER") == "1":
     import app.workers.latex_worker  # noqa: F401  (startup import)
     from app.core.config import settings as _startup_settings
     from app.core.worker_runtime import prepare_worker_runtime as _prepare_worker_runtime
 
     _prepare_worker_runtime(_startup_settings.RESUME_SEMANTIC_ENGINE_ENABLED is True)
+    try:
+        from app.workers.event_publisher import initialize_worker_redis as _startup_init_redis
+
+        _startup_init_redis(
+            _startup_settings.REDIS_URL,
+            password=_startup_settings.REDIS_PASSWORD or None,
+        )
+        _worker_runtime_ready = True
+    except Exception:
+        _worker_runtime_ready = False
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -492,9 +503,11 @@ def _init_worker_redis(job_id: str | None = None) -> None:
     from app.workers.event_publisher import initialize_worker_redis
 
     prepare_worker_logging()
-    # Run before .apply installs the task lifecycle/budget. Imports are memoized;
-    # scoped clients and durable owner/epoch checks remain per invocation.
-    prepare_worker_runtime(settings.RESUME_SEMANTIC_ENGINE_ENABLED is True)
+    # Run before .apply installs the task lifecycle/budget. When the container
+    # already prepared this at startup, skip the repeat; scoped clients and
+    # durable owner/epoch checks remain per invocation.
+    if not _worker_runtime_ready:
+        prepare_worker_runtime(settings.RESUME_SEMANTIC_ENGINE_ENABLED is True)
     initialize_worker_redis(settings.REDIS_URL, password=settings.REDIS_PASSWORD or None)
     if job_id:
         try:
