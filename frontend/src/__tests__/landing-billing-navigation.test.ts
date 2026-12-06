@@ -38,7 +38,7 @@ async function renderNavigation(billing: boolean | undefined) {
     onMenuToggle: () => undefined,
     mobileNavigation: null,
   })
-  const footer = LandingFooter({ year: 2026 })
+  const footer = LandingFooter()
   const hrefs = (tree: unknown) => nodes(tree)
     .filter(node => node.type === 'link')
     .map(node => node.props.href)

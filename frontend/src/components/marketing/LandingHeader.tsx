@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { BrandLogo } from '@/components/brand/BrandLogo'
 import ModeToggle from '@/components/theme/ModeToggle'
+import ContrastToggle from '@/components/theme/ContrastToggle'
 import CapabilityGate from '@/components/CapabilityGate'
 import { useFeatureFlags } from '@/contexts/FeatureFlagsContext'
 import type { ReactNode, RefObject } from 'react'
@@ -43,11 +44,9 @@ export default function LandingHeader({
                 {billing && <Link href="/pricing">Pricing</Link>}
             </nav>
             <div className="pf-header-actions">
+                <ContrastToggle className="pf-header-control pf-contrast-control" />
                 <ModeToggle className="pf-header-control" />
-                <Link
-                    className="pf-header-link"
-                    href={signedIn ? '/dashboard' : '/login'}
-                >
+                <Link className="pf-header-link" href={signedIn ? '/dashboard' : '/login'}>
                     {signedIn ? 'Dashboard' : 'Sign in'}
                 </Link>
                 <div className="pf-header-cta">

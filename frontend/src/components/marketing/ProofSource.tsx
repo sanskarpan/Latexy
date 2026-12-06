@@ -3,17 +3,17 @@
 import { useEffect, useState } from 'react'
 
 const engines = {
-    'pdfLaTeX': {
+    pdfLaTeX: {
         command: 'pdflatex main.tex',
-        log: 'This is pdfTeX, Version 3.141592653. Output written on alex-morgan.pdf (1 page, 48 KB).',
+        log: 'Sample pdfLaTeX log. This preview is not a live compile; the studio reports the real engine, page count, output size and errors.',
     },
-    'XeLaTeX': {
+    XeLaTeX: {
         command: 'xelatex main.tex',
-        log: 'This is XeTeX, Version 3.141592653. Output written on alex-morgan.pdf (1 page, 48 KB).',
+        log: 'Sample XeLaTeX log. This preview is not a live compile; the studio reports the real engine, page count, output size and errors.',
     },
-    'LuaLaTeX': {
+    LuaLaTeX: {
         command: 'lualatex main.tex',
-        log: 'This is LuaHBTeX, Version 1.18.0. Output written on alex-morgan.pdf (1 page, 48 KB).',
+        log: 'Sample LuaLaTeX log. This preview is not a live compile; the studio reports the real engine, page count, output size and errors.',
     },
 } as const
 
@@ -21,15 +21,19 @@ type Engine = keyof typeof engines
 
 const sourceLines = [
     '\\documentclass[11pt]{article}',
-    '\\usepackage{latexy}',
-    '',
-    '\\name{Alex Morgan}',
-    '\\role{Product Designer}',
-    '\\contact{London, UK · alex@example.com}',
+    '\\usepackage[margin=0.75in]{geometry}',
+    '\\usepackage[T1]{fontenc}',
+    '\\usepackage{lmodern}',
     '',
     '\\begin{document}',
-    '\\section{Experience}',
-    '\\entry{Product Designer}{Nova Systems}{2022--Present}',
+    '\\begin{center}',
+    '  {\\LARGE Alex Rivera}\\\\',
+    '  Product Designer\\\\',
+    '  London, UK · alex@example.com',
+    '\\end{center}',
+    '',
+    '\\section*{Experience}',
+    '\\textbf{Product Designer}, Nova Systems \\hfill 2022--Present',
     '\\begin{itemize}',
     '  \\item Led the onboarding redesign',
     '        from research to delivery.',
@@ -37,10 +41,13 @@ const sourceLines = [
     '        with research and engineering.',
     '  \\item Owned the design system and',
     '        component library.',
+    '  \\item Partnered with engineering on',
+    '        accessible web and mobile features.',
     '\\end{itemize}',
-    '\\section{Skills}',
-    '  Product strategy · interaction',
-    '  design · research · systems',
+    '',
+    '\\section*{Skills}',
+    '  Product strategy · interaction design',
+    '  · research · design systems',
     '\\end{document}',
 ]
 
@@ -82,14 +89,18 @@ export default function ProofSource() {
     const current = engines[engine]
 
     return (
-        <section className="pf-section pf-source" id="source-to-pdf" aria-labelledby="source-heading">
+        <section
+            className="pf-section pf-source"
+            id="source-to-pdf"
+            aria-labelledby="source-heading"
+        >
             <div className="pf-wrap pf-split">
                 <div className="pf-section-copy pf-reveal">
                     <p className="pf-eyebrow">05 / The source</p>
                     <h2 id="source-heading">
-                        Typeset,
+                        Typeset from source,
                         <br />
-                        <em>not templated.</em>
+                        <em>not a screenshot.</em>
                     </h2>
                     <p className="pf-deck">
                         Under the editor is a real LaTeX document. Keep the source portable, or let
@@ -112,7 +123,7 @@ export default function ProofSource() {
                             <i />
                             <i />
                         </div>
-                        <p>alex-morgan / build</p>
+                        <p>alex-rivera / build</p>
                         <label className="pf-engine">
                             <span>Engine</span>
                             <select
@@ -132,7 +143,7 @@ export default function ProofSource() {
                     <div className="pf-ide-grid">
                         <div className="pf-ide-pane">
                             <div className="pf-pane-head">
-                                <span>main.tex</span>
+                                <span>alex-rivera.tex</span>
                                 <span>source</span>
                             </div>
                             <pre aria-label="Illustrative LaTeX source" tabIndex={0}>
@@ -153,7 +164,7 @@ export default function ProofSource() {
 
                         <div className="pf-ide-pane pf-output-pane">
                             <div className="pf-pane-head">
-                                <span>alex-morgan.pdf</span>
+                                <span>alex-rivera.pdf</span>
                                 <span>1 page</span>
                             </div>
                             <div className="pf-pdf-wrap">
@@ -162,11 +173,9 @@ export default function ProofSource() {
                                     aria-label="Illustrative compiled PDF preview"
                                 >
                                     <header>
-                                        <strong>Alex Morgan</strong>
+                                        <strong>Alex Rivera</strong>
                                         <span>Product Designer</span>
-                                        <small>
-                                            London, UK · alex@example.com
-                                        </small>
+                                        <small>London, UK · alex@example.com</small>
                                     </header>
                                     <p className="pf-pdf-label">Experience</p>
                                     <p className="pf-pdf-entry">
@@ -181,9 +190,7 @@ export default function ProofSource() {
                                         <li>
                                             Led the onboarding redesign from research to delivery.
                                         </li>
-                                        <li>
-                                            Owned the design system and component library.
-                                        </li>
+                                        <li>Owned the design system and component library.</li>
                                     </ul>
                                     <p className="pf-pdf-label">Skills</p>
                                     <p>

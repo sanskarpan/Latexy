@@ -12,7 +12,7 @@
     --pf-surface-2: #ddd5c4;
     --pf-text: #171910;
     --pf-muted: #545548;
-    --pf-faint: #626356;
+    --pf-faint: #565749;
     --pf-rule: rgba(23, 25, 16, 0.18);
     --pf-rule-strong: rgba(23, 25, 16, 0.42);
     --pf-paper: #fffdf7;
@@ -28,11 +28,9 @@
     --pf-blue: #3156a3;
     --pf-focus: #1f4bd8;
     --pf-shadow: 0 34px 80px -48px rgba(30, 26, 16, 0.55);
-    --pf-display: var(--font-proof-display), 'Iowan Old Style', 'Palatino Linotype',
-        Georgia, serif;
+    --pf-display: var(--font-proof-display), 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
     --pf-sans: var(--font-geist-sans), 'Helvetica Neue', Arial, sans-serif;
-    --pf-mono: var(--font-jetbrains), 'SFMono-Regular', Consolas, 'Liberation Mono',
-        monospace;
+    --pf-mono: var(--font-jetbrains), 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
     color: var(--pf-text);
     font-family: var(--pf-sans);
     font-optical-sizing: auto;
@@ -202,7 +200,9 @@ body:has(.pf-page) {
     text-decoration: underline;
     text-decoration-color: var(--pf-rule-strong);
     text-underline-offset: 5px;
-    transition: text-decoration-color 180ms ease, color 180ms ease;
+    transition:
+        text-decoration-color 180ms ease,
+        color 180ms ease;
 }
 
 .pf-text-link:hover {
@@ -320,14 +320,16 @@ body:has(.pf-page) {
     border-radius: 999px;
     background: var(--pf-lime);
     color: var(--pf-lime-ink) !important;
-    box-shadow: none;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pf-lime-ink) 28%, transparent);
     font-family: var(--pf-mono);
     font-size: 12px;
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
     white-space: nowrap;
-    transition: transform 160ms ease, filter 160ms ease;
+    transition:
+        transform 160ms ease,
+        filter 160ms ease;
 }
 
 .pf-header-cta a[data-marketing-action]:hover,
@@ -465,8 +467,7 @@ body:has(.pf-page) {
     text-transform: uppercase;
 }
 
-.pf-mobile-nav .lp-menu-appearance > button,
-.pf-mobile-nav .lp-sound-toggle {
+.pf-mobile-nav .lp-menu-appearance > button {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -481,10 +482,6 @@ body:has(.pf-page) {
     font-size: 12px;
     text-align: left;
     cursor: pointer;
-}
-
-.pf-mobile-nav .lp-sound-toggle span span {
-    color: var(--pf-faint);
 }
 
 /* ----------------------------------------------------------------------- hero */
@@ -667,7 +664,9 @@ body:has(.pf-page) {
     text-transform: uppercase;
     color: var(--pf-muted) !important;
     text-decoration: none;
-    transition: color 160ms ease, border-color 160ms ease;
+    transition:
+        color 160ms ease,
+        border-color 160ms ease;
 }
 
 .pf-hero-index a span {
@@ -850,7 +849,9 @@ body:has(.pf-page) {
     letter-spacing: 0.08em;
     text-transform: uppercase;
     cursor: pointer;
-    transition: background 160ms ease, color 160ms ease;
+    transition:
+        background 160ms ease,
+        color 160ms ease;
 }
 
 .pf-view-switch button[aria-pressed='true'] {
@@ -930,12 +931,21 @@ body:has(.pf-page) {
     color: var(--pf-accent-text);
 }
 
+.pf-desk-keywords-note {
+    margin: 0 0 0 auto;
+    font-family: var(--pf-mono);
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--pf-faint);
+}
+
 .pf-replay {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    min-height: 32px;
-    padding: 0 8px;
+    min-height: 38px;
+    padding: 0 10px;
     border: 1px solid var(--pf-rule);
     border-radius: 4px;
     background: transparent;
@@ -945,7 +955,9 @@ body:has(.pf-page) {
     letter-spacing: 0.06em;
     text-transform: uppercase;
     cursor: pointer;
-    transition: border-color 160ms ease, color 160ms ease;
+    transition:
+        border-color 160ms ease,
+        color 160ms ease;
 }
 
 .pf-replay:hover {
@@ -1138,7 +1150,9 @@ body:has(.pf-page) {
     background: var(--pf-paper);
     color: var(--pf-paper-ink);
     box-shadow: 0 26px 52px -30px rgba(0, 0, 0, 0.65);
-    transition: background 240ms ease, color 240ms ease;
+    transition:
+        background 240ms ease,
+        color 240ms ease;
 }
 
 .pf-paper::before {
@@ -1170,7 +1184,8 @@ body:has(.pf-page) {
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 6px 8px 5px;
+    min-width: 94px;
+    padding: 6px 10px 5px;
     transform: rotate(2.4deg);
     border: 1px solid rgba(18, 20, 14, 0.28);
     background: var(--pf-lime);
@@ -1203,7 +1218,6 @@ body:has(.pf-page) {
 }
 
 .pf-paper-head {
-    padding-right: 72px;
     padding-bottom: 12px;
     border-bottom: 1px solid var(--pf-paper-rule);
 }
@@ -1675,7 +1689,9 @@ body:has(.pf-page) {
     color: var(--pf-muted);
     text-align: left;
     cursor: pointer;
-    transition: border-color 160ms ease, background 160ms ease;
+    transition:
+        border-color 160ms ease,
+        background 160ms ease;
 }
 
 .pf-target-chip strong {
@@ -1695,8 +1711,9 @@ body:has(.pf-page) {
 }
 
 .pf-target-chip[aria-pressed='true'] {
-    border-color: var(--pf-lime);
-    background: color-mix(in srgb, var(--pf-lime) 12%, transparent);
+    border-color: var(--pf-accent-text);
+    box-shadow: inset 0 0 0 1px var(--pf-accent-text);
+    background: color-mix(in srgb, var(--pf-lime) 16%, transparent);
 }
 
 .pf-target-chip[aria-pressed='true'] strong {
@@ -1727,12 +1744,15 @@ body:has(.pf-page) {
     letter-spacing: 0.07em;
     text-transform: uppercase;
     cursor: pointer;
-    transition: background 160ms ease, color 160ms ease;
+    transition:
+        background 160ms ease,
+        color 160ms ease;
 }
 
 .pf-variant button[aria-pressed='true'] {
     background: var(--pf-lime);
     color: var(--pf-lime-ink);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pf-lime-ink) 24%, transparent);
 }
 
 .pf-desk-score {
@@ -1893,7 +1913,9 @@ body:has(.pf-page) {
     height: 1px;
     margin: 18px 0 24px;
     background: var(--pf-red);
-    transition: width 240ms ease, background 240ms ease;
+    transition:
+        width 240ms ease,
+        background 240ms ease;
 }
 
 .pf-step h3 {
@@ -1917,7 +1939,9 @@ body:has(.pf-page) {
     margin-top: auto;
     padding-top: 20px;
     color: var(--pf-faint);
-    transition: transform 200ms ease, color 200ms ease;
+    transition:
+        transform 200ms ease,
+        color 200ms ease;
 }
 
 .pf-step-tick {
@@ -2055,7 +2079,9 @@ body:has(.pf-page) {
     border-left: 1px solid transparent;
     font-size: 12px;
     line-height: 1.55;
-    transition: background 200ms ease, border-color 200ms ease;
+    transition:
+        background 200ms ease,
+        border-color 200ms ease;
 }
 
 .pf-galley li::before {
@@ -2169,7 +2195,9 @@ body:has(.pf-page) {
     letter-spacing: 0.06em;
     text-transform: uppercase;
     cursor: pointer;
-    transition: filter 160ms ease, border-color 160ms ease;
+    transition:
+        filter 160ms ease,
+        border-color 160ms ease;
 }
 
 .pf-button-primary {
@@ -2791,7 +2819,7 @@ body:has(.pf-page) {
 
 .pf-ledger-head {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 96px 72px;
+    grid-template-columns: minmax(0, 1fr) 96px 92px;
     gap: 12px;
     padding: 7px 15px;
     border-bottom: 1px solid var(--pf-rule);
@@ -2814,7 +2842,7 @@ body:has(.pf-page) {
 
 .pf-ledger-board li {
     display: grid;
-    grid-template-columns: 26px minmax(0, 1fr) 96px 72px 58px;
+    grid-template-columns: 26px minmax(0, 1fr) 96px 92px 58px;
     align-items: center;
     gap: 10px;
     padding: 13px 15px;
@@ -2956,7 +2984,9 @@ body:has(.pf-page) {
     flex: 0 0 auto;
     margin-top: 1px;
     color: var(--pf-faint);
-    transition: transform 180ms ease, color 180ms ease;
+    transition:
+        transform 180ms ease,
+        color 180ms ease;
 }
 
 .pf-faq-list details[open] .pf-faq-icon {
@@ -3100,7 +3130,7 @@ body:has(.pf-page) {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    min-height: 40px;
+    min-height: 44px;
     font-size: 12.5px;
     color: var(--pf-muted) !important;
     text-decoration: none;
@@ -3141,6 +3171,9 @@ body:has(.pf-page) {
 
 .pf-footer-row a,
 .pf-footer-row button {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
     color: var(--pf-faint) !important;
     text-decoration: none;
 }
@@ -3195,8 +3228,13 @@ body:has(.pf-page) {
     .pf-review-tabs button,
     .pf-button,
     .pf-target-chip,
+    .pf-replay,
     .pf-engine select {
         min-height: 44px;
+    }
+
+    .pf-replay {
+        min-width: 44px;
     }
 }
 
@@ -3229,9 +3267,25 @@ body:has(.pf-page) {
     }
 }
 
+@media (min-width: 1021px) and (max-width: 1180px) {
+    .pf-desk-stage {
+        grid-template-columns: 62px minmax(0, 1fr);
+    }
+
+    .pf-rail-right {
+        display: none;
+    }
+}
+
 @media (min-width: 1021px) {
     .pf-menu-trigger,
     .pf-mobile-nav {
+        display: none;
+    }
+}
+
+@media (max-width: 1020px) {
+    .pf-header .pf-contrast-control {
         display: none;
     }
 }
@@ -3364,7 +3418,7 @@ body:has(.pf-page) {
     }
 
     .pf-ledger-board li {
-        grid-template-columns: 26px minmax(0, 1fr) 84px 66px;
+        grid-template-columns: 26px minmax(0, 1fr) 84px 92px;
     }
 
     .pf-ledger-board li small {
@@ -3372,7 +3426,7 @@ body:has(.pf-page) {
     }
 
     .pf-ledger-head {
-        grid-template-columns: minmax(0, 1fr) 84px 66px;
+        grid-template-columns: minmax(0, 1fr) 84px 92px;
     }
 }
 
@@ -3420,10 +3474,6 @@ body:has(.pf-page) {
         max-width: 540px;
         min-height: 0;
         padding: 28px 24px 40px;
-    }
-
-    .pf-paper-head {
-        padding-right: 66px;
     }
 
     .pf-paper li {
@@ -3549,7 +3599,7 @@ body:has(.pf-page) {
     }
 
     .pf-ledger-board li {
-        grid-template-columns: 26px minmax(0, 1fr) 66px;
+        grid-template-columns: 26px minmax(0, 1fr) 92px;
     }
 
     .pf-ledger-version {
@@ -3663,10 +3713,6 @@ body:has(.pf-page) {
 
     .pf-paper {
         padding: 24px 18px 38px;
-    }
-
-    .pf-paper-head {
-        padding-right: 58px;
     }
 
     .pf-paper-head h2 {

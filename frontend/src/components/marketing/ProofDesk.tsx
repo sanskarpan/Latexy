@@ -20,7 +20,7 @@ const roles = [
         company: 'Vercel',
         title: 'Design Systems Lead',
         short: 'Systems lead',
-        line: 'Maintained the design system and accessible component library.',
+        line: 'Built the accessible component library used across product surfaces.',
         keywords: ['design systems', 'accessibility', 'components'],
         score: 84,
     },
@@ -194,37 +194,48 @@ export default function ProofDesk() {
 
     const sourceLines = [
         '\\documentclass[11pt]{article}',
-        '\\usepackage{latexy}',
-        '',
-        '\\name{Alex Morgan}',
-        '\\role{Product Designer}',
-        '\\contact{London, UK · alex@example.com}',
+        '\\usepackage[margin=0.75in]{geometry}',
+        '\\usepackage[T1]{fontenc}',
+        '\\usepackage{lmodern}',
         '',
         '\\begin{document}',
-        '\\section{Experience}',
-        '\\entry{Product Designer}{Nova Systems}{2022--Present}',
+        '\\begin{center}',
+        '  {\\LARGE Alex Rivera}\\\\',
+        '  Product Designer\\\\',
+        '  London, UK · alex@example.com',
+        '\\end{center}',
+        '',
+        '\\section*{Experience}',
+        '\\textbf{Product Designer}, Nova Systems \\hfill 2022--Present',
         '\\begin{itemize}',
         '  \\item Led the onboarding redesign',
         '        from research to delivery.',
         `  \\item ${activeLine}`,
         '  \\item Owned the design system',
         '        and component library.',
+        '  \\item Partnered with engineering on',
+        '        accessible web and mobile features.',
         '\\end{itemize}',
         '',
-        '\\section{Skills}',
-        '  Product strategy · interaction',
-        '  design · research · systems',
+        '\\section*{Skills}',
+        '  Product strategy · interaction design',
+        '  · research · design systems',
         '\\end{document}',
     ]
 
     const parsedLines = [
-        { kind: 'name', text: 'Alex Morgan' },
+        { kind: 'name', text: 'Alex Rivera' },
         { kind: 'role', text: 'Product Designer' },
         { kind: 'contact', text: 'London, UK · alex@example.com' },
         { kind: 'section', text: 'EXPERIENCE' },
         { kind: 'entry', text: 'Product Designer — Nova Systems · 2022—Present' },
         { kind: 'bullet', text: 'Led the onboarding redesign from research to delivery.' },
         { kind: 'bullet', text: activeLine },
+        { kind: 'bullet', text: 'Owned the design system and component library.' },
+        {
+            kind: 'bullet',
+            text: 'Partnered with engineering on accessible web and mobile features.',
+        },
         { kind: 'section', text: 'SKILLS' },
         {
             kind: 'skills',
@@ -233,7 +244,7 @@ export default function ProofDesk() {
     ]
 
     const file =
-        view === 'pdf' ? 'alex-morgan.pdf' : view === 'tex' ? 'alex-morgan.tex' : 'ats-parse.txt'
+        view === 'pdf' ? 'alex-rivera.pdf' : view === 'tex' ? 'alex-rivera.tex' : 'ats-parse.txt'
 
     return (
         <div
@@ -246,11 +257,6 @@ export default function ProofDesk() {
             data-sequence={sequence}
         >
             <div className="pf-desk-bar">
-                <div className="pf-desk-lights" aria-hidden="true">
-                    <i />
-                    <i />
-                    <i />
-                </div>
                 <p className="pf-desk-file">
                     <span className="pf-desk-file-mark" aria-hidden="true" />
                     {file}
@@ -283,18 +289,14 @@ export default function ProofDesk() {
 
             <div className="pf-desk-job">
                 <span className="pf-desk-job-label">Tailoring for</span>
-                <div
-                    className="pf-target-chips"
-                    role="group"
-                    aria-label="Choose a target role"
-                >
+                <div className="pf-target-chips" role="group" aria-label="Choose a target role">
                     {roles.map((item, index) => (
                         <button
                             type="button"
                             key={item.id}
                             className="pf-target-chip"
                             disabled={!interactive}
-                            aria-pressed={roleIndex === index}
+                            aria-pressed={variant === 'tailored' && roleIndex === index}
                             aria-label={`${item.title} at ${item.company}`}
                             title={`${item.title} · ${item.company}`}
                             onClick={() => chooseRole(index)}
@@ -304,11 +306,15 @@ export default function ProofDesk() {
                         </button>
                     ))}
                 </div>
-                <ul className="pf-desk-keywords" aria-label="Sample matched keywords">
-                    {keywords.map(keyword => (
-                        <li key={keyword}>{keyword}</li>
-                    ))}
-                </ul>
+                {variant === 'tailored' ? (
+                    <ul className="pf-desk-keywords" aria-label="Sample matched keywords">
+                        {keywords.map(keyword => (
+                            <li key={keyword}>{keyword}</li>
+                        ))}
+                    </ul>
+                ) : (
+                    <p className="pf-desk-keywords-note">Base version · no target role</p>
+                )}
                 <button
                     type="button"
                     className="pf-replay"
@@ -327,46 +333,27 @@ export default function ProofDesk() {
                 <aside className="pf-rail pf-rail-left" aria-hidden="true">
                     <span className="pf-rail-kicker">Proof</span>
                     <strong className="pf-rail-folio">No. 01</strong>
-                    <span className="pf-rail-vertical">Alex Morgan / 2026</span>
+                    <span className="pf-rail-vertical">Alex Rivera / sample</span>
                     <span className="pf-rail-mark">+</span>
                 </aside>
 
                 <div className="pf-paper-wrap">
-                    <div className="pf-sheet-stack" aria-hidden="true">
-                        <div className="pf-sheet pf-sheet-general">
-                            <span>General</span>
-                        </div>
-                        <div className="pf-sheet pf-sheet-vercel">
-                            <span>Vercel</span>
-                        </div>
-                    </div>
-                    <span className="pf-paper-crop pf-paper-crop-tl" aria-hidden="true">
-                        +
-                    </span>
-                    <span className="pf-paper-crop pf-paper-crop-br" aria-hidden="true">
-                        +
-                    </span>
-
                     {view === 'pdf' && (
                         <article
                             className="pf-paper"
                             data-variant={variant}
                             aria-label={
                                 variant === 'tailored'
-                                    ? 'Illustrative tailored résumé proof for Alex Morgan, with one revised line'
-                                    : 'Illustrative general résumé proof for Alex Morgan'
+                                    ? 'Illustrative tailored résumé proof for Alex Rivera, with one revised line'
+                                    : 'Illustrative general résumé proof for Alex Rivera'
                             }
                         >
-                            <div className="pf-score-stamp" aria-hidden="true">
-                                <strong>{displayScore}</strong>
-                                <span>sample match</span>
-                            </div>
                             <header className="pf-paper-head">
-                                <h2>Alex Morgan</h2>
+                                <h2>Alex Rivera</h2>
                                 <p className="pf-paper-role">Product Designer</p>
                                 <p className="pf-paper-contact">
                                     London, UK <span aria-hidden="true">·</span> alex@example.com{' '}
-                                    <span aria-hidden="true">·</span> alexmorgan.design
+                                    <span aria-hidden="true">·</span> alexrivera.example
                                 </p>
                             </header>
                             <section className="pf-paper-section">
@@ -410,7 +397,9 @@ export default function ProofDesk() {
                                 </p>
                             </section>
                             <p className="pf-paper-foot" aria-hidden="true">
-                                {variant === 'general' ? 'General version' : `Tailored · ${role.company}`}
+                                {variant === 'general'
+                                    ? 'General version'
+                                    : `Tailored · ${role.company}`}
                             </p>
                         </article>
                     )}
@@ -421,7 +410,7 @@ export default function ProofDesk() {
                             aria-label="Illustrative LaTeX source for the sample résumé"
                         >
                             <div className="pf-source-head">
-                                <span>main.tex</span>
+                                <span>alex-rivera.tex</span>
                                 <span>UTF-8 · lualatex</span>
                             </div>
                             <pre aria-label="LaTeX source" tabIndex={0}>
@@ -445,8 +434,8 @@ export default function ProofDesk() {
                                 </code>
                             </pre>
                             <div className="pf-source-foot" aria-hidden="true">
-                                <span>compiled · sample</span>
-                                <span>0 errors</span>
+                                <span>sample source</span>
+                                <span>not a live compile</span>
                             </div>
                         </article>
                     )}
@@ -458,9 +447,7 @@ export default function ProofDesk() {
                         >
                             <div className="pf-ats-head">
                                 <span>ats-parse.txt</span>
-                                <span>
-                                    {score} match · sample
-                                </span>
+                                <span>{score} match · sample</span>
                             </div>
                             <ol className="pf-ats-lines">
                                 {parsedLines.map((line, index) => (
@@ -482,13 +469,14 @@ export default function ProofDesk() {
                                 ))}
                             </div>
                             <p className="pf-ats-note">
-                                Reading order checked. Sample parse only; results vary by system.
+                                Text layer present. Reading order not verified. Sample parse only;
+                                results vary by system.
                             </p>
                         </article>
                     )}
                 </div>
 
-                <aside className="pf-rail pf-rail-right" aria-hidden="true">
+                <aside className="pf-rail pf-rail-right">
                     <div className="pf-rail-note">
                         <span>01 / Edit</span>
                         <p>
@@ -499,7 +487,7 @@ export default function ProofDesk() {
                     </div>
                     <div className="pf-rail-note">
                         <span>02 / Parse</span>
-                        <p>Text layer present. Reading order checked.</p>
+                        <p>Text layer present. Reading order not verified.</p>
                     </div>
                     <div className="pf-rail-note pf-rail-note-muted">
                         <span>03 / Keep</span>

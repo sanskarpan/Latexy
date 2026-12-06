@@ -21,13 +21,13 @@ describe('Proof landing public HTML', () => {
         }
 
         const desk = renderToStaticMarkup(createElement(ProofDesk))
-        expect(desk).toContain('Alex Morgan')
+        expect(desk).toContain('Alex Rivera')
         expect(desk).toContain('Designed the checkout flow with research and engineering.')
         expect(desk).toContain('Worked with engineering to ship the checkout flow.')
         expect(desk).toContain('pf-paper-old')
         expect(desk).toContain('aria-label="Replay the tailoring proof"')
         expect(desk).toContain(
-            'aria-label="Illustrative tailored résumé proof for Alex Morgan, with one revised line"'
+            'aria-label="Illustrative tailored résumé proof for Alex Rivera, with one revised line"'
         )
         expect(desk).toContain('role="status"')
         expect(desk).toContain('Illustrative sample. ATS feedback is guidance')
@@ -51,14 +51,12 @@ describe('Proof landing public HTML', () => {
     it('renders two versions from the same experience and no invented outcomes', () => {
         const versions = renderToStaticMarkup(createElement(ProofVersions))
         expect(versions).toContain('aria-label="Illustrative general résumé version"')
-        expect(versions).toContain(
-            'aria-label="Illustrative résumé version tailored for Linear"'
-        )
+        expect(versions).toContain('aria-label="Illustrative résumé version tailored for Linear"')
         expect(versions).toContain('Illustrative versions. Your history stays yours.')
         expect(versions.match(/<article/g)).toHaveLength(2)
 
         const ledger = renderToStaticMarkup(createElement(ProofLedger))
-        expect(ledger).toContain('Illustrative workspace.')
+        expect(ledger).toContain('Fictional workspace and companies.')
         expect(ledger).toContain('No outcome is promised by the stage labels.')
         expect(ledger).not.toMatch(/\d+%|guarantee|callback/i)
     })

@@ -345,12 +345,22 @@ test('landing proof sheet produces desktop and phone evidence in both themes', a
     expect(errors).toEqual([])
 })
 
-test('landing appearance keeps contrast inside the keyboard accessible menu', async ({ page }) => {
+test('landing appearance keeps contrast reachable at every width', async ({ page }) => {
     await page.goto('/', { waitUntil: 'networkidle' })
     for (const width of [390, 1280]) {
         await page.setViewportSize({ width, height: 900 })
         await expect(page.getByRole('button', { name: 'Toggle light or dark mode' })).toHaveCount(1)
-        await expect(page.getByRole('button', { name: /Turn .* high contrast mode/ })).toHaveCount(0)
+        const headerContrast = page.locator('.pf-header-actions > button').first()
+        if (width > 1020) {
+            await expect(headerContrast).toHaveAccessibleName(/Turn on high contrast mode/)
+            await headerContrast.click()
+            await expect(page.locator('html')).toHaveAttribute('data-contrast', 'high')
+            await expect(headerContrast).toHaveAccessibleName(/Turn off high contrast mode/)
+            await headerContrast.click()
+            await expect(page.locator('html')).toHaveAttribute('data-contrast', 'normal')
+            continue
+        }
+        await expect(headerContrast).toBeHidden()
         const trigger = page.getByRole('button', { name: 'Open navigation menu' })
         const openMenu = async () => {
             await trigger.click()
@@ -368,7 +378,6 @@ test('landing appearance keeps contrast inside the keyboard accessible menu', as
         await expect(page.locator('html')).toHaveAttribute('data-contrast', 'high')
         await page.keyboard.press('Escape')
         await expect(trigger).toBeFocused()
-        await expect(page.getByRole('button', { name: /Turn .* high contrast mode/ })).toHaveCount(0)
         await openMenu()
         await page.getByRole('button', { name: 'Turn off high contrast mode' }).click()
         await expect(page.locator('html')).toHaveAttribute('data-contrast', 'normal')
@@ -376,71 +385,21 @@ test('landing appearance keeps contrast inside the keyboard accessible menu', as
     }
 })
 
-test('landing glass controls keep sound opt-in and preserve layout selection', async ({ page }, testInfo) => {
+test('landing keeps interface sound out of the product', async ({ page }) => {
     const mediaRequests: string[] = []
-    page.on('request', request => { if (request.resourceType() === 'media') mediaRequests.push(request.url()) })
-    await page.addInitScript(() => {
-        const scope = window as typeof window & { landingAudioCreates: number; landingAudioCloses: number }
-        scope.landingAudioCreates = 0
-        scope.landingAudioCloses = 0
-        const NativeAudioContext = window.AudioContext
-        if (NativeAudioContext) {
-            window.AudioContext = class extends NativeAudioContext {
-                constructor(options?: AudioContextOptions) {
-                    super(options)
-                    scope.landingAudioCreates++
-                }
-                close() { scope.landingAudioCloses++; return super.close() }
-            }
-        }
+    page.on('request', request => {
+        if (request.resourceType() === 'media') mediaRequests.push(request.url())
     })
     await page.goto('/', { waitUntil: 'networkidle' })
-    const audioCounts = () => page.evaluate(() => {
-        const scope = window as typeof window & { landingAudioCreates: number; landingAudioCloses: number }
-        return { created: scope.landingAudioCreates, closed: scope.landingAudioCloses }
-    })
-    const menu = page.locator('#landing-navigation')
-    const openPreferences = async () => {
-        await page.getByRole('button', { name: 'Open navigation menu' }).click()
-        // Height animation changes the scroll container's scrollTop even when
-        // a child briefly looks stable. Wait for the visible, settled panel
-        // before clicking its controls, not just for the button to exist.
-        await expect(menu).toHaveCSS('opacity', '1')
-        await expect(menu).toHaveAttribute('style', /height:\s*auto/)
-    }
     await page.locator('#resume-feedback').scrollIntoViewIfNeeded()
-    expect((await audioCounts()).created).toBe(0)
     await expect(page.getByRole('button', { name: 'Interface sounds', exact: true })).toHaveCount(0)
-    await openPreferences()
-    const sound = page.getByRole('button', { name: 'Interface sounds', exact: true })
-    await expect(sound).toHaveAttribute('aria-pressed', 'false')
-    await sound.click()
-    await expect(sound).toHaveAttribute('aria-pressed', 'true')
-    await expect.poll(async () => (await audioCounts()).created).toBe(1)
-    await testInfo.attach('landing-glass-menu', { body: await page.screenshot(), contentType: 'image/png' })
-    const soundBox = await sound.boundingBox()
-    expect(soundBox?.height).toBeLessThanOrEqual(52)
-    await page.keyboard.press('Escape')
-    await page.getByRole('button', { name: 'Toggle light or dark mode', exact: true }).click()
-    await openPreferences()
-    await expect(sound).toHaveAttribute('aria-pressed', 'true')
-    await testInfo.attach('landing-glass-menu-dark', { body: await page.screenshot(), contentType: 'image/png' })
-    await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'LaTeX', exact: true }).click()
     await expect(
         page.getByTestId('proof-desk').getByRole('article', { name: /LaTeX source/ })
     ).toBeVisible()
     await page.getByRole('button', { name: 'PDF', exact: true }).click()
-    expect((await audioCounts()).created).toBe(1)
-    await openPreferences()
-    await sound.click()
-    await expect(sound).toHaveAttribute('aria-pressed', 'false')
-    await expect.poll(async () => (await audioCounts()).closed).toBe(1)
-    await page.getByRole('button', { name: 'Turn on high contrast mode' }).click()
-    await expect(page.locator('html')).toHaveAttribute('data-contrast', 'high')
-    await expect.poll(() => page.locator('.pf-header').evaluate(element => getComputedStyle(element).backdropFilter)).toBe('none')
     expect(mediaRequests).toEqual([])
-    await page.keyboard.press('Escape')
+    expect(await page.evaluate(() => localStorage.getItem('latexy:landing-sound'))).toBeNull()
 })
 
 test('landing pricing navigation follows the billing feature flag', async ({ page }, testInfo) => {
@@ -482,7 +441,7 @@ test('landing proof preserves a real selectable document and every tailored stat
     const desk = page.getByTestId('proof-desk')
     const paper = desk.locator('.pf-paper')
     await expect(desk.locator('img, canvas')).toHaveCount(0)
-    await expect(paper.getByRole('heading', { name: 'Alex Morgan' })).toBeVisible()
+    await expect(paper.getByRole('heading', { name: 'Alex Rivera' })).toBeVisible()
     await expect(desk.getByRole('button', { name: 'PDF', exact: true })).toHaveAttribute(
         'aria-pressed',
         'true'
@@ -492,6 +451,10 @@ test('landing proof preserves a real selectable document and every tailored stat
     await desk.getByRole('button', { name: 'General', exact: true }).click()
     await expect(desk.getByTestId('proof-score')).toHaveText('62')
     await expect(paper).toContainText('Worked with engineering to ship the checkout flow.')
+    await expect(desk.locator('.pf-desk-keywords')).toHaveCount(0)
+    await expect(desk.locator('.pf-desk-keywords-note')).toContainText('Base version')
+    for (const chip of await desk.locator('.pf-target-chip').all())
+        await expect(chip).toHaveAttribute('aria-pressed', 'false')
     await desk.getByRole('button', { name: 'Tailored', exact: true }).click()
     await expect(paper).toContainText('Designed the checkout flow with research and engineering.')
 
@@ -505,7 +468,7 @@ test('landing proof preserves a real selectable document and every tailored stat
 
     await desk.getByRole('button', { name: 'Design Systems Lead at Vercel' }).click()
     await expect(desk.getByTestId('proof-score')).toHaveText('84')
-    await expect(paper).toContainText('Maintained the design system and accessible component library.')
+    await expect(paper).toContainText('Built the accessible component library used across product surfaces.')
     await desk.getByRole('button', { name: 'UX Researcher at Stripe' }).click()
     await expect(desk.getByTestId('proof-score')).toHaveText('89')
 
@@ -559,7 +522,7 @@ test('landing review and version controls align focus, content and selection', a
     )
     await expect(versions.getByRole('status')).toContainText('Vercel')
     await page.locator('#source-to-pdf').getByLabel('Engine').selectOption('XeLaTeX')
-    await expect(page.locator('#source-to-pdf .pf-log')).toContainText('XeTeX')
+    await expect(page.locator('#source-to-pdf .pf-log')).toContainText('XeLaTeX')
 })
 
 test('landing sends native proof content and matching FAQ data in the HTML response', async ({ request }) => {
@@ -569,9 +532,9 @@ test('landing sends native proof content and matching FAQ data in the HTML respo
     expect(html).toContain('<h1 id="landing-title"')
     expect(html).toContain('Your experience')
     expect(html).toContain(
-        'aria-label="Illustrative tailored résumé proof for Alex Morgan, with one revised line"'
+        'aria-label="Illustrative tailored résumé proof for Alex Rivera, with one revised line"'
     )
-    expect(html).toContain('alex-morgan.pdf')
+    expect(html).toContain('alex-rivera.pdf')
     expect(html).toContain('Designed the checkout flow with research and engineering.')
     const scripts = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
     const faq = scripts.map(match => JSON.parse(match[1])).find(schema => schema['@type'] === 'FAQPage')
@@ -582,7 +545,7 @@ test('landing sends native proof content and matching FAQ data in the HTML respo
     }
 })
 
-test('landing keeps a public entry point when capabilities are unavailable', async ({ page }) => {
+test('landing keeps the primary CTA when capabilities are unavailable', async ({ page }) => {
     const { backendOrigin } = qualityOrigins()
     await page.route(
         url => url.origin === backendOrigin && url.pathname === '/config/entitlements',
@@ -590,7 +553,12 @@ test('landing keeps a public entry point when capabilities are unavailable', asy
     )
     await page.goto('/', { waitUntil: 'networkidle' })
     const hero = page.locator('.pf-hero-actions')
-    await expect(hero.locator('[data-marketing-action="primary"]')).toHaveCount(0)
+    await expect(hero.locator('[data-marketing-action="primary"]')).toBeVisible()
+    await expect(hero.locator('[data-marketing-action="primary"]')).toHaveAttribute(
+        'href',
+        '/try?mode=visual'
+    )
+    await expect(hero.locator('[data-marketing-status]')).toHaveCount(0)
     await expect(hero.getByRole('link', { name: 'Inspect the sample' })).toBeVisible()
     await expect(hero.getByRole('link', { name: 'Inspect the sample' })).toHaveAttribute(
         'href',

@@ -64,7 +64,7 @@ for (const mode of ['dark', 'light']) {
                 const desk = page.getByTestId('proof-desk')
                 await expect(desk).toBeVisible()
                 const paper = desk.locator('.pf-paper')
-                await expect(paper.getByRole('heading', { name: 'Alex Morgan' })).toBeVisible()
+                await expect(paper.getByRole('heading', { name: 'Alex Rivera' })).toBeVisible()
                 await expect(desk.getByTestId('proof-score')).toHaveText('87')
                 await expect(
                     desk.getByRole('button', { name: 'Senior Product Designer at Linear' })
@@ -91,7 +91,7 @@ for (const mode of ['dark', 'light']) {
                     .getByRole('button', { name: 'Design Systems Lead at Vercel' })
                     .click()
                 await expect(desk.getByTestId('proof-score')).toHaveText('84')
-                await expect(paper).toContainText('Maintained the design system and accessible')
+                await expect(paper).toContainText('Built the accessible component library')
                 await desk.getByRole('button', { name: 'UX Researcher at Stripe' }).click()
                 await expect(desk.getByTestId('proof-score')).toHaveText('89')
 
@@ -121,19 +121,24 @@ for (const mode of ['dark', 'light']) {
 
                 const source = page.locator('#source-to-pdf')
                 await source.getByLabel('Engine').selectOption('XeLaTeX')
-                await expect(source.locator('.pf-log')).toContainText('XeTeX')
+                await expect(source.locator('.pf-log')).toContainText('XeLaTeX')
 
                 const question = page.locator('.pf-faq summary').first()
                 await question.click()
                 await expect(page.locator('.pf-faq details').first()).toHaveAttribute('open', '')
 
-                const menu = page.locator('.pf-menu-trigger')
-                await menu.click()
-                await expect(menu).toHaveAttribute('aria-expanded', 'true')
-                await expect(page.locator('#landing-navigation')).toBeVisible()
-                await page.keyboard.press('Escape')
-                await expect(menu).toHaveAttribute('aria-expanded', 'false')
-                await expect(menu).toBeFocused()
+                if (width <= 1020) {
+                    const menu = page.locator('.pf-menu-trigger')
+                    await menu.click()
+                    await expect(menu).toHaveAttribute('aria-expanded', 'true')
+                    await expect(page.locator('#landing-navigation')).toBeVisible()
+                    await page.keyboard.press('Escape')
+                    await expect(menu).toHaveAttribute('aria-expanded', 'false')
+                    await expect(menu).toBeFocused()
+                } else {
+                    await expect(page.locator('.pf-menu-trigger')).toBeHidden()
+                    await expect(page.locator('.pf-contrast-control')).toBeVisible()
+                }
 
                 expect(
                     await page.evaluate(
@@ -223,7 +228,7 @@ test('proof replay shows the revision and retargets the sample', async ({ page }
     await expect(desk.getByTestId('proof-score')).toHaveText('84')
     await expect(desk.locator('.pf-desk-keywords')).toContainText('design systems')
     await expect(desk.locator('.pf-paper-changed')).toContainText(
-        'Maintained the design system and accessible component library.'
+        'Built the accessible component library used across product surfaces.'
     )
 })
 
@@ -292,7 +297,7 @@ test('proof landing server HTML keeps the sample readable and controls disabled 
     const page = await context.newPage()
     await page.goto(qualityOrigins().appOrigin, { waitUntil: 'load' })
     const desk = page.getByTestId('proof-desk')
-    await expect(desk.locator('.pf-paper')).toContainText('Alex Morgan')
+    await expect(desk.locator('.pf-paper')).toContainText('Alex Rivera')
     await expect(desk.locator('.pf-paper')).toContainText(
         'Designed the checkout flow with research and engineering.'
     )

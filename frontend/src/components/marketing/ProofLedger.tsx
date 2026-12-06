@@ -3,28 +3,28 @@ import { IconArrowUpRight } from '@tabler/icons-react'
 
 const rows = [
     {
-        company: 'Linear',
+        company: 'Northwind',
         role: 'Senior Product Designer',
         version: 'Tailored v3',
         stage: 'Interview',
         tone: 'live',
-        updated: 'Today',
+        updated: 'Sample day 1',
     },
     {
-        company: 'Vercel',
+        company: 'Meridian',
         role: 'Design Systems Lead',
         version: 'Tailored v2',
         stage: 'Applied',
         tone: 'sent',
-        updated: '2 days ago',
+        updated: 'Sample day 2',
     },
     {
-        company: 'Stripe',
+        company: 'Halcyon',
         role: 'UX Researcher',
         version: 'Tailored v1',
         stage: 'Saved',
         tone: 'draft',
-        updated: 'Last week',
+        updated: 'Sample day 3',
     },
 ] as const
 
@@ -48,7 +48,8 @@ export default function ProofLedger() {
                         <IconArrowUpRight size={16} aria-hidden="true" />
                     </Link>
                     <p className="pf-fineprint">
-                        Illustrative workspace. No outcome is promised by the stage labels.
+                        Fictional workspace and companies. No outcome is promised by the stage
+                        labels.
                     </p>
                 </div>
 
@@ -64,7 +65,10 @@ export default function ProofLedger() {
                     </div>
                     <ol>
                         {rows.map(row => (
-                            <li key={row.company}>
+                            <li
+                                key={row.company}
+                                aria-label={`${row.company}, ${row.role}, ${row.version}, ${row.stage}, updated ${row.updated}`}
+                            >
                                 <span className="pf-ledger-mark" aria-hidden="true">
                                     {row.company.slice(0, 1)}
                                 </span>

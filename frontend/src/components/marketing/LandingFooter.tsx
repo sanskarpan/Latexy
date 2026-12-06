@@ -10,7 +10,7 @@ import { proofFonts } from './proof-fonts'
 import { mailtoHref, SUPPORT_EMAIL } from '@/lib/contact'
 import PrivacyChoicesButton from '@/components/analytics/PrivacyChoicesButton'
 
-export default function LandingFooter({ year }: { year: number }) {
+export default function LandingFooter() {
     const { billing } = useFeatureFlags()
     return (
         <footer className={`pf-footer ${proofFonts}`}>
@@ -33,11 +33,6 @@ export default function LandingFooter({ year }: { year: number }) {
                         Guided fields or LaTeX source. Review, tailor, compile. Your words stay
                         yours.
                     </p>
-                    <div className="pf-closing-meta" aria-hidden="true">
-                        <span>Proof · 01</span>
-                        <span>Typeset, not templated</span>
-                        <span>Latexy / 2026</span>
-                    </div>
                 </section>
 
                 <div className="pf-footer-directory">
@@ -79,7 +74,7 @@ export default function LandingFooter({ year }: { year: number }) {
                 </div>
 
                 <div className="pf-footer-row">
-                    <p>© {year} Latexy. All rights reserved.</p>
+                    <p>© Latexy. All rights reserved.</p>
                     <nav aria-label="Legal navigation">
                         <Link href="/privacy">Privacy</Link>
                         <Link href="/terms">Terms</Link>

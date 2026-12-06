@@ -30,7 +30,7 @@ const versions: Version[] = [
             'Checkout work moves first, with your contribution and the collaboration in one line.',
         tuned: '1 line reworded · 1 line moved',
         changed: [0],
-        moved: [],
+        moved: [1],
         lines: [
             'Designed the checkout flow with research and engineering.',
             'Led the onboarding redesign from research to delivery.',
@@ -62,7 +62,7 @@ const versions: Version[] = [
             'Research language comes forward, and the onboarding story leads with the work of understanding.',
         tuned: '1 line reworded · 2 lines moved',
         changed: [0],
-        moved: [2],
+        moved: [2, 3],
         lines: [
             'Led research for the onboarding redesign, from interviews to delivery.',
             'Designed the checkout flow with research and engineering.',
@@ -135,9 +135,7 @@ export default function ProofVersions() {
                         ))}
                     </div>
 
-                    <p className="pf-fineprint">
-                        Illustrative versions. Your history stays yours.
-                    </p>
+                    <p className="pf-fineprint">Illustrative versions. Your history stays yours.</p>
                 </div>
 
                 <div className="pf-version-stage pf-reveal">
@@ -162,7 +160,7 @@ export default function ProofVersions() {
                                 aria-label="Illustrative general résumé version"
                             >
                                 <header>
-                                    <strong>Alex Morgan</strong>
+                                    <strong>Alex Rivera</strong>
                                     <span>Product Designer</span>
                                 </header>
                                 <p className="pf-mini-label">Experience</p>
@@ -179,9 +177,7 @@ export default function ProofVersions() {
 
                         <figure className="pf-mini pf-mini-tailored">
                             <figcaption>
-                                <span>
-                                    Tailored · {version.company}
-                                </span>
+                                <span>Tailored · {version.company}</span>
                                 <small>{version.title}</small>
                             </figcaption>
                             <article
@@ -189,7 +185,7 @@ export default function ProofVersions() {
                                 aria-label={`Illustrative résumé version tailored for ${version.company}`}
                             >
                                 <header>
-                                    <strong>Alex Morgan</strong>
+                                    <strong>Alex Rivera</strong>
                                     <span>Product Designer</span>
                                 </header>
                                 <p className="pf-mini-label">Experience</p>

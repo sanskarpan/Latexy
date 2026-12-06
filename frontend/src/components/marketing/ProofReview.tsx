@@ -57,7 +57,7 @@ export default function ProofReview() {
         return (
             <article className="pf-galley" aria-label="Illustrative résumé excerpt">
                 <header>
-                    <h3>Alex Morgan</h3>
+                    <h3>Alex Rivera</h3>
                     <p>Product Designer · Nova Systems</p>
                 </header>
                 <p className="pf-galley-label">Experience</p>

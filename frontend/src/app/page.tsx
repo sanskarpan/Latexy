@@ -7,7 +7,6 @@ import ProofReview from '@/components/marketing/ProofReview'
 import ProofVersions from '@/components/marketing/ProofVersions'
 import ProofSource from '@/components/marketing/ProofSource'
 import ProofLedger from '@/components/marketing/ProofLedger'
-import LandingMotion from '@/components/marketing/LandingMotion'
 import { MarketingCTA } from '@/components/marketing/MarketingSections'
 import { proofFonts } from '@/components/marketing/proof-fonts'
 import { siteUrl } from '@/lib/site-url'
@@ -84,7 +83,6 @@ export default function LandingPage() {
 
     return (
         <div className={`pf-page ${proofFonts}`}>
-            <LandingMotion />
             <script
                 type="application/ld+json"
                 dangerouslySetInnerHTML={{
@@ -119,71 +117,25 @@ export default function LandingPage() {
                             </Link>
                         </div>
                         <p className="pf-hero-note pf-reveal">
-                            Illustrative sample. No invented experience, and no promised
-                            interviews.
+                            Illustrative sample with a fictional person and roles. Your experience
+                            stays yours.
                         </p>
                         <ul className="pf-hero-meta pf-reveal">
                             <li>LaTeX underneath</li>
                             <li>PDF output</li>
                             <li>Every change shown</li>
                         </ul>
-                        <nav className="pf-hero-index" aria-label="On this page">
-                            <p>In this edition</p>
-                            <ol>
-                                <li>
-                                    <a href="#workflow">
-                                        <span>02</span> The passes
-                                    </a>
-                                </li>
-                                <li>
-                                    <a href="#resume-feedback">
-                                        <span>03</span> The margin
-                                    </a>
-                                </li>
-                                <li>
-                                    <a href="#tailor-application">
-                                        <span>04</span> The versions
-                                    </a>
-                                </li>
-                                <li>
-                                    <a href="#source-to-pdf">
-                                        <span>05</span> The source
-                                    </a>
-                                </li>
-                                <li>
-                                    <a href="#tracker">
-                                        <span>06</span> The trail
-                                    </a>
-                                </li>
-                                <li>
-                                    <a href="#landing-faq">
-                                        <span>07</span> Questions
-                                    </a>
-                                </li>
-                            </ol>
-                        </nav>
                     </div>
 
                     <div className="pf-hero-desk pf-reveal" id="proof-desk">
                         <ProofDesk />
                         <p className="pf-desk-caption">
-                            Proof 01 <span aria-hidden="true">·</span> Alex Morgan{' '}
+                            Proof 01 <span aria-hidden="true">·</span> Alex Rivera{' '}
                             <span aria-hidden="true">·</span> illustrative sample
                         </p>
                     </div>
                 </div>
             </section>
-
-            <div className="pf-ticker">
-                <p className="pf-ticker-track">
-                    <span>LaTeX typeset</span>
-                    <span>ATS preview</span>
-                    <span>Versioned</span>
-                    <span>Line review</span>
-                    <span>Tailored</span>
-                    <span>Source you keep</span>
-                </p>
-            </div>
 
             <ProofWorkflow />
             <ProofReview />
