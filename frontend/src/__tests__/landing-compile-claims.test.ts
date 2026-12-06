@@ -38,11 +38,9 @@ describe('homepage compile claims', () => {
         expect(entrySource).toContain("can('b10')")
         expect(entrySource).toContain("can('c01')")
         expect(footerSource).toContain('<MarketingCTA />')
-        expect(pricingSource).toContain(
-            '<CapabilityGate feature="a09"><CapabilityGate feature="b01"><CapabilityGate feature="c01">'
-        )
-        expect(pricingSource).toContain('<CapabilityGate feature="i01">')
-        expect(pricingSource).toContain('href="/billing"')
+        expect(pricingSource).not.toContain('CapabilityGate')
+        expect(pricingSource).toContain("href: '/try?mode=visual'")
+        expect(pricingSource).toContain("href: '/billing'")
         expect(platformSource).toContain('href="/#landing-title"')
         expect(platformSource).toContain('Explore the sample')
         expect(platformSource).not.toContain('Open the sample and see how it feels.')
