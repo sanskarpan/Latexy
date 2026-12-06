@@ -14,6 +14,7 @@ On update: write DB → set Redis key → clear in-memory cache.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from typing import Dict, Tuple
 
@@ -29,8 +30,61 @@ logger = logging.getLogger(__name__)
 _cache: Dict[str, Tuple[bool, float]] = {}
 _CACHE_TTL = 60  # seconds
 
+# Process-local synchronous Redis for flag reads from FastAPI helpers. Creating
+# a connection per read cost ~2-3 s across get_task_priority/get_compile_timeout
+# on the dispatch path; reuse one bounded client and keep the 60 s flag cache.
+_sync_redis = None
+_sync_redis_lock = threading.Lock()
+_sync_redis_checked_at = 0.0
+_SYNC_REDIS_HEALTH_SECONDS = 60.0
+
 REDIS_KEY_PREFIX = "latexy:feature_flags:"
 OPERATIONAL_FLAGS = frozenset({"trial_limits", "deep_analysis_trial", "compile_timeouts", "task_priority", "billing", "upgrade_ctas"})
+
+
+def _get_sync_redis():
+    """Return one process-local Redis client for synchronous flag reads."""
+    global _sync_redis, _sync_redis_checked_at
+
+    with _sync_redis_lock:
+        now = time.monotonic()
+        if _sync_redis is not None and now - _sync_redis_checked_at < _SYNC_REDIS_HEALTH_SECONDS:
+            return _sync_redis
+        if _sync_redis is not None:
+            try:
+                _sync_redis.ping()
+            except Exception:
+                try:
+                    _sync_redis.close()
+                except Exception:
+                    pass
+                _sync_redis = None
+        if _sync_redis is None:
+            import redis as _redis
+
+            from ..core.config import settings
+
+            _sync_redis = _redis.from_url(
+                settings.REDIS_URL,
+                decode_responses=True,
+                socket_connect_timeout=1,
+                socket_timeout=1,
+                max_connections=2,
+            )
+            _sync_redis.ping()
+        _sync_redis_checked_at = now
+        return _sync_redis
+
+
+def _reset_sync_redis() -> None:
+    global _sync_redis
+    with _sync_redis_lock:
+        if _sync_redis is not None:
+            try:
+                _sync_redis.close()
+            except Exception:
+                pass
+        _sync_redis = None
 
 
 class FeatureFlagService:
@@ -155,39 +209,38 @@ class FeatureFlagService:
         if key not in OPERATIONAL_FLAGS:
             return False
         redis_key = f"{REDIS_KEY_PREFIX}{key}"
+        now = time.monotonic()
+        cacheable = key != "billing"
+        if cacheable:
+            cached = _cache.get(key)
+            if cached and cached[1] > now:
+                return cached[0]
 
         # 1. Worker-local client (Celery context)
+        worker_unavailable = False
         try:
             from ..workers.event_publisher import get_worker_redis
-            r = get_worker_redis()
-            val = r.get(redis_key)
-            if val is None:
-                return True
-            return val == "1"
+
+            val = get_worker_redis().get(redis_key)
         except Exception:
-            pass
+            worker_unavailable = True
+        if not worker_unavailable:
+            enabled = True if val is None else val == "1"
+            if cacheable:
+                _cache[key] = (enabled, now + _CACHE_TTL)
+            return enabled
 
-        # 2. Direct sync connection (FastAPI / non-worker context)
-        r = None
+        # 2. Shared process-local client (FastAPI / non-worker context)
         try:
-            import redis as _redis
-
-            from ..core.config import settings
-            r = _redis.from_url(settings.REDIS_URL, decode_responses=True,
-                                socket_connect_timeout=1, socket_timeout=1)
-            val = r.get(redis_key)
-            if val is None:
-                return True
-            return val == "1"
+            val = _get_sync_redis().get(redis_key)
         except Exception as exc:
+            _reset_sync_redis()
             logger.debug("sync_get_flag Redis error", extra={"error_type": type(exc).__name__})
             return True  # fail open
-        finally:
-            if r is not None:
-                try:
-                    r.close()
-                except Exception as exc:
-                    logger.debug("sync_get_flag Redis close error", extra={"error_type": type(exc).__name__})
+        enabled = True if val is None else val == "1"
+        if cacheable:
+            _cache[key] = (enabled, now + _CACHE_TTL)
+        return enabled
 
     async def _push_to_redis(self, key: str, enabled: bool) -> None:
         """Write flag value to Redis (async, best-effort)."""
