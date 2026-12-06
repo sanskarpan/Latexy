@@ -55,14 +55,11 @@ describe('shared plan catalog', () => {
     expect(apiAllowance(entry)).toBe('Unavailable')
   })
 
-  it('reads the same API and card for public pricing and billing', () => {
-    const publicSource = readFileSync(new URL('../components/billing/PublicPlanCatalog.tsx', import.meta.url), 'utf8')
+  it('keeps the live catalog and PricingCard on billing', () => {
     const billingSource = readFileSync(new URL('../app/billing/page.tsx', import.meta.url), 'utf8')
-    for (const source of [publicSource, billingSource]) {
-      expect(source).toContain('apiClient.getSubscriptionPlans()')
-      expect(source).toContain('catalogPlansForPeriod(plans,')
-      expect(source).toContain('<PricingCard')
-    }
+    expect(billingSource).toContain('apiClient.getSubscriptionPlans()')
+    expect(billingSource).toContain('catalogPlansForPeriod(plans,')
+    expect(billingSource).toContain('<PricingCard')
   })
 
   it('only exposes permitted catalog edits and passes the current version', () => {

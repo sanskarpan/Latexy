@@ -30,8 +30,8 @@ describe('admin control room surfaces', () => {
     expect(page).toContain("tab === 'audit' && (")
     expect(page).toContain('<AdminAudit />')
     expect(page).toContain('<AdminChangeHistory />')
-    expect(analytics).toContain("import AdminOperations from '@/components/admin/AdminOperations'")
-    expect(analytics).toContain('<AdminOperations />')
+    expect(page).toContain("import AdminOperations from '@/components/admin/AdminOperations'")
+    expect(page).toContain('<AdminOperations />')
     expect(analytics).toContain('kpi_trends')
     expect(analytics).toContain('vs prior period')
     expect(analytics).toContain('Sparkline')
@@ -126,8 +126,8 @@ describe('admin control room surfaces', () => {
   })
 
   it('shows compile latency percentiles by dimension with sparse and slowest markers', () => {
-    expect(analytics).toContain("import AdminCompileLatency from '@/components/admin/AdminCompileLatency'")
-    expect(analytics).toContain('<AdminCompileLatency days={days} />')
+    expect(page).toContain("import AdminCompileLatency from '@/components/admin/AdminCompileLatency'")
+    expect(page).toContain('<AdminCompileLatency days={analyticsDays} />')
     expect(apiClient).toContain('/admin/analytics/compile-latency')
     expect(apiClient).toContain('AdminCompileLatencyResponse')
     expect(apiClient).toContain('p50_seconds')

@@ -114,7 +114,7 @@ const upgradeSection: AdminPathAnalysisSection = {
 }
 
 describe('admin path analysis', () => {
-    const analytics = read('../components/admin/AdminAnalytics.tsx')
+    const adminPage = read('../app/admin/page.tsx')
     const component = read('../components/admin/AdminPathAnalysis.tsx')
     const apiClient = read('../lib/api-client.ts')
     const service = read('../../../backend/app/services/path_analysis_service.py')
@@ -122,10 +122,10 @@ describe('admin path analysis', () => {
     const tracker = read('../components/analytics/LandingPageviewTracker.tsx')
 
     it('mounts the path view in the Analytics tab with both exports', () => {
-        expect(analytics).toContain(
+        expect(adminPage).toContain(
             "import AdminPathAnalysis from '@/components/admin/AdminPathAnalysis'",
         )
-        expect(analytics).toContain('<AdminPathAnalysis days={days} />')
+        expect(adminPage).toContain('<AdminPathAnalysis days={analyticsDays} />')
         expect(component).toContain('getAdminPathAnalysis')
         expect(component).toContain('downloadAdminPathAnalysisCsv')
         expect(component).toContain('Export CSV')

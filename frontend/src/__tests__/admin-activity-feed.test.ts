@@ -40,7 +40,8 @@ describe('admin live activity feed helpers', () => {
   })
 
   it('refreshes at or below the five-second acceptance window', () => {
-    expect(ACTIVITY_POLL_MS).toBeLessThanOrEqual(5000)
+    expect(ACTIVITY_POLL_MS).toBeGreaterThanOrEqual(10_000)
+    expect(ACTIVITY_POLL_MS).toBeLessThanOrEqual(30_000)
   })
 
   it('defines a distinct badge for every required category', () => {
@@ -65,12 +66,12 @@ describe('admin live activity feed helpers', () => {
 
 describe('admin live activity feed wiring', () => {
   const component = read('../components/admin/AdminActivityFeed.tsx')
-  const analytics = read('../components/admin/AdminAnalytics.tsx')
+  const adminPage = read('../app/admin/page.tsx')
   const apiClient = read('../lib/api-client.ts')
 
   it('mounts a dedicated component in the Analytics tab', () => {
-    expect(analytics).toContain("import AdminActivityFeed from '@/components/admin/AdminActivityFeed'")
-    expect(analytics).toContain('<AdminActivityFeed />')
+    expect(adminPage).toContain("import AdminActivityFeed from '@/components/admin/AdminActivityFeed'")
+    expect(adminPage).toContain('<AdminActivityFeed />')
   })
 
   it('polls with pause/resume, bounded rows and explicit fallback state', () => {

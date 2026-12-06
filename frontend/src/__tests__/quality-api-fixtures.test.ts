@@ -50,8 +50,8 @@ describe('quality browser API fixtures', () => {
     expect(QUALITY_PLANS.plans.pro.unavailable_reason).toBeTruthy()
     expect(QUALITY_PLANS.plans.pro.features.apiDailyLimit).toBe(100)
   })
-  it('preserves an h2 before public pricing cards with h3 plan names', () => {
-    const catalog = readFileSync(new URL('../components/billing/PublicPlanCatalog.tsx', import.meta.url), 'utf8')
-    expect(catalog).toMatch(/<h2[^>]*>Available plans<\/h2>[\s\S]*<PricingCard/)
+  it('preserves an h2 before the static public pricing cards', () => {
+    const pricing = readFileSync(new URL('../app/pricing/page.tsx', import.meta.url), 'utf8')
+    expect(pricing).toMatch(/<h2 className="sr-only">Plans<\/h2>[\s\S]*<Link/)
   })
 })

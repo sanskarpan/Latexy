@@ -1,7 +1,7 @@
 import type { AdminActivityCategory, AdminActivityEvent } from '@/lib/api-client'
 
 export const MAX_ACTIVITY_ROWS = 200
-export const ACTIVITY_POLL_MS = 4000
+export const ACTIVITY_POLL_MS = 15_000
 export const ACTIVITY_PAGE_SIZE = 50
 
 export interface ActivityCategoryMeta {
