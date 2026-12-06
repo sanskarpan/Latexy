@@ -23,23 +23,23 @@ describe('consent banner does not overlay interactive controls', () => {
   })
 })
 
-describe('pricing shows live catalog values without sign-in', () => {
+describe('pricing is static and always actionable', () => {
   const pricing = read('../app/pricing/page.tsx')
-  const tierPrice = read('../components/billing/PricingTierPrice.tsx')
-  const catalog = read('../components/billing/PublicPlanCatalog.tsx')
 
-  it('renders the same live plan catalog as billing', () => {
-    expect(pricing).toContain('<PublicPlanCatalog />')
-    expect(pricing).toContain('<PricingTierPrice planId={t.id} />')
-    expect(tierPrice).toContain('apiClient.getSubscriptionPlans()')
-    expect(catalog).toContain('apiClient.getSubscriptionPlans()')
-    expect(catalog).toContain('catalogPlansForPeriod(plans,')
+  it('renders checked-in prices without a live catalog request', () => {
+    expect(pricing).toContain("price: '₹299'")
+    expect(pricing).toContain("price: '₹599'")
+    expect(pricing).toContain("price: '₹199'")
+    expect(pricing).not.toContain('PublicPlanCatalog')
+    expect(pricing).not.toContain('PricingTierPrice')
+    expect(pricing).not.toContain('apiClient.getSubscriptionPlans')
   })
 
-  it('removes the sign-in-to-see-prices wall', () => {
-    expect(pricing).not.toContain('Sign in to see current prices')
-    expect(pricing).toContain('no need to sign in to compare plans')
-    expect(tierPrice).toContain('No sign-in required')
+  it('keeps every plan CTA visible instead of gating it on entitlements', () => {
+    expect(pricing).not.toContain('CapabilityGate')
+    expect(pricing).not.toContain('TierActionGate')
+    expect(pricing).toContain("href: '/try?mode=visual'")
+    expect(pricing).toContain("href: '/billing'")
   })
 })
 

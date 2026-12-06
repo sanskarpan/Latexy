@@ -113,20 +113,30 @@ function BillingPageContent() {
   commercialEnabledRef.current = commercialEnabled
 
   const [plans, setPlans] = useState<Record<string, PricingPlan>>({})
-  // One catalog request per mount/account scope. A late entitlement or backend
-  // readiness update may replay the effect; the cached promise keeps that from
-  // producing another `/subscription/plans` request. The explicit Retry button
-  // bypasses this cache.
+  const plansRef = useRef(plans)
+  plansRef.current = plans
+  // Entitlements contexts refresh every 30s. The catalog only needs to refetch
+  // when the effective grants actually change, not when the poll returns a new
+  // object with identical values.
+  const entitlementSignature = useMemo(
+    () => Object.keys(entitlementFeatures)
+      .sort()
+      .map((key) => `${key}:${entitlementFeatures[key] ? 1 : 0}`)
+      .join('|'),
+    [entitlementFeatures]
+  )
+  // One catalog request per mount/account/grant scope. A late backend readiness
+  // update may replay the effect; the cached promise prevents duplicate calls.
   const plansRequestRef = useRef<{
     owner: string
-    features: typeof entitlementFeatures
+    signature: string
     promise: ReturnType<typeof apiClient.getSubscriptionPlans>
   } | null>(null)
   const catalogOwner = `${sessionUser?.id ?? 'anonymous'}:${sessionToken ?? ''}`
-  const catalogScopeRef = useRef({ owner: catalogOwner, features: entitlementFeatures })
-  catalogScopeRef.current = { owner: catalogOwner, features: entitlementFeatures }
+  const catalogScopeRef = useRef({ owner: catalogOwner, signature: entitlementSignature })
+  catalogScopeRef.current = { owner: catalogOwner, signature: entitlementSignature }
   const [planScope, setPlanScope] = useState<typeof catalogScopeRef.current | null>(null)
-  const targetGrantsCurrent = entitlementsLoaded && planScope?.owner === catalogOwner && planScope.features === entitlementFeatures
+  const targetGrantsCurrent = entitlementsLoaded && planScope?.owner === catalogOwner && planScope.signature === entitlementSignature
   const targetPlansRef = useRef(plans)
   targetPlansRef.current = targetGrantsCurrent ? plans : {}
   const ownedPlansRef = useRef(plans)
@@ -205,11 +215,13 @@ function BillingPageContent() {
   // AuthSync (child effects run first) and could publish a null token.
 
   const fetchPlans = useCallback(async (force = false) => {
-    setLoading(true)
+    // Keep loaded cards visible while a background refresh runs; only the
+    // initial empty state gets a skeleton.
+    setLoading(Object.keys(plansRef.current).length === 0)
     setPlansError(null)
-    const scope = { owner: catalogOwner, features: entitlementFeatures }
+    const scope = { owner: catalogOwner, signature: entitlementSignature }
     const cached = plansRequestRef.current
-    const canReuse = !force && cached?.owner === scope.owner && cached.features === scope.features
+    const canReuse = !force && cached?.owner === scope.owner && cached.signature === scope.signature
     const promise = canReuse ? cached.promise : apiClient.getSubscriptionPlans()
     if (!canReuse) plansRequestRef.current = { ...scope, promise }
     const response = await promise
@@ -217,7 +229,7 @@ function BillingPageContent() {
       // Let a later mount or explicit action retry a failed automatic load.
       plansRequestRef.current = null
     }
-    if (catalogScopeRef.current.owner !== scope.owner || catalogScopeRef.current.features !== scope.features) return
+    if (catalogScopeRef.current.owner !== scope.owner || catalogScopeRef.current.signature !== scope.signature) return
     if (response.success && response.data) {
       setPlans(response.data.plans as Record<string, PricingPlan>)
       setPlanScope(scope)
@@ -226,12 +238,12 @@ function BillingPageContent() {
       // Keep any previously-loaded plans on screen (e.g. a transient 429 on a
       // background refresh) — only fall back to the empty-state card when we
       // have nothing to show at all.
-      setPlanScope(null)
+      if (Object.keys(plansRef.current).length === 0) setPlanScope(null)
       setPlansError(response.error || "Couldn't load pricing plans. Please try again.")
       toast.error(response.error || 'Failed to fetch plans')
     }
     setLoading(false)
-  }, [catalogOwner, entitlementFeatures])
+  }, [catalogOwner, entitlementSignature])
 
   useEffect(() => {
     fetchPlans()

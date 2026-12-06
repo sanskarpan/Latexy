@@ -54,6 +54,16 @@ function parsePlanFamily(data: { plan_family?: unknown; plan?: unknown } | null 
     : null
 }
 
+/** Reuse the previous features object when a poll returns identical grants. */
+function sameFeatureMap(
+  left: Record<string, boolean>,
+  right: Record<string, boolean>
+): boolean {
+  const leftKeys = Object.keys(left)
+  if (leftKeys.length !== Object.keys(right).length) return false
+  return leftKeys.every((key) => left[key] === right[key])
+}
+
 export function EntitlementsProvider({ children }: { children: ReactNode }) {
   const { data: session, isPending, error: sessionError, refetch: refetchSession } = useSession()
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
@@ -89,8 +99,23 @@ export function EntitlementsProvider({ children }: { children: ReactNode }) {
     // bounded freshness window. Explicit invalidation never preserves them.
     apiClient.getEntitlements(controller.signal).then((data) => {
       const features = parseEffectiveFeatures(data?.features)
-      if (active) setSnapshot({ identity: scopedIdentity, invalidation: generation.invalidation,
-        verifiedAt: Date.now(), features, plan: parsePlanFamily(data), error: null })
+      const plan = parsePlanFamily(data)
+      if (active) setSnapshot((current) => {
+        if (
+          current &&
+          current.identity === scopedIdentity &&
+          current.invalidation === generation.invalidation &&
+          current.plan === plan &&
+          !current.error &&
+          sameFeatureMap(current.features, features)
+        ) {
+          // Keep the same features object and context value so a background
+          // poll with unchanged grants does not re-render every consumer.
+          return { ...current, verifiedAt: Date.now() }
+        }
+        return { identity: scopedIdentity, invalidation: generation.invalidation,
+          verifiedAt: Date.now(), features, plan, error: null }
+      })
     }).catch((err: unknown) => {
       deny(err instanceof Error ? err.message : 'Could not load feature availability')
     }).finally(() => window.clearTimeout(timeout))
