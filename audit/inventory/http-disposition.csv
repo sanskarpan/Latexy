@@ -329,7 +329,7 @@ GET,/download/{job_id}/preview/{artifact_id}/synctex,preview_synctex_download__j
 GET,/download/{job_id}/synctex,download_synctex_download__job_id__synctex_get,pro-monthly,tested,400,89f17b9c-6fbd-46bd-b0dc-eb70739d83b9,#2359 local sweep HTTP 400 request=89f17b9c-6fbd-46bd-b0dc-eb70739d83b9,
 GET,/dropbox/callback,dropbox_callback_dropbox_callback_get,pro-monthly,tested,200,,live GET sweep 2026-11-27; request_id in row,
 POST,/dropbox/complete,dropbox_complete_dropbox_complete_post,pro-monthly,blocked,,,,OAuth consent/callback provider
-POST,/dropbox/connect,dropbox_connect_dropbox_connect_post,pro-monthly,blocked,,,,OAuth consent provider
+POST,/dropbox/connect,dropbox_connect_dropbox_connect_post,pro-monthly,blocked,503,7c5427c7-8c23-46a9-95c1-37992cee05ac,#2456 live admin API probe 2026-12-07: HTTP 503 integration not configured; request=7c5427c7-8c23-46a9-95c1-37992cee05ac,DROPBOX_APP_KEY/DROPBOX_APP_SECRET absent; still blocked
 DELETE,/dropbox/disconnect,dropbox_disconnect_dropbox_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
 POST,/dropbox/resumes/{resume_id}/disable,disable_dropbox_sync_dropbox_resumes__resume_id__disable_post,pro-monthly,tested,200,73dcf711-1b54-4bf3-83cd-19c76fa84831,#2359 local sweep HTTP 200 request=73dcf711-1b54-4bf3-83cd-19c76fa84831,
 POST,/dropbox/resumes/{resume_id}/enable,enable_dropbox_sync_dropbox_resumes__resume_id__enable_post,pro-monthly,tested,400,3573ecd7-3023-4245-9c13-2737702dc173,#2359 local sweep HTTP 400 request=3573ecd7-3023-4245-9c13-2737702dc173,
@@ -357,7 +357,7 @@ POST,/formats/upload,upload_for_conversion_formats_upload_post,pro-monthly,teste
 POST,/formats/validate,validate_file_format_formats_validate_post,pro-monthly,tested,200,5c8630f8-e0b2-454b-8237-6a4c0389bbdd,#2359 local sweep HTTP 200 request=5c8630f8-e0b2-454b-8237-6a4c0389bbdd,
 GET,/github/callback,github_callback_github_callback_get,pro-monthly,tested,200,,live GET sweep 2026-11-27; request_id in row,
 POST,/github/complete,github_complete_github_complete_post,pro-monthly,blocked,,,,OAuth consent/callback provider
-POST,/github/connect,github_connect_github_connect_post,pro-monthly,blocked,,,,OAuth consent provider
+POST,/github/connect,github_connect_github_connect_post,pro-monthly,blocked,503,1d25f307-c11a-4fca-a71a-fb3965df1a66,#2456 live admin API probe 2026-12-07: HTTP 503 integration not configured; request=1d25f307-c11a-4fca-a71a-fb3965df1a66,GitHub integration is not configured; GITHUB_CLIENT_ID/GITHUB_CLIENT_SECRET absent; still blocked
 DELETE,/github/disconnect,github_disconnect_github_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
 POST,/github/import-projects,import_github_projects_github_import_projects_post,pro-monthly,blocked,,,,external GitHub provider import
 GET,/github/import-projects/{job_id},get_github_import_result_github_import_projects__job_id__get,pro-monthly,blocked,,,,external GitHub provider import job
@@ -369,7 +369,7 @@ GET,/github/resumes/{resume_id}/status,get_resume_github_status_github_resumes__
 GET,/github/status,github_status_github_status_get,pro-monthly,tested,200,8c08f956-d8de-4516-b333-1efbf06c31e0,live GET sweep 2026-11-27; request_id in row,
 GET,/google-drive/callback,google_drive_callback_google_drive_callback_get,pro-monthly,tested,200,,live GET sweep 2026-11-27; request_id in row,
 POST,/google-drive/complete,google_drive_complete_google_drive_complete_post,pro-monthly,blocked,,,,OAuth consent/callback provider
-POST,/google-drive/connect,google_drive_connect_google_drive_connect_post,pro-monthly,blocked,,,,OAuth consent provider
+POST,/google-drive/connect,google_drive_connect_google_drive_connect_post,pro-monthly,blocked,503,a2e436c7-0673-4ee8-8e95-b422e5f7c651,#2456 live admin API probe 2026-12-07: HTTP 503 integration not configured; request=a2e436c7-0673-4ee8-8e95-b422e5f7c651,Google Drive OAuth settings are not configured; still blocked
 DELETE,/google-drive/disconnect,google_drive_disconnect_google_drive_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
 POST,/google-drive/resumes/{resume_id}/export,export_resume_to_google_drive_google_drive_resumes__resume_id__export_post,pro-monthly,blocked,,,,external Google Drive upload provider
 GET,/google-drive/status,google_drive_status_google_drive_status_get,pro-monthly,tested,200,efd77480-49e5-4e4c-9202-4914af0ad4ee,live GET sweep 2026-11-27; request_id in row,
@@ -399,7 +399,7 @@ GET,/me,get_me_me_get,free,tested,200,15e4935a-ea64-4e4c-b618-d4d4cc2898fb,live 
 PATCH,/me/preferences,update_me_preferences_me_preferences_patch,free,tested,200,d192a073-b53f-4493-9c39-efd8318b6e23,#2359 local sweep HTTP 200 request=d192a073-b53f-4493-9c39-efd8318b6e23,
 GET,/mendeley/callback,mendeley_callback_mendeley_callback_get,free,tested,200,,live GET sweep 2026-11-27; request_id in row,
 POST,/mendeley/complete,mendeley_complete_mendeley_complete_post,free,blocked,,,,OAuth consent/callback provider
-POST,/mendeley/connect,mendeley_connect_mendeley_connect_post,free,blocked,,,,OAuth consent provider
+POST,/mendeley/connect,mendeley_connect_mendeley_connect_post,free,blocked,503,c9239caa-1d10-4438-bbc6-3d019cc7eec2,#2456 live admin API probe 2026-12-07: HTTP 503 integration not configured; request=c9239caa-1d10-4438-bbc6-3d019cc7eec2,MENDELEY_CLIENT_ID/MENDELEY_CLIENT_SECRET/MENDELEY_REDIRECT_URI absent; still blocked
 DELETE,/mendeley/disconnect,mendeley_disconnect_mendeley_disconnect_delete,free,blocked,,,,OAuth provider revocation
 POST,/mendeley/import,mendeley_import_mendeley_import_post,free,blocked,,,,external Mendeley provider import
 GET,/mendeley/status,mendeley_status_mendeley_status_get,free,tested,200,de807e14-e5b8-4a95-83c0-ef7ca241f62c,live GET sweep 2026-11-27; request_id in row,
@@ -631,7 +631,7 @@ DELETE,/zotero/bibtex/{resume_id},clear_bibtex_zotero_bibtex__resume_id__delete,
 GET,/zotero/callback,zotero_callback_zotero_callback_get,pro-monthly,tested,200,,live GET sweep 2026-11-27; request_id in row,
 GET,/zotero/collections,zotero_collections_zotero_collections_get,pro-monthly,tested,401,674a10f6-a0ce-46d1-9825-5f7d65c9dfe4,live GET sweep 2026-11-27; request_id in row,auth/entitlement/fixture response
 POST,/zotero/complete,zotero_complete_zotero_complete_post,pro-monthly,blocked,,,,OAuth consent/callback provider
-POST,/zotero/connect,zotero_connect_zotero_connect_post,pro-monthly,blocked,,,,OAuth consent provider
+POST,/zotero/connect,zotero_connect_zotero_connect_post,pro-monthly,blocked,503,b3393e0a-22b3-4825-a032-9bfd7adfe3db,#2456 live admin API probe 2026-12-07: HTTP 503 integration not configured; request=b3393e0a-22b3-4825-a032-9bfd7adfe3db,ZOTERO_CLIENT_KEY/ZOTERO_CLIENT_SECRET/ZOTERO_REDIRECT_URI absent; still blocked
 DELETE,/zotero/disconnect,zotero_disconnect_zotero_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
 POST,/zotero/import,zotero_import_zotero_import_post,pro-monthly,blocked,,,,external Zotero provider import
 GET,/zotero/status,zotero_status_zotero_status_get,pro-monthly,tested,200,986c6306-e70f-4026-942f-77726b7aa9b7,live GET sweep 2026-11-27; request_id in row,

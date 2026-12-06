@@ -104,5 +104,13 @@ Using the signed-in admin session:
   `POST /ai/phrase-library` (502, `beb90ad7-447e-4298-8892-cb173d3d13fc`).
   The provider returned invalid/unsafe output; these remain blocked pending a
   real AI provider fix.
+- Five OAuth `connect` endpoints return **503 because the provider apps are not
+  configured**, not because consent is missing:
+  GitHub (`1d25f307-c11a-4fca-a71a-fb3965df1a66`), Google Drive
+  (`a2e436c7-0673-4ee8-8e95-b422e5f7c651`), Dropbox
+  (`7c5427c7-8c23-46a9-95c1-37992cee05ac`), Zotero
+  (`b3393e0a-22b3-4825-a032-9bfd7adfe3db`) and Mendeley
+  (`c9239caa-1d10-4438-bbc6-3d019cc7eec2`). The complete/disconnect/import
+  rows remain blocked behind the same app credentials.
 - The blocked inventory now has **54** rows: 4 of the original 58 are tested,
   and the other 54 keep their exact residual. No other disposition changed.
