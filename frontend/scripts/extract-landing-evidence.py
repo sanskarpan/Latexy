@@ -36,8 +36,11 @@ wanted = {
       for section in ("hero", "gallery", "footer")},
     *{f"mobile-{width}-{theme}-first-screen" for width in (320, 390, 430)
       for theme in ("light", "dark")},
-    # Current Review Desk quality evidence: whole page + hero at representative
-    # widths, and the native phone interaction states in both themes.
+    # Current proof-sheet quality evidence: whole page + hero at desktop and
+    # phone widths in both themes.
+    *{f"proof-{kind}-{width}-{theme}" for kind in ("page", "hero")
+      for width in (1440, 390, 320) for theme in ("light", "dark")},
+    # Preserve the original Review Desk evidence contract for older reports.
     *{f"review-{kind}-{width}-{theme}" for kind in ("desk", "hero")
       for width in (1440, 390, 320) for theme in ("light", "dark")},
     *{f"review-phone-{theme}-{stage}" for theme in ("light", "dark")
@@ -48,6 +51,7 @@ titles = {
     "representative public surface produces non-empty visual evidence",
     "mobile landing presents focused demos in both themes and preserves edits",
     # Names in public-quality.spec.ts at the current PR head.
+    "landing proof sheet produces desktop and phone evidence in both themes",
     "landing review desk produces desktop and phone evidence in both themes",
     "landing phone stages retain edits and usable controls in both themes",
 }

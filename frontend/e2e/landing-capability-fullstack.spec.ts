@@ -66,7 +66,12 @@ async function setRoleFeature(
 ) {
     const response = await context.request.patch(`${backend}/admin/entitlements/roles`, {
         headers,
-        data: { role: 'anonymous', feature_key: key, enabled, reason: 'Synthetic landing capability test' },
+        data: {
+            role: 'anonymous',
+            feature_key: key,
+            enabled,
+            reason: 'Synthetic landing capability test',
+        },
     })
     expect(response.status(), await response.text()).toBe(200)
 }
@@ -80,7 +85,12 @@ async function setPlanFeature(
 ) {
     const response = await context.request.patch(`${backend}/admin/entitlements/matrix`, {
         headers,
-        data: { plan_family: 'free', feature_key: key, enabled, reason: 'Synthetic landing capability test' },
+        data: {
+            plan_family: 'free',
+            feature_key: key,
+            enabled,
+            reason: 'Synthetic landing capability test',
+        },
     })
     expect(response.status(), await response.text()).toBe(200)
 }
@@ -153,10 +163,12 @@ test('live anonymous landing gates reflect each capability and recover after fet
         }
 
         const page = await guestContext.newPage()
-        const hero = page.locator('.lp-hero-actions')
+        const hero = page.locator('.pf-hero-actions')
         const studio = hero.getByRole('link', { name: 'Start your résumé', exact: true })
-        const templates = page.getByRole('navigation', { name: 'Footer navigation', exact: true }).getByRole('link', { name: 'Templates', exact: true })
-        const publicFallback = hero.getByRole('link', { name: 'Explore the sample', exact: true })
+        const templates = page
+            .getByRole('navigation', { name: 'Footer navigation', exact: true })
+            .getByRole('link', { name: 'Templates', exact: true })
+        const publicFallback = hero.getByRole('link', { name: 'Inspect the sample', exact: true })
         const initialEntitlements = page.waitForResponse(
             response => isEntitlementResponse(response) && response.status() === 200
         )
@@ -190,30 +202,23 @@ test('live anonymous landing gates reflect each capability and recover after fet
         })
 
         await page.setViewportSize({ width: 390, height: 844 })
-        const mobileDesk = page.getByTestId('review-desk')
-        const mobilePaper = mobileDesk.locator('.rd-paper')
+        const mobileDesk = page.getByTestId('proof-desk')
+        const mobilePaper = mobileDesk.locator('.pf-paper')
         await expect(mobileDesk).toBeVisible()
-        await expect(mobilePaper.getByRole('heading', { name: 'Alex Morgan' })).toBeVisible()
-        await expect(mobileDesk.getByRole('tab', { name: 'Review', exact: true })).toHaveAttribute(
-            'aria-selected',
-            'true'
-        )
-        await mobileDesk.getByRole('button', { name: 'Use suggestion', exact: true }).click()
-        await expect(mobilePaper).toContainText(
-            'Designed the checkout flow with research and engineering.'
-        )
-        await mobileDesk.getByRole('button', { name: 'Undo', exact: true }).click()
+        await expect(mobilePaper.getByRole('heading', { name: 'Alex Rivera' })).toBeVisible()
+        await expect(mobileDesk.getByTestId('proof-score')).toHaveText('87')
+        await mobileDesk.getByRole('button', { name: 'General', exact: true }).click()
+        await expect(mobileDesk.getByTestId('proof-score')).toHaveText('62')
         await expect(mobilePaper).toContainText(
             'Worked with engineering to ship the checkout flow.'
         )
-
-        await mobileDesk.getByRole('tab', { name: 'Write', exact: true }).click()
-        const mobileContribution = 'Improved a mobile application flow with product research.'
-        await page.getByLabel('Your role', { exact: true }).fill('Mobile Product Designer')
-        await page.getByLabel('One contribution', { exact: true }).fill(mobileContribution)
-        await mobileDesk.getByRole('button', { name: 'Update sample', exact: true }).click()
-        await expect(mobilePaper).toContainText('Mobile Product Designer')
-        await expect(mobilePaper).toContainText(mobileContribution)
+        await mobileDesk.getByRole('button', { name: 'Tailored', exact: true }).click()
+        await expect(mobilePaper).toContainText(
+            'Designed the checkout flow with research and engineering.'
+        )
+        await mobileDesk.getByRole('button', { name: 'Design Systems Lead at Vercel' }).click()
+        await expect(mobileDesk.getByTestId('proof-score')).toHaveText('84')
+        await expect(mobilePaper).toContainText('Built the accessible component library')
 
         const mobileWidth = await page.evaluate(() => ({
             viewport: document.documentElement.clientWidth,
@@ -247,20 +252,27 @@ test('live anonymous landing gates reflect each capability and recover after fet
                 boolean
             >
             expect(deniedFeatures[key], `${key} is denied by the live backend`).toBe(false)
-            for (const other of ['a09', 'b01', 'b10', 'c01'].filter(candidate => candidate !== key)) {
+            for (const other of ['a09', 'b01', 'b10', 'c01'].filter(
+                candidate => candidate !== key
+            )) {
                 expect(deniedFeatures[other], `${other} remains enabled while testing ${key}`).toBe(
                     true
                 )
             }
             if (key === 'a09' || key === 'c01') {
-                await expect(studio, `${key} individually hides the studio CTA`).toHaveCount(0)
+                await expect(studio, `${key} keeps the primary CTA visible`).toBeVisible()
+                await expect(studio).toHaveAttribute('href', '/try?mode=visual')
                 await expect(publicFallback).toBeVisible()
-                await expect(publicFallback).toHaveAttribute('href', '#resume-feedback')
+                await expect(publicFallback).toHaveAttribute('href', '#proof-desk')
             } else if (key === 'b10') {
-                await expect(studio).toHaveCount(0)
-                await expect(hero.getByRole('link', { name: 'Open the source editor' })).toHaveAttribute('href', '/try?mode=source')
+                await expect(
+                    hero.getByRole('link', { name: 'Open the source editor' })
+                ).toHaveAttribute('href', '/try?mode=source')
             } else {
-                await expect(studio, 'saved creation denial does not block the guest studio').toBeVisible()
+                await expect(
+                    studio,
+                    'saved creation denial does not block the guest studio'
+                ).toBeVisible()
             }
 
             await setRoleFeature(adminContext, backend, admin.headers, key, true)
@@ -323,7 +335,8 @@ test('live anonymous landing gates reflect each capability and recover after fet
         )
         await page.reload({ waitUntil: 'domcontentloaded' })
         await failedFetch
-        await expect(studio, 'an entitlement fetch failure fails closed').toHaveCount(0)
+        await expect(studio, 'an entitlement fetch failure keeps the CTA visible').toBeVisible()
+        await expect(studio).toHaveAttribute('href', '/try?mode=visual')
         await expect(templates).toHaveCount(0)
         await expect(publicFallback).toBeVisible()
 

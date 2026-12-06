@@ -23,7 +23,6 @@ import { useI18n } from '@/components/I18nProvider'
 import { BrandLogo } from '@/components/brand/BrandLogo'
 import type { UiMessageKey } from '@/lib/i18n'
 
-const LandingSoundToggle = dynamic(() => import('@/components/marketing/LandingSoundToggle'), { ssr: false })
 const LandingHeader = dynamic(() => import('@/components/marketing/LandingHeader'))
 
 const guestNav = [
@@ -281,7 +280,7 @@ export default function GlobalHeader() {
             animate={{ opacity: 1, height: 'auto' }}
             exit={reduceMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
             onKeyDown={handleMobileKeyDown}
-            className={`min-h-0 max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-t border-line bg-surface ${pathname === '/' ? 'md:hidden' : 'lg:hidden'}`}
+            className="min-h-0 max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-t border-line bg-surface lg:hidden"
           >
             <div className="space-y-1 p-4">
               {activeNav.map((item) => {
@@ -308,7 +307,6 @@ export default function GlobalHeader() {
                 <section className="lp-menu-appearance" aria-label="Preferences">
                   <p>Preferences</p>
                   <ContrastToggle showLabel />
-                  <LandingSoundToggle />
                 </section>
               )}
 

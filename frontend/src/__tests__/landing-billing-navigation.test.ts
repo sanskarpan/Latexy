@@ -25,7 +25,7 @@ async function renderNavigation(billing: boolean | undefined) {
   vi.doMock('@/components/theme/ContrastToggle', () => ({ default: 'contrast-toggle' }))
   vi.doMock('@/components/CapabilityGate', () => ({ default: 'capability-gate' }))
   vi.doMock('@/components/marketing/MarketingSections', () => ({ MarketingCTA: 'marketing-cta' }))
-  vi.doMock('@/components/marketing/review-fonts', () => ({ reviewFonts: 'review-fonts' }))
+  vi.doMock('@/components/marketing/proof-fonts', () => ({ proofFonts: 'proof-fonts' }))
 
   const { default: LandingHeader } = await import('@/components/marketing/LandingHeader')
   const { default: LandingFooter } = await import('@/components/marketing/LandingFooter')
@@ -38,7 +38,7 @@ async function renderNavigation(billing: boolean | undefined) {
     onMenuToggle: () => undefined,
     mobileNavigation: null,
   })
-  const footer = LandingFooter({ year: 2026 })
+  const footer = LandingFooter()
   const hrefs = (tree: unknown) => nodes(tree)
     .filter(node => node.type === 'link')
     .map(node => node.props.href)
@@ -51,7 +51,7 @@ afterEach(() => {
     '@/contexts/FeatureFlagsContext', '@/components/brand/BrandLogo',
     '@/components/theme/ModeToggle', '@/components/theme/ContrastToggle',
     '@/components/CapabilityGate', '@/components/marketing/MarketingSections',
-    '@/components/marketing/review-fonts',
+    '@/components/marketing/proof-fonts',
   ]) vi.doUnmock(name)
   vi.resetModules()
 })

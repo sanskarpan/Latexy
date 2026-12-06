@@ -647,30 +647,6 @@ jobs:
           path: frontend/landing-visual-evidence
           if-no-files-found: error
           retention-days: 14
-      - name: Upload ReviewDesk validation screenshots
-        if: ${{ !cancelled() && hashFiles('frontend/playwright-quality-report/index.html') != '' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: reviewdesk-validation-visual-evidence
-          path: |
-            docs/qa/reviewdesk-followup-2026-10-20/320-light-normal-errors.png
-            docs/qa/reviewdesk-followup-2026-10-20/320-light-normal-disabled-hover.png
-            docs/qa/reviewdesk-followup-2026-10-20/320-light-high-errors.png
-            docs/qa/reviewdesk-followup-2026-10-20/320-light-high-disabled-hover.png
-            docs/qa/reviewdesk-followup-2026-10-20/320-dark-normal-errors.png
-            docs/qa/reviewdesk-followup-2026-10-20/320-dark-normal-disabled-hover.png
-            docs/qa/reviewdesk-followup-2026-10-20/320-dark-high-errors.png
-            docs/qa/reviewdesk-followup-2026-10-20/320-dark-high-disabled-hover.png
-            docs/qa/reviewdesk-followup-2026-10-20/1440-light-normal-errors.png
-            docs/qa/reviewdesk-followup-2026-10-20/1440-light-normal-disabled-hover.png
-            docs/qa/reviewdesk-followup-2026-10-20/1440-light-high-errors.png
-            docs/qa/reviewdesk-followup-2026-10-20/1440-light-high-disabled-hover.png
-            docs/qa/reviewdesk-followup-2026-10-20/1440-dark-normal-errors.png
-            docs/qa/reviewdesk-followup-2026-10-20/1440-dark-normal-disabled-hover.png
-            docs/qa/reviewdesk-followup-2026-10-20/1440-dark-high-errors.png
-            docs/qa/reviewdesk-followup-2026-10-20/1440-dark-high-disabled-hover.png
-          if-no-files-found: error
-          retention-days: 14
       - name: Diagnose the failed Settings hydration callback
         if: ${{ failure() && steps.editor-owner-regressions.outcome == 'failure' && hashFiles('frontend/test-results/editor-compile-sync/settings-legacy-callback-o-b4eb6-r-the-session-token-rotates-chromium/trace.zip') != '' && hashFiles('frontend/test-results/editor-compile-sync/settings-legacy-callback-o-b4eb6-r-the-session-token-rotates-chromium/error-context.md') != '' }}
         timeout-minutes: 15

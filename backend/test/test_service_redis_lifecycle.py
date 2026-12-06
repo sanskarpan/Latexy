@@ -6,8 +6,20 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from app.services import feature_flag_service as feature_flag_service_module
 from app.services.entitlement_service import EntitlementService
 from app.services.feature_flag_service import FeatureFlagService
+
+
+@pytest.fixture(autouse=True)
+def _isolated_sync_redis_state():
+    # The sync client is process-wide by design (#2449). Reset it so a client
+    # cached by an earlier test cannot satisfy or bypass this lifecycle check.
+    feature_flag_service_module._sync_cache.clear()
+    feature_flag_service_module._reset_sync_redis()
+    yield
+    feature_flag_service_module._sync_cache.clear()
+    feature_flag_service_module._reset_sync_redis()
 
 
 class TestFeatureFlagRedisLifecycle:

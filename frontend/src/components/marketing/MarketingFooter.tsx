@@ -21,8 +21,7 @@ export default function MarketingFooter() {
   const hidden = APP_PREFIXES.some((p) => pathname === p || pathname.startsWith(p + '/'))
   if (hidden) return null
 
-  const year = new Date().getFullYear()
-  if (pathname === '/') return <LandingFooter year={year} />
+  if (pathname === '/') return <LandingFooter />
 
   return (
     <footer className="mt-10 border-t border-line bg-surface-2">
@@ -42,7 +41,7 @@ export default function MarketingFooter() {
         </div>
 
         <div className="mt-8 flex flex-col gap-4 border-t border-line pt-6 sm:flex-row sm:items-center sm:justify-between">
-          <p className="font-body text-xs text-fg-3">© {year} Latexy. All rights reserved.</p>
+          <p className="font-body text-xs text-fg-3">© Latexy. All rights reserved.</p>
           <nav className="flex flex-wrap items-center gap-4 font-ui text-xs text-fg-3">
             <Link href="/privacy" className="transition hover:text-fg">Privacy</Link>
             <Link href="/terms" className="transition hover:text-fg">Terms</Link>
