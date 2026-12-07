@@ -1,8 +1,9 @@
-# External blockers: 58 disposition rows
+# External blockers: 44 disposition rows
 
-`audit/inventory/http-disposition.csv` has 636 rows; exactly **58** are marked
-`blocked`. This is the grouped list of what is actually missing. The other 578
-rows are verified or covered by in-repo fixtures.
+`audit/inventory/http-disposition.csv` has 636 rows; exactly **44** are marked
+`blocked`. This is the grouped list of what is actually missing. The other 592
+rows are verified or covered by in-repo fixtures. The count moved from 58 to 44
+after the live HTTP recheck (4 rows) and the Dodo test-mode run (10 rows).
 
 ## Credentials/fixtures that are already present
 
@@ -13,27 +14,21 @@ Do **not** request these again: `DODO_TEST_*`, `DODO_TEST_WEBHOOK_KEY`,
 
 | Group | Rows | What is missing | Minimum to unblock |
 |---|---:|---|---|
-| Dodo test subscription/refund/actions | 9 | Authorization + seeded fixtures | Keep `DODO_MODE=test`; approve test-mode checkout/cancel/reconcile/refund; seed a test payment/subscription/refund or allow test-card creation. No live keys/charges. |
-| Dodo signed webhook ingestion | 2 | Synthetic signature + seeded intent | Existing test webhook key; synthetic Standard-Webhooks signature + valid envelope + seeded checkout intent. |
+| Dodo test-mode coupon validation | 1 | Provider test coupon | Create a test-mode Dodo percentage discount matching a local `coupon_codes` row, then exercise checkout with the code. |
 | Local billing state only | 5 | Seeded DB rows; no provider call | Failed `billing_webhook_events` row; pending `admin_refund_requests` tied to a settled `payments` row + second admin; active `coupon_codes` row. |
 | Resend email webhook | 2 | Missing webhook secret | `RESEND_WEBHOOK_SECRET` (Svix `whsec_...`) for a synthetic signed event. Real delivery/bounce needs a test inbox and full-access key. |
 | Student verification | 2 | Token fixture | Redis `student_plan_verify:<token>` payload or a test mailbox link; Dodo test key for the success path. |
 | OAuth provider integrations | 20 | Five OAuth apps + consenting test accounts | GitHub, Google Drive, Dropbox, Zotero, Mendeley: client ID/secret, exact redirect URI, test-account consent. |
-| External fetch/ATS/DNS | 9 | Egress/public fixtures/authorization | Allow egress; one DOI/arXiv ID, public ORCID iD, public Greenhouse/Lever job URL, public job posting, public portfolio URL. ATS submission needs user-controlled test postings + permission; DNS needs a test domain with a CNAME. |
+| External fetch/ATS/DNS | 7 | Egress/public fixtures/authorization | Allow egress; one DOI/arXiv ID, public ORCID iD, public Greenhouse/Lever job URL, public job posting, public portfolio URL. ATS submission needs user-controlled test postings + permission; DNS needs a test domain with a CNAME. |
 | LLM-backed AI | 7 | Keys present but unproven; one possible code defect | Validate the existing OpenAI/Anthropic key, model and quota; `/career/analyze` 500 may be a code defect, not credentials. |
-| LanguageTool spell-check | 1 | Egress/policy | Allow `https://api.languagetool.org/v2/check` or set `LANGUAGETOOL_LOCAL_URL`. |
-| OAuth-failure telemetry | 1 | Over-blocked; no provider | Synthetic `{provider, failure_code}` request with an existing pro token. |
 
-## Ready without new provider credentials (18 of 58)
+## Ready without new provider credentials (12 of 44)
 
 - 5 local billing checks/transitions (seed DB rows only).
-- 1 OAuth-failure telemetry (synthetic payload).
-- 2 Dodo signed webhooks (existing test key + synthetic signature + seeded intent).
-- 5 public fetch/preview (egress + public identifiers).
-- 1 LanguageTool (public egress or self-hosted URL).
+- 3 remaining public fetch/preview rows (egress + public identifiers).
 - 4 fixture/permission-only (ATS test posting, DNS domain, public portfolio URL, working LLM).
 
-Only **22 of 58** require a secret genuinely absent from the local environment:
+Only **22 of 44** require a secret genuinely absent from the local environment:
 **20 OAuth rows + 2 Resend rows**.
 
 ## Current status (2026-12-05)
@@ -114,3 +109,45 @@ Using the signed-in admin session:
   rows remain blocked behind the same app credentials.
 - The blocked inventory now has **54** rows: 4 of the original 58 are tested,
   and the other 54 keep their exact residual. No other disposition changed.
+
+## Dodo test-mode evidence (2026-12-07)
+
+Environment: local backend at `127.0.0.1:8030`, local Postgres `latexy`,
+`DODO_MODE=test`, and Dodo's official sandbox relay. No live key or live charge
+was used. Synthetic identity: `qa-dodo-2026-12-07-1796640182@example.test`.
+
+| Check | Result |
+|---|---|
+| Hosted checkout | `cks_0NtYxKAXsgOP9n0Pt3YTY`, BYOK monthly, `19900` INR |
+| Test card | Documented Indian sandbox Visa, alphabetic cardholder |
+| Provider payment | `pay_0NtYxdf7GPx5d2wdi6fmK`, `succeeded` |
+| Provider subscription | `sub_0NtYxdfZBlXv3Q3mkZTqz`, `active` |
+| Authenticated reconcile | HTTP 200, request `0fe7ff1b-d5a2-40c2-86ea-bac3e226a604`; local BYOK active and payment `paid` |
+| Cancellation | HTTP 200, request `3d6b9638-2ec7-4a42-be5d-5cba2ae808e4`; provider `cancel_at_next_billing_date=true`; local `cancel_scheduled` |
+| Refund rejected path | HTTP 200, request `76eebc5a-ccc2-46d7-a949-c6b419b18d54`; no provider call |
+| Refund approved path | HTTP 200, request `15410be3-11b0-4326-805e-3165bb2a452a`; second admin |
+| Refund executed | HTTP 200, request `97b31a97-697d-4bd7-9f0d-d1af61fd5432`; provider refund `ref_0NtYyYEVkNvfjmtZKGjtZ` |
+| Refund reconciled | HTTP 200, request `c8986dfa-3440-4d63-931e-365262b93b8c`; provider `succeeded`, local payment `refunded` |
+| Alias create | HTTP 200, request `6f6a7d81-5a70-46df-b4ff-e4ce9c4f8d2a`; unpaid checkout `cks_0NtYzEQXHP3HjokV43hbP` |
+| Alias cancel | HTTP 200, request `63870028-25b8-498c-b204-b0f007834c6d` |
+| Alias reconcile | HTTP 200, request `363c5429-54ca-4b98-81cc-1552d1cf60a4` |
+
+Real Dodo relay webhooks processed by `/billing/webhook`:
+`msg_3N8tYWPKrtapMmyy4pzfmVQ4wwu` (`subscription.updated`),
+`msg_3N8tbeZiL6cbiEAZMjrYQyZowZ6` (`refund.succeeded`),
+`msg_3N8t4FzY2rhZEdIHeT3YdVQwIGP` (`subscription.active`),
+`msg_3N8t4GGpQIgm1DxNZEWa1YvYEeX` (`subscription.updated`),
+`msg_3N8t4GivJKpG2sjvHdeJ0SEfHMl` (`subscription.renewed`) and
+`msg_3N8t4HabeovV7kzCZoHXMis5CYR` (`payment.succeeded`).
+
+A synthetic Standard-Webhooks `payment.succeeded`, signed with the existing test
+webhook key, was also accepted as `msg_synthetic_bfabff58a1414b869141780b851bccb6`.
+Posting the same envelope to `/billing/dodo/webhook` returned duplicate-ok HTTP
+200. Ten rows moved to `tested`: the three Dodo subscription aliases,
+`/subscription/reconcile`, both webhook aliases, and the four admin refund
+actions. The blocked inventory is now **44** rows.
+
+Caveats: this is local test-mode evidence, not a live charge or production
+provider proof. The unpaid alias checkout and synthetic local rows remain in the
+disposable local database. Admin webhook acknowledge/reconcile/replay and
+coupon validation remain blocked.

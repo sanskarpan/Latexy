@@ -1,5 +1,10 @@
 # HTTP disposition summary - 2026-11-27
 
+> **Current counts (2026-12-07): 592 tested / 44 blocked.** This page keeps the
+> 2026-11-27 baseline below. The 2026-12-07 live recheck moved four rows and the
+> local Dodo test-mode run moved ten more; see
+> `audit/inventory/external-blockers.md` for the current groups and evidence.
+
 Source schema: `audit/inventory/openapi-source.json` (558 paths / 636 operations at deployed backend SHA `ee1a405d`). The live `/openapi.json` and `/docs` are disabled (404), so the source schema is the only complete schema.
 
 Full per-operation table: `audit/inventory/http-disposition.csv` (636 rows). `audit/inventory/http.csv` carries the same `status` and `notes`.
