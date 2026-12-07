@@ -299,12 +299,19 @@ Purpose: deploy the residual audit remediation (#2409-#2415), the peripheral adm
 - GPT-6 AI smoke after release: `/ai/generate-latex` 200 (`c3c8b3ba-181b-46ab-9f02-aa08545b4965`), `/ai/generate-math` 200 (`7b48d56c-a06e-4c52-86cd-e51af9828902`), `/ai/phrase-library` 200 (`08fe5893-21ed-430a-a646-46d0f2c32ed3`). All returned valid output instead of the previous 502s.
 - HTTP inventory is now **603 tested / 33 blocked**.
 
+### OAuth integration e2e (2026-12-08)
+
+- A disposable production resume exercised the provider surfaces that were still open: GitHub sync (create/update, 409 conflict, pull, push after pull, disable), Dropbox sync (enable/push/pull/disable), Google Drive PDF export (`created` then `updated` for the same app-owned file), and Mendeley import (one reference, non-empty BibTeX). Evidence is in `audit/evidence/oauth-integration-e2e-2026-12-08/`.
+- GitHub project import starts and completes, but every project summary fell back to metadata: `github_projects_service` still sent `max_tokens` and a non-default temperature to GPT-6, and OpenAI returned HTTP 400. The same gap remained in URL import, ATS deep analysis, document conversion, interview prep/simulation, outreach, error explanations, cover letters and resume optimization.
+- PR #2473 routes those remaining calls through `completion_parameter_kwargs` and fixes #2472: a retained-session refresh error no longer silently blocks explicit provider disconnects. The rows stay blocked until the deploy and post-deploy re-run.
+- HTTP inventory moved to **605 tested / 31 blocked** (Google Drive export and Mendeley import).
+
 ## Cleanup
 
 - Plan catalog, pricing, role grants and deployment configuration were unchanged by this record.
 - Collab soak fixtures, the peripheral-cohort admin and the developer-header user/session were deleted by their verification scripts.
 - The 18 accepted jobs from the 429 probe were cancelled; queues and in-flight work drained to zero.
 - Terminal anonymous compile jobs from the performance probes remain as audit artifacts.
-- External blockers remain: live production Dodo/payment and card flows (test-mode evidence is in PR #2469), the 33 HTTP rows recorded in `audit/inventory/http-disposition.csv` (OAuth apps are configured; Zotero 2FA consent, disconnect UI, import/export fixtures and the remaining Resend/ATS/DNS/LLM rows are still open), and the manual screen-reader/keyboard pass for #2330. Resend live delivery was verified separately in the 2026-12-06 evidence; see `audit/inventory/external-blockers.md`.
+- External blockers remain: live production Dodo/payment and card flows (test-mode evidence is in PR #2469), the 31 HTTP rows recorded in `audit/inventory/http-disposition.csv` (OAuth apps are configured; Zotero 2FA consent, five disconnect rows, GitHub project-import summaries, and the remaining Resend/ATS/DNS/LLM rows are still open), and the manual screen-reader/keyboard pass for #2330. Resend live delivery was verified separately in the 2026-12-06 evidence; see `audit/inventory/external-blockers.md`.
 - Remaining latency SLOs (#2309/#2310/#2337) and the absolute `/developer/usage` p95 target remain network/edge-bound; #2321's duplicate-terminal criterion is met, while edge-floor separation and per-region p95 targets remain open.
 

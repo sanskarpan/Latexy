@@ -331,11 +331,11 @@ GET,/dropbox/callback,dropbox_callback_dropbox_callback_get,pro-monthly,tested,2
 POST,/dropbox/complete,dropbox_complete_dropbox_complete_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /dropbox/complete 200 at 23:16:38 IST; Dropbox connected,
 POST,/dropbox/connect,dropbox_connect_dropbox_connect_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /dropbox/connect 200 at 23:16:11 IST; app-folder consent,
 DELETE,/dropbox/disconnect,dropbox_disconnect_dropbox_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
-POST,/dropbox/resumes/{resume_id}/disable,disable_dropbox_sync_dropbox_resumes__resume_id__disable_post,pro-monthly,tested,200,73dcf711-1b54-4bf3-83cd-19c76fa84831,#2359 local sweep HTTP 200 request=73dcf711-1b54-4bf3-83cd-19c76fa84831,
-POST,/dropbox/resumes/{resume_id}/enable,enable_dropbox_sync_dropbox_resumes__resume_id__enable_post,pro-monthly,tested,400,3573ecd7-3023-4245-9c13-2737702dc173,#2359 local sweep HTTP 400 request=3573ecd7-3023-4245-9c13-2737702dc173,
-POST,/dropbox/resumes/{resume_id}/pull,pull_from_dropbox_dropbox_resumes__resume_id__pull_post,pro-monthly,tested,400,2eaeecb4-11dc-4660-b513-5fe29eeb3a87,#2359 local sweep HTTP 400 request=2eaeecb4-11dc-4660-b513-5fe29eeb3a87,
-POST,/dropbox/resumes/{resume_id}/push,push_to_dropbox_dropbox_resumes__resume_id__push_post,pro-monthly,tested,400,e5accc70-7dc7-40a2-bfb4-4706c2271316,#2359 local sweep HTTP 400 request=e5accc70-7dc7-40a2-bfb4-4706c2271316,
-GET,/dropbox/resumes/{resume_id}/status,get_resume_dropbox_status_dropbox_resumes__resume_id__status_get,pro-monthly,tested,200,dcbc59fa-e03a-413e-a4d1-23fa1abb6578,#2359 local sweep HTTP 200 request=dcbc59fa-e03a-413e-a4d1-23fa1abb6578,
+POST,/dropbox/resumes/{resume_id}/disable,disable_dropbox_sync_dropbox_resumes__resume_id__disable_post,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200; audit/evidence/oauth-integration-e2e-2026-12-08/e2e-dropbox.json,
+POST,/dropbox/resumes/{resume_id}/enable,enable_dropbox_sync_dropbox_resumes__resume_id__enable_post,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200 with initial upload to /Latexy/{resume_id}.tex,
+POST,/dropbox/resumes/{resume_id}/pull,pull_from_dropbox_dropbox_resumes__resume_id__pull_post,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200 returned the pushed content despite a local-only edit,
+POST,/dropbox/resumes/{resume_id}/push,push_to_dropbox_dropbox_resumes__resume_id__push_post,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200 with file_path,
+GET,/dropbox/resumes/{resume_id}/status,get_resume_dropbox_status_dropbox_resumes__resume_id__status_get,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200 before and after disable,
 GET,/dropbox/status,dropbox_status_dropbox_status_get,pro-monthly,tested,200,fa4afa1d-e7fc-4b27-a318-4a58619c2ed9,live GET sweep 2026-11-27; request_id in row,
 POST,/email/webhooks/resend,resend_email_webhook_email_webhooks_resend_post,pro-monthly,blocked,,,,mailbox/provider callback (Resend)
 GET,/export/builder/v1/{resume_id}/canva,export_canva_export_builder_v1__resume_id__canva_get,pro-monthly,tested,200,e05eba94-ef83-4b45-babc-2337444f2802,#2359 local sweep HTTP 200 request=e05eba94-ef83-4b45-babc-2337444f2802,
@@ -359,19 +359,19 @@ GET,/github/callback,github_callback_github_callback_get,pro-monthly,tested,200,
 POST,/github/complete,github_complete_github_complete_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /github/complete 200 at 23:15:19 IST; GitHub connected as sanskarpan,
 POST,/github/connect,github_connect_github_connect_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /github/connect 200 at 23:12:51 IST; OAuth consent opened for sanskarpan,
 DELETE,/github/disconnect,github_disconnect_github_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
-POST,/github/import-projects,import_github_projects_github_import_projects_post,pro-monthly,blocked,,,,external GitHub provider import
-GET,/github/import-projects/{job_id},get_github_import_result_github_import_projects__job_id__get,pro-monthly,blocked,,,,external GitHub provider import job
-POST,/github/resumes/{resume_id}/disable,disable_github_sync_github_resumes__resume_id__disable_post,pro-monthly,tested,200,46e32cf4-40fd-48c3-a157-062193e49e6e,#2359 local sweep HTTP 200 request=46e32cf4-40fd-48c3-a157-062193e49e6e,
-POST,/github/resumes/{resume_id}/enable,enable_github_sync_github_resumes__resume_id__enable_post,pro-monthly,tested,400,8a3f0cd9-6ebc-4e43-ad67-5ec512ff7517,#2359 local sweep HTTP 400 request=8a3f0cd9-6ebc-4e43-ad67-5ec512ff7517,
-POST,/github/resumes/{resume_id}/pull,pull_from_github_github_resumes__resume_id__pull_post,pro-monthly,tested,400,a7af0ac9-a6ac-4d83-8820-f0618b7f9474,#2359 local sweep HTTP 400 request=a7af0ac9-a6ac-4d83-8820-f0618b7f9474,
-POST,/github/resumes/{resume_id}/push,push_to_github_github_resumes__resume_id__push_post,pro-monthly,tested,400,86e45d33-a19a-43c8-a6ba-61202b084ea7,#2359 local sweep HTTP 400 request=86e45d33-a19a-43c8-a6ba-61202b084ea7,
-GET,/github/resumes/{resume_id}/status,get_resume_github_status_github_resumes__resume_id__status_get,pro-monthly,tested,200,e1102e6f-4280-4b91-941b-830b0910b4c7,#2359 local sweep HTTP 200 request=e1102e6f-4280-4b91-941b-830b0910b4c7,
+POST,/github/import-projects,import_github_projects_github_import_projects_post,pro-monthly,blocked,,,,2026-12-08 production e2e HTTP 200 and job completed on retry; summary LLM still fell back via max_tokens, PR #2473 pending deploy
+GET,/github/import-projects/{job_id},get_github_import_result_github_import_projects__job_id__get,pro-monthly,blocked,,,,2026-12-08 production e2e polled to completed with six projects; summaries empty until PR #2473 deploy
+POST,/github/resumes/{resume_id}/disable,disable_github_sync_github_resumes__resume_id__disable_post,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200; sync disabled,
+POST,/github/resumes/{resume_id}/enable,enable_github_sync_github_resumes__resume_id__enable_post,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200; repo latexy-e2e-sync-20261208 created,
+POST,/github/resumes/{resume_id}/pull,pull_from_github_github_resumes__resume_id__pull_post,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200 after a 409 conflict returned the remote content and updated the resume,
+POST,/github/resumes/{resume_id}/push,push_to_github_github_resumes__resume_id__push_post,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200 create/update, HTTP 409 on remote conflict, HTTP 200 after pull,
+GET,/github/resumes/{resume_id}/status,get_resume_github_status_github_resumes__resume_id__status_get,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200 before and after disable,
 GET,/github/status,github_status_github_status_get,pro-monthly,tested,200,8c08f956-d8de-4516-b333-1efbf06c31e0,live GET sweep 2026-11-27; request_id in row,
 GET,/google-drive/callback,google_drive_callback_google_drive_callback_get,pro-monthly,tested,200,,live GET sweep 2026-11-27; request_id in row,
 POST,/google-drive/complete,google_drive_complete_google_drive_complete_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /google-drive/complete 200 at 23:15:59 IST; Google Drive connected,
 POST,/google-drive/connect,google_drive_connect_google_drive_connect_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /google-drive/connect 200 at 23:15:36 IST; drive.file consent,
 DELETE,/google-drive/disconnect,google_drive_disconnect_google_drive_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
-POST,/google-drive/resumes/{resume_id}/export,export_resume_to_google_drive_google_drive_resumes__resume_id__export_post,pro-monthly,blocked,,,,external Google Drive upload provider
+POST,/google-drive/resumes/{resume_id}/export,export_resume_to_google_drive_google_drive_resumes__resume_id__export_post,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200 created then updated the same app-owned PDF; audit/evidence/oauth-integration-e2e-2026-12-08/e2e-drive2.json,
 GET,/google-drive/status,google_drive_status_google_drive_status_get,pro-monthly,tested,200,efd77480-49e5-4e4c-9202-4914af0ad4ee,live GET sweep 2026-11-27; request_id in row,
 GET,/health,health_check_health_get,anonymous,tested,200,6bfafcfc-cb1a-4183-8e19-1f4ebedc5a50,live GET sweep 2026-11-27; request_id in row,
 POST,/interview-prep/generate,generate_interview_prep_interview_prep_generate_post,pro-monthly,tested,201,b5dd3716-cf9d-41fd-af4a-ee42a44030ee,#2359 local sweep HTTP 201 request=b5dd3716-cf9d-41fd-af4a-ee42a44030ee,
@@ -401,7 +401,7 @@ GET,/mendeley/callback,mendeley_callback_mendeley_callback_get,free,tested,200,,
 POST,/mendeley/complete,mendeley_complete_mendeley_complete_post,free,tested,200,,2026-12-07 production settings UI POST /mendeley/complete 200 at 23:18:35 IST; Mendeley connected,
 POST,/mendeley/connect,mendeley_connect_mendeley_connect_post,free,tested,200,,2026-12-07 production settings UI POST /mendeley/connect 200 at 23:18:24 IST; Mendeley account consent,
 DELETE,/mendeley/disconnect,mendeley_disconnect_mendeley_disconnect_delete,free,blocked,,,,OAuth provider revocation
-POST,/mendeley/import,mendeley_import_mendeley_import_post,free,blocked,,,,external Mendeley provider import
+POST,/mendeley/import,mendeley_import_mendeley_import_post,free,tested,200,,2026-12-08 production e2e HTTP 200 entries_count=1 with non-empty BibTeX; audit/evidence/oauth-integration-e2e-2026-12-08/e2e-mendeley-import.json,
 GET,/mendeley/status,mendeley_status_mendeley_status_get,free,tested,200,de807e14-e5b8-4a95-83c0-ef7ca241f62c,live GET sweep 2026-11-27; request_id in row,
 POST,/optimize,optimize_resume_optimize_post,pro-monthly,tested,200,7532d0f1-bca5-432f-9237-60152e3f3151,free-basic evidence (see audit/plans|events),
 POST,/optimize-and-compile,optimize_and_compile_resume_optimize_and_compile_post,pro-monthly,blocked,503,84f54257-f8ec-40dc-b2ac-4aacbe77d70a,#2359 local sweep HTTP 503 request=84f54257-f8ec-40dc-b2ac-4aacbe77d70a,LLM provider credential is not configured locally; route returned 503
@@ -629,9 +629,9 @@ PATCH,/workspaces/{workspace_id}/resumes/{resume_id}/notes/{note_id},update_recr
 POST,/ws/ticket,create_websocket_ticket_ws_ticket_post,pro-monthly,tested,200,,events report,
 DELETE,/zotero/bibtex/{resume_id},clear_bibtex_zotero_bibtex__resume_id__delete,pro-monthly,tested,200,f58adae8-1931-4315-8ec2-485fcaa34aa6,#2359 local sweep HTTP 200 request=f58adae8-1931-4315-8ec2-485fcaa34aa6,
 GET,/zotero/callback,zotero_callback_zotero_callback_get,pro-monthly,tested,200,,live GET sweep 2026-11-27; request_id in row,
-GET,/zotero/collections,zotero_collections_zotero_collections_get,pro-monthly,tested,401,674a10f6-a0ce-46d1-9825-5f7d65c9dfe4,live GET sweep 2026-11-27; request_id in row,auth/entitlement/fixture response
+GET,/zotero/collections,zotero_collections_zotero_collections_get,pro-monthly,tested,401,ea018607-b6c3-42d6-8ea8-4c6e51b62ec2,2026-12-08 production e2e HTTP 401 Zotero not connected; account 2FA email code never arrived,
 POST,/zotero/complete,zotero_complete_zotero_complete_post,pro-monthly,blocked,,,,OAuth consent/callback provider
 POST,/zotero/connect,zotero_connect_zotero_connect_post,pro-monthly,blocked,503,b3393e0a-22b3-4825-a032-9bfd7adfe3db,#2456 live admin API probe 2026-12-07: HTTP 503 integration not configured; request=b3393e0a-22b3-4825-a032-9bfd7adfe3db,ZOTERO_CLIENT_KEY/ZOTERO_CLIENT_SECRET/ZOTERO_REDIRECT_URI absent; still blocked
 DELETE,/zotero/disconnect,zotero_disconnect_zotero_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
-POST,/zotero/import,zotero_import_zotero_import_post,pro-monthly,blocked,,,,external Zotero provider import
+POST,/zotero/import,zotero_import_zotero_import_post,pro-monthly,blocked,,,,2026-12-08 production e2e blocked: Zotero not connected because the account 2FA email code never arrived,
 GET,/zotero/status,zotero_status_zotero_status_get,pro-monthly,tested,200,986c6306-e70f-4026-942f-77726b7aa9b7,live GET sweep 2026-11-27; request_id in row,

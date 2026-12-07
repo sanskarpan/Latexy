@@ -1,10 +1,12 @@
-# External blockers: 33 disposition rows
+# External blockers: 31 disposition rows
 
-`audit/inventory/http-disposition.csv` has 636 rows; exactly **33** are marked
-`blocked`. This is the grouped list of what is actually missing. The other 603
+`audit/inventory/http-disposition.csv` has 636 rows; exactly **31** are marked
+`blocked`. This is the grouped list of what is actually missing. The other 605
 rows are verified or covered by in-repo fixtures. The count moved from 58 to 44
 after the live HTTP recheck (4 rows) and the Dodo test-mode run (10 rows), then
-to 33 after the OAuth setup and GPT-6 AI fix (11 rows).
+to 33 after the OAuth setup and GPT-6 AI fix (11 rows), and to 31 after the
+production integration e2e run moved Google Drive export and Mendeley import
+to tested (2 rows).
 
 ## Credentials/fixtures that are already present
 
@@ -19,22 +21,30 @@ Do **not** request these again: `DODO_TEST_*`, `DODO_TEST_WEBHOOK_KEY`,
 | Local billing state only | 5 | Seeded DB rows; no provider call | Failed `billing_webhook_events` row; pending `admin_refund_requests` tied to a settled `payments` row + second admin; active `coupon_codes` row. |
 | Resend email webhook | 2 | Missing webhook secret | `RESEND_WEBHOOK_SECRET` (Svix `whsec_...`) for a synthetic signed event. Real delivery/bounce needs a test inbox and full-access key. |
 | Student verification | 2 | Token fixture | Redis `student_plan_verify:<token>` payload or a test mailbox link; Dodo test key for the success path. |
-| OAuth provider integrations | 12 | Consent/import/export fixtures | Apps and `latexy-oauth` credentials are configured. Remaining: Zotero consent (2FA mail), five disconnect rows, and five provider import/export rows. |
+| OAuth provider integrations | 10 | Consent/import/export fixtures | Apps and `latexy-oauth` credentials are configured. GitHub sync, Dropbox sync, Google Drive export and Mendeley import now pass production e2e. Remaining: Zotero consent (2FA mail), five disconnect rows, two GitHub project-import rows, and one Zotero import row. |
 | External fetch/ATS/DNS | 7 | Egress/public fixtures/authorization | Allow egress; one DOI/arXiv ID, public ORCID iD, public Greenhouse/Lever job URL, public job posting, public portfolio URL. ATS submission needs user-controlled test postings + permission; DNS needs a test domain with a CNAME. |
 | LLM-backed AI | 4 | Keys present but unproven; remaining code paths | The three GPT-6 routes are fixed and tested live. Remaining LLM rows need a working provider fixture or code review (`/career/analyze`). |
 
-## Ready without new provider credentials (31 of 33)
+## Ready without new provider credentials (29 of 31)
 
 - 5 local billing checks/transitions (seed DB rows only).
 - 3 remaining public fetch/preview rows (egress + public identifiers).
 - 4 fixture/permission-only (ATS test posting, DNS domain, public portfolio URL, working LLM).
 - 1 Dodo test-mode coupon fixture.
 - 2 student-verification token/mailbox fixtures.
-- 12 OAuth consent/import/export rows (apps configured; no new credentials).
+- 10 OAuth consent/import/export rows (apps configured; no new credentials).
 - 4 remaining LLM rows.
 
-Only **2 of 33** require a secret genuinely absent from the local environment:
+Only **2 of 31** require a secret genuinely absent from the local environment:
 **2 Resend rows**.
+
+## Current status (2026-12-08)
+
+The provider API work is done; the remaining OAuth blockers are browser/mailbox
+work. The T3 Code browser detached again before the disconnect pass, so the five
+DELETE rows need the #2473 frontend deploy plus a real revocation/reconnect.
+Zotero still needs its 2FA email code. GitHub project import needs the #2473
+backend deploy and a populated-summary re-run.
 
 ## Current status (2026-12-05)
 
@@ -186,8 +196,29 @@ and complete rows remain blocked.
 All five disconnect rows also remain blocked: the settings UI confirmation was
 accepted, but the client-side provider-action lock prevented any DELETE request
 from reaching the backend (no `disconnect` resource in the browser performance
-log). The five provider import/export rows remain blocked on resume/project
-fixtures. The disconnect UI lock is tracked in #2472.
+log). Root cause: `useRequireAuth` retains a signed-in session across a transient
+refresh error, while `beginProviderAction` treated any `sessionError` as not
+ready and returned before dispatch. PR #2473 allows explicit disconnects to use
+the retained token-bearing session while OAuth callback exchanges still fail
+closed. The rows stay blocked until that fix deploys and a real revocation plus
+reconnect is observed.
+
+### Integration e2e (2026-12-08)
+
+A disposable production resume exercised the remaining sync/export/import
+surfaces. Evidence is in
+`audit/evidence/oauth-integration-e2e-2026-12-08/`.
+
+| Surface | Result |
+|---|---|
+| GitHub sync | Enable 200, create/update pushes 200, remote-conflict push 409, pull 200 with local update, push after pull 200, disable 200. |
+| Dropbox sync | Enable 200 with initial upload, push 200, pull 200 returned the pushed copy, disable 200. |
+| Google Drive export | Compiled PDF export 200 `created`, second export 200 `updated` for the same app-owned file. |
+| Mendeley import | Disposable reference imported with `entries_count: 1` and non-empty BibTeX. |
+| GitHub project import | Job completes, but summaries still fall back because the summary call sent `max_tokens` to GPT-6; PR #2473 fixes it. Re-run required after deploy. |
+
+The two GitHub project-import rows remain blocked until the post-deploy re-run
+shows populated summaries. The Zotero import row remains blocked on consent.
 
 After `3196d150`, the three GPT-6 production routes succeed with valid output:
 
@@ -199,4 +230,4 @@ The fix routes `settings.OPENAI_MODEL` calls through
 `completion_parameter_kwargs`, so GPT-6 receives `max_completion_tokens` and
 default temperature instead of HTTP-400-rejected `max_tokens`/temperature.
 Three AI rows moved to tested; four LLM-backed rows remain. The blocked
-inventory is now **33** rows.
+inventory is now **31** rows.
