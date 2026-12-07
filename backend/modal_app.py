@@ -448,6 +448,11 @@ if _billing_secret_name:
     # list is only attached to API and billing-configuration preflight functions.
     _api_secrets.append(modal.Secret.from_name(_billing_secret_name))
 
+# OAuth integration credentials live in their own secret. Appending them after
+# the opaque backend and billing secrets lets the configured provider apps win
+# without rewriting either secret; only the API needs these values.
+_api_secrets.append(modal.Secret.from_name("latexy-oauth"))
+
 # Keep selected Redis last among named secrets so endpoints/passwords override
 # legacy values in the opaque base secret and any accidental billing overlap.
 _redis_secret = modal.Secret.from_name(_redis_secret_name)
