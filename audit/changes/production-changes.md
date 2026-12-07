@@ -278,12 +278,23 @@ Purpose: deploy the residual audit remediation (#2409-#2415), the peripheral adm
 - The first Cross-Browser Quality failure was an evidence-extraction contract, not a test failure: 537 browser cases passed. `frontend/scripts/extract-landing-evidence.py` now extracts the 12 `proof-page`/`proof-hero` images and the stale ReviewDesk screenshot upload step was removed.
 - Backend Tests exposed a cache-order leak in `test_service_redis_lifecycle.py` after the sync feature-flag client became process-wide. `2c8600c6` resets the sync cache/client per test; the lifecycle module and ruff pass locally.
 
+### `41fa4c50` - admin backend latency (held/release) and Dodo test-mode audit evidence
+
+- PR #2468 squash-merged as `41fa4c50e68cbd4f07eda7f10cf589fb7b7f9dd9`. The first main CI run hung in Backend Tests for >60 min; it was cancelled and a fresh `workflow_dispatch` CI run (`47811294923`) passed all jobs.
+- Fresh drain: stopped `latexy-backend` app `ap-yPcvOLdFvIQ35rGgjRu7YQ` at `2026-12-07T12:22:00Z`; queue depths and in-flight work were zero. The 13 stale spawn records reported by `/jobs/health` predate the workspace recovery and were not active work.
+- Held cutover run [47819366402](https://github.com/sanskarpan/Latexy/actions/runs/47819366402) succeeded. Held verification: `/health`, `/readyz` and `/jobs/health` returned 200 with `X-Latexy-Deployment-Hold: true`; `/resumes` returned 503 `deployment_traffic_held`; serving SHA `41fa4c50`.
+- Release run [47820250925](https://github.com/sanskarpan/Latexy/actions/runs/47820250925) succeeded. Released service: SHA `41fa4c50`, hold false, `/health` / `/readyz` / `/jobs/health` 200, `/resumes` 307 (no held 503), presentation template catalog 200.
+- Candidate-scoped approvals and drain variables now name `41fa4c50`; rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
+- Warm admin endpoint medians before/after (3 runs): `/admin/entitlements` 898 -> 818 ms; `/admin/operations/health` 848 -> 795 ms; `/admin/analytics/activity` 981 -> 937 ms; `/admin/billing/summary` 1,228 -> 1,185 ms; `/admin/billing/webhooks` 898 -> 862 ms. `/jobs/health` remained 4,453 ms. Browser tab time was not re-measured; #2455 stays open for the remaining `/jobs/health`/Operations queue control.
+- Local Dodo **test-mode** evidence for 10 previously blocked HTTP rows is recorded in PR #2469: hosted checkout `cks_0NtYxKAXsgOP9n0Pt3YTY` paid with the documented Indian sandbox Visa, provider payment `pay_0NtYxdf7GPx5d2wdi6fmK`, subscription `sub_0NtYxdfZBlXv3Q3mkZTqz`, scheduled cancellation, second-admin refund approve/execute/reconcile (`ref_0NtYyYEVkNvfjmtZKGjtZ`, 19,900 INR test refund), and real signed Dodo relay webhooks. No live key or live charge was used.
+- AI 502 fix (#2457) is open as PR #2470; it is fully green but was not deployed before this record. Production remains on `41fa4c50` until a separate held/release cycle.
+
 ## Cleanup
 
 - Plan catalog, pricing, role grants and deployment configuration were unchanged by this record.
 - Collab soak fixtures, the peripheral-cohort admin and the developer-header user/session were deleted by their verification scripts.
 - The 18 accepted jobs from the 429 probe were cancelled; queues and in-flight work drained to zero.
 - Terminal anonymous compile jobs from the performance probes remain as audit artifacts.
-- External blockers remain: live Dodo/payment and card flows, Resend live delivery (DNS has DMARC, Resend DKIM and the `send.latexy.xyz` SPF/MX; the API key was unavailable for domain/delivery checks), the 58 HTTP rows recorded in `audit/inventory/http-disposition.csv`, and the manual screen-reader/keyboard pass for #2330.
+- External blockers remain: live production Dodo/payment and card flows (test-mode evidence is in PR #2469), the 44 HTTP rows recorded in `audit/inventory/http-disposition.csv`, and the manual screen-reader/keyboard pass for #2330. Resend live delivery was verified separately in the 2026-12-06 evidence; see `audit/inventory/external-blockers.md`.
 - Remaining latency SLOs (#2309/#2310/#2337) and the absolute `/developer/usage` p95 target remain network/edge-bound; #2321's duplicate-terminal criterion is met, while edge-floor separation and per-region p95 targets remain open.
 
