@@ -83,3 +83,34 @@ Read-only Resend dashboard evidence:
 The Resend dashboard does not unblock rows that need a signed Svix event, a
 real recipient inbox under our control, or provider-side authorization. Those
 rows keep their `blocked` disposition in `http-disposition.csv`.
+
+## Live HTTP recheck (2026-12-07)
+
+The Modal workspace was re-enabled after a temporary account-level disable.
+Using the signed-in admin session:
+
+- Four rows moved to `tested` with live 2xx evidence:
+  - `POST /ai/spell-check` — 200, request `ebd723fb-53ed-4064-aebf-5708392dc2cf`.
+  - `POST /references/fetch` — 200, DOI `10.1038/nature12373`, request
+    `7f40d9fe-8b15-4a04-9178-354218c2f701`.
+  - `POST /references/fetch-orcid` — 200, public ORCID
+    `0000-0002-1825-0097`, request `c110e17f-d26f-4e3e-bfc3-23209d833e85`.
+  - `POST /analytics/signup/oauth-failure` — 202, `provider=google`,
+    `failure_code=state_mismatch`, request
+    `d419fb26-8c6b-407a-926c-4c24681a8aea`.
+- Three AI rows now have live failure evidence instead of "unproven":
+  `POST /ai/generate-math` (502, `9de32a0d-be25-4659-9b9e-56618118dc10`),
+  `POST /ai/generate-latex` (502, `d61e0a37-f1f3-4745-888c-434bff50136d`) and
+  `POST /ai/phrase-library` (502, `beb90ad7-447e-4298-8892-cb173d3d13fc`).
+  The provider returned invalid/unsafe output; these remain blocked pending a
+  real AI provider fix.
+- Five OAuth `connect` endpoints return **503 because the provider apps are not
+  configured**, not because consent is missing:
+  GitHub (`1d25f307-c11a-4fca-a71a-fb3965df1a66`), Google Drive
+  (`a2e436c7-0673-4ee8-8e95-b422e5f7c651`), Dropbox
+  (`7c5427c7-8c23-46a9-95c1-37992cee05ac`), Zotero
+  (`b3393e0a-22b3-4825-a032-9bfd7adfe3db`) and Mendeley
+  (`c9239caa-1d10-4438-bbc6-3d019cc7eec2`). The complete/disconnect/import
+  rows remain blocked behind the same app credentials.
+- The blocked inventory now has **54** rows: 4 of the original 58 are tested,
+  and the other 54 keep their exact residual. No other disposition changed.

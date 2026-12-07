@@ -217,20 +217,20 @@ POST,/ai/document-assistant,document_assistant_ai_document_assistant_post,pro-mo
 POST,/ai/explain-error,explain_latex_error_ai_explain_error_post,pro-monthly,tested,200,24ca3377-8cc7-45bf-bbc9-ecdd582681aa,#2359 local sweep HTTP 200 request=24ca3377-8cc7-45bf-bbc9-ecdd582681aa,
 POST,/ai/format-contacts,format_contacts_ai_format_contacts_post,pro-monthly,tested,200,1eafbc50-f4f5-4d7d-af2b-bf98a9dbd838,#2359 local sweep HTTP 200 request=1eafbc50-f4f5-4d7d-af2b-bf98a9dbd838,
 POST,/ai/generate-bullets,generate_bullets_ai_generate_bullets_post,pro-monthly,tested,200,264c675e-05bf-467e-b62e-be1e05c08979,#2359 local sweep HTTP 200 request=264c675e-05bf-467e-b62e-be1e05c08979,
-POST,/ai/generate-latex,generate_latex_ai_generate_latex_post,pro-monthly,blocked,503,87f1093b-37be-4a8f-a153-9cbd051da244,#2359 local sweep HTTP 503 request=87f1093b-37be-4a8f-a153-9cbd051da244,AI LaTeX generation requires a live LLM provider; local run returned 503
-POST,/ai/generate-math,generate_math_from_text_ai_generate_math_post,pro-monthly,blocked,503,aa77cac5-0f40-4194-87ed-926cfbb08756,#2359 local sweep HTTP 503 request=aa77cac5-0f40-4194-87ed-926cfbb08756,AI math generation requires a live LLM provider; local run returned 503
+POST,/ai/generate-latex,generate_latex_ai_generate_latex_post,pro-monthly,blocked,502,d61e0a37-f1f3-4745-888c-434bff50136d,"#2454 live admin API probe 2026-12-07: HTTP 502, AI provider could not generate valid LaTeX; still blocked",AI LaTeX generation requires a live LLM provider; local run returned 503
+POST,/ai/generate-math,generate_math_from_text_ai_generate_math_post,pro-monthly,blocked,502,9de32a0d-be25-4659-9b9e-56618118dc10,"#2454 live admin API probe 2026-12-07: HTTP 502, AI provider could not generate valid LaTeX math; still blocked",AI math generation requires a live LLM provider; local run returned 503
 POST,/ai/generate-math-image,generate_math_from_image_ai_generate_math_image_post,pro-monthly,tested,415,c6658656-e97c-4c87-8273-0ee7a0057f90,#2359 local sweep HTTP 415 request=c6658656-e97c-4c87-8273-0ee7a0057f90,
 POST,/ai/generate-publications,generate_publications_ai_generate_publications_post,pro-monthly,tested,422,b21cc419-c1c8-435c-8d70-c1e4e732155f,#2359 local sweep HTTP 422 request=b21cc419-c1c8-435c-8d70-c1e4e732155f,
 POST,/ai/generate-summary,generate_summary_ai_generate_summary_post,pro-monthly,tested,200,57491d3d-9794-40a7-a53d-78707629a859,#2359 local sweep HTTP 200 request=57491d3d-9794-40a7-a53d-78707629a859,
 POST,/ai/generate-table,generate_table_from_text_ai_generate_table_post,pro-monthly,tested,422,dd82ff81-6ca8-4a7d-bd71-f85982e0c692,#2359 local sweep HTTP 422 request=dd82ff81-6ca8-4a7d-bd71-f85982e0c692,
 POST,/ai/generate-table-image,generate_table_from_image_ai_generate_table_image_post,pro-monthly,tested,415,da4952ec-3017-458b-ad02-311ce13b6386,#2359 local sweep HTTP 415 request=da4952ec-3017-458b-ad02-311ce13b6386,
 GET,/ai/personas,list_personas_ai_personas_get,pro-monthly,tested,200,9fd8ba98-b4e0-4d35-9cff-79d4b292ba78,live GET sweep 2026-11-27; request_id in row,
-POST,/ai/phrase-library,generate_phrase_library_ai_phrase_library_post,pro-monthly,blocked,503,babc50d4-62f0-4700-a2f5-24dc35cb239d,#2359 local sweep HTTP 503 request=babc50d4-62f0-4700-a2f5-24dc35cb239d,AI phrase library requires a live LLM provider; local run returned 503
+POST,/ai/phrase-library,generate_phrase_library_ai_phrase_library_post,pro-monthly,blocked,502,beb90ad7-447e-4298-8892-cb173d3d13fc,"#2454 live admin API probe 2026-12-07: HTTP 502, phrase suggestions could not be generated safely; still blocked",AI phrase library requires a live LLM provider; local run returned 503
 POST,/ai/proofread,proofread_resume_ai_proofread_post,pro-monthly,tested,200,c4a973b9-e6e8-468d-af41-81816ebbe50e,#2359 local sweep HTTP 200 request=c4a973b9-e6e8-468d-af41-81816ebbe50e,
 POST,/ai/reorder-sections,reorder_sections_endpoint_ai_reorder_sections_post,pro-monthly,tested,200,3c17c815-0acf-43c6-8381-ef1927d8534a,#2359 local sweep HTTP 200 request=3c17c815-0acf-43c6-8381-ef1927d8534a,
 POST,/ai/rewrite,rewrite_text_ai_rewrite_post,pro-monthly,tested,200,d3131aac-bb6a-4e4b-a399-177df3338c13,free-basic evidence (see audit/plans|events),
 POST,/ai/salary-estimate,salary_estimate_ai_salary_estimate_post,pro-monthly,tested,200,2937dcf6-d4bd-49cc-a18e-8387b328f746,#2359 local sweep HTTP 200 request=2937dcf6-d4bd-49cc-a18e-8387b328f746,
-POST,/ai/spell-check,spell_check_ai_spell_check_post,pro-monthly,blocked,,,,external grammar provider (LanguageTool); local run must not call it
+POST,/ai/spell-check,spell_check_ai_spell_check_post,pro-monthly,tested,200,ebd723fb-53ed-4064-aebf-5708392dc2cf,"#2454 live admin API probe 2026-12-07: HTTP 200, LanguageTool returned no issues for the synthetic LaTeX sample",external grammar provider (LanguageTool); local run must not call it
 POST,/ai/standardize-dates,standardize_dates_ai_standardize_dates_post,pro-monthly,tested,422,1777f810-7219-4076-8c16-ffb8d11b4861,#2359 local sweep HTTP 422 request=1777f810-7219-4076-8c16-ffb8d11b4861,
 POST,/ai/synonyms,suggest_synonyms_ai_synonyms_post,pro-monthly,tested,422,a24b0c5c-acf8-4c63-ae73-ea08263be8df,#2359 local sweep HTTP 422 request=a24b0c5c-acf8-4c63-ae73-ea08263be8df,
 POST,/ai/translate,translate_resume_ai_translate_post,pro-monthly,tested,422,ade00781-9590-4314-9b4a-de9ea09ae5eb,#2359 local sweep HTTP 422 request=ade00781-9590-4314-9b4a-de9ea09ae5eb,
@@ -245,7 +245,7 @@ GET,/analytics/me,get_my_analytics_analytics_me_get,pro-monthly,tested,200,2fc00
 GET,/analytics/me/timeseries,get_my_analytics_timeseries_analytics_me_timeseries_get,pro-monthly,tested,200,f4fe4f33-1fac-4ace-9a38-bf5f418ce3a1,live GET sweep 2026-11-27; request_id in row,
 POST,/analytics/onboarding/events,ingest_onboarding_event_analytics_onboarding_events_post,pro-monthly,tested,200,,auth-gdpr report,
 POST,/analytics/signup/milestones,record_signup_milestones_analytics_signup_milestones_post,pro-monthly,tested,200,5601d823-f633-4356-a0cc-cd7bd9f3814d,#2359 local sweep HTTP 200 request=5601d823-f633-4356-a0cc-cd7bd9f3814d,
-POST,/analytics/signup/oauth-failure,record_oauth_failure_analytics_signup_oauth_failure_post,pro-monthly,blocked,,,,OAuth consent/callback provider
+POST,/analytics/signup/oauth-failure,record_oauth_failure_analytics_signup_oauth_failure_post,pro-monthly,tested,202,d419fb26-8c6b-407a-926c-4c24681a8aea,"#2454 live admin API probe 2026-12-07: HTTP 202, recorded provider=google failure=state_mismatch",OAuth consent/callback provider
 POST,/analytics/signup/started,record_signup_started_analytics_signup_started_post,pro-monthly,tested,202,9d296e0d-a208-410d-a00f-8147661ec801,#2359 local sweep HTTP 202 request=9d296e0d-a208-410d-a00f-8147661ec801,
 GET,/analytics/system,get_system_analytics_analytics_system_get,pro-monthly,tested,200,cb37d019-2139-4a7f-9bec-9dbcdc273661,live GET sweep 2026-11-27; request_id in row,rechecked with correct identity
 POST,/analytics/track,track_event_analytics_track_post,pro-monthly,tested,201,35a33c09-ffee-4fc8-9fc4-60ae950e9b0b,#2359 local sweep HTTP 201 request=35a33c09-ffee-4fc8-9fc4-60ae950e9b0b,
@@ -329,7 +329,7 @@ GET,/download/{job_id}/preview/{artifact_id}/synctex,preview_synctex_download__j
 GET,/download/{job_id}/synctex,download_synctex_download__job_id__synctex_get,pro-monthly,tested,400,89f17b9c-6fbd-46bd-b0dc-eb70739d83b9,#2359 local sweep HTTP 400 request=89f17b9c-6fbd-46bd-b0dc-eb70739d83b9,
 GET,/dropbox/callback,dropbox_callback_dropbox_callback_get,pro-monthly,tested,200,,live GET sweep 2026-11-27; request_id in row,
 POST,/dropbox/complete,dropbox_complete_dropbox_complete_post,pro-monthly,blocked,,,,OAuth consent/callback provider
-POST,/dropbox/connect,dropbox_connect_dropbox_connect_post,pro-monthly,blocked,,,,OAuth consent provider
+POST,/dropbox/connect,dropbox_connect_dropbox_connect_post,pro-monthly,blocked,503,7c5427c7-8c23-46a9-95c1-37992cee05ac,#2456 live admin API probe 2026-12-07: HTTP 503 integration not configured; request=7c5427c7-8c23-46a9-95c1-37992cee05ac,DROPBOX_APP_KEY/DROPBOX_APP_SECRET absent; still blocked
 DELETE,/dropbox/disconnect,dropbox_disconnect_dropbox_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
 POST,/dropbox/resumes/{resume_id}/disable,disable_dropbox_sync_dropbox_resumes__resume_id__disable_post,pro-monthly,tested,200,73dcf711-1b54-4bf3-83cd-19c76fa84831,#2359 local sweep HTTP 200 request=73dcf711-1b54-4bf3-83cd-19c76fa84831,
 POST,/dropbox/resumes/{resume_id}/enable,enable_dropbox_sync_dropbox_resumes__resume_id__enable_post,pro-monthly,tested,400,3573ecd7-3023-4245-9c13-2737702dc173,#2359 local sweep HTTP 400 request=3573ecd7-3023-4245-9c13-2737702dc173,
@@ -357,7 +357,7 @@ POST,/formats/upload,upload_for_conversion_formats_upload_post,pro-monthly,teste
 POST,/formats/validate,validate_file_format_formats_validate_post,pro-monthly,tested,200,5c8630f8-e0b2-454b-8237-6a4c0389bbdd,#2359 local sweep HTTP 200 request=5c8630f8-e0b2-454b-8237-6a4c0389bbdd,
 GET,/github/callback,github_callback_github_callback_get,pro-monthly,tested,200,,live GET sweep 2026-11-27; request_id in row,
 POST,/github/complete,github_complete_github_complete_post,pro-monthly,blocked,,,,OAuth consent/callback provider
-POST,/github/connect,github_connect_github_connect_post,pro-monthly,blocked,,,,OAuth consent provider
+POST,/github/connect,github_connect_github_connect_post,pro-monthly,blocked,503,1d25f307-c11a-4fca-a71a-fb3965df1a66,#2456 live admin API probe 2026-12-07: HTTP 503 integration not configured; request=1d25f307-c11a-4fca-a71a-fb3965df1a66,GitHub integration is not configured; GITHUB_CLIENT_ID/GITHUB_CLIENT_SECRET absent; still blocked
 DELETE,/github/disconnect,github_disconnect_github_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
 POST,/github/import-projects,import_github_projects_github_import_projects_post,pro-monthly,blocked,,,,external GitHub provider import
 GET,/github/import-projects/{job_id},get_github_import_result_github_import_projects__job_id__get,pro-monthly,blocked,,,,external GitHub provider import job
@@ -369,7 +369,7 @@ GET,/github/resumes/{resume_id}/status,get_resume_github_status_github_resumes__
 GET,/github/status,github_status_github_status_get,pro-monthly,tested,200,8c08f956-d8de-4516-b333-1efbf06c31e0,live GET sweep 2026-11-27; request_id in row,
 GET,/google-drive/callback,google_drive_callback_google_drive_callback_get,pro-monthly,tested,200,,live GET sweep 2026-11-27; request_id in row,
 POST,/google-drive/complete,google_drive_complete_google_drive_complete_post,pro-monthly,blocked,,,,OAuth consent/callback provider
-POST,/google-drive/connect,google_drive_connect_google_drive_connect_post,pro-monthly,blocked,,,,OAuth consent provider
+POST,/google-drive/connect,google_drive_connect_google_drive_connect_post,pro-monthly,blocked,503,a2e436c7-0673-4ee8-8e95-b422e5f7c651,#2456 live admin API probe 2026-12-07: HTTP 503 integration not configured; request=a2e436c7-0673-4ee8-8e95-b422e5f7c651,Google Drive OAuth settings are not configured; still blocked
 DELETE,/google-drive/disconnect,google_drive_disconnect_google_drive_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
 POST,/google-drive/resumes/{resume_id}/export,export_resume_to_google_drive_google_drive_resumes__resume_id__export_post,pro-monthly,blocked,,,,external Google Drive upload provider
 GET,/google-drive/status,google_drive_status_google_drive_status_get,pro-monthly,tested,200,efd77480-49e5-4e4c-9202-4914af0ad4ee,live GET sweep 2026-11-27; request_id in row,
@@ -399,7 +399,7 @@ GET,/me,get_me_me_get,free,tested,200,15e4935a-ea64-4e4c-b618-d4d4cc2898fb,live 
 PATCH,/me/preferences,update_me_preferences_me_preferences_patch,free,tested,200,d192a073-b53f-4493-9c39-efd8318b6e23,#2359 local sweep HTTP 200 request=d192a073-b53f-4493-9c39-efd8318b6e23,
 GET,/mendeley/callback,mendeley_callback_mendeley_callback_get,free,tested,200,,live GET sweep 2026-11-27; request_id in row,
 POST,/mendeley/complete,mendeley_complete_mendeley_complete_post,free,blocked,,,,OAuth consent/callback provider
-POST,/mendeley/connect,mendeley_connect_mendeley_connect_post,free,blocked,,,,OAuth consent provider
+POST,/mendeley/connect,mendeley_connect_mendeley_connect_post,free,blocked,503,c9239caa-1d10-4438-bbc6-3d019cc7eec2,#2456 live admin API probe 2026-12-07: HTTP 503 integration not configured; request=c9239caa-1d10-4438-bbc6-3d019cc7eec2,MENDELEY_CLIENT_ID/MENDELEY_CLIENT_SECRET/MENDELEY_REDIRECT_URI absent; still blocked
 DELETE,/mendeley/disconnect,mendeley_disconnect_mendeley_disconnect_delete,free,blocked,,,,OAuth provider revocation
 POST,/mendeley/import,mendeley_import_mendeley_import_post,free,blocked,,,,external Mendeley provider import
 GET,/mendeley/status,mendeley_status_mendeley_status_get,free,tested,200,de807e14-e5b8-4a95-83c0-ef7ca241f62c,live GET sweep 2026-11-27; request_id in row,
@@ -424,8 +424,8 @@ POST,/public/engine/document/patch,patch_guest_public_engine_document_patch_post
 POST,/public/track-usage,track_usage_public_track_usage_post,anonymous,tested,200,8679a270-7367-4127-a2d2-d074f779e969,#2359 local sweep HTTP 200 request=8679a270-7367-4127-a2d2-d074f779e969,
 GET,/public/trial-status,get_trial_status_public_trial_status_get,anonymous,tested,422,07d17fc7-9704-44e0-8211-4d2603541e7d,live GET sweep 2026-11-27; request_id in row,auth/entitlement/fixture response
 POST,/references/detect,detect_references_references_detect_post,pro-monthly,tested,200,ee32b735-b4a8-4a87-8815-2fdc26973a43,#2359 local sweep HTTP 200 request=ee32b735-b4a8-4a87-8815-2fdc26973a43,
-POST,/references/fetch,fetch_references_references_fetch_post,pro-monthly,blocked,,,,external DOI/reference provider fetch
-POST,/references/fetch-orcid,fetch_orcid_publications_references_fetch_orcid_post,pro-monthly,blocked,,,,external ORCID provider fetch
+POST,/references/fetch,fetch_references_references_fetch_post,pro-monthly,tested,200,7f40d9fe-8b15-4a04-9178-354218c2f701,"#2454 live admin API probe 2026-12-07: HTTP 200, Crossref DOI 10.1038/nature12373 returned BibTeX",external DOI/reference provider fetch
+POST,/references/fetch-orcid,fetch_orcid_publications_references_fetch_orcid_post,pro-monthly,tested,200,c110e17f-d26f-4e3e-bfc3-23209d833e85,"#2454 live admin API probe 2026-12-07: HTTP 200, public ORCID 0000-0002-1825-0097 returned BibTeX",external ORCID provider fetch
 POST,/references/verify,verify_citations_references_verify_post,pro-monthly,tested,422,1c8f3ce7-fffd-4e70-98e6-31dbec7d3eff,#2359 local sweep HTTP 422 request=1c8f3ce7-fffd-4e70-98e6-31dbec7d3eff,
 POST,/referral/claim,claim_referral_referral_claim_post,pro-monthly,tested,422,d39885fe-059f-46cb-9b89-6f1da2ce4863,#2359 local sweep HTTP 422 request=d39885fe-059f-46cb-9b89-6f1da2ce4863,
 GET,/referral/status,referral_status_referral_status_get,pro-monthly,tested,200,71081966-03ca-4f8f-b26d-b794c65f7ced,live GET sweep 2026-11-27; request_id in row,
@@ -631,7 +631,7 @@ DELETE,/zotero/bibtex/{resume_id},clear_bibtex_zotero_bibtex__resume_id__delete,
 GET,/zotero/callback,zotero_callback_zotero_callback_get,pro-monthly,tested,200,,live GET sweep 2026-11-27; request_id in row,
 GET,/zotero/collections,zotero_collections_zotero_collections_get,pro-monthly,tested,401,674a10f6-a0ce-46d1-9825-5f7d65c9dfe4,live GET sweep 2026-11-27; request_id in row,auth/entitlement/fixture response
 POST,/zotero/complete,zotero_complete_zotero_complete_post,pro-monthly,blocked,,,,OAuth consent/callback provider
-POST,/zotero/connect,zotero_connect_zotero_connect_post,pro-monthly,blocked,,,,OAuth consent provider
+POST,/zotero/connect,zotero_connect_zotero_connect_post,pro-monthly,blocked,503,b3393e0a-22b3-4825-a032-9bfd7adfe3db,#2456 live admin API probe 2026-12-07: HTTP 503 integration not configured; request=b3393e0a-22b3-4825-a032-9bfd7adfe3db,ZOTERO_CLIENT_KEY/ZOTERO_CLIENT_SECRET/ZOTERO_REDIRECT_URI absent; still blocked
 DELETE,/zotero/disconnect,zotero_disconnect_zotero_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
 POST,/zotero/import,zotero_import_zotero_import_post,pro-monthly,blocked,,,,external Zotero provider import
 GET,/zotero/status,zotero_status_zotero_status_get,pro-monthly,tested,200,986c6306-e70f-4026-942f-77726b7aa9b7,live GET sweep 2026-11-27; request_id in row,
