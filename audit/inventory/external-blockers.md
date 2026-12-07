@@ -187,7 +187,7 @@ All five disconnect rows also remain blocked: the settings UI confirmation was
 accepted, but the client-side provider-action lock prevented any DELETE request
 from reaching the backend (no `disconnect` resource in the browser performance
 log). The five provider import/export rows remain blocked on resume/project
-fixtures.
+fixtures. The disconnect UI lock is tracked in #2472.
 
 After `3196d150`, the three GPT-6 production routes succeed with valid output:
 
