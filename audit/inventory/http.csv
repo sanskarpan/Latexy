@@ -217,15 +217,15 @@ POST,/ai/document-assistant,document_assistant_ai_document_assistant_post,ai-too
 POST,/ai/explain-error,explain_latex_error_ai_explain_error_post,ai-tools,Explain Latex Error,user-or-optional,,,,,,,,tested,#2359 local sweep HTTP 200 request=24ca3377-8cc7-45bf-bbc9-ecdd582681aa
 POST,/ai/format-contacts,format_contacts_ai_format_contacts_post,ai-tools,Format Contacts,user-or-optional,,,,,,,,tested,#2359 local sweep HTTP 200 request=1eafbc50-f4f5-4d7d-af2b-bf98a9dbd838
 POST,/ai/generate-bullets,generate_bullets_ai_generate_bullets_post,ai-tools,Generate Bullets,user-or-optional,,,,,,,,tested,#2359 local sweep HTTP 200 request=264c675e-05bf-467e-b62e-be1e05c08979
-POST,/ai/generate-latex,generate_latex_ai_generate_latex_post,ai-tools,Generate Latex,user-or-optional,,,,,,,,blocked,#2359 local sweep HTTP 503; AI LaTeX generation requires a live LLM provider; local run returned 503
-POST,/ai/generate-math,generate_math_from_text_ai_generate_math_post,ai-tools,Generate Math From Text,user-or-optional,,,,,,,,blocked,#2359 local sweep HTTP 503; AI math generation requires a live LLM provider; local run returned 503
+POST,/ai/generate-latex,generate_latex_ai_generate_latex_post,ai-tools,Generate Latex,user-or-optional,,,,,,,,tested,2026-12-07 production GPT-6 HTTP 200 request=c3c8b3ba-181b-46ab-9f02-aa08545b4965; valid insertable fragment
+POST,/ai/generate-math,generate_math_from_text_ai_generate_math_post,ai-tools,Generate Math From Text,user-or-optional,,,,,,,,tested,2026-12-07 production GPT-6 HTTP 200 request=7b48d56c-a06e-4c52-86cd-e51af9828902; display math
 POST,/ai/generate-math-image,generate_math_from_image_ai_generate_math_image_post,ai-tools,Generate Math From Image,user-or-optional,,,,,,,,tested,#2359 local sweep HTTP 415 request=c6658656-e97c-4c87-8273-0ee7a0057f90
 POST,/ai/generate-publications,generate_publications_ai_generate_publications_post,ai-tools,Generate Publications,public/provider,,,,,,,,tested,#2359 local sweep HTTP 422 request=b21cc419-c1c8-435c-8d70-c1e4e732155f
 POST,/ai/generate-summary,generate_summary_ai_generate_summary_post,ai-tools,Generate Summary,user-or-optional,,,,,,,,tested,#2359 local sweep HTTP 200 request=57491d3d-9794-40a7-a53d-78707629a859
 POST,/ai/generate-table,generate_table_from_text_ai_generate_table_post,ai-tools,Generate Table From Text,user-or-optional,,,,,,,,tested,#2359 local sweep HTTP 422 request=dd82ff81-6ca8-4a7d-bd71-f85982e0c692
 POST,/ai/generate-table-image,generate_table_from_image_ai_generate_table_image_post,ai-tools,Generate Table From Image,user-or-optional,,,,,,,,tested,#2359 local sweep HTTP 415 request=da4952ec-3017-458b-ad02-311ce13b6386
 GET,/ai/personas,list_personas_ai_personas_get,ai-tools,List Personas,user-or-optional,,,,,,,,tested,audit/inventory/http-disposition.csv HTTP 200 req 9fd8ba98-b4e0-4d35-9cff-79d4b292ba78
-POST,/ai/phrase-library,generate_phrase_library_ai_phrase_library_post,ai-tools,Generate Phrase Library,user-or-optional,,,,,,,,blocked,#2359 local sweep HTTP 503; AI phrase library requires a live LLM provider; local run returned 503
+POST,/ai/phrase-library,generate_phrase_library_ai_phrase_library_post,ai-tools,Generate Phrase Library,user-or-optional,,,,,,,,tested,2026-12-07 production GPT-6 HTTP 200 request=08fe5893-21ed-430a-a646-46d0f2c32ed3; 8 valid phrases
 POST,/ai/proofread,proofread_resume_ai_proofread_post,ai-tools,Proofread Resume,user-or-optional,,,,,,,,tested,#2359 local sweep HTTP 200 request=c4a973b9-e6e8-468d-af41-81816ebbe50e
 POST,/ai/reorder-sections,reorder_sections_endpoint_ai_reorder_sections_post,ai-tools,Reorder Sections Endpoint,user-or-optional,,,,,,,,tested,#2359 local sweep HTTP 200 request=3c17c815-0acf-43c6-8381-ef1927d8534a
 POST,/ai/rewrite,rewrite_text_ai_rewrite_post,ai-tools,Rewrite Text,user-or-optional,,,,,,,,tested,free-basic evidence (see audit/plans|events) HTTP 200 req d3131aac-bb6a-4e4b-a399-177df3338c13
@@ -328,8 +328,8 @@ GET,/download/{job_id}/preview/{artifact_id}/geometry,preview_geometry_download_
 GET,/download/{job_id}/preview/{artifact_id}/synctex,preview_synctex_download__job_id__preview__artifact_id__synctex_get,,Preview Synctex,user-or-optional,,,,,,,,tested,#2359 local sweep HTTP 404 request=da356d83-44d6-4d02-ac38-c08b67412293
 GET,/download/{job_id}/synctex,download_synctex_download__job_id__synctex_get,,Download Synctex,user-or-optional,,,,,,,,tested,#2359 local sweep HTTP 400 request=89f17b9c-6fbd-46bd-b0dc-eb70739d83b9
 GET,/dropbox/callback,dropbox_callback_dropbox_callback_get,dropbox,Dropbox Callback,user-or-optional,,,,,,,,tested,audit/inventory/http-disposition.csv HTTP 200 req
-POST,/dropbox/complete,dropbox_complete_dropbox_complete_post,dropbox,Dropbox Complete,user-or-optional,,,,,,,,blocked,"requires provider callback, mailbox, authenticator or OAuth consent"
-POST,/dropbox/connect,dropbox_connect_dropbox_connect_post,dropbox,Dropbox Connect,user-or-optional,,,,,,,,blocked,"requires provider callback, mailbox, authenticator or OAuth consent"
+POST,/dropbox/complete,dropbox_complete_dropbox_complete_post,dropbox,Dropbox Complete,user-or-optional,,,,,,,,tested,2026-12-07 production settings UI POST 200 at 23:16:38 IST; Dropbox connected
+POST,/dropbox/connect,dropbox_connect_dropbox_connect_post,dropbox,Dropbox Connect,user-or-optional,,,,,,,,tested,2026-12-07 production settings UI POST 200 at 23:16:11 IST; app-folder consent
 DELETE,/dropbox/disconnect,dropbox_disconnect_dropbox_disconnect_delete,dropbox,Dropbox Disconnect,user-or-optional,,,,,,,,blocked,"requires provider callback, mailbox, authenticator or OAuth consent"
 POST,/dropbox/resumes/{resume_id}/disable,disable_dropbox_sync_dropbox_resumes__resume_id__disable_post,dropbox,Disable Dropbox Sync,user-or-optional,,,,,,,,tested,#2359 local sweep HTTP 200 request=73dcf711-1b54-4bf3-83cd-19c76fa84831
 POST,/dropbox/resumes/{resume_id}/enable,enable_dropbox_sync_dropbox_resumes__resume_id__enable_post,dropbox,Enable Dropbox Sync,user-or-optional,,,,,,,,tested,#2359 local sweep HTTP 400 request=3573ecd7-3023-4245-9c13-2737702dc173
@@ -356,8 +356,8 @@ GET,/formats/supported,get_supported_formats_formats_supported_get,formats,Get S
 POST,/formats/upload,upload_for_conversion_formats_upload_post,formats,Upload For Conversion,user-or-optional,,,,,,,,tested,#2359 local sweep HTTP 200 request=d2de0dcc-989e-414c-827c-117949ffd636
 POST,/formats/validate,validate_file_format_formats_validate_post,formats,Validate File Format,user-or-optional,,,,,,,,tested,#2359 local sweep HTTP 200 request=5c8630f8-e0b2-454b-8237-6a4c0389bbdd
 GET,/github/callback,github_callback_github_callback_get,github,Github Callback,user-or-optional,,,,,,,,tested,audit/inventory/http-disposition.csv HTTP 200 req
-POST,/github/complete,github_complete_github_complete_post,github,Github Complete,user-or-optional,,,,,,,,blocked,"requires provider callback, mailbox, authenticator or OAuth consent"
-POST,/github/connect,github_connect_github_connect_post,github,Github Connect,user-or-optional,,,,,,,,blocked,"requires provider callback, mailbox, authenticator or OAuth consent"
+POST,/github/complete,github_complete_github_complete_post,github,Github Complete,user-or-optional,,,,,,,,tested,2026-12-07 production settings UI POST 200 at 23:15:19 IST; GitHub connected
+POST,/github/connect,github_connect_github_connect_post,github,Github Connect,user-or-optional,,,,,,,,tested,2026-12-07 production settings UI POST 200 at 23:12:51 IST; consent for sanskarpan
 DELETE,/github/disconnect,github_disconnect_github_disconnect_delete,github,Github Disconnect,user-or-optional,,,,,,,,blocked,"requires provider callback, mailbox, authenticator or OAuth consent"
 POST,/github/import-projects,import_github_projects_github_import_projects_post,github,Import Github Projects,user-or-optional,,,,,,,,blocked,"requires provider callback, mailbox, authenticator or OAuth consent"
 GET,/github/import-projects/{job_id},get_github_import_result_github_import_projects__job_id__get,github,Get Github Import Result,user-or-optional,,,,,,,,blocked,path parameter requires a domain fixture
@@ -368,8 +368,8 @@ POST,/github/resumes/{resume_id}/push,push_to_github_github_resumes__resume_id__
 GET,/github/resumes/{resume_id}/status,get_resume_github_status_github_resumes__resume_id__status_get,github,Get Resume Github Status,user-or-optional,,,,,,,,tested,#2359 local sweep HTTP 200 request=e1102e6f-4280-4b91-941b-830b0910b4c7
 GET,/github/status,github_status_github_status_get,github,Github Status,user-or-optional,,,,,,,,tested,audit/inventory/http-disposition.csv HTTP 200 req 8c08f956-d8de-4516-b333-1efbf06c31e0
 GET,/google-drive/callback,google_drive_callback_google_drive_callback_get,google-drive,Google Drive Callback,user-or-optional,,,,,,,,tested,audit/inventory/http-disposition.csv HTTP 200 req
-POST,/google-drive/complete,google_drive_complete_google_drive_complete_post,google-drive,Google Drive Complete,user-or-optional,,,,,,,,blocked,mutation requires a safe domain fixture not provisioned in this pass
-POST,/google-drive/connect,google_drive_connect_google_drive_connect_post,google-drive,Google Drive Connect,user-or-optional,,,,,,,,blocked,mutation requires a safe domain fixture not provisioned in this pass
+POST,/google-drive/complete,google_drive_complete_google_drive_complete_post,google-drive,Google Drive Complete,user-or-optional,,,,,,,,tested,2026-12-07 production settings UI POST 200 at 23:15:59 IST; Google Drive connected
+POST,/google-drive/connect,google_drive_connect_google_drive_connect_post,google-drive,Google Drive Connect,user-or-optional,,,,,,,,tested,2026-12-07 production settings UI POST 200 at 23:15:36 IST; drive.file consent
 DELETE,/google-drive/disconnect,google_drive_disconnect_google_drive_disconnect_delete,google-drive,Google Drive Disconnect,user-or-optional,,,,,,,,blocked,mutation requires a safe domain fixture not provisioned in this pass
 POST,/google-drive/resumes/{resume_id}/export,export_resume_to_google_drive_google_drive_resumes__resume_id__export_post,google-drive,Export Resume To Google Drive,user-or-optional,,,,,,,,blocked,path parameter requires a domain fixture or destructive setup not provisioned
 GET,/google-drive/status,google_drive_status_google_drive_status_get,google-drive,Google Drive Status,user-or-optional,,,,,,,,tested,audit/inventory/http-disposition.csv HTTP 200 req efd77480-49e5-4e4c-9202-4914af0ad4ee
@@ -398,8 +398,8 @@ POST,/macros/{macro_id}/execute,execute_macro_macros__macro_id__execute_post,mac
 GET,/me,get_me_me_get,,Get Me,user-or-optional,,,,,,,,tested,audit/inventory/http-disposition.csv HTTP 200 req 15e4935a-ea64-4e4c-b618-d4d4cc2898fb
 PATCH,/me/preferences,update_me_preferences_me_preferences_patch,,Update Me Preferences,user-or-optional,,,,,,,,tested,#2359 local sweep HTTP 200 request=d192a073-b53f-4493-9c39-efd8318b6e23
 GET,/mendeley/callback,mendeley_callback_mendeley_callback_get,mendeley,Mendeley Callback,user-or-optional,,,,,,,,tested,audit/inventory/http-disposition.csv HTTP 200 req
-POST,/mendeley/complete,mendeley_complete_mendeley_complete_post,mendeley,Mendeley Complete,user-or-optional,,,,,,,,blocked,"requires provider callback, mailbox, authenticator or OAuth consent"
-POST,/mendeley/connect,mendeley_connect_mendeley_connect_post,mendeley,Mendeley Connect,user-or-optional,,,,,,,,blocked,"requires provider callback, mailbox, authenticator or OAuth consent"
+POST,/mendeley/complete,mendeley_complete_mendeley_complete_post,mendeley,Mendeley Complete,user-or-optional,,,,,,,,tested,2026-12-07 production settings UI POST 200 at 23:18:35 IST; Mendeley connected
+POST,/mendeley/connect,mendeley_connect_mendeley_connect_post,mendeley,Mendeley Connect,user-or-optional,,,,,,,,tested,2026-12-07 production settings UI POST 200 at 23:18:24 IST; Mendeley consent
 DELETE,/mendeley/disconnect,mendeley_disconnect_mendeley_disconnect_delete,mendeley,Mendeley Disconnect,user-or-optional,,,,,,,,blocked,"requires provider callback, mailbox, authenticator or OAuth consent"
 POST,/mendeley/import,mendeley_import_mendeley_import_post,mendeley,Mendeley Import,user-or-optional,,,,,,,,blocked,"requires provider callback, mailbox, authenticator or OAuth consent"
 GET,/mendeley/status,mendeley_status_mendeley_status_get,mendeley,Mendeley Status,user-or-optional,,,,,,,,tested,audit/inventory/http-disposition.csv HTTP 200 req de807e14-e5b8-4a95-83c0-ef7ca241f62c

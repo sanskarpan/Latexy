@@ -1,9 +1,10 @@
-# External blockers: 44 disposition rows
+# External blockers: 33 disposition rows
 
-`audit/inventory/http-disposition.csv` has 636 rows; exactly **44** are marked
-`blocked`. This is the grouped list of what is actually missing. The other 592
+`audit/inventory/http-disposition.csv` has 636 rows; exactly **33** are marked
+`blocked`. This is the grouped list of what is actually missing. The other 603
 rows are verified or covered by in-repo fixtures. The count moved from 58 to 44
-after the live HTTP recheck (4 rows) and the Dodo test-mode run (10 rows).
+after the live HTTP recheck (4 rows) and the Dodo test-mode run (10 rows), then
+to 33 after the OAuth setup and GPT-6 AI fix (11 rows).
 
 ## Credentials/fixtures that are already present
 
@@ -18,18 +19,22 @@ Do **not** request these again: `DODO_TEST_*`, `DODO_TEST_WEBHOOK_KEY`,
 | Local billing state only | 5 | Seeded DB rows; no provider call | Failed `billing_webhook_events` row; pending `admin_refund_requests` tied to a settled `payments` row + second admin; active `coupon_codes` row. |
 | Resend email webhook | 2 | Missing webhook secret | `RESEND_WEBHOOK_SECRET` (Svix `whsec_...`) for a synthetic signed event. Real delivery/bounce needs a test inbox and full-access key. |
 | Student verification | 2 | Token fixture | Redis `student_plan_verify:<token>` payload or a test mailbox link; Dodo test key for the success path. |
-| OAuth provider integrations | 20 | Five OAuth apps + consenting test accounts | GitHub, Google Drive, Dropbox, Zotero, Mendeley: client ID/secret, exact redirect URI, test-account consent. |
+| OAuth provider integrations | 12 | Consent/import/export fixtures | Apps and `latexy-oauth` credentials are configured. Remaining: Zotero consent (2FA mail), five disconnect rows, and five provider import/export rows. |
 | External fetch/ATS/DNS | 7 | Egress/public fixtures/authorization | Allow egress; one DOI/arXiv ID, public ORCID iD, public Greenhouse/Lever job URL, public job posting, public portfolio URL. ATS submission needs user-controlled test postings + permission; DNS needs a test domain with a CNAME. |
-| LLM-backed AI | 7 | Keys present but unproven; one possible code defect | Validate the existing OpenAI/Anthropic key, model and quota; `/career/analyze` 500 may be a code defect, not credentials. |
+| LLM-backed AI | 4 | Keys present but unproven; remaining code paths | The three GPT-6 routes are fixed and tested live. Remaining LLM rows need a working provider fixture or code review (`/career/analyze`). |
 
-## Ready without new provider credentials (12 of 44)
+## Ready without new provider credentials (31 of 33)
 
 - 5 local billing checks/transitions (seed DB rows only).
 - 3 remaining public fetch/preview rows (egress + public identifiers).
 - 4 fixture/permission-only (ATS test posting, DNS domain, public portfolio URL, working LLM).
+- 1 Dodo test-mode coupon fixture.
+- 2 student-verification token/mailbox fixtures.
+- 12 OAuth consent/import/export rows (apps configured; no new credentials).
+- 4 remaining LLM rows.
 
-Only **22 of 44** require a secret genuinely absent from the local environment:
-**20 OAuth rows + 2 Resend rows**.
+Only **2 of 33** require a secret genuinely absent from the local environment:
+**2 Resend rows**.
 
 ## Current status (2026-12-05)
 
@@ -151,3 +156,47 @@ Caveats: this is local test-mode evidence, not a live charge or production
 provider proof. The unpaid alias checkout and synthetic local rows remain in the
 disposable local database. Admin webhook acknowledge/reconcile/replay and
 coupon validation remain blocked.
+
+## OAuth apps and GPT-6 AI fix (2026-12-07)
+
+Five provider apps are configured and the dedicated `latexy-oauth` Modal secret
+is created in `main`; the secret binding was merged in #2471 and released as
+`3196d150` (held run https://github.com/sanskarpan/Latexy/actions/runs/47880210009,
+release run https://github.com/sanskarpan/Latexy/actions/runs/47881186097).
+Secret values are not in the repository.
+
+| Provider | Connect | Complete | Result |
+|---|---|---|---|
+| GitHub | POST 200, 23:12:51 IST | POST 200, 23:15:19 IST | Connected as `sanskarpan`; production settings UI |
+| Google Drive | POST 200, 23:15:36 IST | POST 200, 23:15:59 IST | `drive.file` consent; Google Drive connected |
+| Dropbox | POST 200, 23:16:11 IST | POST 200, 23:16:38 IST | App-folder consent; Dropbox connected |
+| Mendeley | POST 200, 23:18:24 IST | POST 200, 23:18:35 IST | Mendeley connected |
+
+The settings UI and Modal access logs confirm the four connect/complete pairs.
+The GitHub app used the existing `Ov23liE0FU50TnRzYtNt` client with the new
+production callback; Google Drive reused the existing web client and added the
+callback plus `drive.file`; Dropbox uses app `qylz3mveofjmjwl` with
+`account_info.read` and `files.content.read/write`.
+
+Zotero is configured (`c9e82c8c8b2fd596fb4b`, browser callback) but the consent
+flow is still blocked: the newly created Zotero account requested a 2FA email
+code that did not arrive in the owner Gmail within the test window. Its connect
+and complete rows remain blocked.
+
+All five disconnect rows also remain blocked: the settings UI confirmation was
+accepted, but the client-side provider-action lock prevented any DELETE request
+from reaching the backend (no `disconnect` resource in the browser performance
+log). The five provider import/export rows remain blocked on resume/project
+fixtures.
+
+After `3196d150`, the three GPT-6 production routes succeed with valid output:
+
+- `POST /ai/generate-latex` — HTTP 200, request `c3c8b3ba-181b-46ab-9f02-aa08545b4965`.
+- `POST /ai/generate-math` — HTTP 200, request `7b48d56c-a06e-4c52-86cd-e51af9828902`.
+- `POST /ai/phrase-library` — HTTP 200, request `08fe5893-21ed-430a-a646-46d0f2c32ed3`.
+
+The fix routes `settings.OPENAI_MODEL` calls through
+`completion_parameter_kwargs`, so GPT-6 receives `max_completion_tokens` and
+default temperature instead of HTTP-400-rejected `max_tokens`/temperature.
+Three AI rows moved to tested; four LLM-backed rows remain. The blocked
+inventory is now **33** rows.

@@ -217,15 +217,15 @@ POST,/ai/document-assistant,document_assistant_ai_document_assistant_post,pro-mo
 POST,/ai/explain-error,explain_latex_error_ai_explain_error_post,pro-monthly,tested,200,24ca3377-8cc7-45bf-bbc9-ecdd582681aa,#2359 local sweep HTTP 200 request=24ca3377-8cc7-45bf-bbc9-ecdd582681aa,
 POST,/ai/format-contacts,format_contacts_ai_format_contacts_post,pro-monthly,tested,200,1eafbc50-f4f5-4d7d-af2b-bf98a9dbd838,#2359 local sweep HTTP 200 request=1eafbc50-f4f5-4d7d-af2b-bf98a9dbd838,
 POST,/ai/generate-bullets,generate_bullets_ai_generate_bullets_post,pro-monthly,tested,200,264c675e-05bf-467e-b62e-be1e05c08979,#2359 local sweep HTTP 200 request=264c675e-05bf-467e-b62e-be1e05c08979,
-POST,/ai/generate-latex,generate_latex_ai_generate_latex_post,pro-monthly,blocked,502,d61e0a37-f1f3-4745-888c-434bff50136d,"#2454 live admin API probe 2026-12-07: HTTP 502, AI provider could not generate valid LaTeX; still blocked",AI LaTeX generation requires a live LLM provider; local run returned 503
-POST,/ai/generate-math,generate_math_from_text_ai_generate_math_post,pro-monthly,blocked,502,9de32a0d-be25-4659-9b9e-56618118dc10,"#2454 live admin API probe 2026-12-07: HTTP 502, AI provider could not generate valid LaTeX math; still blocked",AI math generation requires a live LLM provider; local run returned 503
+POST,/ai/generate-latex,generate_latex_ai_generate_latex_post,pro-monthly,tested,200,c3c8b3ba-181b-46ab-9f02-aa08545b4965,2026-12-07 production GPT-6 smoke HTTP 200 request=c3c8b3ba-181b-46ab-9f02-aa08545b4965; valid insertable LaTeX fragment,
+POST,/ai/generate-math,generate_math_from_text_ai_generate_math_post,pro-monthly,tested,200,7b48d56c-a06e-4c52-86cd-e51af9828902,2026-12-07 production GPT-6 smoke HTTP 200 request=7b48d56c-a06e-4c52-86cd-e51af9828902; display math body,
 POST,/ai/generate-math-image,generate_math_from_image_ai_generate_math_image_post,pro-monthly,tested,415,c6658656-e97c-4c87-8273-0ee7a0057f90,#2359 local sweep HTTP 415 request=c6658656-e97c-4c87-8273-0ee7a0057f90,
 POST,/ai/generate-publications,generate_publications_ai_generate_publications_post,pro-monthly,tested,422,b21cc419-c1c8-435c-8d70-c1e4e732155f,#2359 local sweep HTTP 422 request=b21cc419-c1c8-435c-8d70-c1e4e732155f,
 POST,/ai/generate-summary,generate_summary_ai_generate_summary_post,pro-monthly,tested,200,57491d3d-9794-40a7-a53d-78707629a859,#2359 local sweep HTTP 200 request=57491d3d-9794-40a7-a53d-78707629a859,
 POST,/ai/generate-table,generate_table_from_text_ai_generate_table_post,pro-monthly,tested,422,dd82ff81-6ca8-4a7d-bd71-f85982e0c692,#2359 local sweep HTTP 422 request=dd82ff81-6ca8-4a7d-bd71-f85982e0c692,
 POST,/ai/generate-table-image,generate_table_from_image_ai_generate_table_image_post,pro-monthly,tested,415,da4952ec-3017-458b-ad02-311ce13b6386,#2359 local sweep HTTP 415 request=da4952ec-3017-458b-ad02-311ce13b6386,
 GET,/ai/personas,list_personas_ai_personas_get,pro-monthly,tested,200,9fd8ba98-b4e0-4d35-9cff-79d4b292ba78,live GET sweep 2026-11-27; request_id in row,
-POST,/ai/phrase-library,generate_phrase_library_ai_phrase_library_post,pro-monthly,blocked,502,beb90ad7-447e-4298-8892-cb173d3d13fc,"#2454 live admin API probe 2026-12-07: HTTP 502, phrase suggestions could not be generated safely; still blocked",AI phrase library requires a live LLM provider; local run returned 503
+POST,/ai/phrase-library,generate_phrase_library_ai_phrase_library_post,pro-monthly,tested,200,08fe5893-21ed-430a-a646-46d0f2c32ed3,2026-12-07 production GPT-6 smoke HTTP 200 request=08fe5893-21ed-430a-a646-46d0f2c32ed3; 8 valid phrases,
 POST,/ai/proofread,proofread_resume_ai_proofread_post,pro-monthly,tested,200,c4a973b9-e6e8-468d-af41-81816ebbe50e,#2359 local sweep HTTP 200 request=c4a973b9-e6e8-468d-af41-81816ebbe50e,
 POST,/ai/reorder-sections,reorder_sections_endpoint_ai_reorder_sections_post,pro-monthly,tested,200,3c17c815-0acf-43c6-8381-ef1927d8534a,#2359 local sweep HTTP 200 request=3c17c815-0acf-43c6-8381-ef1927d8534a,
 POST,/ai/rewrite,rewrite_text_ai_rewrite_post,pro-monthly,tested,200,d3131aac-bb6a-4e4b-a399-177df3338c13,free-basic evidence (see audit/plans|events),
@@ -328,8 +328,8 @@ GET,/download/{job_id}/preview/{artifact_id}/geometry,preview_geometry_download_
 GET,/download/{job_id}/preview/{artifact_id}/synctex,preview_synctex_download__job_id__preview__artifact_id__synctex_get,pro-monthly,tested,404,da356d83-44d6-4d02-ac38-c08b67412293,#2359 local sweep HTTP 404 request=da356d83-44d6-4d02-ac38-c08b67412293,
 GET,/download/{job_id}/synctex,download_synctex_download__job_id__synctex_get,pro-monthly,tested,400,89f17b9c-6fbd-46bd-b0dc-eb70739d83b9,#2359 local sweep HTTP 400 request=89f17b9c-6fbd-46bd-b0dc-eb70739d83b9,
 GET,/dropbox/callback,dropbox_callback_dropbox_callback_get,pro-monthly,tested,200,,live GET sweep 2026-11-27; request_id in row,
-POST,/dropbox/complete,dropbox_complete_dropbox_complete_post,pro-monthly,blocked,,,,OAuth consent/callback provider
-POST,/dropbox/connect,dropbox_connect_dropbox_connect_post,pro-monthly,blocked,503,7c5427c7-8c23-46a9-95c1-37992cee05ac,#2456 live admin API probe 2026-12-07: HTTP 503 integration not configured; request=7c5427c7-8c23-46a9-95c1-37992cee05ac,DROPBOX_APP_KEY/DROPBOX_APP_SECRET absent; still blocked
+POST,/dropbox/complete,dropbox_complete_dropbox_complete_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /dropbox/complete 200 at 23:16:38 IST; Dropbox connected,
+POST,/dropbox/connect,dropbox_connect_dropbox_connect_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /dropbox/connect 200 at 23:16:11 IST; app-folder consent,
 DELETE,/dropbox/disconnect,dropbox_disconnect_dropbox_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
 POST,/dropbox/resumes/{resume_id}/disable,disable_dropbox_sync_dropbox_resumes__resume_id__disable_post,pro-monthly,tested,200,73dcf711-1b54-4bf3-83cd-19c76fa84831,#2359 local sweep HTTP 200 request=73dcf711-1b54-4bf3-83cd-19c76fa84831,
 POST,/dropbox/resumes/{resume_id}/enable,enable_dropbox_sync_dropbox_resumes__resume_id__enable_post,pro-monthly,tested,400,3573ecd7-3023-4245-9c13-2737702dc173,#2359 local sweep HTTP 400 request=3573ecd7-3023-4245-9c13-2737702dc173,
@@ -356,8 +356,8 @@ GET,/formats/supported,get_supported_formats_formats_supported_get,pro-monthly,t
 POST,/formats/upload,upload_for_conversion_formats_upload_post,pro-monthly,tested,200,d2de0dcc-989e-414c-827c-117949ffd636,#2359 local sweep HTTP 200 request=d2de0dcc-989e-414c-827c-117949ffd636,
 POST,/formats/validate,validate_file_format_formats_validate_post,pro-monthly,tested,200,5c8630f8-e0b2-454b-8237-6a4c0389bbdd,#2359 local sweep HTTP 200 request=5c8630f8-e0b2-454b-8237-6a4c0389bbdd,
 GET,/github/callback,github_callback_github_callback_get,pro-monthly,tested,200,,live GET sweep 2026-11-27; request_id in row,
-POST,/github/complete,github_complete_github_complete_post,pro-monthly,blocked,,,,OAuth consent/callback provider
-POST,/github/connect,github_connect_github_connect_post,pro-monthly,blocked,503,1d25f307-c11a-4fca-a71a-fb3965df1a66,#2456 live admin API probe 2026-12-07: HTTP 503 integration not configured; request=1d25f307-c11a-4fca-a71a-fb3965df1a66,GitHub integration is not configured; GITHUB_CLIENT_ID/GITHUB_CLIENT_SECRET absent; still blocked
+POST,/github/complete,github_complete_github_complete_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /github/complete 200 at 23:15:19 IST; GitHub connected as sanskarpan,
+POST,/github/connect,github_connect_github_connect_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /github/connect 200 at 23:12:51 IST; OAuth consent opened for sanskarpan,
 DELETE,/github/disconnect,github_disconnect_github_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
 POST,/github/import-projects,import_github_projects_github_import_projects_post,pro-monthly,blocked,,,,external GitHub provider import
 GET,/github/import-projects/{job_id},get_github_import_result_github_import_projects__job_id__get,pro-monthly,blocked,,,,external GitHub provider import job
@@ -368,8 +368,8 @@ POST,/github/resumes/{resume_id}/push,push_to_github_github_resumes__resume_id__
 GET,/github/resumes/{resume_id}/status,get_resume_github_status_github_resumes__resume_id__status_get,pro-monthly,tested,200,e1102e6f-4280-4b91-941b-830b0910b4c7,#2359 local sweep HTTP 200 request=e1102e6f-4280-4b91-941b-830b0910b4c7,
 GET,/github/status,github_status_github_status_get,pro-monthly,tested,200,8c08f956-d8de-4516-b333-1efbf06c31e0,live GET sweep 2026-11-27; request_id in row,
 GET,/google-drive/callback,google_drive_callback_google_drive_callback_get,pro-monthly,tested,200,,live GET sweep 2026-11-27; request_id in row,
-POST,/google-drive/complete,google_drive_complete_google_drive_complete_post,pro-monthly,blocked,,,,OAuth consent/callback provider
-POST,/google-drive/connect,google_drive_connect_google_drive_connect_post,pro-monthly,blocked,503,a2e436c7-0673-4ee8-8e95-b422e5f7c651,#2456 live admin API probe 2026-12-07: HTTP 503 integration not configured; request=a2e436c7-0673-4ee8-8e95-b422e5f7c651,Google Drive OAuth settings are not configured; still blocked
+POST,/google-drive/complete,google_drive_complete_google_drive_complete_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /google-drive/complete 200 at 23:15:59 IST; Google Drive connected,
+POST,/google-drive/connect,google_drive_connect_google_drive_connect_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /google-drive/connect 200 at 23:15:36 IST; drive.file consent,
 DELETE,/google-drive/disconnect,google_drive_disconnect_google_drive_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
 POST,/google-drive/resumes/{resume_id}/export,export_resume_to_google_drive_google_drive_resumes__resume_id__export_post,pro-monthly,blocked,,,,external Google Drive upload provider
 GET,/google-drive/status,google_drive_status_google_drive_status_get,pro-monthly,tested,200,efd77480-49e5-4e4c-9202-4914af0ad4ee,live GET sweep 2026-11-27; request_id in row,
@@ -398,8 +398,8 @@ POST,/macros/{macro_id}/execute,execute_macro_macros__macro_id__execute_post,pro
 GET,/me,get_me_me_get,free,tested,200,15e4935a-ea64-4e4c-b618-d4d4cc2898fb,live GET sweep 2026-11-27; request_id in row,
 PATCH,/me/preferences,update_me_preferences_me_preferences_patch,free,tested,200,d192a073-b53f-4493-9c39-efd8318b6e23,#2359 local sweep HTTP 200 request=d192a073-b53f-4493-9c39-efd8318b6e23,
 GET,/mendeley/callback,mendeley_callback_mendeley_callback_get,free,tested,200,,live GET sweep 2026-11-27; request_id in row,
-POST,/mendeley/complete,mendeley_complete_mendeley_complete_post,free,blocked,,,,OAuth consent/callback provider
-POST,/mendeley/connect,mendeley_connect_mendeley_connect_post,free,blocked,503,c9239caa-1d10-4438-bbc6-3d019cc7eec2,#2456 live admin API probe 2026-12-07: HTTP 503 integration not configured; request=c9239caa-1d10-4438-bbc6-3d019cc7eec2,MENDELEY_CLIENT_ID/MENDELEY_CLIENT_SECRET/MENDELEY_REDIRECT_URI absent; still blocked
+POST,/mendeley/complete,mendeley_complete_mendeley_complete_post,free,tested,200,,2026-12-07 production settings UI POST /mendeley/complete 200 at 23:18:35 IST; Mendeley connected,
+POST,/mendeley/connect,mendeley_connect_mendeley_connect_post,free,tested,200,,2026-12-07 production settings UI POST /mendeley/connect 200 at 23:18:24 IST; Mendeley account consent,
 DELETE,/mendeley/disconnect,mendeley_disconnect_mendeley_disconnect_delete,free,blocked,,,,OAuth provider revocation
 POST,/mendeley/import,mendeley_import_mendeley_import_post,free,blocked,,,,external Mendeley provider import
 GET,/mendeley/status,mendeley_status_mendeley_status_get,free,tested,200,de807e14-e5b8-4a95-83c0-ef7ca241f62c,live GET sweep 2026-11-27; request_id in row,

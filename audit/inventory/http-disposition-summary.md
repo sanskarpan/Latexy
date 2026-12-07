@@ -1,9 +1,9 @@
 # HTTP disposition summary - 2026-11-27
 
-> **Current counts (2026-12-07): 592 tested / 44 blocked.** This page keeps the
-> 2026-11-27 baseline below. The 2026-12-07 live recheck moved four rows and the
-> local Dodo test-mode run moved ten more; see
-> `audit/inventory/external-blockers.md` for the current groups and evidence.
+> **Current counts (2026-12-07): 603 tested / 33 blocked.** This page keeps the
+> 2026-11-27 baseline below. The live recheck moved four rows, the local Dodo
+> test-mode run moved ten more, and the OAuth/GPT-6 release moved eleven more;
+> see `audit/inventory/external-blockers.md` for the current groups and evidence.
 
 Source schema: `audit/inventory/openapi-source.json` (558 paths / 636 operations at deployed backend SHA `ee1a405d`). The live `/openapi.json` and `/docs` are disabled (404), so the source schema is the only complete schema.
 
