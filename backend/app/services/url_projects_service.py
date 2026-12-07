@@ -47,6 +47,7 @@ from .job_scraper_service import (
     _html_to_clean_text,
     _safe_url_for_log,
 )
+from .llm_model_params import completion_parameter_kwargs
 
 logger = get_logger(__name__)
 
@@ -280,8 +281,9 @@ def extract_projects(
                 {"role": "system", "content": _EXTRACT_SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ],
-            max_tokens=1200,
-            temperature=0.4,
+            **completion_parameter_kwargs(
+                model or settings.OPENAI_MODEL, max_tokens=1200, temperature=0.4
+            ),
         )
         raw = response.choices[0].message.content or ""
     except Exception as exc:

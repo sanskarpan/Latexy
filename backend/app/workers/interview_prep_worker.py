@@ -19,6 +19,7 @@ from ..core.celery_app import celery_app, get_task_priority
 from ..core.config import settings
 from ..core.logging import get_logger
 from ..core.openai_origin import resolve_openai_base_url
+from ..services.llm_model_params import completion_parameter_kwargs
 from ..workers.event_publisher import is_cancelled, publish_event, publish_job_result
 
 logger = get_logger(__name__)
@@ -247,8 +248,9 @@ def generate_interview_prep_task(
                 {"role": "system", "content": _SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ],
-            max_tokens=3000,
-            temperature=0.7,
+            **completion_parameter_kwargs(
+                model or "gpt-4o-mini", max_tokens=3000, temperature=0.7
+            ),
             response_format={"type": "json_object"},
         )
 
