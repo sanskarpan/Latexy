@@ -15,7 +15,7 @@ import {
   mergeActivityRows,
 } from '@/lib/admin-activity'
 
-const MAX_CATCH_UP_PAGES = 5
+const MAX_CATCH_UP_PAGES = 2
 
 type FeedMode = 'live' | 'fallback'
 

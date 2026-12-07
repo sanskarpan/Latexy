@@ -315,6 +315,9 @@ async def require_admin(
 
     if row:
         email, role, email_verified = row[0], row[1], bool(row[2])
+        # Reuse this identity in require_admin_actor/require_support_actor on the
+        # same request instead of repeating the users lookup per endpoint.
+        request.state.admin_identity = {"email": email, "role": role}
         # RBAC role path — the role column is the primary admin grant.
         if role == "admin":
             return user_id
@@ -337,14 +340,19 @@ async def require_admin_actor(
     from ..services.admin_audit_service import AdminActor
 
     user_id = await require_admin(request, credentials, db)
-    row = (
-        await db.execute(
-            text("SELECT email, role FROM users WHERE id = :uid"),
-            {"uid": user_id},
-        )
-    ).fetchone()
-    email = row[0] if row else None
-    role = (row[1] if row else None) or "admin"
+    identity = getattr(request.state, "admin_identity", None)
+    if isinstance(identity, dict):
+        email = identity.get("email")
+        role = identity.get("role") or "admin"
+    else:
+        row = (
+            await db.execute(
+                text("SELECT email, role FROM users WHERE id = :uid"),
+                {"uid": user_id},
+            )
+        ).fetchone()
+        email = row[0] if row else None
+        role = (row[1] if row else None) or "admin"
     if role != "admin" and email and email.lower() in _admin_emails(settings):
         role = "admin"
     return AdminActor(user_id=user_id, email=email, role=role)

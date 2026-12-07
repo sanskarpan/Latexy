@@ -716,29 +716,35 @@ async def get_health(db: AsyncSession, *, use_cache: bool = True) -> dict[str, A
     observed = now.isoformat()
     sections: dict[str, dict[str, Any]] = {}
 
-    for key, probe in (
+    probes = (
         ("database", lambda: _probe_database(db)),
         ("redis", _probe_redis),
         ("redis_cache", _probe_redis_cache),
         ("storage", _probe_storage),
-    ):
-        try:
-            status, detail = await probe()
-        except Exception:
-            status, detail = "unhealthy", f"{key} probe failed"
-        sections[key] = _section(status, observed, detail)
-
-    try:
-        capacity_status, capacity_detail, capacity_metrics = await _probe_capacity()
-    except Exception:
-        capacity_status, capacity_detail, capacity_metrics = (
-            "unhealthy",
-            "Redis capacity probe failed",
-            {},
-        )
-    sections["capacity"] = _section(
-        capacity_status, observed, capacity_detail, **capacity_metrics
+        ("capacity", _probe_capacity),
     )
+    results = await asyncio.gather(
+        *(probe() for _key, probe in probes), return_exceptions=True
+    )
+    for (key, _probe), result in zip(probes, results):
+        if key == "capacity":
+            if isinstance(result, BaseException):
+                capacity_status, capacity_detail, capacity_metrics = (
+                    "unhealthy",
+                    "Redis capacity probe failed",
+                    {},
+                )
+            else:
+                capacity_status, capacity_detail, capacity_metrics = result
+            sections["capacity"] = _section(
+                capacity_status, observed, capacity_detail, **capacity_metrics
+            )
+            continue
+        if isinstance(result, BaseException):
+            status, detail = "unhealthy", f"{key} probe failed"
+        else:
+            status, detail = result
+        sections[key] = _section(status, observed, detail)
 
     try:
         billing = await _billing_metrics(db, now)
