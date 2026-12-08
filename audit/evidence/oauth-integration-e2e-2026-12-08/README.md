@@ -40,22 +40,21 @@ and deleted afterwards. No provider token or session token is stored here.
 
 ## GitHub project import
 
-- `POST /github/import-projects` returned HTTP 200 and a job id on two runs.
-- The first run failed with a transient GitHub GraphQL 502.
-- The retry completed with six ranked projects, but every
-  `suggested_bullets` list was empty: the summary LLM call still sent
-  `max_tokens` to the GPT-6 model and fell back to metadata.
-- PR #2473 routes that call through `completion_parameter_kwargs`; re-run the
-  import after its deploy and require non-empty summaries before moving the two
-  import rows to tested.
+- Before the fix, `POST /github/import-projects` returned HTTP 200 and the job
+  completed, but every `suggested_bullets` list was empty: the summary LLM call
+  sent `max_tokens` to the GPT-6 model and fell back to metadata.
+- After `114fe88f`, job `bc50a904-e338-4f76-b1d6-b208dc65275f` completed with
+  six projects and populated summaries. Bullet counts were 4, 4, 4, 4, 3, 2;
+  see `github-import-postdeploy.json`.
 
 ## Still blocked
 
 - Zotero consent: the new account's 2FA email code never arrived; connect,
   complete, collections (only reachable while connected), import and disconnect
   remain blocked.
-- All five disconnect rows still need the settings UI fix in PR #2473 deployed
-  and a real revocation/reconnect pass.
+- All five disconnect rows still need a real settings-UI revocation/reconnect
+  pass. The #2472 fix is deployed as part of `114fe88f`, but the T3 Code browser
+  was detached at verification time.
 - The disposable GitHub repo could not be deleted with the available CLI
   scopes (`delete_repo` is absent); it contains one `.tex` file and should be
   removed when a browser session with repository settings is available.

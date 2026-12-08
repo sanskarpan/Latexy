@@ -306,12 +306,20 @@ Purpose: deploy the residual audit remediation (#2409-#2415), the peripheral adm
 - PR #2473 routes those remaining calls through `completion_parameter_kwargs` and fixes #2472: a retained-session refresh error no longer silently blocks explicit provider disconnects. The rows stay blocked until the deploy and post-deploy re-run.
 - HTTP inventory moved to **605 tested / 31 blocked** (Google Drive export and Mendeley import).
 
+### `114fe88f` - remaining GPT-6 provider params and settings disconnect fix
+
+- PR #2473 squash-merged as `114fe88fca6e5fbb159109e25b5bb5883b964722`. Main CI run `48071713832` passed, including Backend Tests after the five-minute faulthandler guard was added; the earlier `89292ec` runs hung at 97% for the six-hour cap twice with no failing test.
+- Drained the previous serving app `ap-QzOL59HgjgVDtVqGteNY0s` at `2026-12-08T14:35:37Z` after verifying all queue depths and compile capacity were zero. New app `ap-faizAZorHGyIaGnOdnsWAv`.
+- Held run [48083322485](https://github.com/sanskarpan/Latexy/actions/runs/48083322485) and release run [48084205840](https://github.com/sanskarpan/Latexy/actions/runs/48084205840) succeeded. Released `/health`, `/readyz` and `/jobs/health` are 200 with `X-Latexy-Deployment-Hold: false` on `114fe88f`; `/resumes` is 307 (not held); the template catalog has 61 entries. Vercel `/api/deployment-identity` reports `114fe88f`.
+- Post-deploy GitHub project import `bc50a904-e338-4f76-b1d6-b208dc65275f` completed with six projects and populated summaries (bullet counts 4/4/4/4/3/2), confirming the GPT-6 parameter fix. Evidence: `audit/evidence/oauth-integration-e2e-2026-12-08/github-import-postdeploy.json`.
+- HTTP inventory is now **607 tested / 29 blocked**. The five disconnect rows remain blocked on a live browser revocation/reconnect; Zotero consent remains blocked on its 2FA email code.
+
 ## Cleanup
 
 - Plan catalog, pricing, role grants and deployment configuration were unchanged by this record.
 - Collab soak fixtures, the peripheral-cohort admin and the developer-header user/session were deleted by their verification scripts.
 - The 18 accepted jobs from the 429 probe were cancelled; queues and in-flight work drained to zero.
 - Terminal anonymous compile jobs from the performance probes remain as audit artifacts.
-- External blockers remain: live production Dodo/payment and card flows (test-mode evidence is in PR #2469), the 31 HTTP rows recorded in `audit/inventory/http-disposition.csv` (OAuth apps are configured; Zotero 2FA consent, five disconnect rows, GitHub project-import summaries, and the remaining Resend/ATS/DNS/LLM rows are still open), and the manual screen-reader/keyboard pass for #2330. Resend live delivery was verified separately in the 2026-12-06 evidence; see `audit/inventory/external-blockers.md`.
+- External blockers remain: live production Dodo/payment and card flows (test-mode evidence is in PR #2469), the 29 HTTP rows recorded in `audit/inventory/http-disposition.csv` (OAuth apps are configured; Zotero 2FA consent, five disconnect rows, and the remaining Resend/ATS/DNS/LLM rows are still open), and the manual screen-reader/keyboard pass for #2330. Resend live delivery was verified separately in the 2026-12-06 evidence; see `audit/inventory/external-blockers.md`.
 - Remaining latency SLOs (#2309/#2310/#2337) and the absolute `/developer/usage` p95 target remain network/edge-bound; #2321's duplicate-terminal criterion is met, while edge-floor separation and per-region p95 targets remain open.
 

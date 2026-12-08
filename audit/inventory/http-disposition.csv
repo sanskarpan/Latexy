@@ -359,8 +359,8 @@ GET,/github/callback,github_callback_github_callback_get,pro-monthly,tested,200,
 POST,/github/complete,github_complete_github_complete_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /github/complete 200 at 23:15:19 IST; GitHub connected as sanskarpan,
 POST,/github/connect,github_connect_github_connect_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /github/connect 200 at 23:12:51 IST; OAuth consent opened for sanskarpan,
 DELETE,/github/disconnect,github_disconnect_github_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
-POST,/github/import-projects,import_github_projects_github_import_projects_post,pro-monthly,blocked,,,,2026-12-08 production e2e HTTP 200 and job completed on retry; summary LLM still fell back via max_tokens, PR #2473 pending deploy
-GET,/github/import-projects/{job_id},get_github_import_result_github_import_projects__job_id__get,pro-monthly,blocked,,,,2026-12-08 production e2e polled to completed with six projects; summaries empty until PR #2473 deploy
+POST,/github/import-projects,import_github_projects_github_import_projects_post,pro-monthly,tested,200,,2026-12-08 post-deploy production e2e HTTP 200 job bc50a904-e338-4f76-b1d6-b208dc65275f; audit/evidence/oauth-integration-e2e-2026-12-08/github-import-postdeploy.json
+GET,/github/import-projects/{job_id},get_github_import_result_github_import_projects__job_id__get,pro-monthly,tested,200,,2026-12-08 post-deploy production e2e completed with six projects and non-empty summaries (bullets 4/4/4/4/3/2)
 POST,/github/resumes/{resume_id}/disable,disable_github_sync_github_resumes__resume_id__disable_post,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200; sync disabled,
 POST,/github/resumes/{resume_id}/enable,enable_github_sync_github_resumes__resume_id__enable_post,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200; repo latexy-e2e-sync-20261208 created,
 POST,/github/resumes/{resume_id}/pull,pull_from_github_github_resumes__resume_id__pull_post,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200 after a 409 conflict returned the remote content and updated the resume,
