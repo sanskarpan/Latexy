@@ -216,6 +216,13 @@ class OpenAIProvider(BaseLLMProvider):
             if request.max_tokens:
                 params["max_tokens"] = request.max_tokens
 
+            # GPT-6 reasoning models accept only ``max_completion_tokens`` and
+            # reject non-default temperatures. Older chat models are unchanged.
+            if (request.model or "").strip().lower().startswith("gpt-6"):
+                params.pop("temperature", None)
+                if "max_tokens" in params:
+                    params["max_completion_tokens"] = params.pop("max_tokens")
+
             if request.functions:
                 params["functions"] = request.functions
 

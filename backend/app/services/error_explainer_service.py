@@ -16,6 +16,7 @@ from typing import Awaitable, Callable, Optional
 from ..core.config import settings
 from ..core.logging import get_logger
 from ..core.redis import cache_manager
+from .llm_model_params import completion_parameter_kwargs
 
 logger = get_logger(__name__)
 
@@ -256,8 +257,9 @@ class ErrorExplainerService:
                     {"role": "user", "content": user_prompt},
                 ],
                 response_format={"type": "json_object"},
-                temperature=0.3,
-                max_tokens=800,
+                **completion_parameter_kwargs(
+                    settings.OPENAI_MODEL, max_tokens=800, temperature=0.3
+                ),
             )
 
             content = response.choices[0].message.content

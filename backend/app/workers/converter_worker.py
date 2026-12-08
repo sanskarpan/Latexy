@@ -17,6 +17,7 @@ from ..core.config import settings
 from ..core.logging import get_logger
 from ..core.openai_origin import resolve_openai_base_url
 from ..services.document_converter_service import document_converter_service
+from ..services.llm_model_params import completion_parameter_kwargs
 from ..workers.event_publisher import (
     get_worker_redis,
     is_cancelled,
@@ -176,8 +177,7 @@ def convert_document_task(
         response = client.chat.completions.create(
             model=model,
             messages=messages,
-            temperature=0.2,
-            max_tokens=4096,
+            **completion_parameter_kwargs(model, max_tokens=4096, temperature=0.2),
         )
 
         raw_latex = response.choices[0].message.content or ""
