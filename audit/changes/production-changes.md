@@ -278,12 +278,48 @@ Purpose: deploy the residual audit remediation (#2409-#2415), the peripheral adm
 - The first Cross-Browser Quality failure was an evidence-extraction contract, not a test failure: 537 browser cases passed. `frontend/scripts/extract-landing-evidence.py` now extracts the 12 `proof-page`/`proof-hero` images and the stale ReviewDesk screenshot upload step was removed.
 - Backend Tests exposed a cache-order leak in `test_service_redis_lifecycle.py` after the sync feature-flag client became process-wide. `2c8600c6` resets the sync cache/client per test; the lifecycle module and ruff pass locally.
 
+### `41fa4c50` - admin backend latency (held/release) and Dodo test-mode audit evidence
+
+- PR #2468 squash-merged as `41fa4c50e68cbd4f07eda7f10cf589fb7b7f9dd9`. The first main CI run hung in Backend Tests for >60 min; it was cancelled and a fresh `workflow_dispatch` CI run (`47811294923`) passed all jobs.
+- Fresh drain: stopped `latexy-backend` app `ap-yPcvOLdFvIQ35rGgjRu7YQ` at `2026-12-07T12:22:00Z`; queue depths and in-flight work were zero. The 13 stale spawn records reported by `/jobs/health` predate the workspace recovery and were not active work.
+- Held cutover run [47819366402](https://github.com/sanskarpan/Latexy/actions/runs/47819366402) succeeded. Held verification: `/health`, `/readyz` and `/jobs/health` returned 200 with `X-Latexy-Deployment-Hold: true`; `/resumes` returned 503 `deployment_traffic_held`; serving SHA `41fa4c50`.
+- Release run [47820250925](https://github.com/sanskarpan/Latexy/actions/runs/47820250925) succeeded. Released service: SHA `41fa4c50`, hold false, `/health` / `/readyz` / `/jobs/health` 200, `/resumes` 307 (no held 503), presentation template catalog 200.
+- Candidate-scoped approvals and drain variables now name `41fa4c50`; rollback remains `88d4969501044127b5db2e0fc2ddbf95c3b51890`.
+- Warm admin endpoint medians before/after (3 runs): `/admin/entitlements` 898 -> 818 ms; `/admin/operations/health` 848 -> 795 ms; `/admin/analytics/activity` 981 -> 937 ms; `/admin/billing/summary` 1,228 -> 1,185 ms; `/admin/billing/webhooks` 898 -> 862 ms. `/jobs/health` remained 4,453 ms. Browser tab time was not re-measured; #2455 stays open for the remaining `/jobs/health`/Operations queue control.
+- Local Dodo **test-mode** evidence for 10 previously blocked HTTP rows is recorded in PR #2469: hosted checkout `cks_0NtYxKAXsgOP9n0Pt3YTY` paid with the documented Indian sandbox Visa, provider payment `pay_0NtYxdf7GPx5d2wdi6fmK`, subscription `sub_0NtYxdfZBlXv3Q3mkZTqz`, scheduled cancellation, second-admin refund approve/execute/reconcile (`ref_0NtYyYEVkNvfjmtZKGjtZ`, 19,900 INR test refund), and real signed Dodo relay webhooks. No live key or live charge was used.
+- AI 502 fix (#2457) is open as PR #2470; it is fully green but was not deployed before this record. Production remains on `41fa4c50` until a separate held/release cycle.
+
+### `3196d150` - OAuth provider binding and GPT-6 AI fix
+
+- PR #2471 squash-merged as `3196d15088b2b9a7116f3ec80cdf5b21b3009ba3`; it includes the AI fix commit from #2470 and the `latexy-oauth` Modal secret binding. Main CI run `47869974699` passed; the automatic workflow-run deploy skipped because the SHA was approved for an explicit manual release.
+- The `latexy-oauth` secret was created in Modal `main` with GitHub, Google Drive, Dropbox, Zotero, and Mendeley credentials and exact production callbacks. No secret values are in the repository.
+- Production app re-identified as `ap-aITV5Gdu0MLX5kNX8e2X4S`; drained at `2026-12-07T17:33:16Z` with all queue depths and in-flight work at zero.
+- Held run [47880210009](https://github.com/sanskarpan/Latexy/actions/runs/47880210009) and release run [47881186097](https://github.com/sanskarpan/Latexy/actions/runs/47881186097) succeeded. Released `/health` and `/readyz` are 200 with `X-Latexy-Deployment-Hold: false` on `3196d150`.
+- OAuth production checks: GitHub, Google Drive, Dropbox and Mendeley connect/complete returned 200 through the settings UI; accounts show connected. Zotero connect/complete remains blocked because the 2FA email code did not arrive; disconnect rows remain blocked by a client-side action lock that prevented the DELETE request. Provider import/export rows remain blocked on fixtures.
+- GPT-6 AI smoke after release: `/ai/generate-latex` 200 (`c3c8b3ba-181b-46ab-9f02-aa08545b4965`), `/ai/generate-math` 200 (`7b48d56c-a06e-4c52-86cd-e51af9828902`), `/ai/phrase-library` 200 (`08fe5893-21ed-430a-a646-46d0f2c32ed3`). All returned valid output instead of the previous 502s.
+- HTTP inventory is now **603 tested / 33 blocked**.
+
+### OAuth integration e2e (2026-12-08)
+
+- A disposable production resume exercised the provider surfaces that were still open: GitHub sync (create/update, 409 conflict, pull, push after pull, disable), Dropbox sync (enable/push/pull/disable), Google Drive PDF export (`created` then `updated` for the same app-owned file), and Mendeley import (one reference, non-empty BibTeX). Evidence is in `audit/evidence/oauth-integration-e2e-2026-12-08/`.
+- GitHub project import starts and completes, but every project summary fell back to metadata: `github_projects_service` still sent `max_tokens` and a non-default temperature to GPT-6, and OpenAI returned HTTP 400. The same gap remained in URL import, ATS deep analysis, document conversion, interview prep/simulation, outreach, error explanations, cover letters and resume optimization.
+- PR #2473 routes those remaining calls through `completion_parameter_kwargs` and fixes #2472: a retained-session refresh error no longer silently blocks explicit provider disconnects. The rows stay blocked until the deploy and post-deploy re-run.
+- HTTP inventory moved to **605 tested / 31 blocked** (Google Drive export and Mendeley import).
+
+### `114fe88f` - remaining GPT-6 provider params and settings disconnect fix
+
+- PR #2473 squash-merged as `114fe88fca6e5fbb159109e25b5bb5883b964722`. Main CI run `48071713832` passed, including Backend Tests after the five-minute faulthandler guard was added; the earlier `89292ec` runs hung at 97% for the six-hour cap twice with no failing test.
+- Drained the previous serving app `ap-QzOL59HgjgVDtVqGteNY0s` at `2026-12-08T14:35:37Z` after verifying all queue depths and compile capacity were zero. New app `ap-faizAZorHGyIaGnOdnsWAv`.
+- Held run [48083322485](https://github.com/sanskarpan/Latexy/actions/runs/48083322485) and release run [48084205840](https://github.com/sanskarpan/Latexy/actions/runs/48084205840) succeeded. Released `/health`, `/readyz` and `/jobs/health` are 200 with `X-Latexy-Deployment-Hold: false` on `114fe88f`; `/resumes` is 307 (not held); the template catalog has 61 entries. Vercel `/api/deployment-identity` reports `114fe88f`.
+- Post-deploy GitHub project import `bc50a904-e338-4f76-b1d6-b208dc65275f` completed with six projects and populated summaries (bullet counts 4/4/4/4/3/2), confirming the GPT-6 parameter fix. Evidence: `audit/evidence/oauth-integration-e2e-2026-12-08/github-import-postdeploy.json`.
+- HTTP inventory is now **607 tested / 29 blocked**. The five disconnect rows remain blocked on a live browser revocation/reconnect; Zotero consent remains blocked on its 2FA email code.
+
 ## Cleanup
 
 - Plan catalog, pricing, role grants and deployment configuration were unchanged by this record.
 - Collab soak fixtures, the peripheral-cohort admin and the developer-header user/session were deleted by their verification scripts.
 - The 18 accepted jobs from the 429 probe were cancelled; queues and in-flight work drained to zero.
 - Terminal anonymous compile jobs from the performance probes remain as audit artifacts.
-- External blockers remain: live Dodo/payment and card flows, Resend live delivery (DNS has DMARC, Resend DKIM and the `send.latexy.xyz` SPF/MX; the API key was unavailable for domain/delivery checks), the 58 HTTP rows recorded in `audit/inventory/http-disposition.csv`, and the manual screen-reader/keyboard pass for #2330.
+- External blockers remain: live production Dodo/payment and card flows (test-mode evidence is in PR #2469), the 29 HTTP rows recorded in `audit/inventory/http-disposition.csv` (OAuth apps are configured; Zotero 2FA consent, five disconnect rows, and the remaining Resend/ATS/DNS/LLM rows are still open), and the manual screen-reader/keyboard pass for #2330. Resend live delivery was verified separately in the 2026-12-06 evidence; see `audit/inventory/external-blockers.md`.
 - Remaining latency SLOs (#2309/#2310/#2337) and the absolute `/developer/usage` p95 target remain network/edge-bound; #2321's duplicate-terminal criterion is met, while edge-floor separation and per-region p95 targets remain open.
 

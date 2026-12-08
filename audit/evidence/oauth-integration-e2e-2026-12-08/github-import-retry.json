@@ -1,0 +1,137 @@
+{
+  "status": "completed",
+  "projects": [
+    {
+      "source": "github",
+      "title": "Rate-Limiter-Circuit-Breaker",
+      "description": "Production-grade Go rate limiting + circuit breaker library (every major algorithm from scratch) with a Next.js visual playground",
+      "tech": [
+        "Go",
+        "TypeScript",
+        "Makefile",
+        "Go Template",
+        "Dockerfile",
+        "CSS",
+        "JavaScript"
+      ],
+      "metrics": {
+        "stars": 1,
+        "forks": 0
+      },
+      "dates": {
+        "last_active": "2026-11-23T07:56:48Z"
+      },
+      "url": "https://github.com/sanskarpan/Rate-Limiter-Circuit-Breaker",
+      "suggested_bullets": [],
+      "raw_excerpt": "# Resilience\n\nA production-grade Go toolkit for rate limiting, circuit breaking, and resilience patterns \u2014 with **zero external runtime dependencies** in the core library.\n\n[![CI](https://github.com/sanskarpan/Rate-Limiter-Circuit-Breaker/actions/workflows/ci.yml/badge.svg)](https://github.com/sanskarpan/Rate-Limiter-Circuit-Breaker/actions/workflows/ci.yml)\n[![Go Report Card](https://goreportcard.com/badge/github.com/sanskarpan/Rate-Limiter-Circuit-Breaker)](https://goreportcard.com/report/github.com/sanskarpan/Rate-Limiter-Circuit-Breaker)\n[![Go Reference](https://pkg.go.dev/badge/github.com/sanskarpan/Rate-Limiter-Circuit-Breaker.svg)](https://pkg.go.dev/github.com/sanskarpan/Rate-Limiter-Circuit-Breaker)\n<!-- Coverage populates after the first CI run uploads a report to Codecov. -->\n[![codecov](https://codecov.io/gh/sanskarpan/Rate-Limiter-Circuit-Breaker/branch/main/graph/badge.svg)](https://codecov.io/gh/sanskarpan/Rate-Limiter-Circuit-Breaker)\n[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)\n\n---\n\n## Why this exists\n\nMost Go services eventually need to protect themselves and their dependencies:\nthrottle abusive clients, stop hammering a failing downstream, cap concurrency,\nretry transient errors, and fall back gracefully. These patterns are usually\ncopy-pasted, subtly wrong, or pulled in as heavyweight frameworks.\n\nThis library provides each pattern as a small, correct, well-tested building\nblock behind a single consistent interface \u2014 and lets you compose them into a\nresilience pipeline. The **core packages have zero external runtime\ndependencies**; Redis (for distributed rate limiting) and gRPC (for\ninterceptors) are only needed if you use those optional adapters. Every rate\nlimiter shares the same `ratelimit.Limiter` interface, so switching algorithms\nor going from single-instance to distributed is a one-line change.\n\n---\n\n## How this compares to other Go libraries\n\nMost Go resilience tooling is **single-purpose**: `x/time/rate`"
+    },
+    {
+      "source": "github",
+      "title": "File-Share",
+      "description": "File-share is high-performance, scalable, command-line peer-to-peer (P2P) file sharing application in C++17 on Linux which uses TCP/IP socket communication and POSIX multithreading, with performance tuning.",
+      "tech": [
+        "C++",
+        "CMake",
+        "Makefile"
+      ],
+      "metrics": {
+        "stars": 2,
+        "forks": 0
+      },
+      "dates": {
+        "last_active": "2025-10-17T17:13:59Z"
+      },
+      "url": "https://github.com/sanskarpan/File-Share",
+      "suggested_bullets": [],
+      "raw_excerpt": "# P2P File Sharing App \n\n **Objective**: Build a high-performance, scalable, command-line peer-to-peer (P2P) file sharing application in C++17 on Linux. The app will use **TCP/IP socket communication** and **POSIX multithreading**, with performance tuning for **200+ concurrent peers**.\n\n## Features\n\n- **High Performance**: Supports 200+ simultaneous peer connections\n- **Non-blocking I/O**: Uses epoll for efficient event-driven networking\n- **Concurrent Downloads**: Multi-threaded file transfers with progress tracking\n- **Resumable Transfers**: Support for interrupted download recovery\n- **Interactive CLI**: Full-featured command-line interface\n- **Protocol**: Custom binary protocol with CRC32 validation\n- **Cross-platform**: Designed for Linux with POSIX compliance\n\n## Tech Stack\n\n- **Language**: C++17\n- **Platform**: Linux\n- **Networking**: POSIX Sockets, TCP/IP\n- **Concurrency**: POSIX Threads (pthreads)\n- **Build System**: CMake\n- **Testing**: Google Test (GTest)\n- **Debugging**: GDB, Valgrind\n- **Dependencies**: OpenSSL, readline\n\n## Quick Start\n\n### Prerequisites\n\n```bash\n# Ubuntu/Debian\nsudo apt-get update\nsudo apt-get install build-essential cmake libssl-dev libreadline-dev\n\n# For testing and development\nsudo apt-get install libgtest-dev valgrind clang-format\n```\n\n### Build\n\n```bash\n# Clone repository\ngit clone https://github.com/sanskarpan/File-Share.git\ncd File-share\n\n# Build release version\nmake release\n\n# Or build debug version\nmake debug\n```\n\n### Usage\n\n1. **Start first peer**:\n```bash\ncd build-release\n./p2p-share -p 8888 -d ./shared1/\n```\n\n2. **Start second peer** (in another terminal):\n```bash\ncd build-release\n./p2p-share -p 8889 -d ./shared2/\n```\n\n3. **Basic commands**:\n```\np2p> help                    # Show all commands\np2p> connect 127.0.0.1 8888  # Connect to another peer\np2p> share /path/to/file.txt # Share a file\np2p> files                   # List all available files\np2p> get filename.txt        # Download a file\np2p> peers                   # "
+    },
+    {
+      "source": "github",
+      "title": "promptline",
+      "description": "Calibrate -> Optimize -> Gate -> Serve: automatic prompt optimization with a calibrated LLM judge, statistical deploy gating, and a versioned serving registry. GEPA/MIPRO/ProTeGi/OPRO from scratch.",
+      "tech": [
+        "Python",
+        "TypeScript",
+        "CSS",
+        "Makefile",
+        "HTML",
+        "dspy",
+        "evaluation",
+        "fastapi"
+      ],
+      "metrics": {
+        "stars": 0,
+        "forks": 0
+      },
+      "dates": {
+        "last_active": "2026-07-06T11:51:12Z"
+      },
+      "url": "https://github.com/sanskarpan/promptline",
+      "suggested_bullets": [],
+      "raw_excerpt": "# PROMPTLINE\n\n[![CI](https://github.com/sanskarpan/promptline/actions/workflows/ci.yml/badge.svg)](https://github.com/sanskarpan/promptline/actions/workflows/ci.yml)\n[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)\n[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)\n[![Ruff](https://img.shields.io/badge/lint-ruff-261230.svg)](https://github.com/astral-sh/ruff)\n[![Checked with pyright](https://img.shields.io/badge/types-pyright-yellow.svg)](https://github.com/microsoft/pyright)\n\n**Calibrate \u2192 Optimize \u2192 Gate \u2192 Serve.** Promptline is an open-source, pip-installable pipeline for automatic prompt optimization: it calibrates an LLM-as-judge against human labels (with a measurable agreement certificate), evolves your system prompt with from-scratch implementations of state-of-the-art optimizers (GEPA flagship), refuses to deploy anything that isn't a statistically significant improvement over the incumbent, and serves the active prompt from a versioned registry over HTTP. Existing tools are either optimizers that trust their metric blindly (DSPy, gepa, promptim, AdalFlow) or eval platforms that inspect judges but don't optimize (promptfoo, Braintrust, Weave) \u2014 no other open-source tool chains *calibrated judge \u2192 optimizer \u2192 statistical deploy gate*. Promptline is that chain.\n\n## Before / after\n\nThe demo starts from a deliberately mediocre seed and lets GEPA earn its keep:\n\n```diff\n- You are a support agent. Answer the question.\n+ You are a senior customer-support agent. For every customer message:\n+ 1. Acknowledge the specific problem in one empathetic sentence \u2014 never a\n+    generic apology.\n+ 2. Give the concrete resolution or exact next steps (menu paths, timelines,\n+    fees), pulling details from the conversation rather than restating policy.\n+ 3. If information is missing (order number, email), ask for exactly what you\n+    need and say what you'll do once you have it.\n+ 4. Close by"
+    },
+    {
+      "source": "github",
+      "title": "tag-agent",
+      "description": "TAG agent: Hermes-based orchestration, packaged runtime, TUI skinning, OpenRouter routing, and Codex-aware workflows.",
+      "tech": [
+        "Go",
+        "Python",
+        "TypeScript",
+        "JavaScript",
+        "Shell",
+        "Dockerfile"
+      ],
+      "metrics": {
+        "stars": 0,
+        "forks": 0
+      },
+      "dates": {
+        "last_active": "2026-09-09T21:40:04Z"
+      },
+      "url": "https://github.com/sanskarpan/tag-agent",
+      "suggested_bullets": [],
+      "raw_excerpt": "<p align=\"center\">\n  <img src=\"https://raw.githubusercontent.com/sanskarpan/tag-agent/main/docs/logo.svg\" alt=\"TAG\" width=\"120\" />\n</p>\n\n<h1 align=\"center\">TAG \u2014 Terminal Agent Gateway</h1>\n\n<p align=\"center\">\n  <strong>Orchestrate AI agents from your terminal.<br/>Any model. Any provider. One CLI.</strong>\n</p>\n\n<p align=\"center\">\n  <a href=\"https://pypi.org/project/tag-agent/\"><img src=\"https://img.shields.io/pypi/v/tag-agent?style=flat-square&label=PyPI&color=3776AB\" alt=\"PyPI\" /></a>\n  <a href=\"https://www.npmjs.com/package/tag-agent\"><img src=\"https://img.shields.io/npm/v/tag-agent?style=flat-square&label=npm&color=CB3837\" alt=\"npm\" /></a>\n  <a href=\"https://pypi.org/project/tag-agent/\"><img src=\"https://img.shields.io/pypi/dm/tag-agent?style=flat-square&label=installs&color=brightgreen\" alt=\"Downloads\" /></a>\n  <a href=\"https://pypi.org/project/tag-agent/\"><img src=\"https://img.shields.io/pypi/pyversions/tag-agent?style=flat-square\" alt=\"Python 3.11+\" /></a>\n  <a href=\"https://github.com/sanskarpan/tag-agent/actions\"><img src=\"https://img.shields.io/github/actions/workflow/status/sanskarpan/tag-agent/ci.yml?branch=main&label=CI&style=flat-square\" alt=\"CI\" /></a>\n  <a href=\"https://github.com/sanskarpan/tag-agent/blob/main/LICENSE\"><img src=\"https://img.shields.io/github/license/sanskarpan/tag-agent?style=flat-square&color=blue\" alt=\"MIT\" /></a>\n</p>\n\n<p align=\"center\">\n  <a href=\"#install\">Install</a> \u2022\n  <a href=\"#quick-start\">Quick Start</a> \u2022\n  <a href=\"#features\">Features</a> \u2022\n  <a href=\"#command-reference\">Commands</a> \u2022\n  <a href=\"#profiles\">Profiles</a> \u2022\n  <a href=\"#architecture\">Architecture</a> \u2022\n  <a href=\"#native-go-harness-tag-go\">Go Harness</a> \u2022\n  <a href=\"#how-tag-compares\">Comparison</a> \u2022\n  <a href=\"https://github.com/sanskarpan/tag-agent/tree/main/docs/prd\">PRDs</a>\n</p>\n\n---\n\nTAG is a production-grade AI agent orchestration CLI. It manages autonomous loops and cron schedules, tracks spend with hard budget limits, scans for credential leaks"
+    },
+    {
+      "source": "github",
+      "title": "db-backup",
+      "description": "This CLI tool is designed to facilitate database backup and restoration operations, with support for various database types and cloud storage options. The tool can compress backup files, send notifications via Slack, and log operations for monitoring purposes.",
+      "tech": [
+        "Go",
+        "Makefile",
+        "Dockerfile"
+      ],
+      "metrics": {
+        "stars": 0,
+        "forks": 0
+      },
+      "dates": {
+        "last_active": "2026-01-19T16:04:05Z"
+      },
+      "url": "https://github.com/sanskarpan/db-backup",
+      "suggested_bullets": [],
+      "raw_excerpt": "# db-backup\nThis CLI tool is designed to facilitate database backup and restoration operations, with support for various database types and cloud storage options. The tool can compress backup files, send notifications via Slack, and log operations for monitoring purposes.\n"
+    },
+    {
+      "source": "github",
+      "title": "distributed-file-storage",
+      "description": "A lightweight, fault-tolerant distributed file storage system built using Go, designed to store, replicate, and retrieve files across multiple nodes. The system ensures data redundancy, horizontal scalability, and high availability while maintaining a simple architecture for experimentation and learning.",
+      "tech": [
+        "Go",
+        "Makefile"
+      ],
+      "metrics": {
+        "stars": 0,
+        "forks": 0
+      },
+      "dates": {
+        "last_active": "2025-10-11T16:48:55Z"
+      },
+      "url": "https://github.com/sanskarpan/distributed-file-storage",
+      "suggested_bullets": [],
+      "raw_excerpt": "## Distributed File Storage\n\nA lightweight, fault-tolerant distributed file storage system built using Go, designed to store, replicate, and retrieve files across multiple nodes. The system ensures data redundancy, horizontal scalability, and high availability while maintaining a simple architecture for experimentation and learning.\nWould be further working to makr it production level project."
+    }
+  ],
+  "error": null
+}
