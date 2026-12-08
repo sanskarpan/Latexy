@@ -13,6 +13,7 @@ Covers:
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -94,6 +95,52 @@ class TestPerModelPricing:
         cost = p.calculate_cost(_USAGE, "some-future-model-2030")
         assert cost == 0
         assert p.get_model_pricing("some-future-model-2030") is None
+
+    @pytest.mark.asyncio
+    async def test_openai_gpt6_uses_max_completion_tokens_without_temperature(self):
+        p = OpenAIProvider("sk-test")
+        create = AsyncMock(return_value=SimpleNamespace(
+            choices=[SimpleNamespace(
+                message=SimpleNamespace(content="ok"), finish_reason="stop"
+            )],
+            usage=SimpleNamespace(prompt_tokens=1, completion_tokens=2, total_tokens=3),
+            model="gpt-6-luna",
+        ))
+        p.client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+        )
+
+        await p.generate(LLMRequest(
+            messages=[], model="gpt-6-luna", max_tokens=600, temperature=0.4
+        ))
+
+        kwargs = create.call_args.kwargs
+        assert kwargs["max_completion_tokens"] == 600
+        assert "max_tokens" not in kwargs
+        assert "temperature" not in kwargs
+
+    @pytest.mark.asyncio
+    async def test_openai_legacy_model_keeps_max_tokens_and_temperature(self):
+        p = OpenAIProvider("sk-test")
+        create = AsyncMock(return_value=SimpleNamespace(
+            choices=[SimpleNamespace(
+                message=SimpleNamespace(content="ok"), finish_reason="stop"
+            )],
+            usage=SimpleNamespace(prompt_tokens=1, completion_tokens=2, total_tokens=3),
+            model="gpt-4o-mini",
+        ))
+        p.client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+        )
+
+        await p.generate(LLMRequest(
+            messages=[], model="gpt-4o-mini", max_tokens=600, temperature=0.4
+        ))
+
+        kwargs = create.call_args.kwargs
+        assert kwargs["max_tokens"] == 600
+        assert kwargs["temperature"] == 0.4
+        assert "max_completion_tokens" not in kwargs
 
     async def test_anthropic_validation_uses_auth_only_models_endpoint(self, monkeypatch):
         provider = AnthropicProvider("sk-ant-test")

@@ -30,6 +30,7 @@ import httpx
 from ..core.config import settings
 from ..core.logging import get_logger
 from ..core.openai_origin import resolve_openai_base_url
+from .llm_model_params import completion_parameter_kwargs
 
 logger = get_logger(__name__)
 
@@ -407,12 +408,17 @@ def summarize_project(
                 {"role": "system", "content": _SUMMARY_SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ],
-            max_tokens=600,
-            temperature=0.4,
+            **completion_parameter_kwargs(
+                model or settings.OPENAI_MODEL, max_tokens=600, temperature=0.4
+            ),
         )
         raw = response.choices[0].message.content or ""
     except Exception as exc:
-        logger.warning("summarize_project LLM call failed", extra={"error_type": type(exc).__name__})
+        logger.warning(
+            "summarize_project LLM call failed: %s",
+            exc,
+            extra={"error_type": type(exc).__name__},
+        )
         return {
             "summary": repo.get("description") or "",
             "suggested_bullets": [],

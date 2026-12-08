@@ -21,6 +21,7 @@ from ..core.logging import get_logger
 from ..core.openai_origin import resolve_openai_base_url
 from ..services.document_converter_service import document_converter_service
 from ..services.llm_attempt_recording import record_llm_attempt_best_effort
+from ..services.llm_model_params import completion_parameter_kwargs
 from ..workers.event_publisher import (
     get_worker_redis,
     is_cancelled,
@@ -249,8 +250,11 @@ def generate_cover_letter_task(
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            max_tokens=settings.OPENAI_MAX_TOKENS,
-            temperature=0.7,
+            **completion_parameter_kwargs(
+                model_name,
+                max_tokens=settings.OPENAI_MAX_TOKENS,
+                temperature=0.7,
+            ),
             stream=True,
             stream_options={"include_usage": True},
         )
