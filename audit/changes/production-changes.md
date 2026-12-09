@@ -329,12 +329,18 @@ Purpose: deploy the residual audit remediation (#2409-#2415), the peripheral adm
 - Zotero disconnect also returned 200 and changed the card to Connect. A fresh 2FA email code, password reauth and Accept Defaults reconnected it successfully (`Connected as @sanskarpan`). All five disconnect rows are now tested.
 - HTTP inventory is now **615 tested / 21 blocked**; no OAuth disposition row remains blocked, and all five provider integrations are connected again.
 
+### Production API audit pass (2026-12-09)
+
+- With a temporary owner session, exercised eight previously blocked production routes: `/ai/bullet-variants`, `/ai/document-assistant`, `/optimize-and-compile`, `/apply/greenhouse/preview`, `/apply/lever/preview`, `/scrape-job-description`, `/sources/import-url` and `/portfolio/verify-domain`. All returned 200. Evidence: `audit/evidence/api-audit-2026-12-09/results.json`.
+- `/career/analyze` returned 500 after two successful LLM calls. Modal logs show `DBAPIError`; `match_career_role` swallowed a failed pg_trgm probe without a savepoint, leaving the transaction aborted for the ILIKE fallback. PR #2477 adds `db.begin_nested()` and a regression fixture.
+- HTTP inventory is now **624 tested / 12 blocked**. Remaining: 5 local billing rows, 2 ATS submissions, 2 student-verification tokens, 1 Dodo coupon, 1 Resend alias, and `/career/analyze` until #2477 deploys.
+
 ## Cleanup
 
 - Plan catalog, pricing, role grants and deployment configuration were unchanged by this record.
 - Collab soak fixtures, the peripheral-cohort admin and the developer-header user/session were deleted by their verification scripts.
 - The 18 accepted jobs from the 429 probe were cancelled; queues and in-flight work drained to zero.
 - Terminal anonymous compile jobs from the performance probes remain as audit artifacts.
-- External blockers remain: live production Dodo/payment and card flows (test-mode evidence is in PR #2469), the 21 HTTP rows recorded in `audit/inventory/http-disposition.csv` (OAuth apps are configured and every OAuth disposition is tested; the remaining Resend/ATS/DNS/LLM rows are still open), and the manual screen-reader/keyboard pass for #2330. Resend live delivery was verified separately in the 2026-12-06 evidence; see `audit/inventory/external-blockers.md`.
+- External blockers remain: live production Dodo/payment and card flows (test-mode evidence is in PR #2469), the 12 HTTP rows recorded in `audit/inventory/http-disposition.csv` (OAuth apps are configured and every OAuth disposition is tested; the remaining local billing, ATS submission, student token, Dodo coupon, Resend alias and career-analysis rows are still open), and the manual screen-reader/keyboard pass for #2330. Resend live delivery was verified separately in the 2026-12-06 evidence; see `audit/inventory/external-blockers.md`.
 - Remaining latency SLOs (#2309/#2310/#2337) and the absolute `/developer/usage` p95 target remain network/edge-bound; #2321's duplicate-terminal criterion is met, while edge-floor separation and per-region p95 targets remain open.
 

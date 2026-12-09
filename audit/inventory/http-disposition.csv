@@ -210,10 +210,10 @@ GET,/admin/view-as/sessions/{session_id},get_admin_view_as_snapshot_admin_view_a
 POST,/admin/view-as/sessions/{session_id}/end,end_admin_view_as_session_admin_view_as_sessions__session_id__end_post,admin-superadmin,tested,404,bdacfda8-05b3-4937-9ed3-74df0753546f,#2359 local sweep HTTP 404 request=bdacfda8-05b3-4937-9ed3-74df0753546f,
 POST,/ai/age-analysis,age_analysis_ai_age_analysis_post,pro-monthly,tested,200,509d6af6-0591-4f1d-bcbc-b3a8dce3f6a3,#2359 local sweep HTTP 200 request=509d6af6-0591-4f1d-bcbc-b3a8dce3f6a3,
 GET,/ai/bullet-variants,list_bullet_variants_ai_bullet_variants_get,pro-monthly,tested,422,183f67bb-8e5f-46d1-865e-64e13cad6656,live GET sweep 2026-11-27; request_id in row,auth/entitlement/fixture response
-POST,/ai/bullet-variants,generate_bullet_variants_ai_bullet_variants_post,pro-monthly,blocked,503,e4e8b43d-036c-423b-a24d-14cac23167ff,#2359 local sweep HTTP 503 request=e4e8b43d-036c-423b-a24d-14cac23167ff,AI rewriting requires a live LLM provider; local run returned 503
+POST,/ai/bullet-variants,generate_bullet_variants_ai_bullet_variants_post,pro-monthly,tested,200,49ee9f73-17b7-4e5e-85ef-39cbf483fa39,2026-12-09 production owner call HTTP 200 with three variants; audit/evidence/api-audit-2026-12-09/results.json,
 DELETE,/ai/bullet-variants/{variant_set_id},delete_bullet_variant_set_ai_bullet_variants__variant_set_id__delete,pro-monthly,tested,404,1a9f8a34-8276-4ac7-9983-efaa9f5d180a,#2359 local sweep HTTP 404 request=1a9f8a34-8276-4ac7-9983-efaa9f5d180a,
 POST,/ai/confidence-score,get_confidence_score_ai_confidence_score_post,pro-monthly,tested,200,905d9f1e-b49d-422b-b43a-4a1048168c21,#2359 local sweep HTTP 200 request=905d9f1e-b49d-422b-b43a-4a1048168c21,
-POST,/ai/document-assistant,document_assistant_ai_document_assistant_post,pro-monthly,blocked,503,5ae15b16-54a5-4d63-a0e0-61a7c61f73a0,#2359 local sweep HTTP 503 request=5ae15b16-54a5-4d63-a0e0-61a7c61f73a0,AI writing requires a live LLM provider; local run returned 503
+POST,/ai/document-assistant,document_assistant_ai_document_assistant_post,pro-monthly,tested,200,,2026-12-09 production owner call HTTP 200 with message and proposed_edit; audit/evidence/api-audit-2026-12-09/results.json,
 POST,/ai/explain-error,explain_latex_error_ai_explain_error_post,pro-monthly,tested,200,24ca3377-8cc7-45bf-bbc9-ecdd582681aa,#2359 local sweep HTTP 200 request=24ca3377-8cc7-45bf-bbc9-ecdd582681aa,
 POST,/ai/format-contacts,format_contacts_ai_format_contacts_post,pro-monthly,tested,200,1eafbc50-f4f5-4d7d-af2b-bf98a9dbd838,#2359 local sweep HTTP 200 request=1eafbc50-f4f5-4d7d-af2b-bf98a9dbd838,
 POST,/ai/generate-bullets,generate_bullets_ai_generate_bullets_post,pro-monthly,tested,200,264c675e-05bf-467e-b62e-be1e05c08979,#2359 local sweep HTTP 200 request=264c675e-05bf-467e-b62e-be1e05c08979,
@@ -264,9 +264,9 @@ GET,/api/v1/jobs/{job_id}/pdf,download_job_pdf_v1_api_v1_jobs__job_id__pdf_get,p
 POST,/api/v1/optimize,optimize_v1_api_v1_optimize_post,pro-monthly,tested,200,,pro-byok report,
 POST,/apply/detect,detect_platform_apply_detect_post,pro-monthly,tested,200,91c624a8-9444-4839-8a67-eda164e713f7,#2359 local sweep HTTP 200 request=91c624a8-9444-4839-8a67-eda164e713f7,
 POST,/apply/greenhouse,apply_greenhouse_apply_greenhouse_post,pro-monthly,blocked,,,,external ATS submission provider (Greenhouse)
-POST,/apply/greenhouse/preview,preview_greenhouse_job_apply_greenhouse_preview_post,pro-monthly,blocked,,,,external ATS fetch provider (Greenhouse)
+POST,/apply/greenhouse/preview,preview_greenhouse_job_apply_greenhouse_preview_post,pro-monthly,tested,200,,2026-12-09 production call HTTP 200 for job-boards.greenhouse.io/gitlab/jobs/8955474002; audit/evidence/api-audit-2026-12-09/results.json,
 POST,/apply/lever,apply_lever_apply_lever_post,pro-monthly,blocked,,,,external ATS submission provider (Lever)
-POST,/apply/lever/preview,preview_lever_job_apply_lever_preview_post,pro-monthly,blocked,,,,external ATS fetch provider (Lever)
+POST,/apply/lever/preview,preview_lever_job_apply_lever_preview_post,pro-monthly,tested,200,,2026-12-09 production call HTTP 200 for jobs.lever.co/leverdemo/ad208490-4052-4f91-a57e-433f2d1e484b; audit/evidence/api-audit-2026-12-09/results.json,
 GET,/apply/submissions,list_submissions_apply_submissions_get,pro-monthly,tested,200,24afba0f-6c5b-4c70-ae2a-ddab579f3cd4,live GET sweep 2026-11-27; request_id in row,
 GET,/apply/submissions/{submission_id},get_submission_apply_submissions__submission_id__get,pro-monthly,tested,200,2dfa486d-e446-4742-a483-ccd7809425d2,#2359 local sweep HTTP 200 request=2dfa486d-e446-4742-a483-ccd7809425d2,
 POST,/ats/analyze-job-description,analyze_job_description_ats_ats_analyze_job_description_post,pro-monthly,tested,200,5674bef8-b2a8-48f4-838c-d91d7e28f3f0,#2359 local sweep HTTP 200 request=5674bef8-b2a8-48f4-838c-d91d7e28f3f0,
@@ -304,7 +304,7 @@ GET,/byok/usage-stats,get_usage_stats_byok_usage_stats_get,free,tested,200,6b359
 POST,/byok/validate,validate_api_key_byok_validate_post,free,tested,200,1bde83b3-9938-43be-b777-e6ae14b89d07,pro-byok report,
 GET,/career/analyses/{resume_id},list_career_analyses_career_analyses__resume_id__get,pro-monthly,tested,200,30bead1c-4425-4fe2-ac0d-6bb55d8b0c35,#2359 local sweep HTTP 200 request=30bead1c-4425-4fe2-ac0d-6bb55d8b0c35,
 GET,/career/analysis/{analysis_id},get_career_analysis_career_analysis__analysis_id__get,pro-monthly,tested,200,69555eec-cb0f-45d1-9aec-ec0559099d16,#2359 local sweep HTTP 200 request=69555eec-cb0f-45d1-9aec-ec0559099d16,
-POST,/career/analyze,analyze_career_path_career_analyze_post,pro-monthly,blocked,500,94017129-1ec9-4a82-a11c-3b3a17d900b0,#2359 local sweep HTTP 500 request=94017129-1ec9-4a82-a11c-3b3a17d900b0,Career analysis returned 500 with no LLM provider credential; remains blocked as a finding
+POST,/career/analyze,analyze_career_path_career_analyze_post,pro-monthly,blocked,500,e479de2d-a426-464f-a663-1061a174e466,2026-12-09 production call HTTP 500: pg_trgm failure poisoned the session before the ILIKE fallback; PR #2477 adds a savepoint and needs deploy,
 GET,/career/roles,search_career_roles_career_roles_get,pro-monthly,tested,200,a1e66ff1-e0bd-42b6-9d78-d8a04419a9d5,live GET sweep 2026-11-27; request_id in row,
 GET,/career/skills,search_esco_skills_career_skills_get,pro-monthly,tested,422,76280b70-26a8-45d2-a420-d45f221e6a66,live GET sweep 2026-11-27; request_id in row,auth/entitlement/fixture response
 POST,/compile,compile_latex_endpoint_compile_post,pro-monthly,tested,200,233fbc81-7a79-4853-b6a7-6b0bd1cf66dc,free-basic evidence (see audit/plans|events),
@@ -404,7 +404,7 @@ DELETE,/mendeley/disconnect,mendeley_disconnect_mendeley_disconnect_delete,free,
 POST,/mendeley/import,mendeley_import_mendeley_import_post,free,tested,200,,2026-12-08 production e2e HTTP 200 entries_count=1 with non-empty BibTeX; audit/evidence/oauth-integration-e2e-2026-12-08/e2e-mendeley-import.json,
 GET,/mendeley/status,mendeley_status_mendeley_status_get,free,tested,200,de807e14-e5b8-4a95-83c0-ef7ca241f62c,live GET sweep 2026-11-27; request_id in row,
 POST,/optimize,optimize_resume_optimize_post,pro-monthly,tested,200,7532d0f1-bca5-432f-9237-60152e3f3151,free-basic evidence (see audit/plans|events),
-POST,/optimize-and-compile,optimize_and_compile_resume_optimize_and_compile_post,pro-monthly,blocked,503,84f54257-f8ec-40dc-b2ac-4aacbe77d70a,#2359 local sweep HTTP 503 request=84f54257-f8ec-40dc-b2ac-4aacbe77d70a,LLM provider credential is not configured locally; route returned 503
+POST,/optimize-and-compile,optimize_and_compile_resume_optimize_and_compile_post,pro-monthly,tested,200,,2026-12-09 production owner call HTTP 200 with optimization and compilation success; audit/evidence/api-audit-2026-12-09/results.json,
 POST,/optimize/apply-changes,apply_changes_endpoint_optimize_apply_changes_post,pro-monthly,tested,200,ef351862-ec8b-4646-8729-a3e20fa3341d,#2359 local sweep HTTP 200 request=ef351862-ec8b-4646-8729-a3e20fa3341d,
 POST,/optimize/segment-changes,segment_changes_endpoint_optimize_segment_changes_post,pro-monthly,tested,200,6ef2d1c4-ac51-4364-b1c2-185d2e56a670,#2359 local sweep HTTP 200 request=6ef2d1c4-ac51-4364-b1c2-185d2e56a670,
 POST,/outreach/drafts,generate_outreach_draft_outreach_drafts_post,pro-monthly,tested,404,40250d8f-2bb0-4016-af7b-bcf120d60c75,#2359 local sweep HTTP 404 request=40250d8f-2bb0-4016-af7b-bcf120d60c75,
@@ -412,7 +412,7 @@ POST,/portfolio/analytics/claim-signup,claim_portfolio_signup_attribution_portfo
 GET,/portfolio/check-username,check_username_portfolio_check_username_get,anonymous,tested,422,8a110ee7-6102-4f81-b612-62fa4c80452c,live GET sweep 2026-11-27; request_id in row,auth/entitlement/fixture response
 GET,/portfolio/resolve-domain,resolve_domain_portfolio_resolve_domain_get,anonymous,tested,422,d0a4419e-8f3b-4be8-ac27-20fb87cd0ff0,live GET sweep 2026-11-27; request_id in row,auth/entitlement/fixture response
 POST,/portfolio/setup,setup_portfolio_portfolio_setup_post,anonymous,tested,200,9c078958-1c32-4171-b629-445b52cf823d,free-basic evidence (see audit/plans|events),
-POST,/portfolio/verify-domain,verify_domain_portfolio_verify_domain_post,anonymous,blocked,,,,external DNS lookup/custom-domain verification
+POST,/portfolio/verify-domain,verify_domain_portfolio_verify_domain_post,anonymous,tested,200,,2026-12-09 production authenticated call HTTP 200 verified=true for www.latexy.xyz; audit/evidence/api-audit-2026-12-09/results.json,
 GET,/portfolio/{username},get_portfolio_portfolio__username__get,anonymous,tested,200,d0814480-2d97-41ec-9981-3151e7bb91ef,#2359 local sweep HTTP 200 request=d0814480-2d97-41ec-9981-3151e7bb91ef,
 POST,/portfolio/{username}/analytics/contact,record_portfolio_contact_portfolio__username__analytics_contact_post,anonymous,tested,422,88831094-26f8-4a21-9b7b-2b7580d2915e,#2359 local sweep HTTP 422 request=88831094-26f8-4a21-9b7b-2b7580d2915e,
 POST,/portfolio/{username}/analytics/view,record_portfolio_view_portfolio__username__analytics_view_post,anonymous,tested,422,d7bb0edd-8909-4367-be69-c416473800ad,#2359 local sweep HTTP 422 request=d7bb0edd-8909-4367-be69-c416473800ad,
@@ -509,7 +509,7 @@ PATCH,/resumes/{resume_id}/unpin,unpin_resume_resumes__resume_id__unpin_patch,pr
 GET,/resumes/{resume_id}/variant-visibility,get_variant_visibility_resumes__resume_id__variant_visibility_get,pro-monthly,tested,409,b90c6b18-6388-4250-8875-5f3acd8144a3,#2359 local sweep HTTP 409 request=b90c6b18-6388-4250-8875-5f3acd8144a3,
 PATCH,/resumes/{resume_id}/variant-visibility,update_variant_visibility_resumes__resume_id__variant_visibility_patch,pro-monthly,tested,409,bbe22530-2cba-4114-9199-80d7cdf2890d,#2359 local sweep HTTP 409 request=bbe22530-2cba-4114-9199-80d7cdf2890d,
 GET,/resumes/{resume_id}/variants,list_variants_resumes__resume_id__variants_get,pro-monthly,tested,200,9e8e9856-2dec-4b50-a586-13bc3c7147fc,#2359 local sweep HTTP 200 request=9e8e9856-2dec-4b50-a586-13bc3c7147fc,
-POST,/scrape-job-description,scrape_job_description_scrape_job_description_post,pro-monthly,blocked,,,,external job-posting URL fetch
+POST,/scrape-job-description,scrape_job_description_scrape_job_description_post,pro-monthly,tested,200,,2026-12-09 production call HTTP 200 for Greenhouse GitLab job 8955474002; audit/evidence/api-audit-2026-12-09/results.json,
 GET,/settings/notifications,get_notification_prefs_settings_notifications_get,pro-monthly,tested,200,5e0f9649-3391-4245-9bfe-b5e6b2015b5a,live GET sweep 2026-11-27; request_id in row,
 PUT,/settings/notifications,update_notification_prefs_settings_notifications_put,pro-monthly,tested,200,2b73290a-531d-4530-93d9-f416dd4f8625,#2359 local sweep HTTP 200 request=2b73290a-531d-4530-93d9-f416dd4f8625,
 GET,/share/{share_token},get_shared_resume_share__share_token__get,anonymous,tested,404,f407a01a-501e-4d5a-855f-29ee13d7f101,#2359 local sweep HTTP 404 request=f407a01a-501e-4d5a-855f-29ee13d7f101,
@@ -524,7 +524,7 @@ DELETE,/snippets/{snippet_id}/install,uninstall_snippet_snippets__snippet_id__in
 POST,/snippets/{snippet_id}/install,install_snippet_snippets__snippet_id__install_post,pro-monthly,tested,404,39fffb64-28b8-474c-b23a-49106357de1c,#2359 local sweep HTTP 404 request=39fffb64-28b8-474c-b23a-49106357de1c,
 POST,/snippets/{snippet_id}/upvote,toggle_upvote_snippets__snippet_id__upvote_post,pro-monthly,tested,404,65bbdf3c-e8ed-4983-aa21-17ba0e1fc6ca,#2359 local sweep HTTP 404 request=65bbdf3c-e8ed-4983-aa21-17ba0e1fc6ca,
 POST,/sources/import-linkedin,import_linkedin_sources_import_linkedin_post,pro-monthly,tested,200,b40fb286-c587-4846-8710-66756679fdc6,#2359 local sweep HTTP 200 request=b40fb286-c587-4846-8710-66756679fdc6,
-POST,/sources/import-url,import_from_url_sources_import_url_post,pro-monthly,blocked,,,,external URL fetch
+POST,/sources/import-url,import_from_url_sources_import_url_post,pro-monthly,tested,200,,2026-12-09 production call HTTP 200 for https://example.com; audit/evidence/api-audit-2026-12-09/results.json,
 POST,/subscription/cancel,cancel_subscription_subscription_cancel_post,free,tested,200,afc796d6-5f6f-455a-bfa4-5063a6bb92c6,#2359 local sweep HTTP 200 request=afc796d6-5f6f-455a-bfa4-5063a6bb92c6,
 POST,/subscription/create,create_subscription_subscription_create_post,free,tested,200,31cc3b1c-7aeb-41d3-934c-be3db1b547c6,student-team evidence (see audit/plans|events),
 GET,/subscription/current,get_current_subscription_subscription_current_get,free,tested,200,67f84a5e-f9f8-4f00-9a75-846c671057eb,live GET sweep 2026-11-27; request_id in row,

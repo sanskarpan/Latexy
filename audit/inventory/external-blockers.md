@@ -1,7 +1,7 @@
-# External blockers: 20 disposition rows
+# External blockers: 12 disposition rows
 
-`audit/inventory/http-disposition.csv` has 636 rows; exactly **20** are marked
-`blocked`. This is the grouped list of what is actually missing. The other 616
+`audit/inventory/http-disposition.csv` has 636 rows; exactly **12** are marked
+`blocked`. This is the grouped list of what is actually missing. The other 624
 rows are verified or covered by in-repo fixtures. The count moved from 58 to 44
 after the live HTTP recheck (4 rows) and the Dodo test-mode run (10 rows), then
 to 33 after the OAuth setup and GPT-6 AI fix (11 rows), to 31 after the
@@ -9,8 +9,9 @@ production integration e2e run moved Google Drive export and Mendeley import
 to tested (2 rows), to 29 after the post-deploy GitHub project-import re-run
 (2 rows), to 23 after the browser disconnect and Zotero passes (6 rows), to 22
 after the GitHub disconnect fix released as `29469448` (1 row), to 21 after
-the Zotero disconnect passed (1 row), and to 20 after a live Resend delivery
-event was confirmed (1 row). No OAuth disposition row remains blocked.
+the Zotero disconnect passed (1 row), to 20 after a live Resend delivery event
+was confirmed (1 row), and to 12 after the production API pass tested eight
+LLM/fetch/preview/DNS rows (8 rows). No OAuth disposition row remains blocked.
 
 ## Credentials/fixtures that are already present
 
@@ -26,20 +27,19 @@ Do **not** request these again: `DODO_TEST_*`, `DODO_TEST_WEBHOOK_KEY`,
 | Resend email webhook | 1 | Alias path only | `/webhooks/resend` is confirmed by live Resend dashboard event `msg_3NDxnC6LITzkg5J3ftOYwDKDdZn` (HTTP 200, `status: processed`). The `/email/webhooks/resend` alias still needs a signed synthetic event. |
 | Student verification | 2 | Token fixture | Redis `student_plan_verify:<token>` payload or a test mailbox link; Dodo test key for the success path. |
 | OAuth provider integrations | 0 | All rows tested | GitHub sync/import, Dropbox sync, Google Drive export, Mendeley import, Zotero connect/complete/import, and all five disconnects pass production e2e. All five integrations are connected again. |
-| External fetch/ATS/DNS | 7 | Egress/public fixtures/authorization | Allow egress; one DOI/arXiv ID, public ORCID iD, public Greenhouse/Lever job URL, public job posting, public portfolio URL. ATS submission needs user-controlled test postings + permission; DNS needs a test domain with a CNAME. |
-| LLM-backed AI | 4 | Keys present but unproven; remaining code paths | The three GPT-6 routes are fixed and tested live. Remaining LLM rows need a working provider fixture or code review (`/career/analyze`). |
+| External ATS submission | 2 | User-controlled test postings | `/apply/greenhouse` and `/apply/lever` submit to an employer; use a hidden/test posting on a board you control with a compiled resume. |
+| LLM-backed AI | 1 | Code fix pending deploy | `/career/analyze` returned 500 because a failed pg_trgm probe poisoned the SQL session; PR #2477 adds a savepoint. The other LLM rows now pass production calls. |
 
-## Ready without new provider credentials (19 of 20)
+## Ready without new provider credentials (11 of 12)
 
 - 5 local billing checks/transitions (seed DB rows only).
-- 3 remaining public fetch/preview rows (egress + public identifiers).
-- 4 fixture/permission-only (ATS test posting, DNS domain, public portfolio URL, working LLM).
+- 2 fixture/permission-only ATS submissions (test postings + compiled resume).
 - 1 Dodo test-mode coupon fixture.
 - 2 student-verification token/mailbox fixtures.
 - 0 OAuth consent/import/export rows; all OAuth dispositions are tested.
-- 4 remaining LLM rows.
+- 1 career analysis fix pending deploy (PR #2477).
 
-Only **1 of 20** requires a secret genuinely absent from the local environment:
+Only **1 of 12** requires a secret genuinely absent from the local environment:
 the signed `/email/webhooks/resend` alias probe.
 
 ## Current status (2026-12-09)
