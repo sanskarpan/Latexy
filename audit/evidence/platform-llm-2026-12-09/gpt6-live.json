@@ -1,0 +1,80 @@
+{
+  "bullet_variants": {
+    "status": 200,
+    "body": "{\"id\":\"53a3dd7e-f933-45eb-825e-df1b629127ba\",\"resume_id\":\"7185b283-2a6b-4a60-ae6f-57ea8c04f332\",\"source_text\":\"Led a platform migration for 20 teams and cut latency 35 percent.\",\"target_label\":\"General\",\"options\":[\"Led a platform migration serving 20 teams, reducing latency by 35 percent.\",\"Directed a platform migration for 20 teams that cut latency 35 percent.\",\"Managed a platform migration across 20 teams, achieving a 35 percent latency reduction.\"],\"created_at\":\"2026-12-09T10:53:35.012934Z\",\""
+  },
+  "document_assistant": {
+    "status": 200,
+    "body": "{\"message\":\"The document does not contain a summary to improve.\",\"proposed_edit\":null}"
+  },
+  "upload": {
+    "status": 200,
+    "body": "{\"success\":true,\"job_id\":\"7a5c2de2-82e9-49fa-b9a6-ddeea1bf4862\",\"format\":\"text\",\"filename\":\"audit-resume.txt\",\"is_direct\":false,\"latex_content\":null}"
+  },
+  "txt": {
+    "job_id": "7a5c2de2-82e9-49fa-b9a6-ddeea1bf4862",
+    "final": {
+      "status": "completed",
+      "stage": "",
+      "percent": 0,
+      "last_updated": 1796819624.664693,
+      "artifact": null,
+      "pdf_url": null,
+      "pdf_url_expires_at": null,
+      "timing": {
+        "timestamps": {
+          "submitted_at": 1796819606.112011,
+          "accepted_at": 1796819608.910896,
+          "spawned_at": 1796819608.5901074,
+          "booted_at": 1796819618.197096,
+          "claimed_at": 1796819619.110309,
+          "started_at": 1796819619.110309
+        },
+        "durations": {
+          "queue_wait_seconds": 2.799,
+          "dispatch_to_spawn_seconds": 0.0,
+          "spawn_to_boot_seconds": 9.607,
+          "boot_to_claim_seconds": 0.913,
+          "claim_to_start_seconds": 0.0,
+          "submitted_to_claim_seconds": 12.998
+        }
+      }
+    },
+    "result": "{\"success\":true,\"job_id\":\"7a5c2de2-82e9-49fa-b9a6-ddeea1bf4862\",\"result\":{\"job_id\":\"7a5c2de2-82e9-49fa-b9a6-ddeea1bf4862\",\"success\":true,\"recovery_complete\":true,\"pdf_job_id\":null,\"tokens_used\":683,\"page_count\":null,\"slide_count\":null,\"pdf_size\":null,\"compilation_time\":null,\"optimization_time\":null,\"ats_score\":null,\"is_beamer\":null,\"cancelled\":null,\"latex_content\":\"\\\\documentclass[11pt,letterpaper"
+  },
+  "deep_ats_submit": {
+    "status": 200,
+    "body": "{\"success\":true,\"job_id\":\"7190602c-6eb4-4f9e-a31a-727328314bdb\",\"uses_remaining\":null,\"message\":\"Deep analysis job submitted. Subscribe to WebSocket for live results.\"}"
+  },
+  "deep_ats": {
+    "job_id": "7190602c-6eb4-4f9e-a31a-727328314bdb",
+    "final": {
+      "status": "completed",
+      "stage": "",
+      "percent": 100,
+      "last_updated": 1796819661.329866,
+      "artifact": null,
+      "pdf_url": null,
+      "pdf_url_expires_at": null,
+      "timing": {
+        "timestamps": {
+          "submitted_at": 1796819632.6032972,
+          "accepted_at": 1796819635.380819,
+          "spawned_at": 1796819635.044215,
+          "booted_at": 1796819646.141475,
+          "claimed_at": 1796819649.93941,
+          "started_at": 1796819649.93941
+        },
+        "durations": {
+          "queue_wait_seconds": 2.778,
+          "dispatch_to_spawn_seconds": 0.0,
+          "spawn_to_boot_seconds": 11.097,
+          "boot_to_claim_seconds": 3.798,
+          "claim_to_start_seconds": 0.0,
+          "submitted_to_claim_seconds": 17.336
+        }
+      }
+    },
+    "result": "{\"success\":true,\"job_id\":\"7190602c-6eb4-4f9e-a31a-727328314bdb\",\"result\":{\"job_id\":\"7190602c-6eb4-4f9e-a31a-727328314bdb\",\"success\":true,\"recovery_complete\":true,\"pdf_job_id\":null,\"tokens_used\":815,\"page_count\":null,\"slide_count\":null,\"pdf_size\":null,\"compilation_time\":null,\"optimization_time\":null,\"ats_score\":null,\"is_beamer\":null,\"cancelled\":null,\"analysis_time\":5.030573844909668,\"deep_analysis\":{\"overall_score\":35.0,\"overall_feedback\":\"The resume includes a backend engineering background and two technologies that match the role: Python and PostgreSQL. It provides too little detail to demonstrate senior-level scope, accomplishments, or experience with Kubernetes and AWS.\",\"sections\":[{\"nam"
+  }
+}
