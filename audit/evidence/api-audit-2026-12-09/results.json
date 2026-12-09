@@ -1,0 +1,47 @@
+{
+  "bullet_variants": {
+    "status": 200,
+    "body": "{\"id\":\"6fe9fcb9-62b4-4e95-86d0-46ea2411cb89\",\"resume_id\":\"7185b283-2a6b-4a60-ae6f-57ea8c04f332\",\"source_text\":\"Led platform migration for 20 teams and cut latency 35 percent.\",\"target_label\":\"Staff Engineer\",\"options\":[\"Led platform migration across 20 teams, reducing latency by 35 percent.\",\"Directed a platform migration for 20 teams and lowered latency 35 percent.\",\"Managed the platform migration serving 20 teams, cutting latency by 35 percent.\"],\"created_at\":\"2026-12-09T06:45:46.646362Z\",\"updated_at\":\"2026-12-09T06:45:46.646362Z\"}",
+    "request_id": "49ee9f73-17b7-4e5e-85ef-39cbf483fa39"
+  },
+  "document_assistant": {
+    "status": 200,
+    "body": "{\"message\":\"I tightened the statement while preserving its original scope and result.\",\"proposed_edit\":{\"target_text\":\"Led platform migration for 20 teams and cut latency 35 percent.\",\"replacement_text\":\"Led a platform migration across 20 teams, reducing latency by 35\\\\%.\"}}",
+    "request_id": "66997d4e-4812-4ea0-806a-cf403e90ec84"
+  },
+  "career_analyze": {
+    "status": 500,
+    "body": "{\"error\":{\"code\":\"http_error\",\"message\":\"Career analysis failed, please try again.\",\"request_id\":\"e479de2d-a426-464f-a663-1061a174e466\"},\"detail\":\"Career analysis failed, please try again.\"}",
+    "request_id": "e479de2d-a426-464f-a663-1061a174e466"
+  },
+  "optimize_and_compile": {
+    "status": 200,
+    "body": "{\"optimization\":{\"success\":true,\"optimized_latex\":\"\\\\documentclass{article}\\n\\n\\\\begin{document}\\n\\n\\\\section*{Professional Summary}\\nPlatform migration leader targeting backend engineer roles requiring Python and Docker, with experience leading initiatives across 20 teams and reducing latency by 35\\\\%.\\n\\n\\\\section*{Experience}\\n\\\\begin{itemize}\\n    \\\\item Led a platform migration for 20 teams, improving platform performance and reducing latency by 35\\\\%.\\n\\\\end{itemize}\\n\\n\\\\end{document}\",\"original_latex\":\"\\\\documentclass{article}\\\\begin{document}\\\\section*{Experience}\\\\begin{itemize}\\\\item Led platform migration for 20 teams and cut latency 35 percent.\\\\end{itemize}\\\\end{document}\",\"job_description\":\"Backend engineer requiring Python and Docker\",\"keywords_found\":[{\"keyword\":\"backend\",\"relevance_score\":0.8,\"found_in_resume\":true,\"suggested_context\":null},{\"keyword\":\"python\",\"relevance_score\":0.8,\"found_in_resume\":true,\"suggested_context\":null},{\"keyword\":\"docker\",\"relevance_score\":0.8,\"found_in_resume\":true,\"suggested_context\":null},{\"keyword\":\"engineer\",\"relevance_score\":0.8,\"found_in_resume\":true,\"suggested_context\":null},{\"keyword\":\"requiring\",\"relevance_score\":0.8,\"found_in_resume\":true,\"suggested_context\":null}],\"changes_made\":[{\"section\":\"Professional Summary\",\"change_type\":\"added\",\"original_text\":null,\"new_text\":null,\"reason\":\"Added a targeted summary incorporating the backend engineer, Python, and Docker keywords without claiming unprovided hands-on experience with those technologies.\"},{\"section\":\"Experience\",\"change_type\":\"modified\",\"original_text\":null,\"new_text\":null,\"reason\":\"Clarified the platform migration achievement and formatted the latency improvement with an ATS-friendly percentage.\"}],\"ats_score\":{\"overall_score\":55.0,\"keyword_score\":100.0,\"format_score\":25.0,\"content_score\":25.0,\"recommendations\":[\"Improve document structure with clear sections and formatting\",\"Ensure all major resume sections are present and well-developed\"]},\"optimization",
+    "request_id": "97cc14be-1623-4d08-9cce-9c2900a53985"
+  },
+  "greenhouse_preview": {
+    "status": 200,
+    "body": "{\"platform\":\"greenhouse\",\"company\":\"gitlab\",\"job_id\":\"8955474002\",\"title\":\"Associate Backend Engineer\",\"location\":\"Remote, United Kingdom\",\"apply_url\":\"https://job-boards.greenhouse.io/gitlab/jobs/8955474002\"}",
+    "request_id": "c18f2fc3-a476-4980-a8b4-ac71b39b40fa"
+  },
+  "lever_preview": {
+    "status": 200,
+    "body": "{\"platform\":\"lever\",\"company\":\"leverdemo\",\"posting_id\":\"ad208490-4052-4f91-a57e-433f2d1e484b\",\"title\":\"Customer Success Manager\",\"team\":\"Customer Success Team\",\"location\":\"Atlanta, Georgia\",\"apply_url\":\"https://jobs.lever.co/leverdemo/ad208490-4052-4f91-a57e-433f2d1e484b/apply\"}",
+    "request_id": "104b0b3f-faa7-4e09-91cb-97d668845459"
+  },
+  "scrape_job": {
+    "status": 200,
+    "body": "{\"title\":\"Associate Backend Engineer\",\"company\":\"GitLab\",\"description\":\"<div class=\\\"content-intro\\\"><p>GitLab is the intelligent orchestration platform for DevSecOps. GitLab enables organizations to increase developer productivity, improve operational efficiency, reduce security and compliance risk, and accelerate digital transformation. More than 50 million registered users and more than 50% of the Fortune 100* trust GitLab to ship better, more secure software faster.</p>\\n<p>The same principles built into our products are reflected in how our team works: we embrace AI as a core productivity multiplier, with all team members expected to incorporate AI into their daily workflows to drive efficiency, innovation, and impact. GitLab is where careers accelerate, innovation flourishes, and every voice is valued. Our high-performance culture is driven by our values&nbsp;and continuous knowledge exchange, enabling our team members to reach their full potential while collaborating with industry leaders to solve complex problems. <a href=\\\"https://www.youtube.com/watch?v=OuZIb5zszQI\\\">Co-create the future with us</a> as we build technology that transforms how the world develops software.</p>\\n<p>*<em>Fortune 500\u00ae is a registered trademark of Fortune Media IP Limited, used under license. Claim based on GitLab data. Fortune 100 refers to the top 20% ranked companies in the 2025 Fortune 500 list, published in June 2025. Fortune and Fortune Media IP Limited are not affiliated with, and do not endorse products or services of GitLab.</em></p></div><h2><strong>An overview of this role</strong></h2>\\n<p>As an Intermediate Backend Engineer at GitLab, you'll take backend features and improvements from clarifying the problem through shipping them and following up in production. You'll own that work end to end on a platform that serves millions of users, delivering predictably and improving the quality, security, performance, and maintainability of shared backend code and services. We ",
+    "request_id": "68d24c1a-1c00-499f-afb2-27c20ab94244"
+  },
+  "import_url": {
+    "status": 200,
+    "body": "{\"projects\":[{\"source\":\"url\",\"title\":\"html\",\"description\":\"\",\"tech\":[],\"metrics\":{\"stars\":0,\"forks\":0},\"dates\":{\"last_active\":null},\"url\":\"https://example.com\",\"suggested_bullets\":[],\"raw_excerpt\":\"\"}]}",
+    "request_id": "7970584d-3feb-4868-a4f6-905380765a0c"
+  },
+  "verify_domain": {
+    "status": 200,
+    "body": "{\"domain\":\"www.latexy.xyz\",\"verified\":true,\"message\":\"Domain verified: www.latexy.xyz points to latexy.xyz\"}",
+    "request_id": "4bfcb276-eb9b-4537-afc9-b938d255dcb4"
+  }
+}

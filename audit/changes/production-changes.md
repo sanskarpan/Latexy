@@ -314,12 +314,42 @@ Purpose: deploy the residual audit remediation (#2409-#2415), the peripheral adm
 - Post-deploy GitHub project import `bc50a904-e338-4f76-b1d6-b208dc65275f` completed with six projects and populated summaries (bullet counts 4/4/4/4/3/2), confirming the GPT-6 parameter fix. Evidence: `audit/evidence/oauth-integration-e2e-2026-12-08/github-import-postdeploy.json`.
 - HTTP inventory is now **607 tested / 29 blocked**. The five disconnect rows remain blocked on a live browser revocation/reconnect; Zotero consent remains blocked on its 2FA email code.
 
+### OAuth browser pass (2026-12-09)
+
+- The T3 Code preview browser completed the settings disconnect flow on `114fe88f`: Dropbox, Mendeley and Google Drive each issued the DELETE, changed the card to Connect, and reconnected through the provider's consent screen. Evidence: `audit/evidence/oauth-integration-e2e-2026-12-09/disconnects-and-zotero.json`.
+- GitHub's DELETE reached the backend but returned 500. Modal logs show `github_sync_service.revoke_oauth_grant()` calling `AsyncClient.delete(..., json=...)`, which httpx rejects with `TypeError`. PR #2474 uses `client.request("DELETE", ...)` and adds a contract test; the GitHub disconnect row remains blocked until that deploy and reconnect.
+- Zotero login completed with OTP `030279` and app defaults; connect/complete returned 200 and status now reports `@sanskarpan` (user 22858777). Collections and import returned 200; the new library is empty (`entries_count: 0`). Zotero disconnect still needs another 2FA code.
+- HTTP inventory is now **613 tested / 23 blocked**.
+
+### `29469448` - GitHub grant-revocation DELETE body
+
+- PR #2474 squash-merged as `29469448371f56ae9c5528cb837e09f59aae5f55`. Main CI run `48239422003` passed after the batch-tailor tests stopped waiting on the real Redis acceptance path; the faulthandler guard had identified `test_partial_enqueue_returns_trackable_batch_and_refunds_unstarted` waiting in `drain_background_dispatches`.
+- Drained `ap-faizAZorHGyIaGnOdnsWAv` at `2026-12-09T06:14:12Z`; held run [48242150981](https://github.com/sanskarpan/Latexy/actions/runs/48242150981) and release run [48242704275](https://github.com/sanskarpan/Latexy/actions/runs/48242704275) succeeded. New app `ap-81StgCTsGUVBfiGHwtr6m0`; `/health`, `/readyz`, `/jobs/health` are 200 with hold false on `29469448`.
+- Post-release settings test: GitHub DELETE returned 200 and the card changed to Connect GitHub. The owner then resolved the GitHub organization access prompt and reauthorized; the card returned to Connected as sanskarpan with private sync authorized.
+- Zotero disconnect also returned 200 and changed the card to Connect. A fresh 2FA email code, password reauth and Accept Defaults reconnected it successfully (`Connected as @sanskarpan`). All five disconnect rows are now tested.
+- HTTP inventory is now **615 tested / 21 blocked**; no OAuth disposition row remains blocked, and all five provider integrations are connected again.
+
+### Production API audit pass (2026-12-09)
+
+- With a temporary owner session, exercised eight previously blocked production routes: `/ai/bullet-variants`, `/ai/document-assistant`, `/optimize-and-compile`, `/apply/greenhouse/preview`, `/apply/lever/preview`, `/scrape-job-description`, `/sources/import-url` and `/portfolio/verify-domain`. All returned 200. Evidence: `audit/evidence/api-audit-2026-12-09/results.json`.
+- `/career/analyze` returned 500 after two successful LLM calls. Modal logs show `DBAPIError`; `match_career_role` swallowed a failed pg_trgm probe without a savepoint, leaving the transaction aborted for the ILIKE fallback. PR #2477 adds `db.begin_nested()` and a regression fixture.
+- HTTP inventory is now **624 tested / 12 blocked**. Remaining: 5 local billing rows, 2 ATS submissions, 2 student-verification tokens, 1 Dodo coupon, 1 Resend alias, and `/career/analyze` until #2477 deploys.
+
+### Platform LLM outage and OpenRouter move (2026-12-09)
+
+- Platform-key AI requests began failing with OpenAI HTTP 429 `insufficient_quota` (`credit_balance_exhausted`) from `latexy-llm-override` (`OPENAI_MODEL=gpt-6-luna`). A TXT upload was accepted, then failed in `document_conversion`; the worker refunded `ai_assists` and released ownership. `/ai/bullet-variants` and `/ai/document-assistant` returned 502. The bounded failure is distinct from the indefinite conversion hang in #1863.
+- Benchmark with the production prompt and LuaLaTeX sandbox: DeepSeek V4.1 Flash compiled both samples at $0.000169/conversion; GPT-6 Luna compiled both at $0.000608; Gemini 2.5 Flash Lite passed the marker validator but produced a non-compiling `\titlesec`. Qwen3.7 Flash and GLM-5.3 Flash returned empty output. Evidence: `audit/evidence/platform-llm-2026-12-09/results.json`.
+- Interim live path: replaced `latexy-llm-override` with OpenRouter (`https://openrouter.ai/api/v1`, `deepseek/deepseek-v4.1-flash-1017`) and restarted the API container. `/ai/bullet-variants`, `/ai/document-assistant`, and a TXT conversion returned 200 (938 tokens), but deep ATS failed intermittently: the model's JSON truncated at the worker's 2000-token limit in 1 of 5 direct runs. Evidence: `audit/evidence/platform-llm-2026-12-09/live-deepseek.json`.
+- Interim live model: `google/gemini-3.1-flash-lite` via OpenRouter. It compiled both conversion samples and completed deep ATS 5/5, but at $0.25/$1.50 it was a reliability stopgap rather than the cost target.
+- Final live model: `openai/gpt-6-luna` via OpenRouter at $0.10/$0.50. The app's existing `max_tokens`/temperature contract works through OpenRouter, so no deploy was needed. It compiled both conversion samples, completed deep ATS 5/5, and is cheaper than Gemini. Live verification: `/ai/bullet-variants` 200, `/ai/document-assistant` 200, TXT conversion job `7a5c2de2-82e9-49fa-b9a6-ddeea1bf4862` completed (683 tokens), deep ATS job `7190602c-6eb4-4f9e-a31a-727328314bdb` completed (815 tokens). Evidence: `audit/evidence/platform-llm-2026-12-09/gpt6-live.json`.
+- Model triage: DeepSeek V4 Flash/4.1 and Claude Haiku 5.5 consume the 2000-token ATS budget with reasoning; GPT-OSS-120B was 4/5; Ling 3.0/GPT-OSS-20B/Mistral/Gemma were reliable but lower quality or higher cost. PR #2478 remains a correctness fix for direct OpenAI GPT-6 routes, not a blocker for the OpenRouter live path. Live verification moved the two AI POST rows from 503-blocked to 200-tested; HTTP inventory is **624 tested / 12 blocked**.
+
 ## Cleanup
 
 - Plan catalog, pricing, role grants and deployment configuration were unchanged by this record.
 - Collab soak fixtures, the peripheral-cohort admin and the developer-header user/session were deleted by their verification scripts.
 - The 18 accepted jobs from the 429 probe were cancelled; queues and in-flight work drained to zero.
 - Terminal anonymous compile jobs from the performance probes remain as audit artifacts.
-- External blockers remain: live production Dodo/payment and card flows (test-mode evidence is in PR #2469), the 29 HTTP rows recorded in `audit/inventory/http-disposition.csv` (OAuth apps are configured; Zotero 2FA consent, five disconnect rows, and the remaining Resend/ATS/DNS/LLM rows are still open), and the manual screen-reader/keyboard pass for #2330. Resend live delivery was verified separately in the 2026-12-06 evidence; see `audit/inventory/external-blockers.md`.
+- External blockers remain: live production Dodo/payment and card flows (test-mode evidence is in PR #2469), the 12 HTTP rows recorded in `audit/inventory/http-disposition.csv` (OAuth apps are configured and every OAuth disposition is tested; the remaining local billing, ATS submission, student token, Dodo coupon, Resend alias and career-analysis rows are still open), and the manual screen-reader/keyboard pass for #2330. Resend live delivery was verified separately in the 2026-12-06 evidence; see `audit/inventory/external-blockers.md`.
 - Remaining latency SLOs (#2309/#2310/#2337) and the absolute `/developer/usage` p95 target remain network/edge-bound; #2321's duplicate-terminal criterion is met, while edge-floor separation and per-region p95 targets remain open.
 
