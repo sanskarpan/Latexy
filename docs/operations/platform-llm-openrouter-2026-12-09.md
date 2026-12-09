@@ -53,25 +53,26 @@ keeps the same model family the product was already using.
 ## Decision
 
 - Live path: point the already-bound `latexy-llm-override` secret at OpenRouter
-  (`https://openrouter.ai/api/v1`) with
-  `google/gemini-3.1-flash-lite` and restart the API container. This restores
-  service without a Modal code deploy and accepts the existing
-  `max_tokens`/temperature contract.
-- DeepSeek V4.1 Flash was the first interim model. It compiled both conversion
-  samples, but its deep-ATS JSON exceeded the worker's 2000-token cap in 1 of
-  5 direct runs, so it was replaced for reliability.
-- Keep `latexy-openrouter` with `openai/gpt-6-luna` as the tested fallback.
-  Switching to it requires a deploy carrying the provider-prefix parameter
-  fix.
-- Extend the GPT-6 parameter contract to provider-prefixed ids
-  (`openai/gpt-6-luna`) so the fallback and OpenRouter BYOK GPT-6 routes
-  receive `max_completion_tokens` and no non-default temperature.
+  (`https://openrouter.ai/api/v1`) with `openai/gpt-6-luna` and restart the API
+  container. OpenRouter accepts the app's existing `max_tokens`/temperature
+  contract for this model, so no Modal code deploy was needed.
+- GPT-6 Luna costs $0.10/$0.50 per 1M versus Gemini 3.1 Flash Lite at
+  $0.25/$1.50. It passed 5/5 deep-ATS JSON runs, both conversion compiles, and
+  the live bullet/document/conversion/ATS checks.
+- DeepSeek V4 Flash/4.1 and Claude Haiku 5.5 consumed the 2000-token ATS
+  budget with reasoning and were rejected. Gemini 3.1 Flash Lite was the
+  reliable interim model but not the cost target. GPT-OSS-120B was 4/5;
+  Ling 3.0, GPT-OSS-20B, Mistral Small 3.2 and Gemma 4 26B were reliable but
+  lower quality.
+- The provider-prefix fix remains useful for direct OpenAI/Azure GPT-6 routes
+  and OpenRouter BYOK GPT-6 ids, but it is not required for the live
+  OpenRouter path.
 
 ## Follow-up gates
 
-1. Post-restart verification is complete: `/ai/bullet-variants` 200,
-   `/ai/document-assistant` 200, a TXT conversion completed with 611 tokens,
-   and deep ATS completed with 674 tokens and a populated analysis.
-2. Keep the provider-prefix fix and `latexy-openrouter` ready for the next
-   held release; do not switch to GPT-6 Luna until that release is approved.
+1. Live verification is complete: `/ai/bullet-variants` 200,
+   `/ai/document-assistant` 200, a TXT conversion completed with 683 tokens,
+   and deep ATS completed with 815 tokens.
+2. Keep the provider-prefix fix and `latexy-openrouter` as forward
+   compatibility for direct GPT-6 and BYOK routes.
 3. Record the incident and the OpenRouter change in the audit change log.
