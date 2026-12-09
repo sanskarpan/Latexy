@@ -1,15 +1,16 @@
-# External blockers: 21 disposition rows
+# External blockers: 20 disposition rows
 
-`audit/inventory/http-disposition.csv` has 636 rows; exactly **21** are marked
-`blocked`. This is the grouped list of what is actually missing. The other 615
+`audit/inventory/http-disposition.csv` has 636 rows; exactly **20** are marked
+`blocked`. This is the grouped list of what is actually missing. The other 616
 rows are verified or covered by in-repo fixtures. The count moved from 58 to 44
 after the live HTTP recheck (4 rows) and the Dodo test-mode run (10 rows), then
 to 33 after the OAuth setup and GPT-6 AI fix (11 rows), to 31 after the
 production integration e2e run moved Google Drive export and Mendeley import
 to tested (2 rows), to 29 after the post-deploy GitHub project-import re-run
 (2 rows), to 23 after the browser disconnect and Zotero passes (6 rows), to 22
-after the GitHub disconnect fix released as `29469448` (1 row), and to 21 after
-the Zotero disconnect passed (1 row). No OAuth disposition row remains blocked.
+after the GitHub disconnect fix released as `29469448` (1 row), to 21 after
+the Zotero disconnect passed (1 row), and to 20 after a live Resend delivery
+event was confirmed (1 row). No OAuth disposition row remains blocked.
 
 ## Credentials/fixtures that are already present
 
@@ -22,13 +23,13 @@ Do **not** request these again: `DODO_TEST_*`, `DODO_TEST_WEBHOOK_KEY`,
 |---|---:|---|---|
 | Dodo test-mode coupon validation | 1 | Provider test coupon | Create a test-mode Dodo percentage discount matching a local `coupon_codes` row, then exercise checkout with the code. |
 | Local billing state only | 5 | Seeded DB rows; no provider call | Failed `billing_webhook_events` row; pending `admin_refund_requests` tied to a settled `payments` row + second admin; active `coupon_codes` row. |
-| Resend email webhook | 2 | Missing webhook secret | `RESEND_WEBHOOK_SECRET` (Svix `whsec_...`) for a synthetic signed event. Real delivery/bounce needs a test inbox and full-access key. |
+| Resend email webhook | 1 | Alias path only | `/webhooks/resend` is confirmed by live Resend dashboard event `msg_3NDxnC6LITzkg5J3ftOYwDKDdZn` (HTTP 200, `status: processed`). The `/email/webhooks/resend` alias still needs a signed synthetic event. |
 | Student verification | 2 | Token fixture | Redis `student_plan_verify:<token>` payload or a test mailbox link; Dodo test key for the success path. |
 | OAuth provider integrations | 0 | All rows tested | GitHub sync/import, Dropbox sync, Google Drive export, Mendeley import, Zotero connect/complete/import, and all five disconnects pass production e2e. All five integrations are connected again. |
 | External fetch/ATS/DNS | 7 | Egress/public fixtures/authorization | Allow egress; one DOI/arXiv ID, public ORCID iD, public Greenhouse/Lever job URL, public job posting, public portfolio URL. ATS submission needs user-controlled test postings + permission; DNS needs a test domain with a CNAME. |
 | LLM-backed AI | 4 | Keys present but unproven; remaining code paths | The three GPT-6 routes are fixed and tested live. Remaining LLM rows need a working provider fixture or code review (`/career/analyze`). |
 
-## Ready without new provider credentials (19 of 21)
+## Ready without new provider credentials (19 of 20)
 
 - 5 local billing checks/transitions (seed DB rows only).
 - 3 remaining public fetch/preview rows (egress + public identifiers).
@@ -38,8 +39,8 @@ Do **not** request these again: `DODO_TEST_*`, `DODO_TEST_WEBHOOK_KEY`,
 - 0 OAuth consent/import/export rows; all OAuth dispositions are tested.
 - 4 remaining LLM rows.
 
-Only **2 of 21** require a secret genuinely absent from the local environment:
-**2 Resend rows**.
+Only **1 of 20** requires a secret genuinely absent from the local environment:
+the signed `/email/webhooks/resend` alias probe.
 
 ## Current status (2026-12-09)
 

@@ -609,7 +609,7 @@ PUT,/tracker/saved-jobs/{item_id},update_saved_job_tracker_saved_jobs__item_id__
 POST,/tracker/saved-jobs/{item_id}/track,track_saved_job_tracker_saved_jobs__item_id__track_post,pro-monthly,tested,404,9a51a3bc-1390-4a62-8efc-2df0a5b0c715,#2359 local sweep HTTP 404 request=9a51a3bc-1390-4a62-8efc-2df0a5b0c715,
 GET,/tracker/stale-applications,list_stale_applications_tracker_stale_applications_get,pro-monthly,tested,200,82271a24-dbe9-4aae-853a-42dc8ad67f7d,live GET sweep 2026-11-27; request_id in row,
 GET,/tracker/stats,get_tracker_stats_tracker_stats_get,pro-monthly,tested,200,c5639fa6-54bc-4aac-81e8-6011e3ffe4ac,live GET sweep 2026-11-27; request_id in row,
-POST,/webhooks/resend,resend_email_webhook_webhooks_resend_post,pro-monthly,blocked,,,,mailbox/provider callback (Resend)
+POST,/webhooks/resend,resend_email_webhook_webhooks_resend_post,pro-monthly,tested,200,,2026-12-09 Resend dashboard event msg_3NDxnC6LITzkg5J3ftOYwDKDdZn delivered 200 with response {"status":"processed","event_type":"email.delivered"},
 GET,/workspaces,list_workspaces_workspaces_get,pro-monthly,tested,200,f4862038-c524-46fc-8360-182c7a8e1480,live GET sweep 2026-11-27; request_id in row,
 POST,/workspaces,create_workspace_workspaces_post,pro-monthly,tested,201,79431ba7-c99b-4885-bc86-2764dc8d12b9,#2359 local sweep HTTP 201 request=79431ba7-c99b-4885-bc86-2764dc8d12b9,
 DELETE,/workspaces/{workspace_id},delete_workspace_workspaces__workspace_id__delete,pro-monthly,tested,204,55d3f035-0b9f-4724-b1cc-2ff94ca7ccfc,#2359 local sweep HTTP 204 request=55d3f035-0b9f-4724-b1cc-2ff94ca7ccfc,
