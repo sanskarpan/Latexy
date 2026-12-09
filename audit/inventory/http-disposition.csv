@@ -358,7 +358,7 @@ POST,/formats/validate,validate_file_format_formats_validate_post,pro-monthly,te
 GET,/github/callback,github_callback_github_callback_get,pro-monthly,tested,200,,live GET sweep 2026-11-27; request_id in row,
 POST,/github/complete,github_complete_github_complete_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /github/complete 200 at 23:15:19 IST; GitHub connected as sanskarpan,
 POST,/github/connect,github_connect_github_connect_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /github/connect 200 at 23:12:51 IST; OAuth consent opened for sanskarpan,
-DELETE,/github/disconnect,github_disconnect_github_disconnect_delete,pro-monthly,blocked,,,,2026-12-09 production DELETE 500: AsyncClient.delete(json=...) TypeError; PR #2474 fixes it and needs a deploy plus reconnect,
+DELETE,/github/disconnect,github_disconnect_github_disconnect_delete,pro-monthly,tested,200,,2026-12-09 production DELETE 200 after 29469448; card changed to Connect GitHub,
 POST,/github/import-projects,import_github_projects_github_import_projects_post,pro-monthly,tested,200,,2026-12-08 post-deploy production e2e HTTP 200 job bc50a904-e338-4f76-b1d6-b208dc65275f; audit/evidence/oauth-integration-e2e-2026-12-08/github-import-postdeploy.json
 GET,/github/import-projects/{job_id},get_github_import_result_github_import_projects__job_id__get,pro-monthly,tested,200,,2026-12-08 post-deploy production e2e completed with six projects and non-empty summaries (bullets 4/4/4/4/3/2)
 POST,/github/resumes/{resume_id}/disable,disable_github_sync_github_resumes__resume_id__disable_post,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200; sync disabled,
@@ -632,6 +632,6 @@ GET,/zotero/callback,zotero_callback_zotero_callback_get,pro-monthly,tested,200,
 GET,/zotero/collections,zotero_collections_zotero_collections_get,pro-monthly,tested,200,,2026-12-09 production e2e HTTP 200 with an empty collection list after Zotero connect,
 POST,/zotero/complete,zotero_complete_zotero_complete_post,pro-monthly,tested,200,,2026-12-09 production settings UI POST 200; status connected as @sanskarpan (user 22858777),
 POST,/zotero/connect,zotero_connect_zotero_connect_post,pro-monthly,tested,200,,2026-12-09 production settings UI POST 200; Zotero login + OTP 030279 + Accept Defaults,
-DELETE,/zotero/disconnect,zotero_disconnect_zotero_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
+DELETE,/zotero/disconnect,zotero_disconnect_zotero_disconnect_delete,pro-monthly,tested,200,,2026-12-09 production settings UI DELETE 200 after 29469448; card changed to Connect Zotero,
 POST,/zotero/import,zotero_import_zotero_import_post,pro-monthly,tested,200,,2026-12-09 production e2e HTTP 200 with entries_count 0 and empty BibTeX; the new Zotero library has no items,
 GET,/zotero/status,zotero_status_zotero_status_get,pro-monthly,tested,200,986c6306-e70f-4026-942f-77726b7aa9b7,live GET sweep 2026-11-27; request_id in row,

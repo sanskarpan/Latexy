@@ -321,12 +321,20 @@ Purpose: deploy the residual audit remediation (#2409-#2415), the peripheral adm
 - Zotero login completed with OTP `030279` and app defaults; connect/complete returned 200 and status now reports `@sanskarpan` (user 22858777). Collections and import returned 200; the new library is empty (`entries_count: 0`). Zotero disconnect still needs another 2FA code.
 - HTTP inventory is now **613 tested / 23 blocked**.
 
+### `29469448` - GitHub grant-revocation DELETE body
+
+- PR #2474 squash-merged as `29469448371f56ae9c5528cb837e09f59aae5f55`. Main CI run `48239422003` passed after the batch-tailor tests stopped waiting on the real Redis acceptance path; the faulthandler guard had identified `test_partial_enqueue_returns_trackable_batch_and_refunds_unstarted` waiting in `drain_background_dispatches`.
+- Drained `ap-faizAZorHGyIaGnOdnsWAv` at `2026-12-09T06:14:12Z`; held run [48242150981](https://github.com/sanskarpan/Latexy/actions/runs/48242150981) and release run [48242704275](https://github.com/sanskarpan/Latexy/actions/runs/48242704275) succeeded. New app `ap-81StgCTsGUVBfiGHwtr6m0`; `/health`, `/readyz`, `/jobs/health` are 200 with hold false on `29469448`.
+- Post-release settings test: GitHub DELETE returned 200 and the card changed to Connect GitHub. Reauthorization is blocked on GitHub's consent page because Organization access for Camarin-AI and Evva-Health stays on Loading/Request and the Authorize button is disabled; no org approval request was sent.
+- Zotero disconnect also returned 200 and changed the card to Connect. Reconnect is waiting for a fresh 2FA email code. All five disconnect rows are now tested.
+- HTTP inventory is now **615 tested / 21 blocked**; no OAuth disposition row remains blocked.
+
 ## Cleanup
 
 - Plan catalog, pricing, role grants and deployment configuration were unchanged by this record.
 - Collab soak fixtures, the peripheral-cohort admin and the developer-header user/session were deleted by their verification scripts.
 - The 18 accepted jobs from the 429 probe were cancelled; queues and in-flight work drained to zero.
 - Terminal anonymous compile jobs from the performance probes remain as audit artifacts.
-- External blockers remain: live production Dodo/payment and card flows (test-mode evidence is in PR #2469), the 23 HTTP rows recorded in `audit/inventory/http-disposition.csv` (OAuth apps are configured; the GitHub and Zotero disconnect rows and the remaining Resend/ATS/DNS/LLM rows are still open), and the manual screen-reader/keyboard pass for #2330. Resend live delivery was verified separately in the 2026-12-06 evidence; see `audit/inventory/external-blockers.md`.
+- External blockers remain: live production Dodo/payment and card flows (test-mode evidence is in PR #2469), the 21 HTTP rows recorded in `audit/inventory/http-disposition.csv` (OAuth apps are configured and every OAuth disposition is tested; the remaining Resend/ATS/DNS/LLM rows are still open), and the manual screen-reader/keyboard pass for #2330. Resend live delivery was verified separately in the 2026-12-06 evidence; see `audit/inventory/external-blockers.md`.
 - Remaining latency SLOs (#2309/#2310/#2337) and the absolute `/developer/usage` p95 target remain network/edge-bound; #2321's duplicate-terminal criterion is met, while edge-floor separation and per-region p95 targets remain open.
 
