@@ -335,6 +335,12 @@ Purpose: deploy the residual audit remediation (#2409-#2415), the peripheral adm
 - `/career/analyze` returned 500 after two successful LLM calls. Modal logs show `DBAPIError`; `match_career_role` swallowed a failed pg_trgm probe without a savepoint, leaving the transaction aborted for the ILIKE fallback. PR #2477 adds `db.begin_nested()` and a regression fixture.
 - HTTP inventory is now **624 tested / 12 blocked**. Remaining: 5 local billing rows, 2 ATS submissions, 2 student-verification tokens, 1 Dodo coupon, 1 Resend alias, and `/career/analyze` until #2477 deploys.
 
+### Platform LLM outage and OpenRouter move (2026-12-09)
+
+- Platform-key AI requests began failing with OpenAI HTTP 429 `insufficient_quota` (`credit_balance_exhausted`) from `latexy-llm-override` (`OPENAI_MODEL=gpt-6-luna`). A TXT upload was accepted, then failed in `document_conversion`; the worker refunded `ai_assists` and released ownership. `/ai/bullet-variants` and `/ai/document-assistant` returned 502. The bounded failure is distinct from the indefinite conversion hang in #1863.
+- Benchmark with the production prompt and LuaLaTeX sandbox: DeepSeek V4.1 Flash compiled both samples at $0.000169/conversion; GPT-6 Luna compiled both at $0.000608; Gemini 2.5 Flash Lite passed the marker validator but produced a non-compiling `\titlesec`. Qwen3.7 Flash and GLM-5.3 Flash returned empty output. Evidence: `audit/evidence/platform-llm-2026-12-09/results.json`.
+- Selected OpenRouter (`https://openrouter.ai/api/v1`, `openai/gpt-6-luna`) because its endpoints are OpenAI/Google/Bedrock/Azure, avoiding DeepSeek's heterogeneous third-party routing. PR #2478 teaches the GPT-6 parameter contract about provider-prefixed ids; the `latexy-openrouter` secret is created. Release and post-deploy AI/conversion re-tests are pending.
+
 ## Cleanup
 
 - Plan catalog, pricing, role grants and deployment configuration were unchanged by this record.

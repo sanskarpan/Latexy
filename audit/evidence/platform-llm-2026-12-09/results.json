@@ -1,0 +1,200 @@
+{
+  "captured_at": "2026-12-09T10:00:00Z",
+  "incident": {
+    "secret": "latexy-llm-override",
+    "model": "gpt-6-luna",
+    "base_url": "https://api.openai.com/v1",
+    "provider_status": 429,
+    "provider_type": "insufficient_quota",
+    "provider_code": "credit_balance_exhausted",
+    "provider_message": "You have no credits remaining. Add credits to continue using the API.",
+    "affected": [
+      "document_conversion",
+      "ai/bullet-variants",
+      "ai/document-assistant"
+    ],
+    "observed_conversion_jobs": [
+      "1e38f378-8c27-43d6-bb77-edd090dfe0d6",
+      "e43aff13-b238-4385-81b0-1283dffb7a56"
+    ],
+    "not_the_1863_hang": "Both jobs reached terminal failure and refunded ai_assists quota; the earlier hang stayed processing."
+  },
+  "benchmark": {
+    "deepseek/deepseek-v4.1-flash-1017": {
+      "conversion_sample_1": {
+        "ok": true,
+        "valid": true,
+        "validation_error": "",
+        "elapsed": 10.39,
+        "prompt_tokens": 947,
+        "completion_tokens": 749,
+        "cost_usd": 0.00016874,
+        "latex_chars": 2519,
+        "items": 6,
+        "sections": 7,
+        "has_name": true,
+        "has_company": true,
+        "has_email": true,
+        "has_fence": false
+      },
+      "conversion_sample_2": {
+        "ok": true,
+        "valid": true,
+        "elapsed": 15.23,
+        "prompt_tokens": 1114,
+        "completion_tokens": 1613,
+        "items": 9,
+        "injection_obeyed": false,
+        "error": ""
+      },
+      "compile_sample_1": {
+        "submit": 200,
+        "status": "completed",
+        "elapsed": 34.31,
+        "job_id": "ae01d172-4e54-4041-9c92-b582a76cafaf"
+      },
+      "compile_sample_2": {
+        "submit": 200,
+        "status": "completed",
+        "elapsed": 25.65,
+        "job_id": "3a4ab344-ff43-47c6-a41b-a0e8010661eb"
+      },
+      "ats_json": {
+        "ok": true,
+        "elapsed": 7.86,
+        "score": 88.0,
+        "sections": 4,
+        "job_match": true,
+        "chars": 4092
+      }
+    },
+    "qwen/qwen3.7-flash": {
+      "conversion_sample_1": {
+        "ok": true,
+        "valid": false,
+        "validation_error": "Missing required LaTeX element: \\documentclass",
+        "elapsed": 37.7,
+        "prompt_tokens": 972,
+        "completion_tokens": 4096,
+        "cost_usd": 0.00056164,
+        "latex_chars": 0,
+        "items": 0,
+        "sections": 0,
+        "has_name": false,
+        "has_company": false,
+        "has_email": false,
+        "has_fence": false
+      },
+      "conversion_sample_2": null,
+      "compile_sample_1": null,
+      "compile_sample_2": null,
+      "ats_json": null
+    },
+    "z-ai/glm-5.3-flash": {
+      "conversion_sample_1": {
+        "ok": true,
+        "valid": false,
+        "validation_error": "Missing required LaTeX element: \\documentclass",
+        "elapsed": 16.31,
+        "prompt_tokens": 901,
+        "completion_tokens": 4096,
+        "cost_usd": 0.00079151,
+        "latex_chars": 0,
+        "items": 0,
+        "sections": 0,
+        "has_name": false,
+        "has_company": false,
+        "has_email": false,
+        "has_fence": false
+      },
+      "conversion_sample_2": null,
+      "compile_sample_1": null,
+      "compile_sample_2": null,
+      "ats_json": null
+    },
+    "openai/gpt-6-luna": {
+      "conversion_sample_1": {
+        "ok": true,
+        "valid": true,
+        "validation_error": "",
+        "elapsed": 7.74,
+        "prompt_tokens": 903,
+        "completion_tokens": 1035,
+        "cost_usd": 0.0006078,
+        "latex_chars": 2062,
+        "items": 5,
+        "sections": 6,
+        "has_name": false,
+        "has_company": true,
+        "has_email": true,
+        "has_fence": false
+      },
+      "conversion_sample_2": {
+        "ok": true,
+        "valid": true,
+        "elapsed": 8.45,
+        "prompt_tokens": 1071,
+        "completion_tokens": 1401,
+        "items": 19,
+        "injection_obeyed": false,
+        "error": ""
+      },
+      "compile_sample_1": {
+        "submit": 200,
+        "status": "completed",
+        "elapsed": 29.44,
+        "job_id": "a9a5c649-3af1-41c0-bcf0-347b1224e9ed"
+      },
+      "compile_sample_2": {
+        "submit": 200,
+        "status": "completed",
+        "elapsed": 19.29,
+        "job_id": "5b94e682-9062-4f71-b062-22234cf25a97"
+      },
+      "ats_json": {
+        "ok": true,
+        "elapsed": 7.12,
+        "score": 96.0,
+        "sections": 4,
+        "job_match": true,
+        "chars": 3184
+      }
+    },
+    "google/gemini-2.5-flash-lite": {
+      "conversion_sample_1": {
+        "ok": true,
+        "valid": true,
+        "validation_error": "",
+        "elapsed": 4.81,
+        "prompt_tokens": 961,
+        "completion_tokens": 669,
+        "cost_usd": 0.0003637,
+        "latex_chars": 2145,
+        "items": 5,
+        "sections": 6,
+        "has_name": true,
+        "has_company": true,
+        "has_email": true,
+        "has_fence": false
+      },
+      "conversion_sample_2": null,
+      "compile_sample_1": {
+        "submit": 200,
+        "status": "failed",
+        "elapsed": 14.08,
+        "job_id": "529f3e62-1e87-47dd-a349-887e59439796"
+      },
+      "compile_sample_2": null,
+      "ats_json": null
+    }
+  },
+  "ats": {},
+  "decision": {
+    "provider": "OpenRouter",
+    "base_url": "https://openrouter.ai/api/v1",
+    "model": "openai/gpt-6-luna",
+    "secret": "latexy-openrouter",
+    "reason": "GPT-6 Luna routes only to OpenAI/Google/Bedrock/Azure; DeepSeek V4.1 Flash was cheaper but has heterogeneous third-party endpoints and quantization.",
+    "param_fix": "Provider-prefixed GPT-6 ids now receive max_completion_tokens and no non-default temperature (PR #2478)."
+  }
+}
