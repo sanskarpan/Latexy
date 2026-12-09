@@ -24,7 +24,7 @@ Do **not** request these again: `DODO_TEST_*`, `DODO_TEST_WEBHOOK_KEY`,
 | Local billing state only | 5 | Seeded DB rows; no provider call | Failed `billing_webhook_events` row; pending `admin_refund_requests` tied to a settled `payments` row + second admin; active `coupon_codes` row. |
 | Resend email webhook | 2 | Missing webhook secret | `RESEND_WEBHOOK_SECRET` (Svix `whsec_...`) for a synthetic signed event. Real delivery/bounce needs a test inbox and full-access key. |
 | Student verification | 2 | Token fixture | Redis `student_plan_verify:<token>` payload or a test mailbox link; Dodo test key for the success path. |
-| OAuth provider integrations | 0 | All rows tested | GitHub sync/import, Dropbox sync, Google Drive export, Mendeley import, Zotero connect/complete/import, and all five disconnects pass production e2e. Operational follow-ups: Zotero reconnect needs a fresh 2FA code; GitHub reauthorization is blocked by stuck org access on the GitHub consent page. |
+| OAuth provider integrations | 0 | All rows tested | GitHub sync/import, Dropbox sync, Google Drive export, Mendeley import, Zotero connect/complete/import, and all five disconnects pass production e2e. All five integrations are connected again. |
 | External fetch/ATS/DNS | 7 | Egress/public fixtures/authorization | Allow egress; one DOI/arXiv ID, public ORCID iD, public Greenhouse/Lever job URL, public job posting, public portfolio URL. ATS submission needs user-controlled test postings + permission; DNS needs a test domain with a CNAME. |
 | LLM-backed AI | 4 | Keys present but unproven; remaining code paths | The three GPT-6 routes are fixed and tested live. Remaining LLM rows need a working provider fixture or code review (`/career/analyze`). |
 
@@ -50,9 +50,9 @@ settings disconnect pass: Dropbox, Mendeley, Google Drive, GitHub and Zotero all
 issued the DELETE and changed to Connect; the first four reconnected, while
 Zotero reconnected successfully after a fresh 2FA code, password reauth and
 Accept Defaults; its connect/complete/status/collections/import all returned 200.
-GitHub reauthorization is blocked by stuck org access on the GitHub consent page
-(Camarin-AI and Evva-Health remain on Loading/Request; the Authorize button is
-disabled).
+GitHub reauthorization completed after the owner resolved organization access;
+the card is back to Connected as sanskarpan with private sync authorized. All
+five integrations are connected again.
 
 ## Current status (2026-12-05)
 
@@ -207,10 +207,9 @@ Dropbox, Mendeley and Google Drive each issued the DELETE, changed to Connect,
 and reconnected through the provider's consent screen. GitHub's first DELETE
 exposed a real 500 because `httpx.AsyncClient.delete()` does not accept `json=`;
 PR #2474 fixed it and released it as `29469448`. After the release the GitHub
-DELETE returned 200 and the card changed to Connect GitHub. GitHub
-reauthorization is currently blocked on the consent page: the Authorize button
-stays disabled while Organization access for Camarin-AI and Evva-Health remains
-on Loading/Request. No org approval request was sent.
+DELETE returned 200 and the card changed to Connect GitHub. The owner resolved
+the organization access prompt and reauthorized; the card is back to Connected
+as sanskarpan with private sync authorized.
 
 ### Integration e2e (2026-12-08)
 
@@ -236,14 +235,13 @@ Evidence is in
 | Dropbox disconnect | Settings DELETE 200, card changed to Connect, OAuth reconnect succeeded. |
 | Mendeley disconnect | Settings DELETE 200, card changed to Connect, OAuth reconnect succeeded. |
 | Google Drive disconnect | Settings DELETE 200, card changed to Connect, Google consent reconnect succeeded. |
-| GitHub disconnect | After `29469448`: DELETE 200, card changed to Connect. Reauthorization blocked by stuck org access on the consent page. |
+| GitHub disconnect | After `29469448`: DELETE 200, card changed to Connect; reauthorization then completed and the card returned to Connected as sanskarpan. |
 | Zotero connect/complete | 200; connected as `@sanskarpan` (user 22858777) after OTP. |
 | Zotero collections/import | 200; empty library, `entries_count: 0`. |
 | Zotero disconnect | After `29469448`: DELETE 200, card changed to Connect; fresh 2FA code + password reauth + Accept Defaults reconnected successfully. |
 
-All five disconnect rows are now tested. The remaining OAuth work is the GitHub
-reauthorization (blocked by stuck org access on GitHub's consent page), not a
-blocked HTTP disposition.
+All five disconnect rows are now tested, and all five integrations are connected
+again. No OAuth disposition row remains blocked.
 
 After `3196d150`, the three GPT-6 production routes succeed with valid output:
 
