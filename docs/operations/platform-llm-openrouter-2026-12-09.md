@@ -52,21 +52,25 @@ keeps the same model family the product was already using.
 
 ## Decision
 
-- Use OpenRouter for the platform LLM: `https://openrouter.ai/api/v1`,
-  `OPENAI_MODEL=openai/gpt-6-luna`.
-- Keep the secret isolated as `latexy-openrouter`; the exhausted
-  `latexy-llm-override` remains available for rollback only if its OpenAI
-  credits are restored.
+- Live emergency path: point the already-bound `latexy-llm-override` secret at
+  OpenRouter (`https://openrouter.ai/api/v1`) with
+  `openai/deepseek-v4.1-flash-1017` and restart the API container. This
+  restores service without a Modal code deploy and uses the cheapest tested
+  model.
+- Keep `latexy-openrouter` with `openai/gpt-6-luna` as the tested fallback.
+  Switching to it requires a deploy carrying the provider-prefix parameter
+  fix.
 - Extend the GPT-6 parameter contract to provider-prefixed ids
-  (`openai/gpt-6-luna`) so OpenRouter requests receive
-  `max_completion_tokens` and no non-default temperature.
-- Revisit DeepSeek V4.1 Flash only with explicit OpenRouter provider pinning
-  and a privacy review.
+  (`openai/gpt-6-luna`) so the fallback and OpenRouter BYOK GPT-6 routes
+  receive `max_completion_tokens` and no non-default temperature.
+- DeepSeek's default OpenRouter routing remains subject to a privacy/provider
+  review; pinning a specific provider would change its cost advantage.
 
 ## Follow-up gates
 
-1. Deploy the provider-prefix fix and the new secret through the held Modal
-   release workflow; release only after the candidate passes health checks.
-2. Re-test `/formats/upload` TXT conversion, `/ai/bullet-variants`, and
-   `/ai/document-assistant` against production.
+1. Post-restart verification is complete: `/ai/bullet-variants` 200,
+   `/ai/document-assistant` 200, and a TXT conversion completed in ~27 s with
+   938 tokens.
+2. Keep the provider-prefix fix and `latexy-openrouter` ready for the next
+   held release; do not switch to GPT-6 Luna until that release is approved.
 3. Record the incident and the OpenRouter change in the audit change log.
