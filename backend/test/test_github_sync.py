@@ -274,14 +274,16 @@ class TestGitHubSyncService:
     async def test_revoke_oauth_grant_is_idempotent(self, service, status_code):
         mock_response = MagicMock(status_code=status_code)
         mock_client = AsyncMock()
-        mock_client.delete.return_value = mock_response
+        mock_client.request.return_value = mock_response
 
         with patch("app.services.github_sync_service.httpx.AsyncClient") as MockClient:
             MockClient.return_value.__aenter__ = AsyncMock(return_value=mock_client)
             MockClient.return_value.__aexit__ = AsyncMock(return_value=False)
             await service.revoke_oauth_grant("oauth-token", "client-id", "client-secret")
 
-        _, kwargs = mock_client.delete.call_args
+        args, kwargs = mock_client.request.call_args
+        assert args[0] == "DELETE"
+        assert args[1] == "https://api.github.com/applications/client-id/grant"
         assert kwargs["auth"] == ("client-id", "client-secret")
         assert kwargs["json"] == {"access_token": "oauth-token"}
         assert mock_response.raise_for_status.call_count == 0
