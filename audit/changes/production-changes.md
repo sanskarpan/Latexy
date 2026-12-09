@@ -326,8 +326,8 @@ Purpose: deploy the residual audit remediation (#2409-#2415), the peripheral adm
 - PR #2474 squash-merged as `29469448371f56ae9c5528cb837e09f59aae5f55`. Main CI run `48239422003` passed after the batch-tailor tests stopped waiting on the real Redis acceptance path; the faulthandler guard had identified `test_partial_enqueue_returns_trackable_batch_and_refunds_unstarted` waiting in `drain_background_dispatches`.
 - Drained `ap-faizAZorHGyIaGnOdnsWAv` at `2026-12-09T06:14:12Z`; held run [48242150981](https://github.com/sanskarpan/Latexy/actions/runs/48242150981) and release run [48242704275](https://github.com/sanskarpan/Latexy/actions/runs/48242704275) succeeded. New app `ap-81StgCTsGUVBfiGHwtr6m0`; `/health`, `/readyz`, `/jobs/health` are 200 with hold false on `29469448`.
 - Post-release settings test: GitHub DELETE returned 200 and the card changed to Connect GitHub. Reauthorization is blocked on GitHub's consent page because Organization access for Camarin-AI and Evva-Health stays on Loading/Request and the Authorize button is disabled; no org approval request was sent.
-- Zotero disconnect also returned 200 and changed the card to Connect. Reconnect is waiting for a fresh 2FA email code. All five disconnect rows are now tested.
-- HTTP inventory is now **615 tested / 21 blocked**; no OAuth disposition row remains blocked.
+- Zotero disconnect also returned 200 and changed the card to Connect. A fresh 2FA email code, password reauth and Accept Defaults reconnected it successfully (`Connected as @sanskarpan`). All five disconnect rows are now tested.
+- HTTP inventory is now **615 tested / 21 blocked**; no OAuth disposition row remains blocked. The only OAuth follow-up is GitHub reauthorization, blocked by stuck org access on the GitHub consent page.
 
 ## Cleanup
 

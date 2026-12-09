@@ -48,10 +48,11 @@ app `ap-81StgCTsGUVBfiGHwtr6m0`). The post-deploy GitHub project import returned
 six projects with populated summaries. The T3 Code preview browser completed the
 settings disconnect pass: Dropbox, Mendeley, Google Drive, GitHub and Zotero all
 issued the DELETE and changed to Connect; the first four reconnected, while
-Zotero is waiting for a fresh 2FA code. Zotero connect/complete/status/
-collections/import returned 200. GitHub reauthorization is blocked by stuck org
-access on the GitHub consent page (Camarin-AI and Evva-Health remain on
-Loading/Request; the Authorize button is disabled).
+Zotero reconnected successfully after a fresh 2FA code, password reauth and
+Accept Defaults; its connect/complete/status/collections/import all returned 200.
+GitHub reauthorization is blocked by stuck org access on the GitHub consent page
+(Camarin-AI and Evva-Health remain on Loading/Request; the Authorize button is
+disabled).
 
 ## Current status (2026-12-05)
 
@@ -238,10 +239,11 @@ Evidence is in
 | GitHub disconnect | After `29469448`: DELETE 200, card changed to Connect. Reauthorization blocked by stuck org access on the consent page. |
 | Zotero connect/complete | 200; connected as `@sanskarpan` (user 22858777) after OTP. |
 | Zotero collections/import | 200; empty library, `entries_count: 0`. |
-| Zotero disconnect | After `29469448`: DELETE 200, card changed to Connect. Reconnect is waiting for a fresh 2FA email code. |
+| Zotero disconnect | After `29469448`: DELETE 200, card changed to Connect; fresh 2FA code + password reauth + Accept Defaults reconnected successfully. |
 
-All five disconnect rows are now tested. The remaining OAuth work is operational
-reconnection, not a blocked HTTP disposition.
+All five disconnect rows are now tested. The remaining OAuth work is the GitHub
+reauthorization (blocked by stuck org access on GitHub's consent page), not a
+blocked HTTP disposition.
 
 After `3196d150`, the three GPT-6 production routes succeed with valid output:
 
