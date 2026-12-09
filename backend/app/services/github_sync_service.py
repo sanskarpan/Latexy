@@ -193,7 +193,11 @@ class GitHubSyncService:
         in GitHub settings.
         """
         async with guarded_async_client(timeout=15) as client:
-            resp = await client.delete(
+            # httpx's convenience delete() does not accept a JSON body. Use
+            # the generic request() form so the grant is revoked with the
+            # required access_token payload.
+            resp = await client.request(
+                "DELETE",
                 f"{GITHUB_API}/applications/{quote(client_id, safe='')}/grant",
                 auth=(client_id, client_secret),
                 headers={
