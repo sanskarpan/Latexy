@@ -52,25 +52,26 @@ keeps the same model family the product was already using.
 
 ## Decision
 
-- Live emergency path: point the already-bound `latexy-llm-override` secret at
-  OpenRouter (`https://openrouter.ai/api/v1`) with
-  `openai/deepseek-v4.1-flash-1017` and restart the API container. This
-  restores service without a Modal code deploy and uses the cheapest tested
-  model.
+- Live path: point the already-bound `latexy-llm-override` secret at OpenRouter
+  (`https://openrouter.ai/api/v1`) with
+  `google/gemini-3.1-flash-lite` and restart the API container. This restores
+  service without a Modal code deploy and accepts the existing
+  `max_tokens`/temperature contract.
+- DeepSeek V4.1 Flash was the first interim model. It compiled both conversion
+  samples, but its deep-ATS JSON exceeded the worker's 2000-token cap in 1 of
+  5 direct runs, so it was replaced for reliability.
 - Keep `latexy-openrouter` with `openai/gpt-6-luna` as the tested fallback.
   Switching to it requires a deploy carrying the provider-prefix parameter
   fix.
 - Extend the GPT-6 parameter contract to provider-prefixed ids
   (`openai/gpt-6-luna`) so the fallback and OpenRouter BYOK GPT-6 routes
   receive `max_completion_tokens` and no non-default temperature.
-- DeepSeek's default OpenRouter routing remains subject to a privacy/provider
-  review; pinning a specific provider would change its cost advantage.
 
 ## Follow-up gates
 
 1. Post-restart verification is complete: `/ai/bullet-variants` 200,
-   `/ai/document-assistant` 200, and a TXT conversion completed in ~27 s with
-   938 tokens.
+   `/ai/document-assistant` 200, a TXT conversion completed with 611 tokens,
+   and deep ATS completed with 674 tokens and a populated analysis.
 2. Keep the provider-prefix fix and `latexy-openrouter` ready for the next
    held release; do not switch to GPT-6 Luna until that release is approved.
 3. Record the incident and the OpenRouter change in the audit change log.
