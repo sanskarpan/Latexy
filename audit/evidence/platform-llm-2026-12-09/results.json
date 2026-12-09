@@ -200,10 +200,16 @@
   "live_verification": {
     "deployed_secret": "latexy-llm-override",
     "base_url": "https://openrouter.ai/api/v1",
-    "model": "google/gemini-3.1-flash-lite",
-    "interim_model": "deepseek/deepseek-v4.1-flash-1017",
-    "interim_issue": "DeepSeek's deep-ATS JSON truncated at the worker's 2000-token limit in 1 of 5 direct runs; Gemini 3.1 Flash Lite completed 2 of 2 and the live job.",
-    "api_container_restarted": "ta-01M9D6YWFDXVXV30QBNCCJA9WR",
+    "model": "openai/gpt-6-luna",
+    "price_per_m_usd": {
+      "input": 0.1,
+      "output": 0.5
+    },
+    "interim_models": [
+      "deepseek/deepseek-v4.1-flash-1017",
+      "google/gemini-3.1-flash-lite"
+    ],
+    "why_final": "GPT-6 Luna is 2.5x cheaper on input and 3x cheaper on output than Gemini 3.1 Flash Lite, passed 5/5 deep-ATS JSON runs and both conversion compiles, and OpenRouter accepts the app's existing max_tokens/temperature contract.",
     "bullet_variants": {
       "status": 200,
       "options": 3
@@ -214,17 +220,28 @@
     },
     "txt_conversion": {
       "upload_status": 200,
-      "job_id": "01d6ad1c-9120-452b-a0f6-520bab14c9fd",
+      "job_id": "7a5c2de2-82e9-49fa-b9a6-ddeea1bf4862",
       "terminal_status": "completed",
-      "tokens_used": 611
+      "tokens_used": 683
     },
     "deep_ats": {
-      "job_id": "c1adfd2e-1ed5-461c-a7bc-bf6922b597fa",
+      "job_id": "7190602c-6eb4-4f9e-a31a-727328314bdb",
       "terminal_status": "completed",
-      "tokens_used": 674,
-      "score": 45.0,
-      "sections_present": true
+      "tokens_used": 815,
+      "score": 35.0
     },
-    "observed_at": "2026-12-09T11:10:00Z"
+    "observed_at": "2026-12-09T11:40:00Z"
+  },
+  "ats_reliability": {
+    "openai/gpt-6-luna": "5/5",
+    "google/gemini-3.1-flash-lite": "5/5",
+    "mistralai/mistral-small-3.2-24b-instruct": "5/5",
+    "google/gemma-4-26b-a4b-it": "5/5",
+    "inclusionai/ling-3.0-flash": "5/5",
+    "openai/gpt-oss-20b": "5/5",
+    "openai/gpt-oss-120b": "4/5",
+    "anthropic/claude-haiku-5.5": "0/5",
+    "deepseek/deepseek-v4-flash": "2/5",
+    "deepseek/deepseek-v4.1-flash-1017": "4/5 earlier; 1961 tokens in one 1-run check"
   }
 }
