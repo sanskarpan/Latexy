@@ -1,13 +1,13 @@
-# External blockers: 29 disposition rows
+# External blockers: 23 disposition rows
 
-`audit/inventory/http-disposition.csv` has 636 rows; exactly **29** are marked
-`blocked`. This is the grouped list of what is actually missing. The other 607
+`audit/inventory/http-disposition.csv` has 636 rows; exactly **23** are marked
+`blocked`. This is the grouped list of what is actually missing. The other 613
 rows are verified or covered by in-repo fixtures. The count moved from 58 to 44
 after the live HTTP recheck (4 rows) and the Dodo test-mode run (10 rows), then
 to 33 after the OAuth setup and GPT-6 AI fix (11 rows), to 31 after the
 production integration e2e run moved Google Drive export and Mendeley import
-to tested (2 rows), and to 29 after the post-deploy GitHub project-import
-re-run (2 rows).
+to tested (2 rows), to 29 after the post-deploy GitHub project-import re-run
+(2 rows), and to 23 after the browser disconnect and Zotero passes (6 rows).
 
 ## Credentials/fixtures that are already present
 
@@ -22,31 +22,34 @@ Do **not** request these again: `DODO_TEST_*`, `DODO_TEST_WEBHOOK_KEY`,
 | Local billing state only | 5 | Seeded DB rows; no provider call | Failed `billing_webhook_events` row; pending `admin_refund_requests` tied to a settled `payments` row + second admin; active `coupon_codes` row. |
 | Resend email webhook | 2 | Missing webhook secret | `RESEND_WEBHOOK_SECRET` (Svix `whsec_...`) for a synthetic signed event. Real delivery/bounce needs a test inbox and full-access key. |
 | Student verification | 2 | Token fixture | Redis `student_plan_verify:<token>` payload or a test mailbox link; Dodo test key for the success path. |
-| OAuth provider integrations | 8 | Consent/import/export fixtures | Apps and `latexy-oauth` credentials are configured. GitHub sync/import, Dropbox sync, Google Drive export and Mendeley import now pass production e2e. Remaining: Zotero consent (2FA mail), five disconnect rows, and one Zotero import row. |
+| OAuth provider integrations | 2 | Consent/import/export fixtures | GitHub sync/import, Dropbox sync, Google Drive export, Mendeley import, Zotero connect/complete/import, and the Dropbox/Mendeley/Google Drive disconnects pass production e2e. Remaining: GitHub disconnect (fix in PR #2474, needs deploy) and Zotero disconnect (needs another 2FA code). |
 | External fetch/ATS/DNS | 7 | Egress/public fixtures/authorization | Allow egress; one DOI/arXiv ID, public ORCID iD, public Greenhouse/Lever job URL, public job posting, public portfolio URL. ATS submission needs user-controlled test postings + permission; DNS needs a test domain with a CNAME. |
 | LLM-backed AI | 4 | Keys present but unproven; remaining code paths | The three GPT-6 routes are fixed and tested live. Remaining LLM rows need a working provider fixture or code review (`/career/analyze`). |
 
-## Ready without new provider credentials (27 of 29)
+## Ready without new provider credentials (21 of 23)
 
 - 5 local billing checks/transitions (seed DB rows only).
 - 3 remaining public fetch/preview rows (egress + public identifiers).
 - 4 fixture/permission-only (ATS test posting, DNS domain, public portfolio URL, working LLM).
 - 1 Dodo test-mode coupon fixture.
 - 2 student-verification token/mailbox fixtures.
-- 8 OAuth consent/import/export rows (apps configured; no new credentials).
+- 2 OAuth consent/import/export rows (apps configured; no new credentials).
 - 4 remaining LLM rows.
 
-Only **2 of 29** require a secret genuinely absent from the local environment:
+Only **2 of 23** require a secret genuinely absent from the local environment:
 **2 Resend rows**.
 
-## Current status (2026-12-08)
+## Current status (2026-12-09)
 
 `114fe88f` is deployed (held run 48083322485, release run 48084205840; backend
-app `ap-faizAZorHGyIaGnOdnsWAv`, frontend Vercel identity `114fe88f`). The
+app `ap-faizAZorHGyIaGnOdnsWAv`, frontend Vercel identity `763069ea`). The
 post-deploy GitHub project import returned six projects with populated
-summaries. The remaining OAuth blockers are browser/mailbox work: the T3 Code
-browser detached again before the disconnect pass, so the five DELETE rows need
-a real revocation/reconnect; Zotero still needs its 2FA email code.
+summaries. The T3 Code preview browser completed the settings disconnect pass:
+Dropbox, Mendeley and Google Drive each issued the DELETE, changed to Connect,
+and reconnected; Zotero connected with OTP `030279` and its status/collections/
+import routes returned 200. GitHub's DELETE returned 500 because
+`AsyncClient.delete(json=...)` is invalid; PR #2474 fixes it. Zotero disconnect
+still needs another 2FA code.
 
 ## Current status (2026-12-05)
 
@@ -190,20 +193,19 @@ production callback; Google Drive reused the existing web client and added the
 callback plus `drive.file`; Dropbox uses app `qylz3mveofjmjwl` with
 `account_info.read` and `files.content.read/write`.
 
-Zotero is configured (`c9e82c8c8b2fd596fb4b`, browser callback) but the consent
-flow is still blocked: the newly created Zotero account requested a 2FA email
-code that did not arrive in the owner Gmail within the test window. Its connect
-and complete rows remain blocked.
+Zotero is configured (`c9e82c8c8b2fd596fb4b`, browser callback). On 2026-12-09
+the owner completed the Zotero login with OTP `030279` and accepted the app
+defaults; connect and complete returned 200, and status/collections/import all
+returned 200. The new library is empty, so import returned `entries_count: 0`.
+Zotero disconnect still needs another 2FA code and remains blocked.
 
-All five disconnect rows also remain blocked: the settings UI confirmation was
-accepted, but the client-side provider-action lock prevented any DELETE request
-from reaching the backend (no `disconnect` resource in the browser performance
-log). Root cause: `useRequireAuth` retains a signed-in session across a transient
-refresh error, while `beginProviderAction` treated any `sessionError` as not
-ready and returned before dispatch. PR #2473 allows explicit disconnects to use
-the retained token-bearing session while OAuth callback exchanges still fail
-closed. The rows stay blocked until that fix deploys and a real revocation plus
-reconnect is observed.
+The settings disconnect pass on 2026-12-09 confirmed the #2473 client fix:
+Dropbox, Mendeley and Google Drive each issued the DELETE, changed to Connect,
+and reconnected through the provider's consent screen. GitHub's DELETE reached
+the backend but returned 500 because `httpx.AsyncClient.delete()` does not accept
+`json=`; PR #2474 uses `client.request("DELETE", ...)` and adds a contract test.
+The GitHub row stays blocked until that fix deploys and the reconnect is
+observed.
 
 ### Integration e2e (2026-12-08)
 
@@ -219,7 +221,22 @@ surfaces. Evidence is in
 | Mendeley import | Disposable reference imported with `entries_count: 1` and non-empty BibTeX. |
 | GitHub project import | Post-`114fe88f` re-run completed with six projects and populated summaries (bullets 4/4/4/4/3/2). |
 
-The Zotero import row remains blocked on consent.
+### Integration e2e (2026-12-09)
+
+Evidence is in
+`audit/evidence/oauth-integration-e2e-2026-12-09/disconnects-and-zotero.json`.
+
+| Surface | Result |
+|---|---|
+| Dropbox disconnect | Settings DELETE 200, card changed to Connect, OAuth reconnect succeeded. |
+| Mendeley disconnect | Settings DELETE 200, card changed to Connect, OAuth reconnect succeeded. |
+| Google Drive disconnect | Settings DELETE 200, card changed to Connect, Google consent reconnect succeeded. |
+| GitHub disconnect | DELETE reached the backend but returned 500 (`AsyncClient.delete(json=...)`); fix is in PR #2474. |
+| Zotero connect/complete | 200; connected as `@sanskarpan` (user 22858777) after OTP. |
+| Zotero collections/import | 200; empty library, `entries_count: 0`. |
+
+The Zotero disconnect row remains blocked on another 2FA code; the GitHub
+disconnect row remains blocked on the #2474 deploy plus reconnect.
 
 After `3196d150`, the three GPT-6 production routes succeed with valid output:
 

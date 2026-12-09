@@ -330,7 +330,7 @@ GET,/download/{job_id}/synctex,download_synctex_download__job_id__synctex_get,pr
 GET,/dropbox/callback,dropbox_callback_dropbox_callback_get,pro-monthly,tested,200,,live GET sweep 2026-11-27; request_id in row,
 POST,/dropbox/complete,dropbox_complete_dropbox_complete_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /dropbox/complete 200 at 23:16:38 IST; Dropbox connected,
 POST,/dropbox/connect,dropbox_connect_dropbox_connect_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /dropbox/connect 200 at 23:16:11 IST; app-folder consent,
-DELETE,/dropbox/disconnect,dropbox_disconnect_dropbox_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
+DELETE,/dropbox/disconnect,dropbox_disconnect_dropbox_disconnect_delete,pro-monthly,tested,200,,2026-12-09 production settings UI DELETE 200; card changed to Connect and reconnect succeeded; audit/evidence/oauth-integration-e2e-2026-12-09/disconnects-and-zotero.json,
 POST,/dropbox/resumes/{resume_id}/disable,disable_dropbox_sync_dropbox_resumes__resume_id__disable_post,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200; audit/evidence/oauth-integration-e2e-2026-12-08/e2e-dropbox.json,
 POST,/dropbox/resumes/{resume_id}/enable,enable_dropbox_sync_dropbox_resumes__resume_id__enable_post,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200 with initial upload to /Latexy/{resume_id}.tex,
 POST,/dropbox/resumes/{resume_id}/pull,pull_from_dropbox_dropbox_resumes__resume_id__pull_post,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200 returned the pushed content despite a local-only edit,
@@ -358,7 +358,7 @@ POST,/formats/validate,validate_file_format_formats_validate_post,pro-monthly,te
 GET,/github/callback,github_callback_github_callback_get,pro-monthly,tested,200,,live GET sweep 2026-11-27; request_id in row,
 POST,/github/complete,github_complete_github_complete_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /github/complete 200 at 23:15:19 IST; GitHub connected as sanskarpan,
 POST,/github/connect,github_connect_github_connect_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /github/connect 200 at 23:12:51 IST; OAuth consent opened for sanskarpan,
-DELETE,/github/disconnect,github_disconnect_github_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
+DELETE,/github/disconnect,github_disconnect_github_disconnect_delete,pro-monthly,blocked,,,,2026-12-09 production DELETE 500: AsyncClient.delete(json=...) TypeError; PR #2474 fixes it and needs a deploy plus reconnect,
 POST,/github/import-projects,import_github_projects_github_import_projects_post,pro-monthly,tested,200,,2026-12-08 post-deploy production e2e HTTP 200 job bc50a904-e338-4f76-b1d6-b208dc65275f; audit/evidence/oauth-integration-e2e-2026-12-08/github-import-postdeploy.json
 GET,/github/import-projects/{job_id},get_github_import_result_github_import_projects__job_id__get,pro-monthly,tested,200,,2026-12-08 post-deploy production e2e completed with six projects and non-empty summaries (bullets 4/4/4/4/3/2)
 POST,/github/resumes/{resume_id}/disable,disable_github_sync_github_resumes__resume_id__disable_post,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200; sync disabled,
@@ -370,7 +370,7 @@ GET,/github/status,github_status_github_status_get,pro-monthly,tested,200,8c08f9
 GET,/google-drive/callback,google_drive_callback_google_drive_callback_get,pro-monthly,tested,200,,live GET sweep 2026-11-27; request_id in row,
 POST,/google-drive/complete,google_drive_complete_google_drive_complete_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /google-drive/complete 200 at 23:15:59 IST; Google Drive connected,
 POST,/google-drive/connect,google_drive_connect_google_drive_connect_post,pro-monthly,tested,200,,2026-12-07 production settings UI POST /google-drive/connect 200 at 23:15:36 IST; drive.file consent,
-DELETE,/google-drive/disconnect,google_drive_disconnect_google_drive_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
+DELETE,/google-drive/disconnect,google_drive_disconnect_google_drive_disconnect_delete,pro-monthly,tested,200,,2026-12-09 production settings UI DELETE 200; card changed to Connect and Google consent reconnect succeeded,
 POST,/google-drive/resumes/{resume_id}/export,export_resume_to_google_drive_google_drive_resumes__resume_id__export_post,pro-monthly,tested,200,,2026-12-08 production e2e HTTP 200 created then updated the same app-owned PDF; audit/evidence/oauth-integration-e2e-2026-12-08/e2e-drive2.json,
 GET,/google-drive/status,google_drive_status_google_drive_status_get,pro-monthly,tested,200,efd77480-49e5-4e4c-9202-4914af0ad4ee,live GET sweep 2026-11-27; request_id in row,
 GET,/health,health_check_health_get,anonymous,tested,200,6bfafcfc-cb1a-4183-8e19-1f4ebedc5a50,live GET sweep 2026-11-27; request_id in row,
@@ -400,7 +400,7 @@ PATCH,/me/preferences,update_me_preferences_me_preferences_patch,free,tested,200
 GET,/mendeley/callback,mendeley_callback_mendeley_callback_get,free,tested,200,,live GET sweep 2026-11-27; request_id in row,
 POST,/mendeley/complete,mendeley_complete_mendeley_complete_post,free,tested,200,,2026-12-07 production settings UI POST /mendeley/complete 200 at 23:18:35 IST; Mendeley connected,
 POST,/mendeley/connect,mendeley_connect_mendeley_connect_post,free,tested,200,,2026-12-07 production settings UI POST /mendeley/connect 200 at 23:18:24 IST; Mendeley account consent,
-DELETE,/mendeley/disconnect,mendeley_disconnect_mendeley_disconnect_delete,free,blocked,,,,OAuth provider revocation
+DELETE,/mendeley/disconnect,mendeley_disconnect_mendeley_disconnect_delete,free,tested,200,,2026-12-09 production settings UI DELETE 200; card changed to Connect and Mendeley OAuth reconnect succeeded,
 POST,/mendeley/import,mendeley_import_mendeley_import_post,free,tested,200,,2026-12-08 production e2e HTTP 200 entries_count=1 with non-empty BibTeX; audit/evidence/oauth-integration-e2e-2026-12-08/e2e-mendeley-import.json,
 GET,/mendeley/status,mendeley_status_mendeley_status_get,free,tested,200,de807e14-e5b8-4a95-83c0-ef7ca241f62c,live GET sweep 2026-11-27; request_id in row,
 POST,/optimize,optimize_resume_optimize_post,pro-monthly,tested,200,7532d0f1-bca5-432f-9237-60152e3f3151,free-basic evidence (see audit/plans|events),
@@ -629,9 +629,9 @@ PATCH,/workspaces/{workspace_id}/resumes/{resume_id}/notes/{note_id},update_recr
 POST,/ws/ticket,create_websocket_ticket_ws_ticket_post,pro-monthly,tested,200,,events report,
 DELETE,/zotero/bibtex/{resume_id},clear_bibtex_zotero_bibtex__resume_id__delete,pro-monthly,tested,200,f58adae8-1931-4315-8ec2-485fcaa34aa6,#2359 local sweep HTTP 200 request=f58adae8-1931-4315-8ec2-485fcaa34aa6,
 GET,/zotero/callback,zotero_callback_zotero_callback_get,pro-monthly,tested,200,,live GET sweep 2026-11-27; request_id in row,
-GET,/zotero/collections,zotero_collections_zotero_collections_get,pro-monthly,tested,401,ea018607-b6c3-42d6-8ea8-4c6e51b62ec2,2026-12-08 production e2e HTTP 401 Zotero not connected; account 2FA email code never arrived,
-POST,/zotero/complete,zotero_complete_zotero_complete_post,pro-monthly,blocked,,,,OAuth consent/callback provider
-POST,/zotero/connect,zotero_connect_zotero_connect_post,pro-monthly,blocked,503,b3393e0a-22b3-4825-a032-9bfd7adfe3db,#2456 live admin API probe 2026-12-07: HTTP 503 integration not configured; request=b3393e0a-22b3-4825-a032-9bfd7adfe3db,ZOTERO_CLIENT_KEY/ZOTERO_CLIENT_SECRET/ZOTERO_REDIRECT_URI absent; still blocked
+GET,/zotero/collections,zotero_collections_zotero_collections_get,pro-monthly,tested,200,,2026-12-09 production e2e HTTP 200 with an empty collection list after Zotero connect,
+POST,/zotero/complete,zotero_complete_zotero_complete_post,pro-monthly,tested,200,,2026-12-09 production settings UI POST 200; status connected as @sanskarpan (user 22858777),
+POST,/zotero/connect,zotero_connect_zotero_connect_post,pro-monthly,tested,200,,2026-12-09 production settings UI POST 200; Zotero login + OTP 030279 + Accept Defaults,
 DELETE,/zotero/disconnect,zotero_disconnect_zotero_disconnect_delete,pro-monthly,blocked,,,,OAuth provider revocation
-POST,/zotero/import,zotero_import_zotero_import_post,pro-monthly,blocked,,,,2026-12-08 production e2e blocked: Zotero not connected because the account 2FA email code never arrived,
+POST,/zotero/import,zotero_import_zotero_import_post,pro-monthly,tested,200,,2026-12-09 production e2e HTTP 200 with entries_count 0 and empty BibTeX; the new Zotero library has no items,
 GET,/zotero/status,zotero_status_zotero_status_get,pro-monthly,tested,200,986c6306-e70f-4026-942f-77726b7aa9b7,live GET sweep 2026-11-27; request_id in row,

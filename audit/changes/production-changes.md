@@ -314,12 +314,19 @@ Purpose: deploy the residual audit remediation (#2409-#2415), the peripheral adm
 - Post-deploy GitHub project import `bc50a904-e338-4f76-b1d6-b208dc65275f` completed with six projects and populated summaries (bullet counts 4/4/4/4/3/2), confirming the GPT-6 parameter fix. Evidence: `audit/evidence/oauth-integration-e2e-2026-12-08/github-import-postdeploy.json`.
 - HTTP inventory is now **607 tested / 29 blocked**. The five disconnect rows remain blocked on a live browser revocation/reconnect; Zotero consent remains blocked on its 2FA email code.
 
+### OAuth browser pass (2026-12-09)
+
+- The T3 Code preview browser completed the settings disconnect flow on `114fe88f`: Dropbox, Mendeley and Google Drive each issued the DELETE, changed the card to Connect, and reconnected through the provider's consent screen. Evidence: `audit/evidence/oauth-integration-e2e-2026-12-09/disconnects-and-zotero.json`.
+- GitHub's DELETE reached the backend but returned 500. Modal logs show `github_sync_service.revoke_oauth_grant()` calling `AsyncClient.delete(..., json=...)`, which httpx rejects with `TypeError`. PR #2474 uses `client.request("DELETE", ...)` and adds a contract test; the GitHub disconnect row remains blocked until that deploy and reconnect.
+- Zotero login completed with OTP `030279` and app defaults; connect/complete returned 200 and status now reports `@sanskarpan` (user 22858777). Collections and import returned 200; the new library is empty (`entries_count: 0`). Zotero disconnect still needs another 2FA code.
+- HTTP inventory is now **613 tested / 23 blocked**.
+
 ## Cleanup
 
 - Plan catalog, pricing, role grants and deployment configuration were unchanged by this record.
 - Collab soak fixtures, the peripheral-cohort admin and the developer-header user/session were deleted by their verification scripts.
 - The 18 accepted jobs from the 429 probe were cancelled; queues and in-flight work drained to zero.
 - Terminal anonymous compile jobs from the performance probes remain as audit artifacts.
-- External blockers remain: live production Dodo/payment and card flows (test-mode evidence is in PR #2469), the 29 HTTP rows recorded in `audit/inventory/http-disposition.csv` (OAuth apps are configured; Zotero 2FA consent, five disconnect rows, and the remaining Resend/ATS/DNS/LLM rows are still open), and the manual screen-reader/keyboard pass for #2330. Resend live delivery was verified separately in the 2026-12-06 evidence; see `audit/inventory/external-blockers.md`.
+- External blockers remain: live production Dodo/payment and card flows (test-mode evidence is in PR #2469), the 23 HTTP rows recorded in `audit/inventory/http-disposition.csv` (OAuth apps are configured; the GitHub and Zotero disconnect rows and the remaining Resend/ATS/DNS/LLM rows are still open), and the manual screen-reader/keyboard pass for #2330. Resend live delivery was verified separately in the 2026-12-06 evidence; see `audit/inventory/external-blockers.md`.
 - Remaining latency SLOs (#2309/#2310/#2337) and the absolute `/developer/usage` p95 target remain network/edge-bound; #2321's duplicate-terminal criterion is met, while edge-floor separation and per-region p95 targets remain open.
 

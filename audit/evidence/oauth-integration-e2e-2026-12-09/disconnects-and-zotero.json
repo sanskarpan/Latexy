@@ -1,0 +1,42 @@
+{
+  "date": "2026-12-09",
+  "environment": "production https://latexy.xyz, T3 Code preview browser, signed in as owner",
+  "backend_release": "114fe88fca6e5fbb159109e25b5bb5883b964722",
+  "disconnects": {
+    "dropbox": {
+      "request": "DELETE https://sanskarpandey2004--latexy-backend-fastapi-app.modal.run/dropbox/disconnect",
+      "result": "200; card changed to Connect Dropbox",
+      "reconnect": "Connect Dropbox issued POST /dropbox/connect and completed; card returned to Dropbox connected"
+    },
+    "mendeley": {
+      "request": "DELETE https://sanskarpandey2004--latexy-backend-fastapi-app.modal.run/mendeley/disconnect",
+      "result": "200; card changed to Connect Mendeley",
+      "reconnect": "OAuth Proceed completed POST /mendeley/complete 200; card returned to Connected as Mendeley User"
+    },
+    "google_drive": {
+      "request": "DELETE https://sanskarpandey2004--latexy-backend-fastapi-app.modal.run/google-drive/disconnect",
+      "result": "200; card changed to Connect Google Drive",
+      "reconnect": "Google account chooser and consent completed POST /google-drive/complete 200; card returned to Google Drive connected"
+    },
+    "github": {
+      "request": "DELETE https://sanskarpandey2004--latexy-backend-fastapi-app.modal.run/github/disconnect",
+      "result": "500 Internal Server Error; card stayed connected",
+      "error": "github_sync_service.revoke_oauth_grant raised TypeError: AsyncClient.delete() got an unexpected keyword argument 'json'",
+      "fix": "PR #2474 uses client.request('DELETE', ...) and asserts the method, URL, auth and JSON body",
+      "reconnect": "pending the #2474 deploy"
+    }
+  },
+  "zotero": {
+    "connect": "POST /zotero/connect 200; Zotero login + OTP 030279 + Accept Defaults",
+    "complete": "POST /zotero/complete 200; status now connected as @sanskarpan (user 22858777)",
+    "collections": "GET /zotero/collections 200 with an empty collection list",
+    "import": "POST /zotero/import 200 with entries_count 0 and empty BibTeX; the new Zotero library has no items",
+    "write_probe": "Zotero API key is read-only (403 Write access denied), so a disposable item could not be inserted through the API",
+    "disconnect": "not run: reconnecting would require another 2FA email code"
+  },
+  "notes": [
+    "The GitHub 500 was reached from the settings UI and confirmed in Modal request logs (request req_8798ad33bcf2_4a5b91fa).",
+    "The earlier disconnect failure was a stale client-side action lock in the test browser; a hard reload cleared it for Google Drive. The production backend DELETE path itself worked.",
+    "No provider tokens or session tokens are stored in this evidence file."
+  ]
+}
