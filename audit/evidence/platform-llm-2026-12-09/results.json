@@ -196,5 +196,27 @@
     "secret": "latexy-openrouter",
     "reason": "GPT-6 Luna routes only to OpenAI/Google/Bedrock/Azure; DeepSeek V4.1 Flash was cheaper but has heterogeneous third-party endpoints and quantization.",
     "param_fix": "Provider-prefixed GPT-6 ids now receive max_completion_tokens and no non-default temperature (PR #2478)."
+  },
+  "live_verification": {
+    "deployed_secret": "latexy-llm-override",
+    "base_url": "https://openrouter.ai/api/v1",
+    "model": "deepseek/deepseek-v4.1-flash-1017",
+    "api_container_restarted": "ta-01M9D0RHVR0H3EC4MNZMNZ5SMR",
+    "bullet_variants": {
+      "status": 200,
+      "options": 3
+    },
+    "document_assistant": {
+      "status": 200,
+      "proposed_edit": false
+    },
+    "txt_conversion": {
+      "upload_status": 200,
+      "job_id": "2bfdbbdd-b4cb-4ddb-b73e-de4078fc4a97",
+      "terminal_status": "completed",
+      "tokens_used": 938,
+      "latex_contains_documentclass": true
+    },
+    "observed_at": "2026-12-09T10:53:00Z"
   }
 }
