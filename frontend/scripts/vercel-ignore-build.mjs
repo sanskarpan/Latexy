@@ -1,49 +1,82 @@
 #!/usr/bin/env node
-/**
- * Vercel "Ignored Build Step" for the frontend project.
- *
- * The project root is `frontend`, but Vercel builds on every branch push by
- * default. Docs, audit evidence and GitHub Action changes cannot affect the
- * Next.js bundle, so skipping those previews removes most of the build-minute
- * bill without losing UI previews.
- *
- * Vercel convention: exit 0 skips the build, exit 1 runs it.
- */
+// Vercel "Ignored Build Step" for the frontend project (Root Directory = frontend).
+// Exit 0 = skip this build, exit 1 = run it. Fail-open: any doubt builds.
+//
+// - Production and preview builds are skipped when nothing that feeds the frontend build changed
+//   (backend, docs, k8s, CI, tests, ... do not).
+// - Preview builds are off (they were ~85% of build cost and are not used). Set the Vercel project env
+//   var VERCEL_PREVIEW_BUILDS=all to restore them.
 import { execFileSync } from 'node:child_process'
 
 const env = process.env.VERCEL_ENV || ''
 const previousSha = process.env.VERCEL_GIT_PREVIOUS_SHA || ''
 const currentSha = process.env.VERCEL_GIT_COMMIT_SHA || ''
 
-// Production, manual deployments and first builds must always run.
-if (env === 'production' || !previousSha || !currentSha) process.exit(1)
+function decide(code, reason) {
+    console.log(`vercel-ignore-build: ${code === 0 ? 'SKIP' : 'BUILD'} - ${reason}`)
+    process.exit(code)
+}
+
+function git(args) {
+    return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+}
+
+function describe(error) {
+    return String(error?.stderr || error?.message || error)
+        .trim()
+        .split('\n')[0]
+}
+
+// Manual (CLI) deployments always run.
+if (!currentSha) decide(1, 'no commit SHA (manual deployment)')
+
+if (env !== 'production' && process.env.VERCEL_PREVIEW_BUILDS !== 'all') {
+    decide(0, 'preview builds are off (set VERCEL_PREVIEW_BUILDS=all to enable)')
+}
+
+// The first build of a branch has no previous SHA, and Vercel's clone has no `origin` remote to
+// compare with main, so it simply builds.
+if (!previousSha) decide(1, 'no previous SHA (first build of this branch)')
 
 let changed = []
 try {
-  changed = execFileSync(
-    'git',
-    ['diff', '--name-only', '--no-renames', previousSha, currentSha],
-    { encoding: 'utf8' },
-  )
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-} catch {
-  // If the comparison is unavailable, fail open and build.
-  process.exit(1)
+    changed = git(['diff', '--name-only', '--no-renames', previousSha, currentSha])
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean)
+} catch (error) {
+    decide(
+        1,
+        `cannot diff ${previousSha.slice(0, 8)}..${currentSha.slice(0, 8)} (${describe(error)})`
+    )
 }
 
-if (changed.length === 0) process.exit(0)
+if (changed.length === 0) decide(0, 'no changed files')
 
-// Workspace files can change the frontend build even when no frontend/ file
-// changed (pnpm workspace, lockfile, Turbo config).
-const frontendInputs = [
-  /^frontend\//,
-  /^package\.json$/,
-  /^pnpm-lock\.yaml$/,
-  /^pnpm-workspace\.yaml$/,
-  /^turbo\.json$/,
-  /^\.npmrc$/,
+// Paths are relative to the repository root. A file is build-relevant when it is part of the
+// frontend app (minus tests, reports and docs) or part of the pnpm workspace install.
+const frontendNonBuild = [
+    /^frontend\/(e2e|playwright-report|test-results|figma-plugin)\//,
+    /^frontend\/playwright[^/]*\.config\.ts$/,
+    /^frontend\/Dockerfile/,
+    /^frontend\/\.dockerignore$/,
+    /\.md$/i,
+]
+const workspaceInstall = [
+    /^pnpm-lock\.yaml$/,
+    /^pnpm-workspace\.yaml$/,
+    /^turbo\.json$/,
+    /^package\.json$/,
+    /^\.npmrc$/,
+    /^patches\//,
 ]
 
-process.exit(changed.some((file) => frontendInputs.some((rx) => rx.test(file))) ? 1 : 0)
+function isBuildRelevant(file) {
+    if (workspaceInstall.some(rx => rx.test(file))) return true
+    if (!file.startsWith('frontend/')) return false
+    return !frontendNonBuild.some(rx => rx.test(file))
+}
+
+const relevant = changed.filter(isBuildRelevant)
+if (relevant.length === 0) decide(0, `no frontend build input changed (${changed.length} files)`)
+decide(1, `${relevant.length} build-relevant file(s) changed, e.g. ${relevant[0]}`)
