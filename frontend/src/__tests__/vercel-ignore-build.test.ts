@@ -33,9 +33,9 @@ function run(env: Record<string, string>) {
             VERCEL_ENV: 'preview',
             VERCEL_GIT_PREVIOUS_SHA: '',
             VERCEL_GIT_COMMIT_SHA: '',
-            VERCEL_GIT_COMMIT_REF: 'preview/test',
+            VERCEL_GIT_COMMIT_REF: '',
             VERCEL_GIT_COMMIT_MESSAGE: '',
-            VERCEL_PREVIEW_BUILDS: '',
+            VERCEL_PREVIEW_BUILDS: 'all',
             ...env,
         },
     }).status
@@ -84,14 +84,14 @@ describe('frontend vercel-ignore-build', () => {
         expect(between('base', 'frontend', { VERCEL_ENV: 'production' })).toBe(1)
     })
 
-    it('skips previews that did not opt in, even for frontend changes', () => {
-        const base = { VERCEL_GIT_COMMIT_REF: 'fix/anything' }
-        expect(between('base', 'frontend', base)).toBe(0)
+    it('skips every preview unless VERCEL_PREVIEW_BUILDS=all', () => {
+        const env = { VERCEL_PREVIEW_BUILDS: '' }
+        expect(between('base', 'frontend', env)).toBe(0)
+        expect(between('base', 'frontend', { ...env, VERCEL_GIT_COMMIT_REF: 'preview/x' })).toBe(0)
         expect(
-            between('base', 'frontend', { ...base, VERCEL_GIT_COMMIT_MESSAGE: 'fix: x [preview]' })
-        ).toBe(1)
-        expect(between('base', 'frontend', { ...base, VERCEL_PREVIEW_BUILDS: 'all' })).toBe(1)
-        expect(between('base', 'frontend', { VERCEL_GIT_COMMIT_REF: 'preview/x' })).toBe(1)
+            between('base', 'frontend', { ...env, VERCEL_GIT_COMMIT_MESSAGE: 'x [preview]' })
+        ).toBe(0)
+        expect(between('base', 'frontend', { VERCEL_PREVIEW_BUILDS: 'all' })).toBe(1)
     })
 
     it('builds manual deployments, first builds and unknown SHAs', () => {

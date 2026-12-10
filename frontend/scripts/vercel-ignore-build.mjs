@@ -4,16 +4,13 @@
 //
 // - Production and preview builds are skipped when nothing that feeds the frontend build changed
 //   (backend, docs, k8s, CI, tests, ... do not).
-// - Preview builds are also opt-in, because they were ~85% of build cost. A preview builds only when
-//   the branch starts with `preview/`, the commit message contains `[preview]`, or the Vercel
-//   project env var VERCEL_PREVIEW_BUILDS=all is set (kill switch: restores the old behaviour).
+// - Preview builds are off (they were ~85% of build cost and are not used). Set the Vercel project env
+//   var VERCEL_PREVIEW_BUILDS=all to restore them.
 import { execFileSync } from 'node:child_process'
 
 const env = process.env.VERCEL_ENV || ''
 const previousSha = process.env.VERCEL_GIT_PREVIOUS_SHA || ''
 const currentSha = process.env.VERCEL_GIT_COMMIT_SHA || ''
-const branch = process.env.VERCEL_GIT_COMMIT_REF || ''
-const message = process.env.VERCEL_GIT_COMMIT_MESSAGE || ''
 
 function decide(code, reason) {
     console.log(`vercel-ignore-build: ${code === 0 ? 'SKIP' : 'BUILD'} - ${reason}`)
@@ -33,17 +30,8 @@ function describe(error) {
 // Manual (CLI) deployments always run.
 if (!currentSha) decide(1, 'no commit SHA (manual deployment)')
 
-if (env !== 'production') {
-    const optedIn =
-        process.env.VERCEL_PREVIEW_BUILDS === 'all' ||
-        branch.startsWith('preview/') ||
-        /\[(vercel )?preview\]/i.test(message)
-    if (!optedIn) {
-        decide(
-            0,
-            `preview builds are opt-in (branch "${branch}"; add [preview] to the commit message)`
-        )
-    }
+if (env !== 'production' && process.env.VERCEL_PREVIEW_BUILDS !== 'all') {
+    decide(0, 'preview builds are off (set VERCEL_PREVIEW_BUILDS=all to enable)')
 }
 
 // The first build of a branch has no previous SHA, and Vercel's clone has no `origin` remote to
@@ -77,7 +65,7 @@ const frontendNonBuild = [
 const workspaceInstall = [
     /^pnpm-lock\.yaml$/,
     /^pnpm-workspace\.yaml$/,
-  /^turbo\.json$/,
+    /^turbo\.json$/,
     /^package\.json$/,
     /^\.npmrc$/,
     /^patches\//,
