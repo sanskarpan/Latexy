@@ -2476,6 +2476,36 @@ async def jobs_health(db: AsyncSession = Depends(get_db)):
             "timestamp": time.time(),
         }
 
+    async def _read_queue_health() -> Dict[str, Any]:
+        from ..services.queue_snapshot_service import latest_snapshot_health
+
+        return await latest_snapshot_health(db)
+
+    async def _read_compile_capacity() -> Dict[str, Any]:
+        from ..services.compile_admission import compile_admission_snapshot_async
+
+        return await compile_admission_snapshot_async(await get_redis_client())
+
+    async def _read_modal_spawns() -> Dict[str, Any]:
+        from ..core.modal_job_state import spawn_snapshot
+
+        return await asyncio.to_thread(spawn_snapshot)
+
+    async def _read_worker_health() -> Dict[str, Any]:
+        from ..services import worker_health_service
+
+        return await asyncio.wait_for(
+            worker_health_service.get_worker_health(), timeout=2.0
+        )
+
+    # The enrichments are independent reads. Start them together so the probe
+    # is bounded by the slowest source instead of the sum of all sources.
+    queue_task = asyncio.create_task(_read_queue_health())
+    compile_task = asyncio.create_task(_read_compile_capacity())
+    spawn_task = asyncio.create_task(_read_modal_spawns())
+    celery_task = asyncio.create_task(_count_workers())
+    worker_task = asyncio.create_task(_read_worker_health())
+
     queue_health: Dict[str, Any] = {
         "queues": {},
         "sampled_at": None,
@@ -2484,9 +2514,7 @@ async def jobs_health(db: AsyncSession = Depends(get_db)):
         "freshness_threshold_seconds": None,
     }
     try:
-        from ..services.queue_snapshot_service import latest_snapshot_health
-
-        queue_health = await latest_snapshot_health(db)
+        queue_health = await queue_task
         payload["queue_snapshots"] = queue_health["queues"]
         payload["queue_depths"] = {
             queue: item["depth"] for queue, item in queue_health["queues"].items()
@@ -2507,11 +2535,7 @@ async def jobs_health(db: AsyncSession = Depends(get_db)):
         payload["queue_freshness_threshold_seconds"] = None
 
     try:
-        from ..services.compile_admission import compile_admission_snapshot_async
-
-        payload["compile_capacity"] = await compile_admission_snapshot_async(
-            await get_redis_client()
-        )
+        payload["compile_capacity"] = await compile_task
     except Exception as exc:  # noqa: BLE001 — enrichment only
         logger.warning("Job health compile-capacity read failed (%s)", type(exc).__name__)
         payload["compile_capacity"] = {
@@ -2522,9 +2546,7 @@ async def jobs_health(db: AsyncSession = Depends(get_db)):
 
     modal_spawns: Dict[str, Any] = {"error": "spawn_state_unavailable"}
     try:
-        from ..core.modal_job_state import spawn_snapshot
-
-        modal_spawns = await asyncio.to_thread(spawn_snapshot)
+        modal_spawns = await spawn_task
     except Exception as exc:  # noqa: BLE001 — enrichment only
         logger.warning("Job health Modal spawn read failed (%s)", type(exc).__name__)
     payload["modal_spawns"] = modal_spawns
@@ -2532,17 +2554,13 @@ async def jobs_health(db: AsyncSession = Depends(get_db)):
     # Celery workers do not exist on Modal, but omitting the field made dead
     # broker sampling look healthy. Always report the Celery count and add the
     # logical Modal worker heartbeat count alongside it.
-    celery_worker_count = await _count_workers()
+    celery_worker_count = await celery_task
     payload["worker_count"] = celery_worker_count
     payload["worker_count_source"] = "celery"
     sampled_at = datetime.now(timezone.utc).isoformat()
     payload["sampled_at"] = sampled_at
     try:
-        from ..services import worker_health_service
-
-        worker_health = await asyncio.wait_for(
-            worker_health_service.get_worker_health(), timeout=2.0
-        )
+        worker_health = await worker_task
         modal_active = sum(
             1
             for component in worker_health.get("components", [])
