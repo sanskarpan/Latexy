@@ -77,6 +77,7 @@ const frontendNonBuild = [
 const workspaceInstall = [
     /^pnpm-lock\.yaml$/,
     /^pnpm-workspace\.yaml$/,
+  /^turbo\.json$/,
     /^package\.json$/,
     /^\.npmrc$/,
     /^patches\//,
