@@ -55,6 +55,13 @@ beforeAll(() => {
     commit('base', { 'frontend/src/app.ts': 'a', 'README.md': 'r' })
     commit('backend', { 'backend/app/main.py': 'x', 'docs/a.md': 'x', '.github/c.yml': 'z' })
     commit('tests', { 'frontend/e2e/a.spec.ts': 'x', 'frontend/playwright.config.ts': 'x' })
+    commit('unit-tests', {
+        'frontend/src/__tests__/x.test.ts': 'x',
+        'frontend/src/__tests__/helper.ts': 'h',
+        'frontend/src/lib/y.test.ts': 'y',
+        'frontend/src/components/z.test.tsx': 'z',
+        'frontend/vitest.config.ts': 'v',
+    })
     commit('frontend', { 'frontend/src/app.ts': 'b' })
     commit('lock', { 'pnpm-lock.yaml': 'l' })
     commit('patch', { 'patches/x.patch': 'p' })
@@ -67,6 +74,11 @@ describe('frontend vercel-ignore-build', () => {
         expect(between('base', 'backend')).toBe(0)
         expect(between('backend', 'tests')).toBe(0)
         expect(between('base', 'tests')).toBe(0)
+    })
+
+    it('skips frontend unit-test files, helpers and test config', () => {
+        expect(between('tests', 'unit-tests')).toBe(0)
+        expect(between('base', 'unit-tests')).toBe(0)
     })
 
     it('builds when a frontend source file changed anywhere in the range', () => {

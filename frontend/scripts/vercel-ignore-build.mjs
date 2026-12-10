@@ -60,6 +60,12 @@ const frontendNonBuild = [
     /^frontend\/playwright[^/]*\.config\.ts$/,
     /^frontend\/Dockerfile/,
     /^frontend\/\.dockerignore$/,
+    /^frontend\/src\/(?:.*\/)?__tests__\//,
+    /^frontend\/src\/__mocks__\//,
+    /^frontend\/src\/test\//,
+    /^frontend\/src\/.*\.(?:test|spec)\.(?:ts|tsx)$/,
+    /^frontend\/src\/(?:setupTests|test-setup)\.(?:ts|tsx|js)$/,
+    /^frontend\/vitest[^/]*\.config\.(?:ts|js|mjs)$/,
     /\.md$/i,
 ]
 const workspaceInstall = [
