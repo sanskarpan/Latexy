@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 /**
  * Vercel "Ignored Build Step" for the frontend project.
  *
