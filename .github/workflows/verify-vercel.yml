@@ -78,6 +78,16 @@ jobs:
             if deployments="$(curl --fail --silent --show-error --max-time 20 \
               -H "Authorization: Bearer ${VERCEL_TOKEN}" \
               -H 'Accept: application/json' "$deployments_url")"; then
+              # frontend/scripts/vercel-ignore-build.mjs skips commits that cannot change
+              # the web app (docs, backend, tests). Vercel records those as CANCELED, and
+              # an ignored build never serves this SHA, so there is nothing to certify.
+              skipped="$(jq -c --arg sha "$DEPLOY_SHA" \
+                'first(.deployments[]? | select(.meta.githubCommitSha == $sha) | select(.readyState == "CANCELED" or .state == "CANCELED")) // empty' \
+                <<<"$deployments")"
+              if [[ -n "$skipped" ]]; then
+                echo "Vercel skipped the build for $DEPLOY_SHA (Ignored Build Step: no frontend input changed); nothing to certify"
+                exit 0
+              fi
               deployment="$(jq -c --arg sha "$DEPLOY_SHA" \
                 'first(.deployments[]? | select(.meta.githubCommitSha == $sha) | select(.readyState == "READY" or .state == "READY")) // empty' \
                 <<<"$deployments")"
