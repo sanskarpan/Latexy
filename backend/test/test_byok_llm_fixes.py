@@ -120,6 +120,29 @@ class TestPerModelPricing:
         assert "temperature" not in kwargs
 
     @pytest.mark.asyncio
+    async def test_openrouter_prefixed_gpt6_uses_max_completion_tokens(self):
+        p = OpenAIProvider("sk-or-test")
+        create = AsyncMock(return_value=SimpleNamespace(
+            choices=[SimpleNamespace(
+                message=SimpleNamespace(content="ok"), finish_reason="stop"
+            )],
+            usage=SimpleNamespace(prompt_tokens=1, completion_tokens=2, total_tokens=3),
+            model="openai/gpt-6-luna",
+        ))
+        p.client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+        )
+
+        await p.generate(LLMRequest(
+            messages=[], model="openai/gpt-6-luna", max_tokens=600, temperature=0.4
+        ))
+
+        kwargs = create.call_args.kwargs
+        assert kwargs["max_completion_tokens"] == 600
+        assert "max_tokens" not in kwargs
+        assert "temperature" not in kwargs
+
+    @pytest.mark.asyncio
     async def test_openai_legacy_model_keeps_max_tokens_and_temperature(self):
         p = OpenAIProvider("sk-test")
         create = AsyncMock(return_value=SimpleNamespace(

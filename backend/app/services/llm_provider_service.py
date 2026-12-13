@@ -218,7 +218,9 @@ class OpenAIProvider(BaseLLMProvider):
 
             # GPT-6 reasoning models accept only ``max_completion_tokens`` and
             # reject non-default temperatures. Older chat models are unchanged.
-            if (request.model or "").strip().lower().startswith("gpt-6"):
+            # Match after any gateway provider prefix (``openai/gpt-6-luna``).
+            model_family = (request.model or "").strip().lower().rsplit("/", 1)[-1]
+            if model_family.startswith("gpt-6"):
                 params.pop("temperature", None)
                 if "max_tokens" in params:
                     params["max_completion_tokens"] = params.pop("max_tokens")

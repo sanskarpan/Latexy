@@ -14,6 +14,10 @@ def completion_parameter_kwargs(
     ``temperature``. Older chat models keep the historical parameters.
     """
     normalized = (model or "").strip().lower()
-    if normalized.startswith("gpt-6"):
+    # OpenRouter and other gateways prefix provider-owned model ids, for
+    # example ``openai/gpt-6-luna``. Match the model family after the prefix
+    # so those routes receive the same parameter contract.
+    family = normalized.rsplit("/", 1)[-1]
+    if family.startswith("gpt-6"):
         return {"max_completion_tokens": max_tokens}
     return {"max_tokens": max_tokens, "temperature": temperature}
