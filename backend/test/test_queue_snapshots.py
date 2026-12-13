@@ -469,6 +469,64 @@ async def test_jobs_health_reports_real_depths_and_worker_count(
     assert "redis://" not in response.text
 
 
+async def test_jobs_health_runs_independent_enrichments_concurrently(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    clean_queue_snapshots,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import asyncio
+    import time
+
+    delay = 0.3
+
+    async def slow_queue_health(_db):
+        await asyncio.sleep(delay)
+        return {
+            "queues": {},
+            "sampled_at": None,
+            "age_seconds": None,
+            "fresh": False,
+            "freshness_threshold_seconds": None,
+        }
+
+    async def slow_compile_capacity(_redis):
+        await asyncio.sleep(delay)
+        return {"available": True, "queue_depth": 0, "in_flight": 0}
+
+    def slow_spawn_snapshot():
+        time.sleep(delay)
+        return {"pending_spawns": 0, "stale_pending_spawns": 0}
+
+    async def slow_worker_count():
+        await asyncio.sleep(delay)
+        return 0
+
+    async def slow_worker_health():
+        await asyncio.sleep(delay)
+        return {"active_workers": 0, "stale_workers": 0, "status": "healthy", "components": []}
+
+    monkeypatch.setattr(queue_snapshot_service, "latest_snapshot_health", slow_queue_health)
+    monkeypatch.setattr(
+        "app.services.compile_admission.compile_admission_snapshot_async",
+        slow_compile_capacity,
+    )
+    monkeypatch.setattr("app.core.modal_job_state.spawn_snapshot", slow_spawn_snapshot)
+    monkeypatch.setattr(job_routes, "_count_workers", slow_worker_count)
+    monkeypatch.setattr(
+        "app.services.worker_health_service.get_worker_health",
+        slow_worker_health,
+    )
+
+    started = time.perf_counter()
+    response = await client.get("/jobs/health")
+    elapsed = time.perf_counter() - started
+
+    assert response.status_code == 200
+    # Five independent 0.3 s reads ran together; serial execution is 1.5 s.
+    assert elapsed < 1.1, f"enrichments serialized: {elapsed:.2f}s"
+
+
 async def test_jobs_health_empty_broker_does_not_degrade(
     client: AsyncClient,
     db_session: AsyncSession,
