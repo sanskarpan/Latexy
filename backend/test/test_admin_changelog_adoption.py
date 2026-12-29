@@ -234,7 +234,7 @@ class TestChangelogTrackingEndpoint:
         assert clicked.resource_type == "marketing"
         assert clicked.event_metadata["entry_id"] == "overleaf-style-studio-rebuild"
         assert set(clicked.event_metadata) == {"entry_id"}
-        assert clicked.user_id == user_id
+        assert str(clicked.user_id) == user_id
         assert clicked.ip_address is None
         assert clicked.user_agent is None
 
@@ -490,6 +490,7 @@ class TestChangelogAggregation:
         assert after_row["state"] == "no_activity"
         assert after_row["views"] == 0
         assert after_row["feature_adoption"]["adopted_visitors"] == 0
+        assert after_row["feature_adoption"]["adoption_rate"] is None
 
     async def test_suppression_hides_metrics_for_small_cohort(
         self, client: AsyncClient, db_session: AsyncSession, clean_changelog_events

@@ -326,7 +326,11 @@ class AdminChangelogService:
                     feature_adoption = {
                         "status": FEATURE_STATUS_INSTRUMENTED,
                         "adopted_visitors": adopted,
-                        "adoption_rate": _pct(adopted, signed_in_viewers),
+                        "adoption_rate": (
+                            _pct(adopted, signed_in_viewers)
+                            if signed_in_viewers > 0
+                            else None
+                        ),
                         "suppressed": False,
                         "reason": entry.feature_note,
                     }
