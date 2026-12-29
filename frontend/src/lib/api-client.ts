@@ -8014,7 +8014,6 @@ export type AdminCredentialWebhookStatus =
   | 'configured'
   | 'unconfigured'
   | 'verified'
-  | 'failed'
   | 'not_applicable'
 
 export type AdminCredentialRotationStatus =
@@ -8051,6 +8050,15 @@ export interface AdminCredentialFailureClass {
   count: number
 }
 
+export interface AdminCredentialUsageEvidence {
+  available: boolean
+  window_days: number
+  success_count: number
+  error_count: number
+  error_classes: AdminCredentialFailureClass[]
+  note: string
+}
+
 export interface AdminCredentialProviderHealth {
   provider: string
   display_name: string
@@ -8065,8 +8073,11 @@ export interface AdminCredentialProviderHealth {
   last_validation_failure: string | null
   recent_failure_count: number
   failure_classes: AdminCredentialFailureClass[]
+  usage_evidence: AdminCredentialUsageEvidence
   webhook_verification: AdminCredentialWebhookVerification
   rotation: AdminCredentialRotation
+  invalid_rotation_metadata: boolean
+  invalid_expiry_metadata: boolean
 }
 
 export interface AdminCredentialByokProvider {
@@ -8084,6 +8095,8 @@ export interface AdminCredentialHealthResponse {
   aggregate_only: boolean
   minimum_cohort_size: number
   rotation_max_age_days: number
+  invalid_rotation_metadata: boolean
+  invalid_expiry_metadata: boolean
   summary: {
     total_providers: number
     configured: number

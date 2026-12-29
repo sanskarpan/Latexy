@@ -279,6 +279,7 @@ async def _insert_llm_attempt(
     occurred_at: datetime,
     error_class: str | None = None,
     feature: str = "test_cred_health_feature",
+    plan: str = "free",
 ) -> None:
     await db.execute(
         text(
@@ -286,12 +287,13 @@ async def _insert_llm_attempt(
             "(occurred_at, provider, model, feature, plan, attempt_number, status, "
             "retry_reason, error_class) "
             "VALUES (:occurred_at, :provider, 'test_cred_health_model', :feature, "
-            "'free', 1, :status, 'none', :error_class)"
+            ":plan, 1, :status, 'none', :error_class)"
         ),
         {
             "occurred_at": occurred_at,
             "provider": provider,
             "feature": feature,
+            "plan": plan,
             "status": status,
             "error_class": error_class,
         },
@@ -347,6 +349,8 @@ async def test_credential_health_is_admin_only(
     assert body["aggregate_only"] is True
     assert body["minimum_cohort_size"] == 5
     assert body["rotation_max_age_days"] == 90
+    assert body["invalid_rotation_metadata"] is False
+    assert body["invalid_expiry_metadata"] is False
     providers = {row["provider"] for row in body["providers"]}
     assert {
         "dodo",
@@ -374,6 +378,13 @@ async def test_credential_health_is_admin_only(
             "expired",
             "unknown",
         }
+        assert row["usage_evidence"]["window_days"] == 30
+        assert row["webhook_verification"]["status"] in {
+            "configured",
+            "unconfigured",
+            "verified",
+            "not_applicable",
+        }
     _assert_no_sentinels(response.text)
 
 
@@ -389,6 +400,7 @@ async def test_dodo_missing_partial_and_mode_configuration(
     assert dodo["rotation"]["key_age_days"] is None
     assert dodo["rotation"]["rotation_status"] == "unknown"
     assert dodo["rotation"]["rotation_source"] == "unknown"
+    assert dodo["webhook_verification"]["status"] == "unconfigured"
 
     monkeypatch.setattr(settings, "DODO_MODE", "test")
     monkeypatch.setattr(settings, "DODO_TEST_API_KEY", "SENTINEL_DODO_TEST_API_KEY_2140")
@@ -413,6 +425,8 @@ async def test_dodo_missing_partial_and_mode_configuration(
     dodo = _provider(body, "dodo")
     assert dodo["configured"] is True
     assert dodo["mode"] == "live"
+    assert dodo["status"] == "configured_unverified"
+    assert dodo["webhook_verification"]["status"] == "configured"
     _assert_no_sentinels(response.text)
 
     monkeypatch.setattr(settings, "DODO_MODE", "test")
@@ -425,7 +439,7 @@ async def test_dodo_missing_partial_and_mode_configuration(
     _assert_no_sentinels(response.text)
 
 
-async def test_dodo_webhook_validation_rotation_and_expiry(
+async def test_dodo_webhook_evidence_is_operational_not_credential_validation(
     client: AsyncClient, db_session: AsyncSession, monkeypatch
 ):
     now = datetime.now(timezone.utc)
@@ -442,11 +456,20 @@ async def test_dodo_webhook_validation_rotation_and_expiry(
     )
     _, body = await _get_health(client, db_session)
     dodo = _provider(body, "dodo")
-    assert dodo["status"] == "ok"
-    assert dodo["last_validation_source"] == "billing_webhook_event"
-    assert dodo["last_successful_validation"] is not None
-    assert dodo["webhook_verification"]["status"] == "verified"
-    assert dodo["webhook_verification"]["last_verified_at"] is not None
+    # BillingWebhookEvent has no mode column, so the event cannot verify the
+    # active live-mode credential.
+    assert dodo["status"] == "configured_unverified"
+    assert dodo["last_validation_source"] == "none"
+    assert dodo["last_successful_validation"] is None
+    assert dodo["last_validation_failure"] is None
+    assert dodo["recent_failure_count"] == 0
+    assert dodo["failure_classes"] == []
+    assert dodo["webhook_verification"]["status"] == "configured"
+    assert dodo["webhook_verification"]["last_verified_at"] is None
+    assert dodo["usage_evidence"]["available"] is True
+    assert dodo["usage_evidence"]["success_count"] == 1
+    assert dodo["usage_evidence"]["error_count"] == 0
+    assert "does not record the active Dodo mode" in dodo["usage_evidence"]["note"]
 
     await _insert_billing_event(
         db_session,
@@ -456,23 +479,23 @@ async def test_dodo_webhook_validation_rotation_and_expiry(
     )
     response, body = await _get_health(client, db_session)
     dodo = _provider(body, "dodo")
-    assert dodo["status"] == "validation_failed"
-    assert dodo["webhook_verification"]["status"] == "failed"
-    assert dodo["last_validation_failure"] is not None
-    assert dodo["recent_failure_count"] == 1
-    assert dodo["failure_classes"] == [{"class": "webhook_failure", "count": 1}]
+    # Handler failures never prove the signing key is wrong.
+    assert dodo["status"] == "configured_unverified"
+    assert dodo["webhook_verification"]["status"] == "configured"
+    assert dodo["last_validation_failure"] is None
+    assert dodo["recent_failure_count"] == 0
+    assert dodo["failure_classes"] == []
+    assert dodo["usage_evidence"]["error_count"] == 1
+    assert dodo["usage_evidence"]["error_classes"] == [
+        {"class": "webhook_handler_failure", "count": 1}
+    ]
     _assert_no_sentinels(response.text)
     assert "SENTINEL_RAW_PROVIDER_ERROR_2140" not in response.text
 
-    await db_session.execute(
-        text("UPDATE billing_webhook_events SET acknowledged_at = now() WHERE status = 'failed'")
+    signals = await credential_health_service.credential_alert_signals(
+        db_session, now=now
     )
-    await db_session.commit()
-    _, body = await _get_health(client, db_session)
-    dodo = _provider(body, "dodo")
-    assert dodo["status"] == "ok"
-    assert dodo["webhook_verification"]["status"] == "verified"
-    assert dodo["recent_failure_count"] == 0
+    assert not any(signal["dedupe_key"] == "credentials.invalid" for signal in signals)
 
     monkeypatch.setattr(
         settings,
@@ -501,7 +524,7 @@ async def test_dodo_webhook_validation_rotation_and_expiry(
     assert dodo["rotation"]["rotation_status"] == "expired"
 
 
-async def test_email_resend_evidence_and_webhook_verification(
+async def test_email_resend_per_message_events_are_not_credential_failures(
     client: AsyncClient, db_session: AsyncSession, monkeypatch
 ):
     now = datetime.now(timezone.utc)
@@ -541,13 +564,19 @@ async def test_email_resend_evidence_and_webhook_verification(
     )
     response, body = await _get_health(client, db_session)
     resend = _provider(body, "resend")
-    assert resend["status"] == "ok"
-    assert resend["last_validation_source"] == "email_delivery_event"
-    assert resend["last_successful_validation"] is not None
-    assert resend["last_validation_failure"] is not None
+    assert resend["status"] == "configured_unverified"
+    assert resend["last_validation_source"] == "none"
+    assert resend["last_successful_validation"] is None
+    assert resend["last_validation_failure"] is None
+    assert resend["recent_failure_count"] == 0
+    assert resend["failure_classes"] == []
     assert resend["webhook_verification"]["status"] == "verified"
     assert resend["webhook_verification"]["last_verified_at"] is not None
-    assert resend["failure_classes"] == [{"class": "email.bounced", "count": 1}]
+    assert resend["usage_evidence"]["success_count"] == 1
+    assert resend["usage_evidence"]["error_count"] == 1
+    assert resend["usage_evidence"]["error_classes"] == [
+        {"class": "email.bounced", "count": 1}
+    ]
     _assert_no_sentinels(response.text)
 
     await _insert_email_event(
@@ -557,16 +586,85 @@ async def test_email_resend_evidence_and_webhook_verification(
     )
     _, body = await _get_health(client, db_session)
     resend = _provider(body, "resend")
-    assert resend["status"] == "validation_failed"
-    assert resend["recent_failure_count"] == 2
+    assert resend["status"] == "configured_unverified"
+    assert resend["usage_evidence"]["error_count"] == 2
+    assert {item["class"]: item["count"] for item in resend["usage_evidence"]["error_classes"]} == {
+        "email.bounced": 1,
+        "email.failed": 1,
+    }
+    signals = await credential_health_service.credential_alert_signals(
+        db_session, now=now
+    )
+    assert not any(signal["dedupe_key"] == "credentials.invalid" for signal in signals)
 
     monkeypatch.setattr(settings, "EMAIL_PROVIDER", "smtp")
     _, body = await _get_health(client, db_session)
     resend = _provider(body, "resend")
     assert resend["mode"] == "not_applicable"
+    assert resend["webhook_verification"]["status"] == "configured"
+    assert resend["webhook_verification"]["last_verified_at"] is None
 
 
-async def test_ai_provider_key_evidence_and_redaction(
+async def test_pre_rotation_evidence_is_ignored(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch
+):
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(settings, "EMAIL_ENABLED", True)
+    monkeypatch.setattr(settings, "EMAIL_PROVIDER", "resend")
+    monkeypatch.setattr(settings, "RESEND_API_KEY", "SENTINEL_RESEND_API_KEY_2140")
+    monkeypatch.setattr(
+        settings, "RESEND_WEBHOOK_SECRET", "SENTINEL_RESEND_WEBHOOK_SECRET_2140"
+    )
+    monkeypatch.setattr(settings, "DODO_MODE", "live")
+    monkeypatch.setattr(settings, "DODO_LIVE_API_KEY", "SENTINEL_DODO_LIVE_API_KEY_2140")
+    monkeypatch.setattr(
+        settings, "DODO_LIVE_WEBHOOK_KEY", "SENTINEL_DODO_LIVE_WEBHOOK_KEY_2140"
+    )
+    await _insert_email_event(
+        db_session,
+        event_type="email.delivered",
+        occurred_at=now - timedelta(days=2),
+    )
+    await _insert_billing_event(
+        db_session,
+        status="processed",
+        received_at=now - timedelta(days=2),
+        processed_at=now - timedelta(days=2),
+    )
+    monkeypatch.setattr(
+        settings,
+        "CREDENTIAL_ROTATED_AT",
+        json.dumps(
+            {
+                "resend": (now - timedelta(days=1)).isoformat(),
+                "dodo": (now - timedelta(days=1)).isoformat(),
+            }
+        ),
+    )
+    _, body = await _get_health(client, db_session)
+    resend = _provider(body, "resend")
+    assert resend["status"] == "configured_unverified"
+    assert resend["webhook_verification"]["status"] == "configured"
+    assert resend["webhook_verification"]["last_verified_at"] is None
+    dodo = _provider(body, "dodo")
+    assert dodo["status"] == "configured_unverified"
+    assert dodo["webhook_verification"]["status"] == "configured"
+    assert dodo["webhook_verification"]["last_verified_at"] is None
+
+    # A fresh post-rotation signed event verifies the active webhook secret.
+    await _insert_email_event(
+        db_session,
+        event_type="email.delivered",
+        occurred_at=now - timedelta(minutes=10),
+    )
+    _, body = await _get_health(client, db_session)
+    resend = _provider(body, "resend")
+    assert resend["webhook_verification"]["status"] == "verified"
+    assert resend["webhook_verification"]["last_verified_at"] is not None
+    assert resend["status"] == "configured_unverified"
+
+
+async def test_ai_provider_usage_telemetry_is_informational_only(
     client: AsyncClient, db_session: AsyncSession, monkeypatch
 ):
     now = datetime.now(timezone.utc)
@@ -606,27 +704,56 @@ async def test_ai_provider_key_evidence_and_redaction(
         occurred_at=now - timedelta(minutes=30),
         error_class="timeout",
     )
-    _, body = await _get_health(client, db_session)
-    openai = _provider(body, "openai")
-    assert openai["status"] == "validation_failed"
-    assert openai["last_validation_source"] == "llm_call_attempt"
-    assert openai["last_successful_validation"] is not None
-    assert openai["last_validation_failure"] is not None
-    assert openai["recent_failure_count"] == 2
-    assert {item["class"]: item["count"] for item in openai["failure_classes"]} == {
-        "rate_limit": 1,
-        "timeout": 1,
-    }
-
     await _insert_llm_attempt(
         db_session,
         provider="openai",
-        status="success",
-        occurred_at=now,
+        status="cancelled",
+        occurred_at=now - timedelta(minutes=20),
+        error_class="cancelled",
+    )
+    await _insert_llm_attempt(
+        db_session,
+        provider="openai",
+        status="error",
+        occurred_at=now - timedelta(minutes=10),
+        error_class="provider_error",
+        plan="byok",
+        feature="test_cred_health_byok",
+    )
+    await _insert_llm_attempt(
+        db_session,
+        provider="openai",
+        status="error",
+        occurred_at=now - timedelta(days=45),
+        error_class="rate_limit",
     )
     _, body = await _get_health(client, db_session)
     openai = _provider(body, "openai")
-    assert openai["status"] == "ok"
+    # LLM telemetry mixes BYOK and platform keys and records request outcomes;
+    # even cancelled/timeout/rate-limit/stale failures never fail the credential.
+    assert openai["status"] == "configured_unverified"
+    assert openai["last_validation_source"] == "none"
+    assert openai["last_successful_validation"] is None
+    assert openai["last_validation_failure"] is None
+    assert openai["recent_failure_count"] == 0
+    assert openai["failure_classes"] == []
+    usage = openai["usage_evidence"]
+    assert usage["available"] is True
+    assert usage["window_days"] == 30
+    assert usage["success_count"] == 1
+    assert usage["error_count"] == 4
+    assert {item["class"]: item["count"] for item in usage["error_classes"]} == {
+        "cancelled": 1,
+        "provider_error": 1,
+        "rate_limit": 1,
+        "timeout": 1,
+    }
+    assert "BYOK and platform-key calls cannot be separated" in usage["note"]
+
+    signals = await credential_health_service.credential_alert_signals(
+        db_session, now=now
+    )
+    assert not any(signal["dedupe_key"] == "credentials.invalid" for signal in signals)
 
     monkeypatch.setattr(
         settings,
@@ -679,7 +806,7 @@ async def test_oauth_and_infrastructure_metadata_never_exposes_values(
     response, body = await _get_health(client, db_session)
     github = _provider(body, "github")
     assert github["configured"] is True
-    assert github["status"] == "ok"
+    assert github["status"] == "configured_unverified"
     dropbox = _provider(body, "dropbox")
     assert dropbox["configured"] is False
     assert dropbox["status"] == "incomplete"
@@ -699,8 +826,9 @@ async def test_oauth_and_infrastructure_metadata_never_exposes_values(
     for provider_name in ("database", "redis", "storage", "api_key_encryption"):
         row = _provider(body, provider_name)
         assert row["configured"] is True
-        assert row["status"] == "ok"
+        assert row["status"] == "configured_unverified"
         assert row["mode"] == "not_applicable"
+        assert row["last_successful_validation"] is None
 
     _assert_no_sentinels(response.text)
     assert "not-a-url" not in response.text
@@ -715,13 +843,31 @@ async def test_rotation_metadata_defaults_malformed_and_fresh(
     caplog.set_level(logging.DEBUG)
     monkeypatch.setattr(settings, "CREDENTIAL_ROTATED_AT", "{not-json")
     response, body = await _get_health(client, db_session)
+    assert body["invalid_rotation_metadata"] is True
+    assert body["invalid_expiry_metadata"] is False
     dodo = _provider(body, "dodo")
     assert dodo["rotation"]["key_age_days"] is None
     assert dodo["rotation"]["rotation_status"] == "unknown"
     assert dodo["rotation"]["rotation_source"] == "unknown"
     assert dodo["rotation"]["rotation_due"] is False
+    assert dodo["invalid_rotation_metadata"] is True
+    assert dodo["invalid_expiry_metadata"] is False
+    assert any("CREDENTIAL_ROTATED_AT" in note for note in body["notes"])
     assert "not-json" not in response.text
     assert "not-json" not in caplog.text
+
+    signals = await credential_health_service.credential_alert_signals(
+        db_session, now=now
+    )
+    metadata_signal = next(
+        signal
+        for signal in signals
+        if signal["dedupe_key"] == "credentials.metadata_invalid"
+    )
+    assert metadata_signal["payload"]["invalid_rotation_metadata"] is True
+    assert metadata_signal["payload"]["invalid_expiry_metadata"] is False
+    assert metadata_signal["payload"]["count"] == len(body["providers"])
+    assert "not-json" not in json.dumps(signals)
 
     monkeypatch.setattr(
         settings,
@@ -734,17 +880,40 @@ async def test_rotation_metadata_defaults_malformed_and_fresh(
         ),
     )
     response, body = await _get_health(client, db_session)
+    assert body["invalid_rotation_metadata"] is True
     dodo = _provider(body, "dodo")
     assert dodo["rotation"]["rotation_status"] == "unknown"
+    assert dodo["invalid_rotation_metadata"] is True
     assert "unexpected_provider" not in response.text
     assert "not-a-date" not in response.text
 
+    monkeypatch.setattr(settings, "CREDENTIAL_ROTATED_AT", "{}")
+    monkeypatch.setattr(settings, "CREDENTIAL_EXPIRES_AT", "{broken")
+    response, body = await _get_health(client, db_session)
+    assert body["invalid_rotation_metadata"] is False
+    assert body["invalid_expiry_metadata"] is True
+    dodo = _provider(body, "dodo")
+    assert dodo["invalid_expiry_metadata"] is True
+    assert "broken" not in response.text
+    signals = await credential_health_service.credential_alert_signals(
+        db_session, now=now
+    )
+    metadata_signal = next(
+        signal
+        for signal in signals
+        if signal["dedupe_key"] == "credentials.metadata_invalid"
+    )
+    assert metadata_signal["payload"]["invalid_expiry_metadata"] is True
+    assert "broken" not in json.dumps(signals)
+
+    monkeypatch.setattr(settings, "CREDENTIAL_EXPIRES_AT", "{}")
     monkeypatch.setattr(
         settings,
         "CREDENTIAL_ROTATED_AT",
         json.dumps({"dodo": (now - timedelta(days=10)).date().isoformat()}),
     )
     _, body = await _get_health(client, db_session)
+    assert body["invalid_rotation_metadata"] is False
     dodo = _provider(body, "dodo")
     assert dodo["rotation"]["rotation_status"] == "ok"
     assert dodo["rotation"]["rotation_source"] == "operator_metadata"
@@ -752,6 +921,38 @@ async def test_rotation_metadata_defaults_malformed_and_fresh(
     assert 9 <= dodo["rotation"]["key_age_days"] <= 11
     assert dodo["rotation"]["rotation_due"] is False
     assert dodo["rotation"]["rotation_due_at"] is not None
+
+
+async def test_incomplete_and_expired_provider_are_both_visible_and_alerted(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch
+):
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(settings, "EMAIL_ENABLED", True)
+    monkeypatch.setattr(settings, "EMAIL_PROVIDER", "resend")
+    monkeypatch.setattr(settings, "RESEND_API_KEY", "SENTINEL_RESEND_API_KEY_2140")
+    monkeypatch.setattr(
+        settings,
+        "CREDENTIAL_EXPIRES_AT",
+        json.dumps({"resend": (now - timedelta(days=1)).isoformat()}),
+    )
+    _, body = await _get_health(client, db_session)
+    resend = _provider(body, "resend")
+    assert resend["configured"] is False
+    assert resend["status"] == "expired"
+    assert "resend_webhook_secret" in resend["missing_components"]
+    assert resend["rotation"]["expired"] is True
+    assert resend["rotation"]["rotation_status"] == "expired"
+
+    signals = await credential_health_service.credential_alert_signals(
+        db_session, now=now
+    )
+    expired = next(
+        signal
+        for signal in signals
+        if signal["dedupe_key"] == "credentials.expired"
+    )
+    assert expired["severity"] == "critical"
+    assert "resend" in expired["payload"]["providers"]
 
 
 async def test_byok_aggregate_cohort_suppression_and_redaction(
@@ -833,14 +1034,54 @@ async def test_byok_aggregate_cohort_suppression_and_redaction(
         "active_keys": 5,
         "validated_keys": 3,
         "never_validated_keys": 2,
-        "rotation_due_keys": 1,
-        "stale_keys": 2,
+        "rotation_due_keys": 3,
+        "stale_keys": 1,
         "users": 5,
     }
+    assert "created_at" in byok["note"]
     _assert_no_sentinels(response.text)
     for user_id in [*users, *hidden_users]:
         assert user_id not in response.text
     assert _collect_keys(body).isdisjoint(FORBIDDEN_RESPONSE_KEYS)
+
+
+async def test_byok_rotation_age_uses_key_set_time_not_validation_age(
+    client: AsyncClient, db_session: AsyncSession
+):
+    now = datetime.now(timezone.utc)
+    users: list[str] = []
+    for _ in range(5):
+        user_id, _ = await _create_user(db_session)
+        users.append(user_id)
+    # Old keys validated recently: rotation due, validation fresh.
+    for user_id in users[:3]:
+        await _insert_user_key(
+            db_session,
+            user_id=user_id,
+            provider="anthropic",
+            last_validated=now - timedelta(days=1),
+            created_at=now - timedelta(days=200),
+        )
+    # New keys whose last validation is stale: not rotation due, stale validation.
+    for user_id in users[3:]:
+        await _insert_user_key(
+            db_session,
+            user_id=user_id,
+            provider="anthropic",
+            last_validated=now - timedelta(days=200),
+            created_at=now - timedelta(days=10),
+        )
+    _, body = await _get_health(client, db_session)
+    providers = {row["provider"]: row for row in body["byok"]["providers"]}
+    assert providers["anthropic"] == {
+        "provider": "anthropic",
+        "active_keys": 5,
+        "validated_keys": 5,
+        "never_validated_keys": 0,
+        "rotation_due_keys": 3,
+        "stale_keys": 2,
+        "users": 5,
+    }
 
 
 async def test_full_redaction_of_every_secret_setting(
@@ -934,13 +1175,24 @@ async def test_full_redaction_of_every_secret_setting(
         "last_validation_failure",
         "recent_failure_count",
         "failure_classes",
+        "usage_evidence",
         "webhook_verification",
         "rotation",
+        "invalid_rotation_metadata",
+        "invalid_expiry_metadata",
     }
     for row in body["providers"]:
         assert set(row.keys()) == expected_row_keys
         for component in row["components"]:
             assert set(component.keys()) == {"name", "configured"}
+        assert set(row["usage_evidence"].keys()) == {
+            "available",
+            "window_days",
+            "success_count",
+            "error_count",
+            "error_classes",
+            "note",
+        }
         assert set(row["webhook_verification"].keys()) == {
             "status",
             "configured",
@@ -1067,6 +1319,8 @@ async def test_credential_alert_signals_gated_and_redacted(
     serialized = json.dumps(expired_signals)
     _assert_no_sentinels(serialized)
 
+    monkeypatch.setattr(settings, "CREDENTIAL_ROTATED_AT", "{}")
+    monkeypatch.setattr(settings, "CREDENTIAL_EXPIRES_AT", "{}")
     monkeypatch.setattr(settings, "DODO_MODE", "live")
     monkeypatch.setattr(settings, "DODO_LIVE_API_KEY", "SENTINEL_DODO_LIVE_API_KEY_2140")
     monkeypatch.setattr(
@@ -1075,16 +1329,21 @@ async def test_credential_alert_signals_gated_and_redacted(
     await _insert_billing_event(
         db_session,
         status="failed",
-        received_at=now - timedelta(minutes=5),
+        received_at=now - timedelta(minutes=10),
         last_error="SENTINEL_RAW_PROVIDER_ERROR_2140",
     )
     invalid_signals = await credential_health_service.credential_alert_signals(
         db_session, now=now
     )
-    invalid = next(
-        signal
+    # Dodo handler failures belong to billing.webhook_failures, never to
+    # credentials.invalid, so the two alert rules cannot double-alert.
+    assert not any(
+        signal["dedupe_key"] == "credentials.invalid"
         for signal in invalid_signals
-        if signal["dedupe_key"] == "credentials.invalid"
     )
-    assert invalid["payload"] == {"providers": ["dodo"], "count": 1}
+    collected = await admin_alert_service.collect_signals(db_session, now)
+    kinds = {signal["dedupe_key"] for signal in collected}
+    assert "billing.webhook_failures" in kinds
+    assert "credentials.invalid" not in kinds
     _assert_no_sentinels(json.dumps(invalid_signals))
+    _assert_no_sentinels(json.dumps(collected))

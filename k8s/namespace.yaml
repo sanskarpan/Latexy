@@ -77,5 +77,11 @@ data:
   referral-qualifying-plan-families: '["basic","pro","byok","student","team","weekly","lifetime"]'
   referral-max-attributions-per-referrer: "1000"
   referral-attribution-window-hours: "24"
+  # Operator-maintained credential rotation/expiry metadata read by backend
+  # and Celery pods for credential health and alerts. JSON maps of allowlisted
+  # provider ids -> ISO-8601 timestamps; never secret values.
+  credential-rotated-at: "{}"
+  credential-expires-at: "{}"
+  credential-rotation-max-age-days: "90"
   # JSON array — pydantic-settings parses List[str] settings as JSON.
   cors-origins: '["https://latexy.xyz","https://www.latexy.xyz"]'

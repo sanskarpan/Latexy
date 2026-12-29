@@ -43,6 +43,50 @@ Status: Phase 1 implementation (billing/webhook control room, User 360, audit).
 | Overview | `GET /admin/alerts` | Durable, deduplicated alerts with severity, owner, state, occurrence count and runbook |
 | Overview | `PATCH /admin/alerts/{id}` | Acknowledge or snooze an alert with a mandatory reason; every action is audited |
 
+## Credential health metadata
+
+`GET /admin/credentials/health` is read-only admin metadata backed by allowlisted
+presence booleans, operator rotation metadata and aggregate telemetry. Secret
+values, prefixes, ciphertext, fingerprints, tokens, raw provider errors and user
+identifiers are never selected, logged or returned.
+
+Three optional environment settings (wired through `docker-compose.prod.yml`
+for backend, celery-worker and celery-beat, the k8s `latexy-config` ConfigMap,
+and both `.env.production.example` / `backend/.env.example`) drive rotation and
+expiry state:
+
+- `CREDENTIAL_ROTATED_AT` — JSON map of allowlisted provider id to ISO-8601
+  timestamp/date when the current credential was set/replaced. Evidence older
+  than this timestamp is ignored for verification.
+- `CREDENTIAL_EXPIRES_AT` — JSON map of allowlisted provider id to ISO-8601
+  expiry timestamp/date.
+- `CREDENTIAL_ROTATION_MAX_AGE_DAYS` — maximum key age in days before rotation
+  is due (default 90).
+
+Malformed or unknown metadata entries are ignored, never echoed, surfaced via
+`invalid_rotation_metadata` / `invalid_expiry_metadata` and an explicit
+`credentials.metadata_invalid` alert. Expired and rotation-due alerts are built
+from rotation metadata independently of a provider's single display status, so
+expired/incomplete and rotation-due/validation-failed states both stay visible.
+
+Validation evidence is intentionally conservative:
+
+- LLM call-attempt telemetry (`llm_call_attempts`) is informational usage
+  evidence over a 30-day window only; BYOK and platform-key calls cannot be
+  separated, and cancellations, timeouts, rate limits or invalid output never
+  mark a platform credential failed or open `credentials.invalid`.
+- Dodo billing webhook events have no recorded mode or signature-failure proof,
+  so they never verify the active-mode credential and handler failures are
+  surfaced only through `billing.webhook_failures`, never `credentials.invalid`.
+- Resend delivery events are per-message outcomes; `email.failed` and other
+  delivery failures are not credential failures. Signed events after rotation
+  can verify the configured webhook secret in active live mode, while the API
+  key itself stays `configured_unverified` absent real validation metadata.
+- OAuth and infrastructure rows stay `configured_unverified` from presence
+  alone. BYOK `rotation_due_keys` measures key set/replacement age
+  (`user_api_keys.created_at`, refreshed on key replacement); `stale_keys`
+  separately counts keys whose last validation is older than the window.
+
 ## Security invariants
 
 - `admin_audit_log` is append-only enforced by a PostgreSQL trigger. Application

@@ -124,10 +124,13 @@ class APIKeyService:
             existing = existing_key.scalars().first()
 
             if existing:
-                # Update existing key
+                # Update existing key. created_at is the key set/replaced
+                # timestamp used for rotation age, so a replacement resets it.
+                updated_at = datetime.now(timezone.utc)
                 existing.encrypted_key = self.encryption.encrypt(api_key)
                 existing.key_name = key_name or existing.key_name
-                existing.last_validated = datetime.now(timezone.utc) if validate_key else None
+                existing.last_validated = updated_at if validate_key else None
+                existing.created_at = updated_at
                 await db.commit()
 
                 # Update provider in service
@@ -141,7 +144,9 @@ class APIKeyService:
                     "validated": validate_key
                 }
             else:
-                # Create new key
+                # Create new key. created_at records when the key material was
+                # set and is refreshed when a key is replaced.
+                created_at = datetime.now(timezone.utc)
                 encrypted_key = self.encryption.encrypt(api_key)
 
                 new_key = UserAPIKey(
@@ -150,7 +155,8 @@ class APIKeyService:
                     encrypted_key=encrypted_key,
                     key_name=key_name or f"{provider.title()} API Key",
                     is_active=True,
-                    last_validated=datetime.now(timezone.utc) if validate_key else None
+                    last_validated=created_at if validate_key else None,
+                    created_at=created_at,
                 )
 
                 db.add(new_key)
