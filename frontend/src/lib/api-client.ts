@@ -942,7 +942,7 @@ export interface AdminOperationsHealthResponse {
 
 export type AdminRateLimitWindow = 'minute' | 'hour'
 
-export type AdminRateLimitStatus = 'ok' | 'unavailable'
+export type AdminRateLimitStatus = 'ok' | 'partial' | 'unavailable'
 
 export interface AdminRateLimitFreshness {
   available: boolean
@@ -1022,6 +1022,12 @@ export interface AdminRateLimitSuppression {
   max_top_clients: number
 }
 
+export interface AdminRateLimitGap {
+  detected: boolean
+  reason: string | null
+  detail?: string | null
+}
+
 export interface AdminRateLimitDashboardResponse {
   generated_at: string
   window: AdminRateLimitWindow
@@ -1033,6 +1039,8 @@ export interface AdminRateLimitDashboardResponse {
   degraded: boolean
   degrade_reason?: string | null
   detail?: string | null
+  partial: boolean
+  gap: AdminRateLimitGap
   freshness: AdminRateLimitFreshness
   totals: AdminRateLimitTotals | null
   by_route: AdminRateLimitRouteRow[]
@@ -1040,7 +1048,7 @@ export interface AdminRateLimitDashboardResponse {
   byok: AdminRateLimitByok
   recent_429: AdminRateLimitRecent429[]
   log_links: AdminRateLimitLogLinks
-  log_link_template: string | null
+  allowed_route_buckets: string[]
   suppression: AdminRateLimitSuppression
   privacy?: Record<string, unknown>
   notes?: string[]
@@ -1060,6 +1068,11 @@ export interface AdminRateLimitReview {
   decision: AdminRateLimitReviewDecision | null
   route_bucket: string | null
   window: AdminRateLimitWindow | null
+  bucket_start: string | null
+  observed: boolean
+  observed_client: boolean
+  observed_route: boolean
+  observation: string | null
   reason: string | null
   request_id: string | null
   advisory_only: boolean
@@ -1082,6 +1095,7 @@ export interface AdminRateLimitReviewInput {
   client_hash: string
   route_bucket: string
   window: AdminRateLimitWindow
+  bucket_start: string
   decision: AdminRateLimitReviewDecision
   reason: string
   confirm: boolean
@@ -12087,23 +12101,29 @@ class ApiClient {
 
   async getAdminRateLimits(
     window: AdminRateLimitWindow = 'minute',
+    options?: { signal?: AbortSignal },
   ): Promise<AdminRateLimitDashboardResponse> {
     const qs = new URLSearchParams({ window })
     return this.request<AdminRateLimitDashboardResponse>(
       `/admin/operations/rate-limits?${qs}`,
+      options?.signal ? { signal: options.signal } : undefined,
     )
   }
 
-  async getAdminRateLimitReviews(params?: {
-    limit?: number
-    offset?: number
-  }): Promise<AdminRateLimitReviewList> {
+  async getAdminRateLimitReviews(
+    params?: {
+      limit?: number
+      offset?: number
+    },
+    options?: { signal?: AbortSignal },
+  ): Promise<AdminRateLimitReviewList> {
     const qs = new URLSearchParams()
     if (params?.limit != null) qs.set('limit', String(params.limit))
     if (params?.offset != null) qs.set('offset', String(params.offset))
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminRateLimitReviewList>(
       `/admin/operations/rate-limits/reviews${suffix}`,
+      options?.signal ? { signal: options.signal } : undefined,
     )
   }
 

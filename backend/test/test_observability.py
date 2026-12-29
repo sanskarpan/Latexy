@@ -3,11 +3,12 @@
 import re
 
 
-async def test_health_echoes_request_id(client):
-    response = await client.get("/health", headers={"X-Request-ID": "req-observability-123"})
+async def test_health_echoes_canonical_uuid_request_id(client):
+    valid_request_id = "11111111-1111-4111-8111-111111111111"
+    response = await client.get("/health", headers={"X-Request-ID": valid_request_id})
 
     assert response.status_code == 200
-    assert response.headers["X-Request-ID"] == "req-observability-123"
+    assert response.headers["X-Request-ID"] == valid_request_id
 
 
 async def test_health_generates_request_id_when_missing(client):
@@ -15,6 +16,16 @@ async def test_health_generates_request_id_when_missing(client):
 
     assert response.status_code == 200
     assert re.fullmatch(r"[0-9a-f-]{36}", response.headers["X-Request-ID"])
+
+
+async def test_health_rejects_arbitrary_client_request_id(client):
+    malicious = "sk-live-secret-token-203.0.113.5"
+    response = await client.get("/health", headers={"X-Request-ID": malicious})
+
+    assert response.status_code == 200
+    assert response.headers["X-Request-ID"] != malicious
+    assert re.fullmatch(r"[0-9a-f-]{36}", response.headers["X-Request-ID"])
+    assert malicious not in response.text
 
 
 async def test_metrics_endpoint_exposes_backend_metrics(client):

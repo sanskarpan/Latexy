@@ -23,6 +23,22 @@ function randomHex(bytes: number): string {
   return Array.from(values, (value) => value.toString(16).padStart(2, '0')).join('')
 }
 
+function createRequestUuid(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID().toLowerCase()
+    }
+  } catch {
+    // Fall through to a manual RFC 4122 UUID when randomUUID is unavailable.
+  }
+  const values = new Uint8Array(16)
+  crypto.getRandomValues(values)
+  values[6] = (values[6] & 0x0f) | 0x40
+  values[8] = (values[8] & 0x3f) | 0x80
+  const hex = Array.from(values, (value) => value.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
 let fallbackTraceId: string | null = null
 
 function getSessionTraceId(): string {
@@ -46,7 +62,7 @@ export function createTraceHeaders(): Record<string, string> {
   if (typeof window === 'undefined') return {}
   const traceId = getSessionTraceId()
   const spanId = randomHex(8)
-  const requestId = `req_${traceId.slice(0, 12)}_${spanId.slice(0, 8)}`
+  const requestId = createRequestUuid()
   return {
     traceparent: `00-${traceId}-${spanId}-01`,
     'X-Request-ID': requestId,

@@ -9,10 +9,18 @@ agents are neither stored nor returned.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database.connection import get_db
@@ -22,6 +30,7 @@ from ..services.admin_audit_service import AdminActor
 from ..services.rate_limit_metrics_service import (
     ALLOWED_ROUTE_BUCKETS,
     RateLimitReviewError,
+    validate_review_reason_text,
 )
 
 router = APIRouter()
@@ -42,6 +51,7 @@ class RateLimitReviewRequest(BaseModel):
     client_hash: ClientHash
     route_bucket: str = Field(min_length=1, max_length=64)
     window: Literal["minute", "hour"]
+    bucket_start: datetime
     decision: Literal["false_positive", "expected"]
     reason: ReviewReason
     confirm: bool
@@ -59,6 +69,18 @@ class RateLimitReviewRequest(BaseModel):
         if value is not True:
             raise ValueError("confirm=true is required for a review decision")
         return value
+
+    @field_validator("reason")
+    @classmethod
+    def _validate_reason(cls, value: str) -> str:
+        return validate_review_reason_text(value)
+
+    @model_validator(mode="after")
+    def _validate_bucket_alignment(self) -> "RateLimitReviewRequest":
+        rate_limit_metrics_service._validate_bucket_start(
+            self.window, self.bucket_start
+        )
+        return self
 
 
 @router.get("/admin/operations/rate-limits")
@@ -97,6 +119,7 @@ async def create_admin_rate_limit_review(
             client_hash=body.client_hash,
             route_bucket=body.route_bucket,
             window=body.window,
+            bucket_start=body.bucket_start,
             decision=body.decision,
             reason=body.reason,
             confirm=body.confirm,
