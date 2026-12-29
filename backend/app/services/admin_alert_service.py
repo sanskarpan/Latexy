@@ -395,7 +395,7 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
         # provider ids and bounded counts.
         from .credential_health_service import credential_alert_signals
 
-        return await credential_alert_signals(db, now=now)
+        return [_signal(**signal) for signal in await credential_alert_signals(db, now=now)]
 
     async def analytics_rollup_freshness() -> dict[str, Any] | None:
         # The daily rollup is read-only optimisation, but a missing/stale

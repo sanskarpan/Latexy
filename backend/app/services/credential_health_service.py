@@ -177,11 +177,17 @@ def _parse_timestamp(raw: Any) -> datetime | None:
         return None
     try:
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        else:
+            parsed = parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
         return None
-    if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
+    # Reject implausible credential metadata dates and values that would
+    # overflow datetime arithmetic later (e.g. year 0001 or 9999).
+    if parsed.year < 1970 or parsed.year > 2100:
+        return None
+    return parsed
 
 
 def _parse_provider_time_map_detail(raw: Any) -> dict[str, Any]:
@@ -289,7 +295,11 @@ def _rotation_metadata(
 ) -> dict[str, Any]:
     rotated_at = rotated_at_map.get(provider)
     expires_at = expires_at_map.get(provider)
-    expired = bool(expires_at is not None and expires_at <= now)
+    try:
+        expired = bool(expires_at is not None and expires_at <= now)
+    except (OverflowError, TypeError, ValueError):
+        expires_at = None
+        expired = False
     if rotated_at is None:
         return {
             "rotated_at": None,
@@ -302,10 +312,23 @@ def _rotation_metadata(
             "expires_at": _iso(expires_at),
             "expired": expired,
         }
-    age_seconds = (now - rotated_at).total_seconds()
-    key_age_days = max(0, int(age_seconds // 86_400))
-    due_at = rotated_at + timedelta(days=max_age_days)
-    rotation_due = now >= due_at
+    try:
+        age_seconds = (now - rotated_at).total_seconds()
+        key_age_days = max(0, int(age_seconds // 86_400))
+        due_at = rotated_at + timedelta(days=max_age_days)
+        rotation_due = now >= due_at
+    except (OverflowError, ValueError):
+        return {
+            "rotated_at": None,
+            "key_age_days": None,
+            "rotation_due_at": None,
+            "rotation_due": False,
+            "rotation_status": "unknown",
+            "rotation_source": "unknown",
+            "max_age_days": max_age_days,
+            "expires_at": None,
+            "expired": False,
+        }
     if expired:
         rotation_status = "expired"
     elif rotation_due:
@@ -638,7 +661,9 @@ async def _email_row(
     rotated_at_map = rotation_detail.get("values") or {}
     expires_at_map = expiry_detail.get("values") or {}
     rotated_at = rotated_at_map.get("resend")
-    webhook_evidence_stmt = select(func.max(event_time)).where(provider_clause)
+    webhook_evidence_stmt = select(func.max(event_time)).where(
+        provider_clause, event_time >= window_start
+    )
     if rotated_at is not None:
         webhook_evidence_stmt = webhook_evidence_stmt.where(event_time > rotated_at)
     last_event_at = (await db.execute(webhook_evidence_stmt)).scalar()
@@ -1277,7 +1302,7 @@ async def credential_alert_signals(
     if (
         settings.normalized_billing_mode == "required"
         and dodo is not None
-        and dodo["status"] in {"missing", "incomplete"}
+        and not dodo["configured"]
     ):
         missing_required.append("dodo")
     resend = by_provider.get("resend")
@@ -1286,14 +1311,14 @@ async def credential_alert_signals(
         settings.EMAIL_ENABLED
         and email_provider == "resend"
         and resend is not None
-        and resend["status"] in {"missing", "incomplete"}
+        and not resend["configured"]
     ):
         missing_required.append("resend")
     openai = by_provider.get("openai")
     if (
         settings.is_production_like()
         and openai is not None
-        and openai["status"] in {"missing", "incomplete"}
+        and not openai["configured"]
     ):
         missing_required.append("openai")
 
