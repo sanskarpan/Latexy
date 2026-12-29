@@ -6,7 +6,11 @@ import { describe, expect, it } from 'vitest'
 import AdminTenantBranding, {
     TenantBrandingReport,
 } from '@/components/admin/AdminTenantBranding'
-import type { AdminTenantBrandingResponse } from '@/lib/api-client'
+import { BrandingCompletionChecklist } from '@/components/admin/BrandingCompletionChecklist'
+import type {
+    AdminTenantBrandingResponse,
+    TenantBrandingSummary,
+} from '@/lib/api-client'
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
@@ -27,37 +31,37 @@ function report(
         suppression: {
             minimum_group_size: 5,
             totals_suppressed: false,
-            suppressed_plan_groups: 1,
+            suppressed_plan_groups: 2,
             rule: 'Plan groups below five active tenants are withheld.',
         },
         totals: {
-            tenants: 9,
+            tenants: 10,
             fields: {
                 logo_url: {
                     complete: 6,
-                    incomplete: 3,
-                    complete_percent: 66.67,
-                    incomplete_percent: 33.33,
+                    incomplete: 4,
+                    complete_percent: 60,
+                    incomplete_percent: 40,
                 },
                 primary_color: {
                     complete: 7,
-                    incomplete: 2,
-                    complete_percent: 77.78,
-                    incomplete_percent: 22.22,
+                    incomplete: 3,
+                    complete_percent: 70,
+                    incomplete_percent: 30,
                 },
                 custom_domain: {
                     complete: 4,
-                    incomplete: 5,
-                    complete_percent: 44.44,
-                    incomplete_percent: 55.56,
+                    incomplete: 6,
+                    complete_percent: 40,
+                    incomplete_percent: 60,
                     configured: 5,
-                    configured_percent: 55.56,
+                    configured_percent: 50,
                     verified: 4,
-                    verified_percent: 44.44,
+                    verified_percent: 40,
                 },
             },
             fully_complete: 3,
-            fully_complete_percent: 33.33,
+            fully_complete_percent: 30,
         },
         plans: [
             {
@@ -92,7 +96,7 @@ function report(
                 fully_complete_percent: 40,
             },
         ],
-        suppressed_plan_groups: 1,
+        suppressed_plan_groups: 2,
         privacy: {
             aggregate_only: true,
             tenant_identifiers_included: false,
@@ -107,6 +111,7 @@ function report(
 describe('admin tenant branding adoption', () => {
     const page = read('../app/admin/page.tsx')
     const componentSource = read('../components/admin/AdminTenantBranding.tsx')
+    const checklistSource = read('../components/admin/BrandingCompletionChecklist.tsx')
     const apiClient = read('../lib/api-client.ts')
     const tenantPage = read('../app/admin/tenant/page.tsx')
 
@@ -152,13 +157,16 @@ describe('admin tenant branding adoption', () => {
         expect(html).toContain('Custom domain')
         expect(html).toContain('Configured')
         expect(html).toContain('Verified')
-        expect(html).toContain('44.4%')
+        expect(html).toContain('40.0%')
         expect(html).toContain('agency')
-        expect(html).toContain('66.7%')
+        expect(html).toContain('60.0%')
+        expect(html).toContain('70.0%')
         expect(html).toContain('Custom domain is configured and DNS ownership is verified.')
-        expect(html).toContain('1 plan group suppressed')
+        expect(html).toContain('2 plan groups withheld for privacy')
+        expect(html).toContain('minimum group size 5')
         expect(html).toContain('tenant ids, names, emails, slugs, logo URLs and custom domains')
         expect(html).toContain('never returned')
+        expect(html).toContain('Last updated follows tenant creation or an actual logo')
     })
 
     it('withholds overall totals and plan rows below the five-tenant floor', () => {
@@ -176,15 +184,17 @@ describe('admin tenant branding adoption', () => {
             }),
         )
         expect(html).toContain('Overall totals are withheld because fewer than 5 active')
-        expect(html).toContain('No plan group has reached five active tenants yet.')
-        expect(html).toContain('2 plan groups suppressed')
+        expect(html).toContain('No plan groups are visible under the current suppression rules.')
+        expect(html).toContain('2 plan groups withheld for privacy')
         expect(html).not.toContain('Active tenants')
     })
 
-    it('documents five-tenant suppression and never renders tenant-identifying fields', () => {
+    it('documents suppression neutrally and never renders tenant-identifying fields', () => {
         expect(componentSource).toContain('minimum_group_size')
         expect(componentSource).toContain('suppressed_plan_groups')
-        expect(componentSource).toContain('five active tenants')
+        expect(componentSource).toContain('withheld for privacy')
+        expect(componentSource).toContain('complementary')
+        expect(componentSource).not.toContain('suppressed (&lt;')
         for (const forbidden of [
             'tenant_name',
             'tenant_id',
@@ -198,18 +208,57 @@ describe('admin tenant branding adoption', () => {
         }
     })
 
-    it('shows the tenant-admin completion checklist with definitions and timestamps', () => {
-        expect(tenantPage).toContain('Branding completion')
-        expect(tenantPage).toContain('BrandingCompletionChecklist')
-        expect(tenantPage).toContain('selected.branding')
-        expect(tenantPage).toContain('Completed:')
-        expect(tenantPage).toContain('Missing:')
-        expect(tenantPage).toContain('Last updated:')
-        expect(tenantPage).toContain('branding.definitions')
-        expect(tenantPage).toContain('branding.completion_percent')
-        expect(tenantPage).toContain('Configured, not verified')
+    it('moves the tenant checklist out of the Next.js page module', () => {
+        expect(tenantPage).toContain(
+            "import { BrandingCompletionChecklist } from '@/components/admin/BrandingCompletionChecklist'",
+        )
+        expect(tenantPage).toContain('<BrandingCompletionChecklist branding={selected.branding} />')
         expect(tenantPage).toContain('info.branding')
+        expect(tenantPage).not.toMatch(/^export\s+(?!default)/m)
+        expect(tenantPage).not.toContain("'use client'\n\nexport function BrandingCompletionChecklist")
+        expect(checklistSource).toContain('Branding completion')
+        expect(checklistSource).toContain('Completed:')
+        expect(checklistSource).toContain('Missing:')
+        expect(checklistSource).toContain('Last updated:')
+        expect(checklistSource).toContain('branding.definitions')
+        expect(checklistSource).toContain('branding.completion_percent')
+        expect(checklistSource).toContain('Configured, not verified')
+        expect(checklistSource).toContain('branding.notes')
         expect(apiClient).toContain('TenantResponse')
         expect(apiClient).toContain('branding?: TenantBrandingSummary | null')
+    })
+
+    it('renders the tenant-admin completion checklist with definitions and timestamps', () => {
+        const branding: TenantBrandingSummary = {
+            definitions,
+            fields: {
+                logo_url: { complete: true, configured: true },
+                primary_color: { complete: true, configured: true },
+                custom_domain: { complete: false, configured: true, verified: false },
+            },
+            completed_fields: ['logo_url', 'primary_color'],
+            missing_fields: ['custom_domain'],
+            completed_count: 2,
+            total_fields: 3,
+            completion_percent: 66.67,
+            fully_complete: false,
+            last_updated: '2026-12-30T00:00:00Z',
+            notes: [
+                'last_updated records tenant creation or an actual logo, color or domain change.',
+            ],
+            generated_at: '2026-12-30T00:00:00Z',
+        }
+        const html = renderToStaticMarkup(
+            createElement(BrandingCompletionChecklist, { branding }),
+        )
+        expect(html).toContain('Branding completion')
+        expect(html).toContain('67% complete')
+        expect(html).toContain('2 of 3 fields complete')
+        expect(html).toContain('Configured, not verified')
+        expect(html).toContain('Completed: </span>Logo, Primary color')
+        expect(html).toContain('Missing: </span>Custom domain')
+        expect(html).toContain('Last updated: ')
+        expect(html).toContain('last_updated records tenant creation')
+        expect(renderToStaticMarkup(createElement(BrandingCompletionChecklist, {}))).toBe('')
     })
 })

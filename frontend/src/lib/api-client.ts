@@ -6692,6 +6692,7 @@ export interface TenantBrandingSummary {
   completion_percent: number
   fully_complete: boolean
   last_updated: string | null
+  notes?: string[]
   generated_at: string
 }
 

@@ -20,11 +20,18 @@ from httpx import AsyncClient
 from sqlalchemy import DateTime, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.tenant_routes import TenantUpdate, update_tenant, verify_domain
+from app.api.tenant_routes import (
+    TenantCreate,
+    TenantUpdate,
+    create_tenant,
+    update_tenant,
+    verify_domain,
+)
 from app.database.models import Tenant
 from app.services.tenant_branding_service import (
     BRANDING_DEFINITIONS,
     BRANDING_FIELDS,
+    BRANDING_NOTES,
     MIN_GROUP_SIZE,
     branding_adoption_report,
     branding_summary,
@@ -118,6 +125,8 @@ def test_checklist_definitions_and_empty_tenant():
     assert summary["completion_percent"] == 0.0
     assert summary["fully_complete"] is False
     assert summary["last_updated"] is None
+    assert summary["notes"] == list(BRANDING_NOTES)
+    assert "name-only" in summary["notes"][0]
     assert summary["generated_at"] == now.isoformat()
     assert summary["fields"]["custom_domain"] == {
         "complete": False,
@@ -224,8 +233,56 @@ def _route_db() -> AsyncMock:
     return db
 
 
-async def test_update_tenant_sets_branding_timestamp_only_on_branding_patch():
-    tenant = _route_tenant()
+async def test_create_tenant_sets_initial_branding_timestamp():
+    owner_id = str(uuid.uuid4())
+    db = AsyncMock(spec=AsyncSession)
+    provisioner = MagicMock()
+    provisioner.one_or_none.return_value = SimpleNamespace(
+        role="admin", subscription_plan="pro"
+    )
+    owned_count = MagicMock()
+    owned_count.scalar.return_value = 0
+    existing_slug = MagicMock()
+    existing_slug.scalar_one_or_none.return_value = None
+    db.execute = AsyncMock(side_effect=[provisioner, owned_count, existing_slug])
+    added: list[object] = []
+    db.add = MagicMock(side_effect=added.append)
+
+    async def assign_id():
+        tenant = next(obj for obj in added if isinstance(obj, Tenant))
+        tenant.id = str(uuid.uuid4())
+
+    db.flush = AsyncMock(side_effect=assign_id)
+
+    async def refresh_tenant(tenant):
+        tenant.id = tenant.id or str(uuid.uuid4())
+        tenant.created_at = datetime.now(timezone.utc)
+        tenant.active = True
+        tenant.max_members = 50
+        tenant.plan_id = "agency"
+
+    db.refresh = AsyncMock(side_effect=refresh_tenant)
+    before = datetime.now(timezone.utc)
+    with patch("app.api.tenant_routes.invalidate_tenant_cache", new=AsyncMock()):
+        response = await create_tenant(
+            body=TenantCreate(
+                name="Created Branding Tenant",
+                slug="test-branding-created",
+            ),
+            db=db,
+            user_id=owner_id,
+        )
+    tenant = next(obj for obj in added if isinstance(obj, Tenant))
+    assert isinstance(tenant.branding_updated_at, datetime)
+    assert tenant.branding_updated_at >= before
+    assert response.branding.last_updated == tenant.branding_updated_at.isoformat()
+    assert response.branding.completed_fields == []
+    assert response.branding.notes == list(BRANDING_NOTES)
+
+
+async def test_update_tenant_sets_branding_timestamp_only_on_branding_change():
+    original = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    tenant = _route_tenant(branding_updated_at=original)
     db = _route_db()
     with (
         patch(
@@ -234,6 +291,25 @@ async def test_update_tenant_sets_branding_timestamp_only_on_branding_patch():
         ),
         patch("app.api.tenant_routes.invalidate_tenant_cache", new=AsyncMock()),
     ):
+        renamed = await update_tenant(
+            tenant_id=tenant.id,
+            body=TenantUpdate(name="Renamed Only"),
+            db=db,
+            user_id=tenant.owner_id,
+        )
+        assert renamed.name == "Renamed Only"
+        assert tenant.branding_updated_at == original
+        assert renamed.branding.last_updated == original.isoformat()
+
+        noop = await update_tenant(
+            tenant_id=tenant.id,
+            body=TenantUpdate(logo_url=None, primary_color=None, custom_domain=None),
+            db=db,
+            user_id=tenant.owner_id,
+        )
+        assert tenant.branding_updated_at == original
+        assert noop.branding.last_updated == original.isoformat()
+
         saved = await update_tenant(
             tenant_id=tenant.id,
             body=TenantUpdate(
@@ -245,9 +321,33 @@ async def test_update_tenant_sets_branding_timestamp_only_on_branding_patch():
         )
         first_stamp = tenant.branding_updated_at
         assert isinstance(first_stamp, datetime)
+        assert first_stamp > original
         assert saved.branding.completed_fields == ["logo_url", "primary_color"]
         assert saved.branding.missing_fields == ["custom_domain"]
         assert saved.branding.last_updated == first_stamp.isoformat()
+
+        # Re-saving identical branding values or PATCHing only the name/active
+        # flag must not rewrite the completion timestamp.
+        resaved = await update_tenant(
+            tenant_id=tenant.id,
+            body=TenantUpdate(
+                logo_url="https://cdn.example.com/logo.png",
+                primary_color="#112233",
+            ),
+            db=db,
+            user_id=tenant.owner_id,
+        )
+        assert tenant.branding_updated_at == first_stamp
+        assert resaved.branding.last_updated == first_stamp.isoformat()
+
+        renamed_again = await update_tenant(
+            tenant_id=tenant.id,
+            body=TenantUpdate(name="Renamed Again"),
+            db=db,
+            user_id=tenant.owner_id,
+        )
+        assert renamed_again.name == "Renamed Again"
+        assert tenant.branding_updated_at == first_stamp
 
         deactivated = await update_tenant(
             tenant_id=tenant.id,
@@ -255,9 +355,21 @@ async def test_update_tenant_sets_branding_timestamp_only_on_branding_patch():
             db=db,
             user_id=tenant.owner_id,
         )
-    assert tenant.branding_updated_at == first_stamp
-    assert deactivated.active is False
-    assert deactivated.branding.last_updated == first_stamp.isoformat()
+        assert tenant.branding_updated_at == first_stamp
+        assert deactivated.active is False
+        assert deactivated.branding.last_updated == first_stamp.isoformat()
+
+        # An actual branding value change still advances the timestamp.
+        tenant.branding_updated_at = original
+        recolored = await update_tenant(
+            tenant_id=tenant.id,
+            body=TenantUpdate(primary_color="#445566"),
+            db=db,
+            user_id=tenant.owner_id,
+        )
+        assert tenant.branding_updated_at > original
+        assert recolored.branding.last_updated == tenant.branding_updated_at.isoformat()
+        assert recolored.primary_color == "#445566"
 
 
 async def test_verify_domain_response_includes_updated_branding_checklist():
@@ -347,12 +459,15 @@ async def test_aggregate_by_field_and_plan_suppresses_small_plan_groups():
         ("plan_small", None, "#222222", None, None),
         ("plan_small", None, None, None, None),
         ("plan_small", None, None, None, None),
+        # plan_tiny: 1 tenant keeps the combined hidden population at 5 so
+        # complementary suppression does not need to hide plan_big.
+        ("plan_tiny", None, None, None, None),
     ]
     report = await branding_adoption_report(
         _FakeDb(rows), now=datetime(2026, 1, 1, tzinfo=timezone.utc)
     )
     assert report["suppressed"] is False
-    assert report["suppressed_plan_groups"] == 1
+    assert report["suppressed_plan_groups"] == 2
     assert [plan["plan_id"] for plan in report["plans"]] == ["plan_big"]
 
     plan = report["plans"][0]
@@ -371,18 +486,85 @@ async def test_aggregate_by_field_and_plan_suppresses_small_plan_groups():
     assert plan["fully_complete_percent"] == 40.0
 
     totals = report["totals"]
-    assert totals["tenants"] == 9
+    assert totals["tenants"] == 10
     assert totals["fields"]["logo_url"]["complete"] == 4
+    assert totals["fields"]["primary_color"]["complete"] == 6
     assert totals["fields"]["custom_domain"]["complete"] == 2
 
     serialized = json.dumps(report)
     assert "plan_small" not in serialized
+    assert "plan_tiny" not in serialized
     for secret in (
         "SECRET_LOGO_1.example",
         "SECRET_DOMAIN_1.example.edu",
         "unverified.example.edu",
     ):
         assert secret not in serialized
+
+
+async def test_aggregate_complementary_suppression_hides_smallest_visible_group():
+    # One visible plan (5) plus suppressed plans totaling 4 would let a caller
+    # subtract the visible row from totals to recover the suppressed population.
+    # The visible group must be withheld too, leaving a hidden remainder >= 5.
+    rows = []
+    for index in range(5):
+        rows.append(("plan_visible", "https://SECRET_VISIBLE.example/a.png", "#111111", None, None))
+    for index in range(4):
+        rows.append(("plan_small", None, "#222222" if index == 0 else None, None, None))
+    report = await branding_adoption_report(
+        _FakeDb(rows), now=datetime(2026, 1, 1, tzinfo=timezone.utc)
+    )
+    assert report["suppressed"] is False
+    assert report["plans"] == []
+    assert report["suppressed_plan_groups"] == 2
+    assert report["suppression"]["suppressed_plan_groups"] == 2
+    assert report["totals"] is not None
+    assert report["totals"]["tenants"] == 9
+    serialized = json.dumps(report)
+    assert "plan_visible" not in serialized
+    assert "plan_small" not in serialized
+    assert "SECRET_VISIBLE.example" not in serialized
+    assert "additional smallest visible plan groups" in report["suppression"]["rule"]
+
+
+async def test_aggregate_complementary_suppression_picks_smallest_visible_group():
+    rows = []
+    for _ in range(7):
+        rows.append(("plan_large", None, None, None, None))
+    for _ in range(5):
+        rows.append(("plan_medium", None, None, None, None))
+    for _ in range(4):
+        rows.append(("plan_small", None, None, None, None))
+    report = await branding_adoption_report(
+        _FakeDb(rows), now=datetime(2026, 1, 1, tzinfo=timezone.utc)
+    )
+    # Hidden population 4 < 5: hide the smallest visible group (plan_medium,
+    # 5 tenants) rather than plan_large (7 tenants), leaving remainder 9 >= 5.
+    assert [plan["plan_id"] for plan in report["plans"]] == ["plan_large"]
+    assert report["suppressed_plan_groups"] == 2
+    assert report["totals"]["tenants"] == 16
+    assert report["totals"]["tenants"] - sum(plan["tenants"] for plan in report["plans"]) == 9
+
+
+async def test_aggregate_multiple_suppressed_plans_totaling_five_may_keep_totals():
+    rows = []
+    for _ in range(5):
+        rows.append(("plan_one", None, None, None, None))
+    for _ in range(5):
+        rows.append(("plan_two", None, None, None, None))
+    for _ in range(3):
+        rows.append(("plan_suppressed_a", None, None, None, None))
+    for _ in range(2):
+        rows.append(("plan_suppressed_b", None, None, None, None))
+    report = await branding_adoption_report(
+        _FakeDb(rows), now=datetime(2026, 1, 1, tzinfo=timezone.utc)
+    )
+    assert [plan["plan_id"] for plan in report["plans"]] == ["plan_one", "plan_two"]
+    assert report["suppressed_plan_groups"] == 2
+    assert report["totals"]["tenants"] == 15
+    serialized = json.dumps(report)
+    assert "plan_suppressed_a" not in serialized
+    assert "plan_suppressed_b" not in serialized
 
 
 async def test_aggregate_internal_filter_parameter_is_applied():
@@ -592,6 +774,22 @@ async def test_tenant_checklist_and_aggregate_update_after_saves(
         )
         assert stamp_row.scalar_one() is not None
 
+        # Refetching the tenant list reflects the saved checklist immediately.
+        refreshed = await client.get("/tenants/my", headers=owner_headers)
+        assert refreshed.status_code == 200, refreshed.text
+        refreshed_tenant = next(
+            item for item in refreshed.json() if item["id"] == tenant_ids[0]
+        )
+        assert refreshed_tenant["branding"]["completed_fields"] == [
+            "logo_url",
+            "primary_color",
+        ]
+        assert refreshed_tenant["branding"]["completion_percent"] == 66.67
+        assert (
+            refreshed_tenant["branding"]["last_updated"]
+            == first_update.branding.last_updated
+        )
+
         after_branding = await client.get(
             "/admin/tenants/branding", headers=admin_headers
         )
@@ -649,6 +847,28 @@ async def test_tenant_checklist_and_aggregate_update_after_saves(
         assert verified["branding"]["fully_complete"] is True
         assert verified["branding"]["completion_percent"] == 100.0
         assert verified["branding"]["last_updated"] is not None
+
+        # Refetching the tenant list reflects the verified domain checklist.
+        refreshed_after_verify = await client.get(
+            "/tenants/my", headers=owner_headers
+        )
+        assert refreshed_after_verify.status_code == 200
+        verified_tenant = next(
+            item
+            for item in refreshed_after_verify.json()
+            if item["id"] == tenant_ids[1]
+        )
+        assert verified_tenant["branding"]["fully_complete"] is True
+        assert verified_tenant["branding"]["completed_fields"] == [
+            "logo_url",
+            "primary_color",
+            "custom_domain",
+        ]
+        assert verified_tenant["branding"]["fields"]["custom_domain"]["verified"] is True
+        assert (
+            verified_tenant["branding"]["last_updated"]
+            == verified["branding"]["last_updated"]
+        )
 
         after_verify = await client.get(
             "/admin/tenants/branding", headers=admin_headers

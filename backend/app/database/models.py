@@ -3511,8 +3511,9 @@ class Tenant(Base):
     max_members: Mapped[int] = mapped_column(Integer, nullable=False, server_default="50")
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-    # Last time branding-affecting fields (name/logo/color/domain) were saved.
-    # Null means no save has been recorded (e.g. rows that predate migration 0114).
+    # Tenant creation time or the last actual change to logo_url, primary_color
+    # or custom_domain (not name/active/no-op patches). Null means no such
+    # branding update has been recorded (e.g. rows that predate migration 0114).
     branding_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Relationships

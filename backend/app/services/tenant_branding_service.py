@@ -12,8 +12,11 @@ definition below:
 
 The platform report is aggregate-only. The query selects only the plan id and
 the three completion predicates; tenant ids, names, owner emails, slugs, logo
-URLs and custom domains never enter the response. Groups (and the overall
-totals) below five active tenants are suppressed.
+URLs and custom domains never enter the response. Groups below five active
+tenants are suppressed, and if the combined suppressed population would be
+below five, additional smallest visible plan groups are withheld so totals
+cannot be subtracted to recover a suppressed group. Overall totals are withheld
+whenever fewer than five active tenants exist.
 """
 
 from __future__ import annotations
@@ -39,6 +42,12 @@ BRANDING_DEFINITIONS: dict[str, str] = {
         "(domain_verified_at is recorded)."
     ),
 }
+BRANDING_NOTES: tuple[str, ...] = (
+    "last_updated records tenant creation, the most recent actual change to "
+    "logo_url, primary_color or custom_domain, or a custom-domain verification "
+    "status change; name-only, identical-value and active-only updates do not "
+    "change it.",
+)
 
 
 def _clean_text(value: Any) -> str:
@@ -109,6 +118,7 @@ def branding_summary(tenant: Any, *, now: datetime | None = None) -> dict[str, A
         ),
         "fully_complete": len(completed_fields) == TOTAL_FIELDS,
         "last_updated": _iso(getattr(tenant, "branding_updated_at", None)),
+        "notes": list(BRANDING_NOTES),
         "generated_at": generated_at.isoformat(),
     }
 
@@ -228,22 +238,40 @@ async def branding_adoption_report(
     total_tenants = overall["tenants"]
     suppressed_overall = total_tenants < MIN_GROUP_SIZE
     plans: list[dict[str, Any]] = []
-    suppressed_plan_groups = 0
-    for plan_key in sorted(by_plan):
-        stats = by_plan[plan_key]
-        if stats["tenants"] < MIN_GROUP_SIZE:
-            suppressed_plan_groups += 1
-            continue
-        if suppressed_overall:
-            continue
+    visible_keys: list[str] = []
+    hidden_tenant_count = 0
+    if suppressed_overall:
+        hidden_tenant_count = total_tenants
+    else:
+        for plan_key in sorted(by_plan):
+            stats = by_plan[plan_key]
+            if stats["tenants"] < MIN_GROUP_SIZE:
+                hidden_tenant_count += stats["tenants"]
+            else:
+                visible_keys.append(plan_key)
+
+        # Complementary suppression: totals include every plan group, so a
+        # combined hidden population of 1..4 could be derived by subtracting the
+        # visible rows. Withhold the smallest visible groups until the hidden
+        # remainder reaches the minimum group size (or no visible row remains).
+        while 0 < hidden_tenant_count < MIN_GROUP_SIZE and visible_keys:
+            smallest = min(
+                visible_keys,
+                key=lambda key: (by_plan[key]["tenants"], key),
+            )
+            visible_keys.remove(smallest)
+            hidden_tenant_count += by_plan[smallest]["tenants"]
+
+    for plan_key in visible_keys:
         plans.append(
             {
                 "plan_id": plan_key,
                 "suppressed": False,
-                **_bucket(stats),
+                **_bucket(by_plan[plan_key]),
             }
         )
 
+    suppressed_plan_groups = len(by_plan) - len(plans)
     if suppressed_overall:
         totals = None
     else:
@@ -260,7 +288,10 @@ async def branding_adoption_report(
             "suppressed_plan_groups": suppressed_plan_groups,
             "rule": (
                 f"Plan groups with fewer than {MIN_GROUP_SIZE} active tenants are "
-                "withheld; overall totals are withheld when fewer than "
+                "withheld. If the combined withheld population is below "
+                f"{MIN_GROUP_SIZE}, additional smallest visible plan groups are "
+                f"withheld until the hidden remainder reaches {MIN_GROUP_SIZE}. "
+                "Overall totals are withheld when fewer than "
                 f"{MIN_GROUP_SIZE} active tenants exist."
             ),
         },
@@ -286,6 +317,11 @@ async def branding_adoption_report(
             "Custom domain completion requires both a configured hostname and a "
             "recorded DNS verification timestamp.",
             "Only active tenants owned by non-internal accounts are counted by default.",
+            "Plan groups may be withheld for minimum group size or complementary "
+            "suppression so totals cannot reveal a withheld group.",
+            "Last updated records tenant creation or the most recent actual change "
+            "to logo URL, primary color, or custom domain; name-only and no-op "
+            "saves do not change it.",
             "The report reads the tenants table on each request, so saves are "
             "reflected immediately.",
         ],

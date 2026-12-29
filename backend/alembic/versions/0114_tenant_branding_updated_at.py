@@ -2,9 +2,10 @@
 
 The tenant branding completion checklist exposes a ``last_updated`` value, but
 ``tenants`` only recorded creation time. Add a nullable timestamp that is set
-whenever branding-affecting fields are created or updated. Existing rows stay
-NULL: no timestamp is fabricated for branding that was never recorded through
-the API.
+when a tenant is created or when logo_url, primary_color or custom_domain
+actually changes through the API (not for name-only, identical-value or
+active-only patches). Existing rows stay NULL: no timestamp is fabricated for
+branding that was never recorded through the API.
 """
 
 from __future__ import annotations

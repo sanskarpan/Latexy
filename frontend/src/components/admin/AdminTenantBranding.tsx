@@ -89,7 +89,7 @@ function PlanTable({ plans }: { plans: AdminTenantBrandingResponse['plans'] }) {
     if (!plans.length) {
         return (
             <div className="rounded-[var(--radius-md)] border border-dashed border-line px-4 py-8 text-center text-xs text-fg-3">
-                No plan group has reached five active tenants yet.
+                No plan groups are visible under the current suppression rules.
             </div>
         )
     }
@@ -184,7 +184,8 @@ export function TenantBrandingReport({
                     {data.suppressed && (
                         <div className="rounded-[var(--radius-md)] border border-line bg-surface-2/40 px-4 py-3 text-xs text-fg-2">
                             Overall totals are withheld because fewer than {data.minimum_group_size} active
-                            tenants match this report. Groups below {data.minimum_group_size} tenants are suppressed.
+                            tenants match this report. Small plan groups are withheld, and additional groups may
+                            be withheld for complementary suppression so totals cannot be used to recover them.
                         </div>
                     )}
 
@@ -223,7 +224,8 @@ export function TenantBrandingReport({
                             </h3>
                             <span className="text-[11px] text-fg-3">
                                 {formatNumber(data.suppressed_plan_groups)} plan group
-                                {data.suppressed_plan_groups === 1 ? '' : 's'} suppressed (&lt;{data.minimum_group_size} tenants)
+                                {data.suppressed_plan_groups === 1 ? '' : 's'} withheld for privacy
+                                (minimum group size {data.minimum_group_size})
                             </span>
                         </div>
                         <PlanTable plans={data.plans} />
@@ -241,6 +243,7 @@ export function TenantBrandingReport({
                     <p className="text-[11px] leading-relaxed text-fg-3">
                         Aggregate only: tenant ids, names, emails, slugs, logo URLs and custom domains
                         are never returned by this report. Counts update as tenants save branding.
+                        Last updated follows tenant creation or an actual logo, color or domain change.
                     </p>
                 </div>
             )}

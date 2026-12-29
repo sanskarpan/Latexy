@@ -191,6 +191,7 @@ class TenantBrandingSummary(BaseModel):
     completion_percent: float
     fully_complete: bool
     last_updated: Optional[str]
+    notes: List[str] = Field(default_factory=list)
     generated_at: str
 
 
@@ -806,11 +807,22 @@ async def update_tenant(
                 event_type=EVENT_REMOVED,
             )
 
+    previous_branding = {
+        "logo_url": tenant.logo_url,
+        "primary_color": tenant.primary_color,
+        "custom_domain": tenant.custom_domain,
+    }
+
     for field, value in update_data.items():
         setattr(tenant, field, value)
 
-    # Branding saves record a checklist timestamp; active-only patches do not.
-    if {"name", "logo_url", "primary_color", "custom_domain"} & update_data.keys():
+    # Branding completion tracks logo, color and domain. Record a checklist
+    # timestamp only when one of those values actually changes; name-only,
+    # identical-value, active-only and unrelated patches leave it untouched.
+    if any(
+        field in update_data and getattr(tenant, field) != previous_branding[field]
+        for field in ("logo_url", "primary_color", "custom_domain")
+    ):
         tenant.branding_updated_at = datetime.now(timezone.utc)
 
     try:
