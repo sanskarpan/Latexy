@@ -269,6 +269,7 @@ from .admin_path_analysis_routes import router as admin_path_analysis_router
 from .admin_pdf_accessibility_routes import router as admin_pdf_accessibility_router
 from .admin_plan_health_routes import router as admin_plan_health_router
 from .admin_privacy_breakdown_routes import router as admin_privacy_breakdown_router
+from .admin_rate_limit_routes import router as admin_rate_limit_router
 from .admin_referral_analytics_routes import router as admin_referral_analytics_router
 from .admin_release_routes import router as admin_release_router
 from .admin_retention_routes import router as admin_retention_router
@@ -350,6 +351,7 @@ router.include_router(admin_export_router)
 router.include_router(admin_trial_health_router)
 router.include_router(admin_view_as_router)
 router.include_router(admin_referral_analytics_router)
+router.include_router(admin_rate_limit_router)
 router.include_router(admin_release_router)
 
 # Signed deploy-event ingestion hook. Like provider webhooks this is outside

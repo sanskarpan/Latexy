@@ -434,6 +434,11 @@ PASSTHROUGH_ENDPOINTS: dict[str, frozenset[str]] = {
     "admin_privacy_breakdown_routes": frozenset({
         "get_admin_privacy_breakdowns",
     }),
+    "admin_rate_limit_routes": frozenset({
+        "get_admin_rate_limits",
+        "list_admin_rate_limit_reviews",
+        "create_admin_rate_limit_review",
+    }),
     "telemetry_routes": frozenset({
         "ingest_frontend_telemetry",
     }),
