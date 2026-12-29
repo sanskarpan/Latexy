@@ -658,7 +658,12 @@ class TestLocalizationCapture:
         assert all(row.is_test_event is True for row in rows)
 
         admin_headers = await localization_seed.admin_headers()
-        default = await _report(client, admin_headers)
+        today = datetime.now(timezone.utc).date()
+        current_range = {
+            "start_date": (today - timedelta(days=6)).isoformat(),
+            "end_date": today.isoformat(),
+        }
+        default = await _report(client, admin_headers, current_range)
         pa = next(row for row in default["by_locale"] if row["locale"] == "pa")
         assert pa["missing_keys"] == 0
         assert not [
@@ -668,7 +673,7 @@ class TestLocalizationCapture:
         included = await _report(
             client,
             admin_headers,
-            {**RANGE, "include_internal": "true"},
+            {**current_range, "include_internal": "true"},
         )
         pa_included = next(
             row for row in included["by_locale"] if row["locale"] == "pa"
@@ -1123,6 +1128,7 @@ class TestLocalizationReport:
             {"end_date": "9999-12-31"},
             {"start_date": "0001-01-01", "end_date": "9999-12-31"},
             {"start_date": "0001-01-01"},
+            {"end_date": "0001-01-01"},
             {"start_date": "9999-12-31", "end_date": "9999-12-31"},
         ):
             response = await client.get(REPORT, params=params, headers=headers)
