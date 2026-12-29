@@ -41,6 +41,8 @@ describe('admin control room surfaces', () => {
     expect(apiClient).toContain("'count' | 'currency' | 'percent'")
     expect(page).toContain("new URLSearchParams(window.location.search).get('tab')")
     expect(page).toContain('id="admin-job-queue"')
+    expect(page).toContain('Load job queue')
+    expect(page).toContain('setQueueLoaded(true)')
   })
 
   it('wires the attention queue and operations health with independent failure states', () => {
