@@ -322,7 +322,10 @@ def _resolve_period(
     if start_date is not None:
         start_at = datetime.combine(start_date, time.min, tzinfo=timezone.utc)
     else:
-        start_at = end_at - timedelta(days=max(1, min(int(days), MAX_RANGE_DAYS)))
+        try:
+            start_at = end_at - timedelta(days=max(1, min(int(days), MAX_RANGE_DAYS)))
+        except OverflowError as exc:
+            raise ValueError("start_date is outside the supported range") from exc
     if start_at >= end_at:
         raise ValueError("start_date must be before end_date")
     if end_at - start_at > timedelta(days=MAX_RANGE_DAYS):
@@ -906,7 +909,7 @@ class LocalizationAnalyticsService:
             "Locale is the explicit UI language choice only; no language is "
             "inferred from content, name, email, location, or document language.",
             "Only aggregate counts leave this endpoint. No account id, anonymous "
-            "id, event id, translated text, interpolation value, message text, "
+            "id, retry key, translated text, interpolation value, message text, "
             "IP address, user-agent string, or document content is stored or returned.",
             "Ingestion requires a current first-party analytics grant; a denial or "
             "withdrawal stops new localization capture immediately.",
@@ -917,8 +920,8 @@ class LocalizationAnalyticsService:
             f"below {MIN_COHORT_SIZE} active users hides that locale's counts and "
             f"drops its error/switch breakdown rows. Complementary suppression hides "
             f"a parent total whenever a child row is hidden.",
-            "Active users are distinct user ids or anonymous device_fingerprint "
-            "values; rows with neither identifier still count as events but are "
+            "Active users are distinct signed-in accounts or anonymous device "
+            "identifiers; rows with neither identifier still count as events but are "
             "never counted as active users.",
             "Switch intensity is reported as switches per 100 active users "
             "(`switches_per_100_active_users`): locale_switch events targeting the "
@@ -929,7 +932,7 @@ class LocalizationAnalyticsService:
             f"When more than {MAX_EVENT_ROWS:,} tracked events fall in the period, "
             "the newest rows are kept and older rows are omitted "
             "(truncated_events=true).",
-            "Retry event_id deduplication is bounded to the most recent "
+            "Retry-key deduplication is bounded to the most recent "
             f"{EVENT_ID_DEDUPE_WINDOW.days} days so the JSONB lookup can use the "
             "created_at index; concurrent retries are serialized by an advisory lock.",
             "Reconciliation: active users, page views and feature events are read "
@@ -962,7 +965,7 @@ class LocalizationAnalyticsService:
             "truncated_events": truncated_events,
             "definitions": {
                 "active_users": (
-                    "Distinct signed-in account or anonymous device_fingerprint with "
+                    "Distinct signed-in account or anonymous device identifier with "
                     "at least one page_view or feature_usage row carrying an allowed "
                     "ui_locale enum in the period. Rows with neither identifier are "
                     "excluded from active users."
