@@ -14,6 +14,11 @@ from ..core.config import settings
 from ..core.errors import error_body
 from ..core.logging import get_logger
 from ..core.redis import redis_manager
+from ..services.rate_limit_metrics_service import (
+    BYOK_LIMITS,
+    record_outcome,
+    route_bucket_for_path,
+)
 
 logger = get_logger(__name__)
 
@@ -261,6 +266,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # Get client identifier (IP address or user ID)
         client_id = self.get_client_id(request)
         ip_id = client_ip_id(request)
+        metric_route = route_bucket_for_path(request.url.path)
+        request_id = getattr(request.state, "request_id", None)
 
         # Check rate limits. A token-based bucket alone is bypassable by sending
         # a fresh random Bearer value per request, so authenticated calls also
@@ -280,9 +287,24 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 if ip_budget["remaining"] < budget["remaining"]:
                     budget = ip_budget
         except HTTPException as e:
+            # Telemetry is best-effort and must never change the 429 contract.
+            await record_outcome(
+                client_id=client_id,
+                route_bucket=metric_route,
+                outcome="blocked",
+                category="http",
+                request_id=request_id,
+            )
             return _rate_limit_response(request, e)
 
         response = await call_next(request)
+        await record_outcome(
+            client_id=client_id,
+            route_bucket=metric_route,
+            outcome="allowed",
+            category="http",
+            request_id=request_id,
+        )
         if budget["limit"] > 0:
             # Endpoint-specific budgets (for example the developer daily
             # allowance) are more precise than this generic request limiter.
@@ -410,9 +432,7 @@ class APIKeyRateLimitMiddleware(BaseHTTPMiddleware):
     def __init__(self, app):
         super().__init__(app)
         self.byok_limits = {
-            "validate": {"calls": 10, "window": 300},  # 10 validations per 5 minutes
-            "add_key": {"calls": 5, "window": 3600},   # 5 key additions per hour
-            "delete_key": {"calls": 10, "window": 3600} # 10 deletions per hour
+            operation: dict(limit) for operation, limit in BYOK_LIMITS.items()
         }
 
     async def dispatch(self, request: Request, call_next):
@@ -429,13 +449,31 @@ class APIKeyRateLimitMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         client_id = self.get_client_id(request)
+        metric_route = route_bucket_for_path(
+            request.url.path, category="byok", operation=operation
+        )
+        request_id = getattr(request.state, "request_id", None)
 
         try:
             budget = await self.check_operation_limit(client_id, operation)
         except HTTPException as e:
+            await record_outcome(
+                client_id=client_id,
+                route_bucket=metric_route,
+                outcome="blocked",
+                category="byok",
+                request_id=request_id,
+            )
             return _rate_limit_response(request, e)
 
         response = await call_next(request)
+        await record_outcome(
+            client_id=client_id,
+            route_bucket=metric_route,
+            outcome="allowed",
+            category="byok",
+            request_id=request_id,
+        )
         response.headers.update(
             _rate_limit_headers(
                 budget["limit"],

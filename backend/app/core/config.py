@@ -124,6 +124,10 @@ class Settings(BaseSettings):
     OTEL_EXPORTER_OTLP_ENDPOINT: str = ""
     OTEL_EXPORTER_OTLP_HEADERS: str = ""
     OTEL_RESOURCE_ATTRIBUTES: str = ""
+    # Optional operator-configured log browser URL template containing the
+    # literal placeholder ``{request_id}``. When unset the rate-limit dashboard
+    # reports log links as unavailable rather than fabricating a URL.
+    OBSERVABILITY_LOG_URL_TEMPLATE: str = ""
 
     # Rate limiting
     RATE_LIMIT_ENABLED: bool = True

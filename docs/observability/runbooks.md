@@ -103,6 +103,31 @@
 2. If memory is exhausted, raise limits or reduce noisy cache usage.
 3. Flush non-critical cache DBs only if absolutely necessary.
 
+## Rate-Limit Operations Dashboard
+
+The admin Operations tab (`GET /admin/operations/rate-limits?window=minute|hour`)
+shows aggregated 429 rates by allowlisted route/bucket, BYOK operation budgets
+and observed outcomes, small-cohort-suppressed top client hashes and bounded
+recent request ids. Metrics are written best-effort by the rate-limit
+middleware into minute/hour Redis buckets with short TTLs.
+
+- When Redis is unavailable or a recent metric write failed, the endpoint and
+  dashboard explicitly report `status: "unavailable"` and `fail_open: true`
+  instead of zero-filling counters. Middleware behaviour remains fail-open:
+  requests are allowed when Redis cannot be reached.
+- Drill-down log links are rendered only when `OBSERVABILITY_LOG_URL_TEMPLATE`
+  is configured as an `http(s)` URL containing the literal `{request_id}`
+  placeholder. Otherwise the dashboard reports log links as unavailable and
+  never fabricates a URL.
+- Raw IP addresses, tokens and user agents are never stored or returned; client
+  identifiers are SHA-256 hashed and truncated to 12 hex characters, route
+  labels come from a fixed allowlist, and top clients are suppressed while fewer
+  than 5 distinct clients are observed in the window.
+- Review decisions (`POST /admin/operations/rate-limits/reviews`, `action:
+  "rate_limit.review"`) require a reason and `confirm=true`, are written to the
+  append-only `admin_audit_log`, and are advisory only. They never mutate
+  limiter counters, configuration or allowlists.
+
 ## Redis Provider Request Capacity
 
 The optional [disposable cache backup chain](../architecture/redis-failover.md)
