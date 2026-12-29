@@ -1278,6 +1278,12 @@ async def credential_health(
     }
 
 
+def _credential_row_missing(row: Mapping[str, Any] | None) -> bool:
+    if row is None:
+        return False
+    return not bool(row.get("configured")) or bool(row.get("missing_components"))
+
+
 async def credential_alert_signals(
     db: AsyncSession,
     *,
@@ -1301,8 +1307,7 @@ async def credential_alert_signals(
     dodo = by_provider.get("dodo")
     if (
         settings.normalized_billing_mode == "required"
-        and dodo is not None
-        and not dodo["configured"]
+        and _credential_row_missing(dodo)
     ):
         missing_required.append("dodo")
     resend = by_provider.get("resend")
@@ -1310,15 +1315,13 @@ async def credential_alert_signals(
     if (
         settings.EMAIL_ENABLED
         and email_provider == "resend"
-        and resend is not None
-        and not resend["configured"]
+        and _credential_row_missing(resend)
     ):
         missing_required.append("resend")
     openai = by_provider.get("openai")
     if (
         settings.is_production_like()
-        and openai is not None
-        and not openai["configured"]
+        and _credential_row_missing(openai)
     ):
         missing_required.append("openai")
 

@@ -505,6 +505,7 @@ def test_incomplete_expired_provider_still_raises_missing_required_alert(monkeyp
         "provider": "resend",
         "status": "expired",
         "configured": False,
+        "missing_components": ["resend_webhook_secret"],
         "invalid_rotation_metadata": False,
         "invalid_expiry_metadata": False,
         "rotation": {
@@ -533,3 +534,35 @@ def test_credential_alert_wrapper_adds_runbook_url():
         encoding="utf-8"
     )
     assert "return [_signal(**signal) for signal in await credential_alert_signals(db, now=now)]" in source
+
+
+def test_incomplete_configured_provider_still_raises_missing_alert(monkeypatch):
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "test")
+    monkeypatch.setattr(settings, "BILLING_MODE", "auto")
+    monkeypatch.setattr(settings, "EMAIL_ENABLED", True)
+    monkeypatch.setattr(settings, "EMAIL_PROVIDER", "resend")
+    row = {
+        "provider": "resend",
+        "status": "incomplete",
+        "configured": True,
+        "missing_components": ["resend_webhook_secret"],
+        "invalid_rotation_metadata": False,
+        "invalid_expiry_metadata": False,
+        "rotation": {
+            "expired": False,
+            "rotation_due": False,
+            "rotation_status": "unknown",
+        },
+    }
+
+    async def fake_provider_rows(db, *, now):
+        return [row], 90, {
+            "invalid_rotation_metadata": False,
+            "invalid_expiry_metadata": False,
+        }
+
+    monkeypatch.setattr(service, "_provider_rows", fake_provider_rows)
+    signals = asyncio.run(service.credential_alert_signals(None, now=now))
+    by_key = {signal["dedupe_key"]: signal for signal in signals}
+    assert by_key["credentials.missing"]["payload"]["providers"] == ["resend"]
