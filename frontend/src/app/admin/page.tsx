@@ -21,6 +21,7 @@ import AdminAiLatencyRetry from '@/components/admin/AdminAiLatencyRetry'
 import AdminCompileLatency from '@/components/admin/AdminCompileLatency'
 import AdminCompileErrors from '@/components/admin/AdminCompileErrors'
 import AdminOperations from '@/components/admin/AdminOperations'
+import AdminProviderStatus from '@/components/admin/AdminProviderStatus'
 import AdminConsentAnalytics from '@/components/admin/AdminConsentAnalytics'
 import AdminPathAnalysis from '@/components/admin/AdminPathAnalysis'
 import AdminPostHogInsights from '@/components/admin/AdminPostHogInsights'
@@ -1196,6 +1197,7 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
         {tab === 'operations' && <AdminIncidentTimeline />}
         {tab === 'operations' && (
           <div className="mt-6 space-y-6">
+            <AdminProviderStatus />
             <AdminArtifactLifecycle />
             <AdminRetentionControls />
             {canAdmin && (

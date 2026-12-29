@@ -11,7 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.redis import get_sync_redis_client
 from ..database.connection import get_db
 from ..middleware.auth_middleware import require_admin_actor
-from ..services import admin_operations_service, dlq_service, queue_snapshot_service
+from ..services import (
+    admin_operations_service,
+    dlq_service,
+    provider_status_service,
+    queue_snapshot_service,
+)
 from ..services.admin_audit_service import AdminActor, record_admin_audit
 from ..services.dlq_service import DlqError
 
@@ -35,6 +40,14 @@ async def get_admin_operations_health(
     _: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
     return await admin_operations_service.get_health(db)
+
+
+@router.get("/admin/operations/providers")
+async def get_admin_provider_statuses(
+    _: AdminActor = Depends(require_admin_actor),
+) -> dict[str, Any]:
+    """Read-only public provider status feeds; no credentials leave the server."""
+    return await provider_status_service.get_provider_statuses()
 
 
 @router.get("/admin/operations/queues")
