@@ -51,7 +51,8 @@ function formatScore(value: number | null | undefined): string {
 }
 
 function formatMetric(value: number | null | undefined): string {
-    return value == null ? '—' : formatNumber(value)
+    if (value == null || !Number.isFinite(Number(value))) return '—'
+    return formatNumber(Number(value))
 }
 
 function MetricCard({
@@ -127,7 +128,8 @@ function CoverageTable({
                                     <StatusBadge status={row.coverage_status} />
                                     {row.suppressed && (
                                         <p className="mt-1 text-[10px] text-fg-3">
-                                            {row.suppression_reasons.includes('complementary_suppression')
+                                            {row.suppression_reasons.includes('complementary_suppression') ||
+                                            row.suppression_reasons.includes('complement_cohort_below_minimum')
                                                 ? 'Suppressed to prevent differencing'
                                                 : 'Metrics hidden for small cohort'}
                                         </p>
@@ -361,7 +363,9 @@ export default function AdminAtsCoverage() {
                         <div className="mt-4 rounded-[var(--radius-md)] border border-line bg-surface-2/40 px-3 py-2 text-xs text-fg-3">
                             {data.suppression.filtered_suppressed
                                 ? `This selection has fewer than ${data.minimum_users} distinct users or ${data.minimum_keyword_runs} keyword sample runs. Metrics and totals are withheld; widen the date range or change the filters.`
-                                : `Some cohorts have fewer than ${data.minimum_users} distinct users or ${data.minimum_keyword_runs} keyword sample runs. Their metrics and report totals are withheld to prevent differencing.`}
+                                : data.suppression.filter_complement_suppression
+                                  ? `Filtering this selection would expose an excluded cohort with fewer than ${data.minimum_users} distinct users or ${data.minimum_keyword_runs} keyword sample runs. Affected cells and report totals are withheld to prevent differencing.`
+                                  : `Some cohorts have fewer than ${data.minimum_users} distinct users or ${data.minimum_keyword_runs} keyword sample runs. Their metrics and report totals are withheld to prevent differencing.`}
                         </div>
                     )}
 
@@ -402,10 +406,10 @@ export default function AdminAtsCoverage() {
                                     Industry coverage
                                 </h4>
                                 <p className="mt-1 text-[10px] text-fg-3">
-                                    UTC days. {formatNumber(data.reconciliation.rows_scanned)} optimization
-                                    rows scanned; {formatNumber(data.reconciliation.included)} included;{' '}
-                                    {formatNumber(data.reconciliation.excluded_invalid)} invalid scores;{' '}
-                                    {formatNumber(data.reconciliation.keyword_events)} keyword events.
+                                    {data.reconciliation.suppressed ||
+                                    data.reconciliation.rows_scanned == null
+                                        ? 'UTC days. Reconciliation counts are withheld while report metrics are suppressed for small cohorts.'
+                                        : `UTC days. ${formatMetric(data.reconciliation.rows_scanned)} optimization rows scanned; ${formatMetric(data.reconciliation.included)} included; ${formatMetric(data.reconciliation.excluded_invalid)} invalid scores; ${formatMetric(data.reconciliation.keyword_events)} keyword events.`}
                                 </p>
                             </div>
                             <p className="text-[10px] text-fg-3">

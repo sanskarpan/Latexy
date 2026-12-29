@@ -190,13 +190,6 @@ const ATS_INDUSTRY_KEYS = new Set([
   'consulting',
   'generic',
 ])
-const ATS_PROFILE_KEYS = new Set([
-  'startup',
-  'enterprise',
-  'academic',
-  'career_change',
-  'executive',
-])
 
 function boundedAtsKey(value: string | null | undefined, allowed: Set<string>): string | undefined {
   if (typeof value !== 'string') return undefined
@@ -2933,7 +2926,6 @@ export default function ResumeEditPage() {
 
     if (record && aiJobId) {
       const atsIndustry = boundedAtsKey(aiStream.atsDetails?.industry_key, ATS_INDUSTRY_KEYS)
-      const atsProfile = boundedAtsKey(aiStream.atsDetails?.profile, ATS_PROFILE_KEYS)
       apiClient.recordOptimization(resumeId, {
         original_latex: baseline || current,
         optimized_latex: candidate,
@@ -2942,7 +2934,6 @@ export default function ResumeEditPage() {
         tokens_used: aiStream.tokensUsed ?? undefined,
         job_description: jobDescription.trim() || undefined,
         industry: atsIndustry,
-        profile: atsProfile,
       }).catch(() => {})
       apiClient.trackOptimization(aiJobId, 'openai', model, aiStream.tokensUsed ?? undefined)
       apiClient.trackFeatureUsage('ai_optimization')

@@ -100,6 +100,10 @@ function coveragePayload(overrides: Record<string, unknown> = {}) {
       rule: 'small cohorts withheld',
       filtered_suppressed: false,
       complementary_suppression: false,
+      filter_complement_suppression: false,
+      profile_complement_suppression: false,
+      plan_complement_suppression: false,
+      joint_complement_suppression: false,
       suppressed_industry_rows: 0,
       suppressed_profile_rows: 0,
     },
@@ -135,7 +139,12 @@ function coveragePayload(overrides: Record<string, unknown> = {}) {
       }),
     ],
     by_profile: [profileRow()],
-    excluded: { invalid_scores: 0, auto_save_rows_excluded: true, unlinked_keyword_events: 0 },
+    excluded: {
+      invalid_scores: 0,
+      auto_save_rows_excluded: true,
+      unlinked_keyword_events: 0,
+      suppressed: false,
+    },
     reconciliation: {
       source: 'optimizations+usage_analytics',
       rows_scanned: 5,
@@ -151,6 +160,7 @@ function coveragePayload(overrides: Record<string, unknown> = {}) {
       keyword_events_filtered: 0,
       keyword_events_truncated: false,
       reconciled: true,
+      suppressed: false,
     },
     privacy: {
       aggregate_only: true,
@@ -158,6 +168,7 @@ function coveragePayload(overrides: Record<string, unknown> = {}) {
       content_fields_read: [],
       content_fields_excluded: [],
       stored_keyword_event_fields: [],
+      accepted_residual_risks: [],
     },
     notes: ['Keyword coverage counts are computed from count-only events.'],
     generated_at: '2026-12-30T12:00:00+00:00',
@@ -225,13 +236,13 @@ describe('admin ATS keyword coverage surface wiring', () => {
     }
   })
 
-  it('sends only bounded ATS industry/profile keys from the editor payload', () => {
+  it('sends only bounded ATS industry keys from the editor payload', () => {
     expect(editPage).toContain('const ATS_INDUSTRY_KEYS = new Set')
-    expect(editPage).toContain('const ATS_PROFILE_KEYS = new Set')
+    expect(editPage).not.toContain('ATS_PROFILE_KEYS')
     expect(editPage).toContain('function boundedAtsKey')
     expect(editPage).toContain('aiStream.atsDetails?.industry_key')
     expect(editPage).toContain('industry: atsIndustry')
-    expect(editPage).toContain('profile: atsProfile')
+    expect(editPage).not.toContain('atsProfile')
     expect(editPage).not.toContain('industry: jobDescription')
   })
 })
@@ -314,10 +325,37 @@ describe('AdminAtsCoverage component', () => {
           rule: 'small cohorts withheld',
           filtered_suppressed: false,
           complementary_suppression: true,
+          filter_complement_suppression: false,
+          profile_complement_suppression: false,
+          plan_complement_suppression: false,
+          joint_complement_suppression: false,
           suppressed_industry_rows: 1,
           suppressed_profile_rows: 1,
         },
         totals: suppressedTotals,
+        excluded: {
+          invalid_scores: null,
+          auto_save_rows_excluded: true,
+          unlinked_keyword_events: null,
+          suppressed: true,
+        },
+        reconciliation: {
+          source: 'optimizations+usage_analytics',
+          rows_scanned: null,
+          included: null,
+          excluded_invalid: null,
+          excluded_filtered: null,
+          unknown_industry: null,
+          unknown_industry_keyword_events: null,
+          keyword_events: null,
+          keyword_events_scanned: null,
+          keyword_events_unlinked: null,
+          keyword_events_invalid: null,
+          keyword_events_filtered: null,
+          keyword_events_truncated: false,
+          reconciled: true,
+          suppressed: true,
+        },
         by_industry: [
           industryRow({
             industry: 'consulting',
@@ -358,6 +396,11 @@ describe('AdminAtsCoverage component', () => {
     expect(container.textContent).toContain('Suppressed to prevent differencing')
     expect(container.textContent).toContain('report totals are withheld')
     expect(container.textContent).toContain('Score distribution is withheld')
+    expect(container.textContent).toContain(
+      'Reconciliation counts are withheld while report metrics are suppressed',
+    )
+    expect(container.textContent).not.toContain('NaN')
+    expect(container.textContent).not.toContain('0 optimization rows scanned')
   })
 
   it('renders the filtered small-cohort suppression banner and error fallback', async () => {
@@ -386,10 +429,37 @@ describe('AdminAtsCoverage component', () => {
           rule: 'small cohorts withheld',
           filtered_suppressed: true,
           complementary_suppression: false,
+          filter_complement_suppression: false,
+          profile_complement_suppression: false,
+          plan_complement_suppression: false,
+          joint_complement_suppression: false,
           suppressed_industry_rows: 1,
           suppressed_profile_rows: 0,
         },
         totals: suppressedTotals,
+        excluded: {
+          invalid_scores: null,
+          auto_save_rows_excluded: true,
+          unlinked_keyword_events: null,
+          suppressed: true,
+        },
+        reconciliation: {
+          source: 'optimizations+usage_analytics',
+          rows_scanned: null,
+          included: null,
+          excluded_invalid: null,
+          excluded_filtered: null,
+          unknown_industry: null,
+          unknown_industry_keyword_events: null,
+          keyword_events: null,
+          keyword_events_scanned: null,
+          keyword_events_unlinked: null,
+          keyword_events_invalid: null,
+          keyword_events_filtered: null,
+          keyword_events_truncated: false,
+          reconciled: true,
+          suppressed: true,
+        },
         by_industry: [
           industryRow({
             ...metrics({

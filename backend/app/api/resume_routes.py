@@ -44,7 +44,7 @@ from ..middleware.entitlements import require_feature
 from ..parsers.parser_factory import parser_factory
 from ..services.academic_cv_service import academic_cv_service
 from ..services.admin_ats_coverage_service import (
-    count_profile_keyword_hits,
+    count_latex_profile_keyword_hits,
     record_keyword_coverage_event,
 )
 from ..services.analytics_service import analytics_service
@@ -2093,7 +2093,7 @@ async def record_optimization(
         changes_made=body.changes_made or [],
     )
     db.add(opt)
-    keyword_hits, keyword_total = count_profile_keyword_hits(body.optimized_latex, industry)
+    keyword_hits, keyword_total = count_latex_profile_keyword_hits(body.optimized_latex, industry)
     await record_keyword_coverage_event(
         db,
         user_id=user_id,

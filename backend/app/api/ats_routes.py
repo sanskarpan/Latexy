@@ -25,8 +25,11 @@ from ..middleware.auth_middleware import get_current_user_optional, get_current_
 from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..middleware.entitlements import require_feature, require_feature_optional
 from ..middleware.rate_limiting import client_ip_id
+from ..services.admin_ats_coverage_service import (
+    count_latex_profile_keyword_hits,
+    record_keyword_coverage_event,
+)
 from ..services.api_key_service import api_key_service
-from ..services.admin_ats_coverage_service import record_keyword_coverage_event
 from ..services.ats_locale_profiles import ATS_LOCALE_PROFILES, ATS_PASS_THRESHOLD
 from ..services.ats_quick_scorer import quick_score_latex
 from ..services.ats_score_dimensions import normalize_industry
@@ -335,24 +338,8 @@ async def score_resume_ats(
 
             try:
                 coverage_industry = normalize_industry(getattr(result, "industry_key", None))
-                keyword_details: Dict[str, Any] = {}
-                detailed = getattr(result, "detailed_analysis", None)
-                if isinstance(detailed, dict):
-                    keyword_analysis = detailed.get("keyword_analysis")
-                    if isinstance(keyword_analysis, dict):
-                        raw_details = keyword_analysis.get("details")
-                        if isinstance(raw_details, dict):
-                            keyword_details = raw_details
-                calibrated_hits = keyword_details.get("calibrated_hits")
-                keyword_total = (
-                    len(INDUSTRY_PROFILES.get(coverage_industry, {}).get("keywords") or {})
-                    if coverage_industry in INDUSTRY_PROFILES
-                    else 0
-                )
-                keyword_hits = (
-                    min(len(calibrated_hits), keyword_total)
-                    if isinstance(calibrated_hits, list)
-                    else 0
+                keyword_hits, keyword_total = count_latex_profile_keyword_hits(
+                    request.latex_content, coverage_industry
                 )
                 await record_keyword_coverage_event(
                     db,
