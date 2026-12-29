@@ -963,6 +963,7 @@ export interface AdminProviderStatusEntry {
   last_success: string | null
   source_url: string
   incidents: AdminProviderIncident[]
+  scheduled_maintenances?: AdminProviderIncident[]
   detail?: string | null
 }
 
