@@ -6,6 +6,7 @@
 
 import { createTraceHeaders, trackBusinessEvent } from './telemetry'
 import { captureAnalyticsEvent } from './analytics/posthog'
+import { currentUiLocale } from './ui-locale'
 import type { ATSDeepAnalysis, RenderArtifact } from './event-types'
 import { readEngineCapability } from './engine-capability'
 import type { AdminPlanCatalogResponse, CatalogPlanUpdate, CatalogQuotaUpdate } from './plan-catalog'
@@ -6503,6 +6504,90 @@ export interface AdminSurveyAnalyticsResponse {
   generated_at: string
 }
 
+export type AdminLocalizationLocale = 'en' | 'hi' | 'mr' | 'te' | 'pa' | 'bn'
+
+export interface AdminLocalizationSummary {
+  active_users: number | null
+  page_views: number | null
+  feature_events: number | null
+  locale_switches: number | null
+  missing_keys: number | null
+  fallback_en: number | null
+  suppressed_cells: string[]
+}
+
+export interface AdminLocalizationLocaleRow {
+  locale: AdminLocalizationLocale
+  ui_locale: AdminLocalizationLocale
+  label: string
+  active_users: number | null
+  page_views: number | null
+  feature_events: number | null
+  locale_switches: number | null
+  missing_keys: number | null
+  fallback_en: number | null
+  events: number | null
+  locale_switch_rate: number | null
+  suppressed: boolean
+  suppressed_cells: string[]
+}
+
+export interface AdminLocalizationSwitchRateRow {
+  locale: AdminLocalizationLocale
+  ui_locale: AdminLocalizationLocale
+  label: string
+  locale_switches: number | null
+  active_users: number | null
+  locale_switch_rate: number | null
+  suppressed: boolean
+  suppressed_cells: string[]
+}
+
+export interface AdminLocalizationMessageErrorRow {
+  locale: AdminLocalizationLocale
+  ui_locale: AdminLocalizationLocale
+  label: string
+  message_key: string
+  reason: string
+  missing_key: number | null
+  fallback_en: number | null
+  total: number | null
+  suppressed: boolean
+  suppressed_cells: string[]
+}
+
+export interface AdminLocalizationGapRow {
+  locale: AdminLocalizationLocale
+  ui_locale: AdminLocalizationLocale
+  label: string
+  message_key: string
+  missing_key: number | null
+  fallback_en: number | null
+  total: number | null
+  suppressed: boolean
+  suppressed_cells: string[]
+}
+
+export interface AdminLocalizationAnalyticsResponse {
+  days: number
+  period: { start: string; end: string; timezone: string }
+  cohort?: AdminAnalyticsCohort
+  minimum_cohort_size: number
+  supported_locales: AdminLocalizationLocale[]
+  locale_labels: Record<string, string>
+  summary: AdminLocalizationSummary
+  by_locale: AdminLocalizationLocaleRow[]
+  locale_switch_rate: AdminLocalizationSwitchRateRow[]
+  message_errors: AdminLocalizationMessageErrorRow[]
+  coverage_gaps: AdminLocalizationGapRow[]
+  suppressed_rows: number
+  suppressed_cells: number
+  truncated_events: boolean
+  definitions: Record<string, string>
+  notes: string[]
+  generated_at: string
+}
+
 export interface AdminFlagExposureMetricCell {
   numerator: number | null
   denominator: number | null
@@ -11700,9 +11785,14 @@ class ApiClient {
   }
 
   async trackFeatureUsage(feature: string): Promise<void> {
-    captureAnalyticsEvent('feature_used', { feature, surface: 'product' })
+    const uiLocale = currentUiLocale()
+    captureAnalyticsEvent('feature_used', {
+      feature,
+      surface: 'product',
+      ui_locale: uiLocale,
+    })
     try {
-      const params = new URLSearchParams({ feature })
+      const params = new URLSearchParams({ feature, ui_locale: uiLocale })
       await this.request<{ message: string }>(`/analytics/track/feature-usage?${params.toString()}`, {
         method: 'POST',
       })
@@ -12363,6 +12453,23 @@ class ApiClient {
     if (params?.end_date) qs.set('end_date', params.end_date)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminConsentAnalyticsResponse>(`/admin/analytics/consent${suffix}`)
+  }
+
+  async getAdminAnalyticsLocalization(params?: {
+    days?: number
+    start_date?: string
+    end_date?: string
+    include_internal?: boolean
+  }): Promise<AdminLocalizationAnalyticsResponse> {
+    const qs = new URLSearchParams()
+    if (params?.days != null) qs.set('days', String(params.days))
+    if (params?.start_date) qs.set('start_date', params.start_date)
+    if (params?.end_date) qs.set('end_date', params.end_date)
+    applyCohortQuery(qs, params?.include_internal)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminLocalizationAnalyticsResponse>(
+      `/admin/analytics/localization${suffix}`,
+    )
   }
 
   async getAdminFlagExposure(): Promise<AdminFlagExposureResponse> {

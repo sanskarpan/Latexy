@@ -9,6 +9,7 @@
 
 import { sanitizeLandingPath } from './traffic-source'
 import { readAnalyticsConsent } from './posthog'
+import { currentUiLocale, isUiLocale } from '../ui-locale'
 
 export type LandingDeviceClass = 'mobile' | 'tablet' | 'desktop'
 export type LandingPageKey =
@@ -162,6 +163,7 @@ export function trackFirstPartyPageview(options: {
     pageKey?: LandingPageKey | null
     fingerprint?: string | null
     pathname?: string | null
+    uiLocale?: string | null
 }): void {
     if (typeof window === 'undefined') return
     // Consent parity with PostHog (#2318 AS-07): a visitor who denied or
@@ -174,6 +176,7 @@ export function trackFirstPartyPageview(options: {
     const params = new URLSearchParams({
         page: options.page,
         device_class: context.deviceClass,
+        ui_locale: isUiLocale(options.uiLocale) ? options.uiLocale : currentUiLocale(),
     })
     if (pageKey) params.set('page_key', pageKey)
     if (context.experiment) params.set('experiment', context.experiment)

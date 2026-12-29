@@ -22,6 +22,7 @@ import {
   type ConsentSurface,
 } from './consent'
 import { reportClientErrorSignal } from './error-signals'
+import { currentUiLocale, isUiLocale } from '../ui-locale'
 import {
   replayTriageLinks,
   type ReplayLinkConfig,
@@ -89,6 +90,7 @@ const SAFE_KEY_ALLOWLIST = new Set([
   'event_type',
   'surface',
   'route',
+  'ui_locale',
   // Bounded campaign labels. `utm_content` would otherwise match the generic
   // "content" guard even though it never carries document text.
   'utm_source',
@@ -420,6 +422,14 @@ export function sanitizeAnalyticsEvent<T extends AnalyticsEventLike>(event: T): 
     if (!properties.$release_id) properties.$release_id = POSTHOG_RELEASE
   }
 
+  if ('ui_locale' in properties) {
+    const locale = typeof properties.ui_locale === 'string'
+      ? properties.ui_locale.trim().toLowerCase()
+      : ''
+    if (isUiLocale(locale)) properties.ui_locale = locale
+    else delete properties.ui_locale
+  }
+
   for (const key of Object.keys(properties)) {
     if (key.startsWith('$input') || key === '$selected_content' || key === '$exception_steps') {
       delete properties[key]
@@ -454,6 +464,14 @@ export function sanitizeAnalyticsProperties(properties?: Record<string, unknown>
     if (count >= MAX_PROPERTIES) break
     const key = rawKey.slice(0, 80)
     if (SENSITIVE_KEY.test(key) && !SAFE_KEY_ALLOWLIST.has(key)) continue
+    if (key === 'ui_locale') {
+      if (typeof value !== 'string') continue
+      const locale = value.trim().toLowerCase()
+      if (!isUiLocale(locale)) continue
+      safe[key] = locale
+      count += 1
+      continue
+    }
     if (UTM_KEYS.includes(key as UtmKey)) {
       if (typeof value !== 'string' || !UTM_PATTERN.test(value)) continue
       safe[key] = value.slice(0, 64).toLowerCase()
@@ -672,7 +690,9 @@ export function captureAnalyticsEvent(event: string, properties?: AnalyticsPrope
   }
   if (!client || readAnalyticsConsent() !== 'granted') return
   try {
-    client.capture(event, sanitizeAnalyticsProperties(properties))
+    const merged: AnalyticsProperties = { ...(properties ?? {}) }
+    if (merged.ui_locale == null) merged.ui_locale = currentUiLocale()
+    client.capture(event, sanitizeAnalyticsProperties(merged))
   } catch {
     // Analytics must never break a product flow.
   }
@@ -728,6 +748,7 @@ export function capturePageview(
     // token or an arbitrary external path.
     ...(referrerHost ? { $referrer: `https://${referrerHost}` } : {}),
     path,
+    ui_locale: currentUiLocale(),
     ...utm,
     ...(referrerHost ? { referrer_host: referrerHost } : {}),
     ...(hasAttribution ? { landing_path: path } : {}),
