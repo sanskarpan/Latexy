@@ -262,6 +262,9 @@ PASSTHROUGH_ENDPOINTS: dict[str, frozenset[str]] = {
     "admin_feature_adoption_routes": frozenset({
         "get_admin_feature_adoption",
     }),
+    "admin_tenant_branding_routes": frozenset({
+        "get_admin_tenant_branding",
+    }),
     "admin_flag_exposure_routes": frozenset({
         "ingest_flag_exposure", "get_admin_flag_exposure",
     }),
