@@ -31,8 +31,9 @@ function deviceFingerprint(): string | null {
  * component renders nothing and only reads stable `data-changelog-entry-id`
  * markers. IntersectionObserver records at most one view per entry per page
  * load; a delegated click listener records at most one click per linked entry
- * per page load. Nothing is emitted before analytics consent and already-visible
- * entries are re-checked if consent is granted later on the same page.
+ * per page load. Nothing is emitted and no device fingerprint is created before
+ * analytics consent; already-visible entries are re-checked if consent is
+ * granted later on the same page.
  */
 export default function ChangelogTracker() {
     useEffect(() => {
@@ -56,7 +57,7 @@ export default function ChangelogTracker() {
                                   trackChangelogEvent({
                                       event: 'view',
                                       entryId,
-                                      fingerprint: deviceFingerprint(),
+                                      getFingerprint: deviceFingerprint,
                                   })
                               ) {
                                   sentViews.add(entryId)
@@ -81,7 +82,7 @@ export default function ChangelogTracker() {
                     trackChangelogEvent({
                         event: 'view',
                         entryId,
-                        fingerprint: deviceFingerprint(),
+                        getFingerprint: deviceFingerprint,
                     })
                 ) {
                     sentViews.add(entryId)
@@ -102,7 +103,7 @@ export default function ChangelogTracker() {
                 trackChangelogEvent({
                     event: 'click',
                     entryId,
-                    fingerprint: deviceFingerprint(),
+                    getFingerprint: deviceFingerprint,
                 })
             ) {
                 sentClicks.add(entryId)
@@ -118,7 +119,7 @@ export default function ChangelogTracker() {
                     trackChangelogEvent({
                         event: 'view',
                         entryId,
-                        fingerprint: deviceFingerprint(),
+                        getFingerprint: deviceFingerprint,
                     })
                 ) {
                     sentViews.add(entryId)
@@ -133,7 +134,7 @@ export default function ChangelogTracker() {
                         trackChangelogEvent({
                             event: 'view',
                             entryId,
-                            fingerprint: deviceFingerprint(),
+                            getFingerprint: deviceFingerprint,
                         })
                     ) {
                         sentViews.add(entryId)

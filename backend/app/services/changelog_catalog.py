@@ -61,7 +61,12 @@ CHANGELOG_CATALOG: Final[tuple[ChangelogEntryDef, ...]] = (
         title="ATS Score Card & Page-Count Guidance",
         release_date="August 24, 2026",
         feature_keys=("ats_score",),
-        feature_status=FEATURE_STATUS_INSTRUMENTED,
+        feature_status=FEATURE_STATUS_NOT_INSTRUMENTED,
+        feature_note=(
+            "ATS scoring is emitted to PostHog only and has no first-party "
+            "usage_analytics feature event; adoption is not reported rather "
+            "than shown as a false zero."
+        ),
     ),
     ChangelogEntryDef(
         entry_id="onboarding-workspace-redesign",

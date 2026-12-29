@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.logging import get_logger
@@ -36,11 +36,11 @@ from ..services.analytics_vocabulary import (
     is_allowed_client_event,
     is_allowed_feature_label,
 )
-from ..services.client_environment import country_from_request, with_server_country
 from ..services.changelog_catalog import (
     CHANGELOG_EVENT_ACTIONS,
     is_allowed_changelog_entry,
 )
+from ..services.client_environment import country_from_request, with_server_country
 from ..services.landing_conversion_service import classify_device_class
 
 logger = get_logger(__name__)
@@ -321,39 +321,19 @@ async def track_event(
 
 @router.post("/track/changelog", status_code=status.HTTP_201_CREATED)
 async def track_changelog_event(
-    payload: Optional[ChangelogEventRequest] = None,
-    event: Optional[Literal["view", "click"]] = Query(None),
-    entry_id: Optional[str] = Query(None, max_length=64),
-    device_fingerprint: Optional[str] = Query(None, max_length=255),
+    payload: ChangelogEventRequest,
     db: AsyncSession = Depends(get_db),
     user_id: Optional[str] = Depends(get_current_user_optional),
 ):
     """Track one consent-gated changelog view or entry-link click.
 
-    The browser sends a strict JSON body (query-parameter callers are also
-    accepted for parity with the landing tracker and are validated by the same
-    model). Only the allowlisted entry id and action are stored. IP address and
+    The browser sends a strict JSON body only; query-parameter payloads are
+    rejected so the optional device fingerprint never appears in access-log
+    URLs. Only the allowlisted entry id and action are stored. IP address and
     user-agent are deliberately not read from the request and are persisted as
     NULL; no title, release note, URL or client metadata is accepted.
     """
     try:
-        if payload is None:
-            if event is None or entry_id is None:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail="event and entry_id are required",
-                )
-            try:
-                payload = ChangelogEventRequest(
-                    event=event,
-                    entry_id=entry_id,
-                    device_fingerprint=device_fingerprint,
-                )
-            except ValidationError as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail=str(exc),
-                ) from exc
         action = CHANGELOG_EVENT_ACTIONS[payload.event]
         success = await analytics_service.track_event(
             db=db,

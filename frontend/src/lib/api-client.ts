@@ -2668,15 +2668,10 @@ export interface AdminChangelogAdoptionResponse {
     candidate_entries: number
     reported_entries: number
     suppressed_entries: number
-    source_views: number
     reported_views: number
-    suppressed_views: number
-    source_clicks: number
     reported_clicks: number
-    suppressed_clicks: number
     unmatched_views: number
     unmatched_clicks: number
-    reconciled: boolean
   }
   definitions: Record<string, string>
   privacy: {

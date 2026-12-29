@@ -25,7 +25,9 @@ from app.services.changelog_catalog import (
     CHANGELOG_CATALOG,
     CHANGELOG_CLICK_ACTION,
     CHANGELOG_ENTRY_IDS,
+    CHANGELOG_INSTRUMENTED_FEATURE_KEYS,
     CHANGELOG_VIEW_ACTION,
+    FEATURE_STATUS_NOT_INSTRUMENTED,
 )
 
 ADMIN_ENDPOINT = "/admin/analytics/changelog"
@@ -159,6 +161,10 @@ class TestChangelogCatalogContract:
         assert set(ids) == set(CHANGELOG_ENTRY_IDS)
         assert all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", entry_id) for entry_id in ids)
         assert set(CHANGELOG_ACTIONS) == {CHANGELOG_VIEW_ACTION, CHANGELOG_CLICK_ACTION}
+        ats = next(e for e in CHANGELOG_CATALOG if e.entry_id == "ats-score-card-page-count")
+        assert ats.feature_status == FEATURE_STATUS_NOT_INSTRUMENTED
+        assert "ats_score" not in CHANGELOG_INSTRUMENTED_FEATURE_KEYS
+        assert "first-party" in (ats.feature_note or "")
 
 
 class TestChangelogAccess:
@@ -232,7 +238,7 @@ class TestChangelogTrackingEndpoint:
         assert clicked.ip_address is None
         assert clicked.user_agent is None
 
-    async def test_query_parameter_call_uses_the_same_validation_and_storage(
+    async def test_query_parameter_payload_is_rejected(
         self, client: AsyncClient, db_session: AsyncSession, clean_changelog_events
     ):
         response = await client.post(
@@ -240,19 +246,16 @@ class TestChangelogTrackingEndpoint:
             "&device_fingerprint=test_changelog_query_2161",
             headers={"User-Agent": SECRET_UA},
         )
-        assert response.status_code == 201, response.text
-        row = (
+        assert response.status_code == 422
+        count = (
             await db_session.execute(
                 text(
-                    "SELECT action, resource_type, event_metadata, ip_address, user_agent "
-                    "FROM usage_analytics WHERE action = 'changelog_item_clicked'"
+                    "SELECT COUNT(*) FROM usage_analytics "
+                    "WHERE action IN ('changelog_viewed', 'changelog_item_clicked')"
                 )
             )
-        ).one()
-        assert row.resource_type == "marketing"
-        assert row.event_metadata == {"entry_id": "byok-provider-enhancements"}
-        assert row.ip_address is None
-        assert row.user_agent is None
+        ).scalar()
+        assert count == 0
 
     async def test_rejects_unknown_entry_extra_fields_bad_event_and_bad_fingerprint(
         self, client: AsyncClient, db_session: AsyncSession, clean_changelog_events
@@ -308,11 +311,6 @@ class TestChangelogTrackingEndpoint:
         )
         assert generic.status_code == 422
 
-        query_unknown = await client.post(
-            f"{TRACK_ENDPOINT}?event=view&entry_id=attacker-entry"
-        )
-        assert query_unknown.status_code == 422
-
         count = (
             await db_session.execute(
                 text(
@@ -334,12 +332,12 @@ class TestChangelogAggregation:
         self, client: AsyncClient, db_session: AsyncSession, clean_changelog_events
     ):
         marker = _marker()
-        entry_id = "ats-score-card-page-count"
-        users = [await _create_user(db_session) for _ in range(3)]
+        entry_id = "overleaf-style-studio-rebuild"
+        users = [await _create_user(db_session) for _ in range(5)]
         user_ids = [item[0] for item in users]
 
-        # 5 distinct visitors: 3 authenticated users + 2 anonymous fingerprints.
-        # One authenticated user views twice, so views=6 and unique_visitors=5.
+        # 7 distinct visitors: 5 authenticated users + 2 anonymous fingerprints.
+        # One authenticated user views twice, so views=8 and unique_visitors=7.
         for user_id in user_ids:
             await _seed_event(
                 db_session,
@@ -364,14 +362,16 @@ class TestChangelogAggregation:
                 device_fingerprint=f"test_changelog_{marker}_{suffix}",
             )
 
-        # Two unique clickers, one clicks twice => clicks=3, unique_clickers=2.
-        await _seed_event(
-            db_session,
-            entry_id=entry_id,
-            action=CHANGELOG_CLICK_ACTION,
-            created_at=INSIDE,
-            user_id=user_ids[1],
-        )
+        # Five unique clickers (4 signed-in + 1 anonymous), one clicks twice
+        # => clicks=6, unique_clickers=5, CTR=5/7*100.
+        for user_id in user_ids[:4]:
+            await _seed_event(
+                db_session,
+                entry_id=entry_id,
+                action=CHANGELOG_CLICK_ACTION,
+                created_at=INSIDE,
+                user_id=user_id,
+            )
         await _seed_event(
             db_session,
             entry_id=entry_id,
@@ -387,33 +387,45 @@ class TestChangelogAggregation:
             device_fingerprint=f"test_changelog_{marker}_a",
         )
 
-        # 3 of the 5 viewers also used ATS scoring in the same window.
-        for user_id in user_ids[:3]:
+        # All 5 signed-in viewers also used compilation in the same window.
+        # Adoption denominator is signed-in viewers (5), not all viewers (7),
+        # so the rate is 100.0 rather than 71.43.
+        for user_id in user_ids:
             await _seed_event(
                 db_session,
                 entry_id=None,
-                action="ats_score",
+                action="feature_usage",
                 created_at=INSIDE,
                 user_id=user_id,
-                metadata_extra={"resource_type": "feature"},
+                metadata_extra={"feature": "compile"},
             )
         # Out-of-range feature event for a viewer must not count.
         await _seed_event(
             db_session,
             entry_id=None,
-            action="ats_score",
+            action="feature_usage",
             created_at=AFTER,
-            user_id=None,
-            device_fingerprint=f"test_changelog_{marker}_b",
+            user_id=user_ids[0],
+            metadata_extra={"feature": "compile"},
         )
         # Feature event for a non-viewer must not count.
         outsider_id, _ = await _create_user(db_session)
         await _seed_event(
             db_session,
             entry_id=None,
-            action="ats_score",
+            action="feature_usage",
             created_at=INSIDE,
             user_id=outsider_id,
+            metadata_extra={"feature": "compile"},
+        )
+        # Anonymous feature rows are excluded from both numerator and denominator.
+        await _seed_event(
+            db_session,
+            entry_id=None,
+            action="feature_usage",
+            created_at=INSIDE,
+            device_fingerprint=f"test_changelog_{marker}_a",
+            metadata_extra={"feature": "compile"},
         )
 
         admin = await _admin_only_headers(db_session)
@@ -426,23 +438,34 @@ class TestChangelogAggregation:
 
         assert row["state"] == "visible"
         assert row["suppressed"] is False
-        assert row["views"] == 6
-        assert row["unique_visitors"] == 5
-        assert row["clicks"] == 3
-        assert row["unique_clickers"] == 2
-        assert row["click_through_rate"] == 40.0
+        assert row["views"] == 8
+        assert row["unique_visitors"] == 7
+        assert row["clicks"] == 6
+        assert row["unique_clickers"] == 5
+        assert row["click_through_rate"] == 71.43
         assert row["last_event_at"] is not None
         assert row["feature_adoption"]["status"] == "instrumented"
-        assert row["feature_adoption"]["adopted_visitors"] == 3
-        assert row["feature_adoption"]["adoption_rate"] == 60.0
+        assert row["feature_adoption"]["adopted_visitors"] == 5
+        assert row["feature_adoption"]["adoption_rate"] == 100.0
         assert row["feature_adoption"]["suppressed"] is False
 
         assert payload["minimum_cohort_size"] == 5
-        assert payload["reconciliation"]["source_views"] == 6
-        assert payload["reconciliation"]["reported_views"] == 6
-        assert payload["reconciliation"]["source_clicks"] == 3
-        assert payload["reconciliation"]["reported_clicks"] == 3
-        assert payload["reconciliation"]["reconciled"] is True
+        assert payload["totals"]["views"] == 8
+        assert payload["totals"]["clicks"] == 6
+        assert payload["reconciliation"]["reported_views"] == 8
+        assert payload["reconciliation"]["reported_clicks"] == 6
+        for removed in (
+            "source_views",
+            "source_clicks",
+            "suppressed_views",
+            "suppressed_clicks",
+            "reconciled",
+        ):
+            assert removed not in payload["reconciliation"]
+        assert "signed-in viewers" in payload["definitions"]["feature_adoption"]
+        assert "anonymous" in payload["definitions"]["feature_adoption"].lower()
+        assert "two identities" in payload["definitions"]["unique_visitors"]
+        assert "two distinct identities" in payload["definitions"]["identity_linking"]
 
         # Date range is respected: events outside the explicit window are absent.
         outside = await client.get(
@@ -526,12 +549,16 @@ class TestChangelogAggregation:
         assert payload["suppressed_entries"] == 1
         assert payload["totals"]["views"] == 0
         assert payload["totals"]["clicks"] == 0
-        assert payload["reconciliation"]["source_views"] == 4
-        assert payload["reconciliation"]["suppressed_views"] == 4
         assert payload["reconciliation"]["reported_views"] == 0
-        assert payload["reconciliation"]["source_clicks"] == 1
-        assert payload["reconciliation"]["suppressed_clicks"] == 1
-        assert payload["reconciliation"]["reconciled"] is True
+        assert payload["reconciliation"]["reported_clicks"] == 0
+        for removed in (
+            "source_views",
+            "source_clicks",
+            "suppressed_views",
+            "suppressed_clicks",
+            "reconciled",
+        ):
+            assert removed not in payload["reconciliation"]
 
         no_activity = _row(payload, "admin-control-plane")
         assert no_activity["state"] == "no_activity"
@@ -542,10 +569,243 @@ class TestChangelogAggregation:
         assert no_activity["feature_adoption"]["status"] == "not_mapped"
         assert no_activity["feature_adoption"]["adopted_visitors"] is None
 
+        ats = _row(payload, "ats-score-card-page-count")
+        assert ats["feature_adoption"]["status"] == "not_instrumented"
+        assert ats["feature_adoption"]["adopted_visitors"] is None
+        assert "PostHog only" in ats["feature_adoption"]["reason"]
+
         byok = _row(payload, "byok-provider-enhancements")
         assert byok["feature_adoption"]["status"] == "not_instrumented"
         assert byok["feature_adoption"]["adopted_visitors"] is None
         assert "no first-party usage_analytics feature event" in byok["feature_adoption"]["reason"]
+
+    async def test_click_only_entry_is_suppressed_even_without_viewers(
+        self, client: AsyncClient, db_session: AsyncSession, clean_changelog_events
+    ):
+        entry_id = "overleaf-style-studio-rebuild"
+        users = [await _create_user(db_session) for _ in range(5)]
+        for user_id, _headers in users:
+            await _seed_event(
+                db_session,
+                entry_id=entry_id,
+                action=CHANGELOG_CLICK_ACTION,
+                created_at=INSIDE,
+                user_id=user_id,
+            )
+
+        admin = await _admin_only_headers(db_session)
+        response = await client.get(ADMIN_ENDPOINT, params=RANGE, headers=admin)
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        row = _row(payload, entry_id)
+
+        assert row["state"] == "suppressed"
+        assert row["suppressed"] is True
+        assert row["suppression_reason"] == "minimum_cohort"
+        for field in (
+            "views",
+            "unique_visitors",
+            "clicks",
+            "unique_clickers",
+            "click_through_rate",
+            "last_event_at",
+        ):
+            assert row[field] is None, field
+        assert row["feature_adoption"]["adopted_visitors"] is None
+        assert row["feature_adoption"]["suppressed"] is True
+        assert payload["totals"]["views"] == 0
+        assert payload["totals"]["clicks"] == 0
+        assert payload["suppressed_entries"] == 1
+
+    async def test_visible_entry_with_small_clicker_cohort_withholds_clicks(
+        self, client: AsyncClient, db_session: AsyncSession, clean_changelog_events
+    ):
+        entry_id = "overleaf-style-studio-rebuild"
+        users = [await _create_user(db_session) for _ in range(5)]
+        for user_id, _headers in users:
+            await _seed_event(
+                db_session,
+                entry_id=entry_id,
+                action=CHANGELOG_VIEW_ACTION,
+                created_at=INSIDE,
+                user_id=user_id,
+            )
+        # 2 unique clickers, clicking 3 times total.
+        for user_id in (users[0][0], users[1][0]):
+            await _seed_event(
+                db_session,
+                entry_id=entry_id,
+                action=CHANGELOG_CLICK_ACTION,
+                created_at=INSIDE,
+                user_id=user_id,
+            )
+        await _seed_event(
+            db_session,
+            entry_id=entry_id,
+            action=CHANGELOG_CLICK_ACTION,
+            created_at=INSIDE,
+            user_id=users[0][0],
+        )
+
+        admin = await _admin_only_headers(db_session)
+        response = await client.get(ADMIN_ENDPOINT, params=RANGE, headers=admin)
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        row = _row(payload, entry_id)
+
+        assert row["state"] == "visible"
+        assert row["suppressed"] is False
+        assert row["views"] == 5
+        assert row["unique_visitors"] == 5
+        assert row["clicks"] is None
+        assert row["unique_clickers"] is None
+        assert row["click_through_rate"] is None
+        assert row["last_event_at"] is not None
+        # Withheld click metrics must not leak into totals.
+        assert payload["totals"]["views"] == 5
+        assert payload["totals"]["clicks"] == 0
+        assert payload["reconciliation"]["reported_clicks"] == 0
+
+    async def test_small_adopter_cohort_withholds_adoption_values(
+        self, client: AsyncClient, db_session: AsyncSession, clean_changelog_events
+    ):
+        entry_id = "overleaf-style-studio-rebuild"
+        users = [await _create_user(db_session) for _ in range(5)]
+        for user_id, _headers in users:
+            await _seed_event(
+                db_session,
+                entry_id=entry_id,
+                action=CHANGELOG_VIEW_ACTION,
+                created_at=INSIDE,
+                user_id=user_id,
+            )
+        # Only 2 of the 5 signed-in viewers used compile in the window.
+        for user_id in (users[0][0], users[1][0]):
+            await _seed_event(
+                db_session,
+                entry_id=None,
+                action="feature_usage",
+                created_at=INSIDE,
+                user_id=user_id,
+                metadata_extra={"feature": "compile"},
+            )
+
+        admin = await _admin_only_headers(db_session)
+        response = await client.get(ADMIN_ENDPOINT, params=RANGE, headers=admin)
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        row = _row(payload, entry_id)
+
+        assert row["state"] == "visible"
+        assert row["views"] == 5
+        assert row["feature_adoption"]["status"] == "instrumented"
+        assert row["feature_adoption"]["adopted_visitors"] is None
+        assert row["feature_adoption"]["adoption_rate"] is None
+        assert row["feature_adoption"]["suppressed"] is True
+        assert row["feature_adoption"]["reason"] == "minimum_cohort"
+
+    async def test_totals_exclude_suppressed_and_withheld_metrics(
+        self, client: AsyncClient, db_session: AsyncSession, clean_changelog_events
+    ):
+        visible_entry = "overleaf-style-studio-rebuild"
+        suppressed_entry = "premium-frontend-system"
+        withheld_clicks_entry = "guided-optimization-project-import"
+        click_only_entry = "byok-provider-enhancements"
+        users = [await _create_user(db_session) for _ in range(5)]
+        user_ids = [item[0] for item in users]
+
+        # Visible entry: 5 views, 5 unique clickers (each clicks once).
+        for user_id in user_ids:
+            await _seed_event(
+                db_session,
+                entry_id=visible_entry,
+                action=CHANGELOG_VIEW_ACTION,
+                created_at=INSIDE,
+                user_id=user_id,
+            )
+            await _seed_event(
+                db_session,
+                entry_id=visible_entry,
+                action=CHANGELOG_CLICK_ACTION,
+                created_at=INSIDE,
+                user_id=user_id,
+            )
+
+        # Suppressed entry: 4 views + 4 clicks from the same 4 users.
+        for user_id in user_ids[:4]:
+            await _seed_event(
+                db_session,
+                entry_id=suppressed_entry,
+                action=CHANGELOG_VIEW_ACTION,
+                created_at=INSIDE,
+                user_id=user_id,
+            )
+            await _seed_event(
+                db_session,
+                entry_id=suppressed_entry,
+                action=CHANGELOG_CLICK_ACTION,
+                created_at=INSIDE,
+                user_id=user_id,
+            )
+
+        # Visible viewer cohort (5) but small clicker group (2).
+        for user_id in user_ids:
+            await _seed_event(
+                db_session,
+                entry_id=withheld_clicks_entry,
+                action=CHANGELOG_VIEW_ACTION,
+                created_at=INSIDE,
+                user_id=user_id,
+            )
+        for user_id in user_ids[:2]:
+            await _seed_event(
+                db_session,
+                entry_id=withheld_clicks_entry,
+                action=CHANGELOG_CLICK_ACTION,
+                created_at=INSIDE,
+                user_id=user_id,
+            )
+
+        # Click-only entry with 5 clickers and 0 viewers.
+        for user_id in user_ids:
+            await _seed_event(
+                db_session,
+                entry_id=click_only_entry,
+                action=CHANGELOG_CLICK_ACTION,
+                created_at=INSIDE,
+                user_id=user_id,
+            )
+
+        admin = await _admin_only_headers(db_session)
+        response = await client.get(ADMIN_ENDPOINT, params=RANGE, headers=admin)
+        assert response.status_code == 200, response.text
+        payload = response.json()
+
+        assert payload["totals"]["views"] == 10
+        assert payload["totals"]["clicks"] == 5
+        assert payload["reconciliation"]["reported_views"] == 10
+        assert payload["reconciliation"]["reported_clicks"] == 5
+        assert payload["suppressed_entries"] == 2
+        reported_entry_views = sum(
+            row["views"] for row in payload["entries"] if row["views"] is not None
+        )
+        reported_entry_clicks = sum(
+            row["clicks"] for row in payload["entries"] if row["clicks"] is not None
+        )
+        assert reported_entry_views == payload["totals"]["views"]
+        assert reported_entry_clicks == payload["totals"]["clicks"]
+
+        for removed in (
+            "source_views",
+            "source_clicks",
+            "suppressed_views",
+            "suppressed_clicks",
+            "reconciled",
+        ):
+            assert removed not in payload["reconciliation"]
+        serialized = json.dumps(payload["reconciliation"])
+        assert "suppressed_views" not in serialized
+        assert "source_views" not in serialized
 
     async def test_internal_cohort_excluded_by_default_and_includable(
         self, client: AsyncClient, db_session: AsyncSession, clean_changelog_events
@@ -616,13 +876,14 @@ class TestChangelogAggregation:
                     "title": SECRET_CONTENT,
                 },
             )
-        await _seed_event(
-            db_session,
-            entry_id=entry_id,
-            action=CHANGELOG_CLICK_ACTION,
-            created_at=INSIDE,
-            device_fingerprint=SECRET_FINGERPRINT + "_click",
-        )
+        for index in range(5):
+            await _seed_event(
+                db_session,
+                entry_id=entry_id,
+                action=CHANGELOG_CLICK_ACTION,
+                created_at=INSIDE,
+                device_fingerprint=f"{SECRET_FINGERPRINT}_click_{index}",
+            )
         # Unmatched/unknown entry ids are counted only in reconciliation.
         await _seed_event(
             db_session,
@@ -667,9 +928,9 @@ class TestChangelogAggregation:
         row = _row(payload, entry_id)
         assert row["views"] == 5
         assert row["unique_visitors"] == 5
-        assert row["clicks"] == 1
-        assert row["unique_clickers"] == 1
-        assert row["click_through_rate"] == 20.0
+        assert row["clicks"] == 5
+        assert row["unique_clickers"] == 5
+        assert row["click_through_rate"] == 100.0
 
     async def test_invalid_ranges_are_rejected(
         self, client: AsyncClient, db_session: AsyncSession
@@ -691,3 +952,24 @@ class TestChangelogAggregation:
 
         bad_days = await client.get(ADMIN_ENDPOINT, params={"days": 0}, headers=admin)
         assert bad_days.status_code == 422
+
+        extreme_end = await client.get(
+            ADMIN_ENDPOINT,
+            params={"start_date": "9999-01-01", "end_date": "9999-12-31"},
+            headers=admin,
+        )
+        assert extreme_end.status_code == 422
+
+        extreme_default_end = await client.get(
+            ADMIN_ENDPOINT,
+            params={"end_date": "9999-12-31"},
+            headers=admin,
+        )
+        assert extreme_default_end.status_code == 422
+
+        extreme_min = await client.get(
+            ADMIN_ENDPOINT,
+            params={"end_date": "0001-01-01"},
+            headers=admin,
+        )
+        assert extreme_min.status_code == 422

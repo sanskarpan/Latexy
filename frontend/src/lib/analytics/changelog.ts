@@ -1,12 +1,14 @@
 import { changelog } from '@/data/changelog'
-import { captureAnalyticsEvent, readAnalyticsConsent } from './posthog'
+import { captureAnalyticsEventWhenReady, readAnalyticsConsent } from './posthog'
 
 /**
  * Consent-gated changelog analytics boundary.
  *
  * Only the stable allowlisted entry id and the anonymous device-local trial
  * fingerprint leave the browser. No title, release note, URL, email, name,
- * document content, IP or user agent is sent from this module.
+ * document content, IP or user agent is sent from this module. The fingerprint
+ * is resolved lazily only after consent is granted and travels only in the
+ * JSON request body so it never appears in access-log URLs.
  */
 
 export type ChangelogAnalyticsEvent = 'view' | 'click'
@@ -33,13 +35,16 @@ export interface TrackChangelogEventOptions {
     event: ChangelogAnalyticsEvent
     entryId: string
     fingerprint?: string | null
+    /** Lazy resolver invoked only after consent is confirmed granted. */
+    getFingerprint?: () => string | null
 }
 
 /**
  * Emit one consent-gated changelog view or link click.
  *
  * Returns whether the first-party request was initiated. When consent is not
- * granted, nothing is sent to PostHog or the first-party endpoint.
+ * granted, nothing is sent to PostHog or the first-party endpoint and the lazy
+ * fingerprint resolver is never called.
  */
 export function trackChangelogEvent(options: TrackChangelogEventOptions): boolean {
     if (typeof window === 'undefined') return false
@@ -47,24 +52,27 @@ export function trackChangelogEvent(options: TrackChangelogEventOptions): boolea
     if (!isAllowedChangelogEntryId(options.entryId)) return false
     if (readAnalyticsConsent() !== 'granted') return false
 
-    captureAnalyticsEvent(EVENT_NAME[options.event], {
+    void captureAnalyticsEventWhenReady(EVENT_NAME[options.event], {
         entry_id: options.entryId,
         surface: 'updates',
     })
+
+    const fingerprint =
+        options.fingerprint !== undefined
+            ? options.fingerprint
+            : (options.getFingerprint?.() ?? null)
 
     const payload: { event: ChangelogAnalyticsEvent; entry_id: string; device_fingerprint?: string } = {
         event: options.event,
         entry_id: options.entryId,
     }
-    if (options.fingerprint) payload.device_fingerprint = options.fingerprint
+    if (fingerprint) payload.device_fingerprint = fingerprint
 
     const base =
         typeof process === 'undefined'
             ? ''
             : (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8030')
-    const query = new URLSearchParams({ event: options.event, entry_id: options.entryId })
-    if (options.fingerprint) query.set('device_fingerprint', options.fingerprint)
-    const url = `${base}/analytics/track/changelog?${query.toString()}`
+    const url = `${base}/analytics/track/changelog`
 
     try {
         // keepalive lets the request survive navigation. fetch (rather than

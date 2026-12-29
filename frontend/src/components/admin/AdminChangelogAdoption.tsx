@@ -19,9 +19,10 @@ function featureAdoptionLabel(row: AdminChangelogEntryRow): string {
     const adoption = row.feature_adoption
     if (adoption.status === 'not_mapped') return 'Not mapped to a feature'
     if (adoption.status === 'not_instrumented') return 'Not instrumented'
-    if (row.suppressed || adoption.suppressed) return 'Suppressed (<5 viewers)'
+    if (row.suppressed) return 'Suppressed (small cohort)'
+    if (adoption.suppressed) return 'Suppressed (<5 adopters)'
     if (!row.feature_labels.length) return 'Not mapped to a feature'
-    return `${formatNumber(adoption.adopted_visitors)} viewers · ${formatPercent(
+    return `${formatNumber(adoption.adopted_visitors)} signed-in viewers · ${formatPercent(
         adoption.adoption_rate
     )}`
 }
@@ -101,9 +102,16 @@ export default function AdminChangelogAdoption() {
                         /updates. Only aggregate counts from allowlisted entry ids are returned:
                         no user id, device fingerprint, email, IP address, user agent, title,
                         release-note text or URL is stored or shown. Entries with one to four
-                        unique visitors are suppressed. Feature adoption is a same-window
-                        correlation among entry viewers, not causal attribution, and entries
-                        with no first-party feature event are labelled explicitly.
+                        unique visitors, and click-only entries with no viewers, are suppressed.
+                        For visible entries, click metrics are withheld for one to four clickers
+                        and feature adoption is withheld for one to four adopting signed-in
+                        viewers. Feature adoption is a same-window correlation among signed-in
+                        viewers (anonymous viewers are excluded from both numerator and
+                        denominator because first-party feature events carry only account
+                        identity), not causal attribution; entries with no first-party feature
+                        event are labelled explicitly. Accepted approximation: a visitor who
+                        views anonymously and later signs in can count as two identities in the
+                        same window.
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -211,7 +219,7 @@ export default function AdminChangelogAdoption() {
                         <SummaryCard
                             label="Suppressed entries"
                             value={formatNumber(data.totals.suppressed_entries)}
-                            detail={`Floor ${data.minimum_cohort_size} unique visitors`}
+                            detail={`Floor ${data.minimum_cohort_size} viewers/clickers`}
                             tone={data.totals.suppressed_entries > 0 ? 'text-warn' : undefined}
                         />
                     </div>
@@ -219,8 +227,8 @@ export default function AdminChangelogAdoption() {
                     {data.suppressed && (
                         <div className="mt-4 rounded-[var(--radius-md)] border border-line bg-surface-2/40 px-3 py-2 text-xs text-fg-3">
                             {data.suppressed_entries} entr{data.suppressed_entries === 1 ? 'y has' : 'ies have'}{' '}
-                            fewer than {data.minimum_cohort_size} unique visitors and their
-                            metrics are withheld.
+                            a small cohort or click-only activity and {data.suppressed_entries === 1 ? 'its' : 'their'}{' '}
+                            metrics are withheld. Withheld metrics are excluded from reported totals.
                         </div>
                     )}
 
@@ -248,7 +256,7 @@ export default function AdminChangelogAdoption() {
                                         Click-through
                                     </th>
                                     <th scope="col" className="px-2 py-2">
-                                        Feature adoption
+                                        Feature adoption (signed-in viewers)
                                     </th>
                                     <th scope="col" className="px-2 py-2">
                                         Last event
@@ -300,12 +308,15 @@ export default function AdminChangelogAdoption() {
                                                 {featureAdoptionLabel(row)}
                                             </div>
                                             <p className="mt-0.5 text-[10px] text-fg-3">
-                                                {row.feature_labels.length
+                                                {row.feature_adoption.status === 'instrumented' &&
+                                                row.feature_labels.length
                                                     ? row.feature_labels.join(', ')
                                                     : row.feature_adoption.reason ??
-                                                      (row.feature_keys.length
-                                                          ? row.feature_keys.join(', ')
-                                                          : 'No mapped feature')}
+                                                      (row.feature_labels.length
+                                                          ? row.feature_labels.join(', ')
+                                                          : row.feature_keys.length
+                                                            ? row.feature_keys.join(', ')
+                                                            : 'No mapped feature')}
                                             </p>
                                         </td>
                                         <td className="px-2 py-2.5 text-xs text-fg-2">
@@ -322,9 +333,11 @@ export default function AdminChangelogAdoption() {
                     <p className="mt-4 text-[10px] leading-relaxed text-fg-3">
                         Aggregates only. Views are recorded at most once per entry per page load
                         and clicks once per linked entry per page load. Click-through is unique
-                        clickers divided by unique visitors. Source rows exclude IP address and
-                        user agent and are reconciled against the visible totals.{' '}
-                        {data.reconciliation.reconciled ? 'Reconciled.' : 'Reconciliation mismatch.'}
+                        clickers divided by unique visitors and is withheld for one to four
+                        clickers. Feature adoption is limited to signed-in viewers. Source rows
+                        exclude IP address and user agent; suppressed and withheld metrics are
+                        excluded from reported totals so suppressed cohort numbers cannot be
+                        derived from them.
                     </p>
                 </>
             ) : null}

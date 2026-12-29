@@ -8,15 +8,22 @@ Aggregate-only and read-only.  Source rows are the consent-gated first-party
 
 Rows never store IP address, user agent, title, release-note text, URL or any
 free-form client metadata.  This module returns no user id, device fingerprint,
-email or raw event metadata.  Entries with 1-4 distinct visitors are suppressed
-(metrics withheld, state ``suppressed``); entries with no recorded activity stay
-visible at zero because they identify nobody.
+email or raw event metadata.  Small groups are suppressed: entries with 1-4
+distinct viewers, or click-only entries with no viewers, withhold all metrics
+(state ``suppressed``); for visible entries click metrics are withheld when
+1-4 distinct clickers exist, and feature-adoption values are withheld when
+1-4 signed-in viewers adopted.  Entries with no recorded activity stay visible
+at zero because they identify nobody.
 
-Feature adoption is a same-window correlation: among distinct viewers of an
-entry, how many also produced an allowlisted first-party usage event for the
-entry's mapped registry feature key(s) inside the selected date range.  Entries
-with no mapped feature, or whose feature has no first-party usage event, carry
-an explicit status/reason instead of a fabricated zero.
+Feature adoption is a same-window correlation limited to signed-in viewers:
+among distinct authenticated viewers of an entry, how many also produced an
+allowlisted first-party usage event for the entry's mapped registry feature
+key(s) inside the selected date range, divided by distinct authenticated
+viewers.  First-party feature usage events only carry the authenticated user
+identity, so anonymous viewers are excluded from both the numerator and the
+denominator rather than silently undercounting the rate.  Entries with no
+mapped feature, or whose feature has no first-party usage event, carry an
+explicit status/reason instead of a fabricated zero.
 """
 
 from __future__ import annotations
@@ -80,25 +87,30 @@ def _resolve_range(
 ) -> tuple[date, date, datetime, datetime]:
     """Return inclusive UTC day bounds plus the half-open event range."""
     today = datetime.now(timezone.utc).date()
-    start_day = _as_date(start_date)
-    end_day = _as_date(end_date)
-    if start_day is None and end_day is None:
-        end_day = today
-        start_day = end_day - timedelta(days=max(1, int(days)) - 1)
-    elif start_day is None:
-        end_day = end_day or today
-        start_day = end_day - timedelta(days=max(1, int(days)) - 1)
-    elif end_day is None:
-        end_day = today
+    try:
+        start_day = _as_date(start_date)
+        end_day = _as_date(end_date)
+        if start_day is None and end_day is None:
+            end_day = today
+            start_day = end_day - timedelta(days=max(1, int(days)) - 1)
+        elif start_day is None:
+            end_day = end_day or today
+            start_day = end_day - timedelta(days=max(1, int(days)) - 1)
+        elif end_day is None:
+            end_day = today
 
-    assert start_day is not None and end_day is not None
-    if start_day > end_day:
-        raise ValueError("start_date must be on or before end_date")
-    if (end_day - start_day).days + 1 > MAX_RANGE_DAYS:
-        raise ValueError(f"date range cannot exceed {MAX_RANGE_DAYS} days")
+        assert start_day is not None and end_day is not None
+        if start_day > end_day:
+            raise ValueError("start_date must be on or before end_date")
+        if (end_day - start_day).days + 1 > MAX_RANGE_DAYS:
+            raise ValueError(f"date range cannot exceed {MAX_RANGE_DAYS} days")
 
-    start_at = datetime.combine(start_day, time.min, tzinfo=timezone.utc)
-    end_at = datetime.combine(end_day + timedelta(days=1), time.min, tzinfo=timezone.utc)
+        start_at = datetime.combine(start_day, time.min, tzinfo=timezone.utc)
+        end_at = datetime.combine(
+            end_day + timedelta(days=1), time.min, tzinfo=timezone.utc
+        )
+    except OverflowError as exc:
+        raise ValueError("date range is outside supported calendar bounds") from exc
     return start_day, end_day, start_at, end_at
 
 
@@ -214,11 +226,11 @@ class AdminChangelogService:
             str(row.action): _int(row.events) for row in unmatched_rows
         }
 
-        feature_counts: dict[str, int] = {}
+        feature_stats: dict[str, dict[str, int]] = {}
         for entry in CHANGELOG_CATALOG:
             if entry.feature_status != FEATURE_STATUS_INSTRUMENTED:
                 continue
-            feature_counts[entry.entry_id] = await self._feature_adoption_count(
+            feature_stats[entry.entry_id] = await self._feature_adoption_stats(
                 db,
                 entry=entry,
                 start_at=start_at,
@@ -227,8 +239,6 @@ class AdminChangelogService:
             )
 
         entries: list[dict[str, Any]] = []
-        raw_views: dict[str, int] = {}
-        raw_clicks: dict[str, int] = {}
         reported_views = 0
         reported_clicks = 0
         suppressed_entries = 0
@@ -241,18 +251,17 @@ class AdminChangelogService:
             clicks = _int(click_stat.get("events", 0))
             unique_visitors = _int(view_stat.get("identities", 0))
             unique_clickers = _int(click_stat.get("identities", 0))
-            raw_views[entry.entry_id] = views
-            raw_clicks[entry.entry_id] = clicks
+            view_last_at = view_stat.get("last_at")
+            click_last_at = click_stat.get("last_at")
 
-            last_candidates = [
-                value
-                for value in (view_stat.get("last_at"), click_stat.get("last_at"))
-                if value is not None
-            ]
-            last_event_at = max(last_candidates) if last_candidates else None
-
-            suppressed = 0 < unique_visitors < MIN_COHORT_SIZE
-            if suppressed:
+            # Suppress the whole entry for a small viewer cohort (1-4) or when
+            # clicks exist without any recorded viewers (click-only entry).
+            entry_suppressed = (
+                0 < unique_visitors < MIN_COHORT_SIZE
+                or (unique_visitors == 0 and unique_clickers > 0)
+            )
+            click_metrics_suppressed = False
+            if entry_suppressed:
                 suppressed_entries += 1
                 state = "suppressed"
                 suppression_reason: Optional[str] = "minimum_cohort"
@@ -264,7 +273,23 @@ class AdminChangelogService:
                 state = "visible"
                 suppression_reason = None
                 reported_views += views
-                reported_clicks += clicks
+                # A visible viewer cohort can still have a small clicker group.
+                # Withhold click metrics instead of exposing 1-4 clickers.
+                click_metrics_suppressed = 0 < unique_clickers < MIN_COHORT_SIZE
+                if not click_metrics_suppressed:
+                    reported_clicks += clicks
+
+            if entry_suppressed:
+                last_event_at = None
+            elif click_metrics_suppressed:
+                last_event_at = view_last_at
+            else:
+                last_candidates = [
+                    value
+                    for value in (view_last_at, click_last_at)
+                    if value is not None
+                ]
+                last_event_at = max(last_candidates) if last_candidates else None
 
             feature_adoption: dict[str, Any]
             if entry.feature_status != FEATURE_STATUS_INSTRUMENTED:
@@ -275,7 +300,7 @@ class AdminChangelogService:
                     "suppressed": False,
                     "reason": entry.feature_note,
                 }
-            elif suppressed:
+            elif entry_suppressed:
                 feature_adoption = {
                     "status": FEATURE_STATUS_INSTRUMENTED,
                     "adopted_visitors": None,
@@ -284,14 +309,27 @@ class AdminChangelogService:
                     "reason": "minimum_cohort",
                 }
             else:
-                adopted = _int(feature_counts.get(entry.entry_id, 0))
-                feature_adoption = {
-                    "status": FEATURE_STATUS_INSTRUMENTED,
-                    "adopted_visitors": adopted,
-                    "adoption_rate": _pct(adopted, unique_visitors),
-                    "suppressed": False,
-                    "reason": entry.feature_note,
-                }
+                adoption_stats = feature_stats.get(
+                    entry.entry_id, {"adopted": 0, "signed_in_viewers": 0}
+                )
+                adopted = _int(adoption_stats.get("adopted", 0))
+                signed_in_viewers = _int(adoption_stats.get("signed_in_viewers", 0))
+                if 0 < adopted < MIN_COHORT_SIZE:
+                    feature_adoption = {
+                        "status": FEATURE_STATUS_INSTRUMENTED,
+                        "adopted_visitors": None,
+                        "adoption_rate": None,
+                        "suppressed": True,
+                        "reason": "minimum_cohort",
+                    }
+                else:
+                    feature_adoption = {
+                        "status": FEATURE_STATUS_INSTRUMENTED,
+                        "adopted_visitors": adopted,
+                        "adoption_rate": _pct(adopted, signed_in_viewers),
+                        "suppressed": False,
+                        "reason": entry.feature_note,
+                    }
 
             entries.append(
                 {
@@ -301,16 +339,26 @@ class AdminChangelogService:
                     "feature_keys": list(entry.feature_keys),
                     "feature_labels": list(entry.feature_labels),
                     "state": state,
-                    "suppressed": suppressed,
+                    "suppressed": entry_suppressed,
                     "suppression_reason": suppression_reason,
-                    "views": None if suppressed else views,
-                    "unique_visitors": None if suppressed else unique_visitors,
-                    "clicks": None if suppressed else clicks,
-                    "unique_clickers": None if suppressed else unique_clickers,
-                    "click_through_rate": (
-                        None if suppressed else _pct(unique_clickers, unique_visitors)
+                    "views": None if entry_suppressed else views,
+                    "unique_visitors": None if entry_suppressed else unique_visitors,
+                    "clicks": (
+                        None
+                        if entry_suppressed or click_metrics_suppressed
+                        else clicks
                     ),
-                    "last_event_at": None if suppressed else _iso(last_event_at),
+                    "unique_clickers": (
+                        None
+                        if entry_suppressed or click_metrics_suppressed
+                        else unique_clickers
+                    ),
+                    "click_through_rate": (
+                        None
+                        if entry_suppressed or click_metrics_suppressed
+                        else _pct(unique_clickers, unique_visitors)
+                    ),
+                    "last_event_at": _iso(last_event_at),
                     "feature_adoption": feature_adoption,
                 }
             )
@@ -325,10 +373,6 @@ class AdminChangelogService:
             )
         )
 
-        source_views = sum(raw_views.values())
-        source_clicks = sum(raw_clicks.values())
-        suppressed_views = source_views - reported_views
-        suppressed_clicks = source_clicks - reported_clicks
         visible_entries = len(CHANGELOG_CATALOG) - suppressed_entries
         now = datetime.now(timezone.utc)
 
@@ -370,18 +414,10 @@ class AdminChangelogService:
                 "candidate_entries": len(CHANGELOG_CATALOG),
                 "reported_entries": visible_entries,
                 "suppressed_entries": suppressed_entries,
-                "source_views": source_views,
                 "reported_views": reported_views,
-                "suppressed_views": suppressed_views,
-                "source_clicks": source_clicks,
                 "reported_clicks": reported_clicks,
-                "suppressed_clicks": suppressed_clicks,
                 "unmatched_views": _int(unmatched_by_action.get(CHANGELOG_VIEW_ACTION, 0)),
                 "unmatched_clicks": _int(unmatched_by_action.get(CHANGELOG_CLICK_ACTION, 0)),
-                "reconciled": (
-                    reported_views + suppressed_views == source_views
-                    and reported_clicks + suppressed_clicks == source_clicks
-                ),
             },
             "definitions": {
                 "views": (
@@ -390,23 +426,48 @@ class AdminChangelogService:
                 ),
                 "unique_visitors": (
                     "Distinct visitors across view events: authenticated user id, "
-                    "else anonymous device fingerprint, else event id."
+                    "else anonymous device fingerprint, else event id. Accepted "
+                    "approximation: a visitor who views anonymously and later signs "
+                    "in within the same window can count as two identities because "
+                    "first-party events are not retroactively linked."
                 ),
                 "clicks": "changelog_item_clicked events on an entry link in the range.",
-                "unique_clickers": "Distinct visitors who clicked an entry link in the range.",
+                "unique_clickers": (
+                    "Distinct visitors who clicked an entry link in the range; "
+                    "withheld when 1-4 unique clickers exist for a visible entry."
+                ),
                 "click_through_rate": (
-                    "unique_clickers divided by unique_visitors, as a percentage."
+                    "unique_clickers divided by unique_visitors, as a percentage; "
+                    "withheld when 1-4 unique clickers exist."
                 ),
                 "feature_adoption": (
-                    "Same-window correlation: distinct viewers of the entry who also "
-                    "recorded at least one allowlisted first-party usage event for the "
-                    "mapped registry feature key inside the same UTC date range. It is "
-                    "not causal attribution and not reported when no feature event exists."
+                    "Same-window correlation limited to signed-in viewers: distinct "
+                    "authenticated viewers of the entry who also recorded at least "
+                    "one allowlisted first-party usage event for the mapped registry "
+                    "feature key inside the same UTC date range, divided by distinct "
+                    "authenticated viewers of the entry in that window. Anonymous "
+                    "viewers are excluded from both numerator and denominator because "
+                    "first-party feature usage events carry only authenticated user "
+                    "identity. Accepted approximation: anonymous-to-signed-in identity "
+                    "changes are not linked; this is not causal attribution. Values "
+                    "are withheld when 1-4 signed-in viewers adopted and not reported "
+                    "when no first-party feature event exists."
                 ),
                 "suppression": (
-                    f"Entries with 1-{MIN_COHORT_SIZE - 1} unique visitors withhold all "
-                    "metrics and are counted as suppressed. Zero-activity entries are "
-                    "shown at zero because they identify nobody."
+                    f"Entries with 1-{MIN_COHORT_SIZE - 1} unique visitors, or "
+                    "click-only entries with no viewers, withhold all metrics and are "
+                    "counted as suppressed. For visible entries, click metrics are "
+                    "withheld when 1-4 unique clickers exist and feature-adoption "
+                    "values are withheld when 1-4 signed-in viewers adopted; withheld "
+                    "values are excluded from totals. Zero-activity entries are shown "
+                    "at zero because they identify nobody."
+                ),
+                "identity_linking": (
+                    "No cross-device or anonymous-to-account identity merge is "
+                    "performed. An anonymous visitor who later signs in can appear as "
+                    "two distinct identities in the same window; this is an accepted "
+                    "approximation and suppressed cohort counts cannot be derived "
+                    "from reported totals."
                 ),
                 "cohort": (
                     "Internal/test accounts are excluded unless include_internal=true. "
@@ -429,7 +490,7 @@ class AdminChangelogService:
             "generated_at": now.isoformat(),
         }
 
-    async def _feature_adoption_count(
+    async def _feature_adoption_stats(
         self,
         db: AsyncSession,
         *,
@@ -437,35 +498,58 @@ class AdminChangelogService:
         start_at: datetime,
         end_at: datetime,
         include_internal: bool,
-    ) -> int:
+    ) -> dict[str, int]:
+        """Return signed-in viewer denominator and adopter count for one entry.
+
+        First-party feature usage events only carry the authenticated ``user_id``;
+        limiting both sides of the correlation to signed-in identities keeps the
+        adoption rate truthful instead of dividing signed-in adopters by all
+        viewers (including anonymous ones that can never match).
+        """
         viewer = aliased(UsageAnalytics)
-        feature = aliased(UsageAnalytics)
         viewer_identity = _identity(viewer)
-        feature_identity = _identity(feature)
         viewer_entry = viewer.event_metadata["entry_id"].as_string()
+        viewer_conditions: list[Any] = [
+            viewer.action == CHANGELOG_VIEW_ACTION,
+            viewer.created_at >= start_at,
+            viewer.created_at < end_at,
+            viewer_entry == entry.entry_id,
+            viewer.user_id.is_not(None),
+        ]
+        viewer_internal = _alias_internal_filter(viewer, include_internal=include_internal)
+        if viewer_internal is not None:
+            viewer_conditions.append(viewer_internal)
+
+        signed_in_viewers = (
+            await db.execute(
+                select(func.count(func.distinct(viewer_identity))).where(
+                    *viewer_conditions
+                )
+            )
+        ).scalar()
+
+        feature = aliased(UsageAnalytics)
+        feature_identity = _identity(feature)
         feature_raw = func.lower(
             func.coalesce(feature.event_metadata["feature"].as_string(), feature.action)
         )
         canonical_feature = case(_FEATURE_KEY_MAP, value=feature_raw, else_=None)
 
         conditions: list[Any] = [
-            viewer.action == CHANGELOG_VIEW_ACTION,
-            viewer.created_at >= start_at,
-            viewer.created_at < end_at,
-            viewer_entry == entry.entry_id,
+            *viewer_conditions,
+            feature.user_id.is_not(None),
             feature.created_at >= start_at,
             feature.created_at < end_at,
             canonical_feature.in_(entry.feature_keys),
             feature_identity == viewer_identity,
         ]
-        viewer_internal = _alias_internal_filter(viewer, include_internal=include_internal)
-        feature_internal = _alias_internal_filter(feature, include_internal=include_internal)
-        if viewer_internal is not None:
-            conditions.append(viewer_internal)
+        feature_internal = _alias_internal_filter(
+            feature, include_internal=include_internal
+        )
         if feature_internal is not None:
             conditions.append(feature_internal)
 
-        count = (
+        adopted = (
             await db.execute(
                 select(func.count(func.distinct(viewer_identity)))
                 .select_from(viewer)
@@ -473,7 +557,10 @@ class AdminChangelogService:
                 .where(*conditions)
             )
         ).scalar()
-        return _int(count)
+        return {
+            "adopted": _int(adopted),
+            "signed_in_viewers": _int(signed_in_viewers),
+        }
 
 
 admin_changelog_service = AdminChangelogService()

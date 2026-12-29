@@ -23,6 +23,7 @@ function stubWindow(consent: string | null) {
             removeItem: (key: string) => storage.delete(key),
         },
     })
+    return storage
 }
 
 describe('changelog stable entry ids', () => {
@@ -67,24 +68,40 @@ describe('changelog analytics helper', () => {
         vi.restoreAllMocks()
     })
 
-    it('emits nothing before consent or after denial', () => {
+    it('emits nothing before consent or after denial and never resolves the fingerprint early', () => {
         const fetchMock = vi.fn().mockResolvedValue({ ok: true })
         vi.stubGlobal('fetch', fetchMock)
+        const getFingerprint = vi.fn(() => {
+            window.localStorage.setItem('latexy_device_fp', 'fp_must_not_exist')
+            return 'fp_must_not_exist'
+        })
 
-        stubWindow(null)
+        const missingStorage = stubWindow(null)
         expect(
-            trackChangelogEvent({ event: 'view', entryId: 'ats-score-card-page-count' }),
+            trackChangelogEvent({
+                event: 'view',
+                entryId: 'ats-score-card-page-count',
+                getFingerprint,
+            }),
         ).toBe(false)
         expect(fetchMock).not.toHaveBeenCalled()
+        expect(getFingerprint).not.toHaveBeenCalled()
+        expect(missingStorage.has('latexy_device_fp')).toBe(false)
 
-        stubWindow('denied')
+        const deniedStorage = stubWindow('denied')
         expect(
-            trackChangelogEvent({ event: 'click', entryId: 'overleaf-style-studio-rebuild' }),
+            trackChangelogEvent({
+                event: 'click',
+                entryId: 'overleaf-style-studio-rebuild',
+                getFingerprint,
+            }),
         ).toBe(false)
         expect(fetchMock).not.toHaveBeenCalled()
+        expect(getFingerprint).not.toHaveBeenCalled()
+        expect(deniedStorage.has('latexy_device_fp')).toBe(false)
     })
 
-    it('posts only the action, allowlisted entry id and device fingerprint after consent', () => {
+    it('posts only the action, allowlisted entry id and device fingerprint in the body after consent', () => {
         const fetchMock = vi.fn().mockResolvedValue({ ok: true })
         vi.stubGlobal('fetch', fetchMock)
         stubWindow('granted')
@@ -99,10 +116,11 @@ describe('changelog analytics helper', () => {
 
         expect(fetchMock).toHaveBeenCalledTimes(1)
         const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-        expect(url).toContain('/analytics/track/changelog?')
-        expect(url).toContain('event=view')
-        expect(url).toContain('entry_id=ats-score-card-page-count')
-        expect(url).toContain('device_fingerprint=fp_test_2161')
+        expect(url).toMatch(/\/analytics\/track\/changelog$/)
+        expect(url).not.toContain('?')
+        expect(url).not.toContain('event=')
+        expect(url).not.toContain('entry_id=')
+        expect(url).not.toContain('device_fingerprint=')
         expect(init.method).toBe('POST')
         expect(init.credentials).toBe('include')
         expect(init.keepalive).toBe(true)
@@ -122,6 +140,34 @@ describe('changelog analytics helper', () => {
             expect(serialized).not.toContain(forbidden)
         }
         expect(CHANGELOG_VIEW_EVENT).toBe('changelog_viewed')
+    })
+
+    it('resolves the lazy fingerprint only after consent and keeps it out of the URL', () => {
+        const fetchMock = vi.fn().mockResolvedValue({ ok: true })
+        vi.stubGlobal('fetch', fetchMock)
+        const storage = stubWindow('granted')
+        const getFingerprint = vi.fn(() => {
+            storage.set('latexy_device_fp', 'fp_lazy_2161')
+            return 'fp_lazy_2161'
+        })
+
+        expect(
+            trackChangelogEvent({
+                event: 'click',
+                entryId: 'overleaf-style-studio-rebuild',
+                getFingerprint,
+            }),
+        ).toBe(true)
+        expect(getFingerprint).toHaveBeenCalledTimes(1)
+        expect(storage.get('latexy_device_fp')).toBe('fp_lazy_2161')
+        const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+        expect(url).toMatch(/\/analytics\/track\/changelog$/)
+        expect(url).not.toContain('fp_lazy_2161')
+        expect(JSON.parse(String(init.body))).toEqual({
+            event: 'click',
+            entry_id: 'overleaf-style-studio-rebuild',
+            device_fingerprint: 'fp_lazy_2161',
+        })
     })
 
     it('rejects unknown entry ids and non-allowlisted events', () => {
@@ -187,6 +233,8 @@ describe('updates page remains server/static with a thin client tracker', () => 
         expect(tracker).toContain('sentClicks.has(entryId)')
         expect(tracker).toContain('ANALYTICS_CONSENT_EVENT')
         expect(tracker).toContain('readAnalyticsConsent()')
+        expect(tracker).toContain('getFingerprint: deviceFingerprint')
+        expect(tracker).not.toContain('fingerprint: deviceFingerprint()')
         expect(tracker).not.toContain('dangerouslySetInnerHTML')
     })
 })
@@ -226,20 +274,44 @@ describe('admin changelog adoption surface', () => {
         expect(component).toContain('start_date: from || undefined')
         expect(component).toContain('end_date: to || undefined')
         expect(component).toContain('include_internal: includeInternal')
-        expect(component).toContain('Suppressed (<5 viewers)')
+        expect(component).toContain('Suppressed (small cohort)')
+        expect(component).toContain('Suppressed (<5 adopters)')
         expect(component).toContain('Not instrumented')
         expect(component).toContain('Not mapped to a feature')
     })
 
-    it('documents the aggregate/privacy boundary and never renders identifiers', () => {
+    it('documents the aggregate/privacy boundary and never renders identifiers or reversible suppression totals', () => {
         expect(component).toContain('Consent-gated views')
         expect(component).toContain('Entries with one to four')
-        expect(component).toContain('unique visitors are suppressed')
+        expect(component).toContain('unique visitors, and click-only entries with no viewers, are suppressed')
+        expect(component).toContain('click metrics are withheld for one to four clickers')
+        expect(component).toContain('feature adoption is withheld for one to four adopting signed-in')
+        expect(component).toContain('anonymous viewers are excluded from both numerator and')
+        expect(component).toContain('two identities in the')
         expect(component).toContain('no user id, device fingerprint, email, IP address, user agent')
         expect(component).toContain('same-window')
+        expect(component).toContain('suppressed and withheld metrics are')
+        expect(component).toContain('cannot be')
+        expect(component).not.toContain('reconciliation.reconciled')
+        expect(component).not.toContain('Reconciliation mismatch')
+        expect(component).not.toContain('source_views')
+        expect(component).not.toContain('suppressed_views')
         expect(component).not.toContain('row.user_id')
         expect(component).not.toContain('row.device_fingerprint')
         expect(component).not.toContain('row.email')
         expect(component).not.toContain('dangerouslySetInnerHTML')
+    })
+
+    it('types the reconciliation payload without source or suppressed view/click fields', () => {
+        const start = apiClient.indexOf('export interface AdminChangelogAdoptionResponse')
+        const end = apiClient.indexOf('export interface AdminReferralFunnelStage', start)
+        const responseType = apiClient.slice(start, end)
+        expect(responseType).toContain('reported_views: number')
+        expect(responseType).toContain('reported_clicks: number')
+        expect(responseType).not.toContain('source_views')
+        expect(responseType).not.toContain('source_clicks')
+        expect(responseType).not.toContain('suppressed_views')
+        expect(responseType).not.toContain('suppressed_clicks')
+        expect(responseType).not.toContain('reconciled: boolean')
     })
 })
