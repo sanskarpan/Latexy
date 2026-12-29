@@ -62,6 +62,10 @@ the CI guard in the same pull request.
 | `NEXT_PUBLIC_POSTHOG_INSIGHT_PATHS_ID` | Optional short id for **Navigation paths**. |
 | `NEXT_PUBLIC_POSTHOG_INSIGHT_RETENTION_ID` | Optional short id for **Weekly retention**. |
 | `NEXT_PUBLIC_POSTHOG_INSIGHT_STICKINESS_ID` | Optional short id for **Feature stickiness**. |
+| `NEXT_PUBLIC_POSTHOG_NOTEBOOK_SIGNUP_DROP_ID` | Optional short id for the **Signup drop investigation** notebook. |
+| `NEXT_PUBLIC_POSTHOG_NOTEBOOK_COMPILE_FAILURE_ID` | Optional short id for the **Compile failure investigation** notebook. |
+| `NEXT_PUBLIC_POSTHOG_NOTEBOOK_CHECKOUT_FAILURE_ID` | Optional short id for the **Checkout failure investigation** notebook. |
+| `NEXT_PUBLIC_POSTHOG_NOTEBOOK_AI_COST_SPIKE_ID` | Optional short id for the **AI cost spike investigation** notebook. |
 | `NEXT_PUBLIC_APP_RELEASE` | Deployed git SHA or semver tag. Bounded to 64 safe characters and sent as `release` / `$release_id`; leave blank when unattested rather than inventing a version. |
 
 Leave the key blank to disable analytics without changing code. If the release
@@ -163,10 +167,12 @@ linked to card data. No endpoint sends a customer email or name to PostHog.
   failures, active users).
 
 The admin **Analytics** tab renders this payload and links to PostHog saved
-funnels, trends, paths, retention, and stickiness, plus replays, dashboards,
-people, replay privacy settings, and a set of **pre-filtered replay triage**
-links (see below). The admin **Replays** tab hosts the fuller replay
-library/browser with saved filters and a custom filter builder. The admin
+funnels, trends, paths, retention, and stickiness, plus the four reusable
+**investigation notebooks** (signup drop, compile failure, checkout failure, AI
+cost spike), replays, dashboards, people, replay privacy settings, and a set of
+**pre-filtered replay triage** links (see below). The admin **Replays** tab
+hosts the fuller replay library/browser with saved filters and a custom filter
+builder. The admin
 **Quality** tab hosts route-level JavaScript-error, rage-click, and dead-click
 triage.
 
@@ -273,6 +279,75 @@ Tests live in `frontend/src/__tests__/saved-insights.test.ts` (URL, project,
 range, saved-id validation, breakdown allowlist, fallback, and cohort
 suppression) and `frontend/src/__tests__/admin-posthog-insights.test.ts`
 (admin-only wiring, rendering, embedded-content guardrail, and docs).
+
+## Investigation notebooks (admin Analytics)
+
+`frontend/src/lib/analytics/notebook-links.ts` is the typed catalog and URL
+contract behind the **PostHog investigation notebooks** panel on the admin
+Analytics tab (`AdminNotebookLinks`, mounted next to `AdminPostHogInsights`).
+It provides four reusable starting points for the most common investigations:
+
+| Notebook | Env var short id | Saved insight / query references | Allowed aggregate dimensions |
+| --- | --- | --- | --- |
+| Signup drop investigation | `NEXT_PUBLIC_POSTHOG_NOTEBOOK_SIGNUP_DROP_ID` | Activation funnel, Navigation paths, signup pageviews → `backend_signup` conversion query | sanitized `route`, `$release_id` |
+| Compile failure investigation | `NEXT_PUBLIC_POSTHOG_NOTEBOOK_COMPILE_FAILURE_ID` | Compile health, Quality triage, failures by status/route/`error_type` query | `route`, `status`, `error_type`, `$release_id` |
+| Checkout failure investigation | `NEXT_PUBLIC_POSTHOG_NOTEBOOK_CHECKOUT_FAILURE_ID` | Billing funnel, checkout and preflight failures by `plan_key`/`failure_code` query | `plan_key`, `billing_period`, `failure_code`, `provider`, `status` |
+| AI cost spike investigation | `NEXT_PUBLIC_POSTHOG_NOTEBOOK_AI_COST_SPIKE_ID` | AI adoption and cost, Product event trends, daily `optimization_tracked` `tokens_used` by provider/model query | `provider`, `model`, `feature`, `plan`, `$release_id` |
+
+**How to create and configure a notebook.** In the PostHog project (`756020`)
+open **Notebooks → New notebook**, add the saved insight or SQL/trend query
+cells listed above (saved queries/insights must already exist in the project),
+and keep any narrative text free of individual user data. Copy the notebook
+short id from the notebook URL
+(`https://us.posthog.com/project/756020/notebooks/<SHORT_ID>`) and set the
+matching `NEXT_PUBLIC_POSTHOG_NOTEBOOK_*_ID` variable for the frontend build.
+The admin link is then
+`{NEXT_PUBLIC_POSTHOG_UI_HOST}/project/{NEXT_PUBLIC_POSTHOG_PROJECT_ID}/notebooks/{SHORT_ID}`.
+Short ids are validated against a bounded allowlist (letters, digits, hyphen,
+underscore); URLs, paths, whitespace, tokens, and values longer than 64
+characters are rejected rather than linked or echoed.
+
+**Missing configuration is explicit.** If `NEXT_PUBLIC_POSTHOG_PROJECT_ID` is
+missing or invalid, the panel labels the notebooks unavailable and generates no
+links. If the project is configured but a notebook short id is blank or
+invalid, that card shows **Notebook link unavailable** with the missing env var
+name, and the panel still links to the configured project notebooks home
+(`/project/{PROJECT_ID}/notebooks`) so an admin can create or locate the
+notebook. No link is fabricated from a missing id.
+
+**Ownership and refresh expectations.** The notebook catalog and admin panel
+are owned by the analytics/admin surface owner (the maintainer of
+`AdminAnalytics` and this document). Notebook cells execute live in PostHog
+when opened, so counts are never mirrored into Latexy. Review each notebook
+narrative and its saved query/insight references on the cadence listed in the
+catalog: monthly for signup, compile, and checkout investigations; weekly for
+the AI cost spike investigation. Also review immediately whenever the event
+taxonomy in this document changes, a billing provider or failure code changes,
+or model/provider routing or token pricing changes. Update the short id env var
+if a notebook is recreated.
+
+**Privacy and access rules for notebooks.**
+
+- **Admin-only.** The panel renders only inside the admin Analytics tab, which
+  is gated by the admin role. There is no public page or public share action.
+- **No public notebook links.** Never use PostHog's public share link, sharing
+  token, or iframe embed. Every link opens the authenticated project notebook;
+  `POSTHOG_NOTEBOOK_EMBED_POLICY.enabled` is `false` and there is no CSP
+  `frame-src` exception.
+- **No PII in saved queries.** Notebook queries use aggregate events and the
+  allowlisted low-cardinality dimensions above only. Emails, names, person or
+  distinct ids, document content, prompts, payment credentials/card data, and
+  personal histories are forbidden in query filters, breakdowns, and narrative
+  cells.
+- **No personal API key exposed.** The frontend reads only the public project
+  id, UI host, and notebook short ids. No PostHog personal API key is read,
+  embedded, or sent to the browser. Notebook short ids are not secrets, but do
+  not place sensitive values inside notebook cells because project members can
+  read them in PostHog.
+
+Tests live in `frontend/src/__tests__/posthog-notebook-links.test.ts` (catalog,
+short-id validation, URL building, missing/invalid states, panel rendering, and
+admin-only wiring).
 
 ## Replay review workflow
 
@@ -455,7 +530,7 @@ share, portfolio, and guest-editor routes are dropped before storage.
 bash scripts/ci/no-session-recording.sh
 
 # Frontend unit tests
-cd frontend && pnpm exec vitest run src/__tests__/analytics-posthog.test.ts src/__tests__/replay-links.test.ts src/__tests__/replay-browser.test.ts src/__tests__/quality-triage.test.ts src/__tests__/admin-quality-triage.test.ts src/__tests__/saved-insights.test.ts src/__tests__/admin-posthog-insights.test.ts
+cd frontend && pnpm exec vitest run src/__tests__/analytics-posthog.test.ts src/__tests__/replay-links.test.ts src/__tests__/replay-browser.test.ts src/__tests__/quality-triage.test.ts src/__tests__/admin-quality-triage.test.ts src/__tests__/saved-insights.test.ts src/__tests__/admin-posthog-insights.test.ts src/__tests__/posthog-notebook-links.test.ts
 
 # Backend data-boundary tests
 cd backend && SKIP_INFRA_CHECK=1 .venv/Scripts/python.exe -m pytest test/test_posthog_analytics.py -q

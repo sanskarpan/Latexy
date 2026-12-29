@@ -24,6 +24,7 @@ import AdminOperations from '@/components/admin/AdminOperations'
 import AdminConsentAnalytics from '@/components/admin/AdminConsentAnalytics'
 import AdminPathAnalysis from '@/components/admin/AdminPathAnalysis'
 import AdminPostHogInsights from '@/components/admin/AdminPostHogInsights'
+import AdminNotebookLinks from '@/components/admin/AdminNotebookLinks'
 import AdminQualityTriage from '@/components/admin/AdminQualityTriage'
 import AdminErrorFeed from '@/components/admin/AdminErrorFeed'
 import AdminAccessReview from '@/components/admin/AdminAccessReview'
@@ -1185,6 +1186,7 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
             <AdminConsentAnalytics days={analyticsDays} />
             <AdminPathAnalysis days={analyticsDays} />
             <AdminPostHogInsights days={analyticsDays} />
+            <AdminNotebookLinks />
             <AdminCompileLatency days={analyticsDays} />
             <AdminAiLatencyRetry days={analyticsDays} />
             <AdminCompileErrors days={analyticsDays} />
