@@ -33,6 +33,12 @@ const methods: Method[] = [
       apiClient.getAdminAtsScoreDistribution({ days: 30, include_internal }),
   },
   {
+    name: 'ATS keyword coverage',
+    path: '/admin/analytics/ats-coverage',
+    run: (include_internal) =>
+      apiClient.getAdminAtsCoverage({ days: 30, include_internal }),
+  },
+  {
     name: 'AI credential mix',
     path: '/admin/analytics/credential-mix',
     run: (include_internal) =>

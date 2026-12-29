@@ -43,6 +43,10 @@ from ..middleware.capability_router import enforce_capabilities
 from ..middleware.entitlements import require_feature
 from ..parsers.parser_factory import parser_factory
 from ..services.academic_cv_service import academic_cv_service
+from ..services.admin_ats_coverage_service import (
+    count_profile_keyword_hits,
+    record_keyword_coverage_event,
+)
 from ..services.analytics_service import analytics_service
 from ..services.ats_resume_schema import CanonicalATSResume, from_structured_resume
 from ..services.ats_score_dimensions import normalize_industry, normalize_profile
@@ -2089,6 +2093,18 @@ async def record_optimization(
         changes_made=body.changes_made or [],
     )
     db.add(opt)
+    keyword_hits, keyword_total = count_profile_keyword_hits(body.optimized_latex, industry)
+    await record_keyword_coverage_event(
+        db,
+        user_id=user_id,
+        industry=industry,
+        profile=profile,
+        keyword_hits=keyword_hits,
+        keyword_total=keyword_total,
+        has_job_description=bool(body.job_description and body.job_description.strip()),
+        source="optimization",
+        commit=False,
+    )
     await db.commit()
     return {"success": True, "id": opt.id}
 

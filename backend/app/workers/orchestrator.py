@@ -1784,6 +1784,8 @@ def _run_ats_stage(
             "recommendations": scoring_result.recommendations,
             "strengths": scoring_result.strengths,
             "warnings": scoring_result.warnings,
+            "industry_key": scoring_result.industry_key,
+            "industry_label": scoring_result.industry_label,
         }
         return scoring_result.overall_score, ats_details
     except Exception as exc:

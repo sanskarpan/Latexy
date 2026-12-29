@@ -238,6 +238,7 @@ from .admin_ai_prompt_versions_routes import router as admin_ai_prompt_versions_
 from .admin_alert_routes import router as admin_alert_router
 from .admin_approval_routes import router as admin_approval_router
 from .admin_artifact_lifecycle_routes import router as admin_artifact_lifecycle_router
+from .admin_ats_coverage_routes import router as admin_ats_coverage_router
 from .admin_ats_score_routes import router as admin_ats_score_router
 from .admin_billing_reconciliation_routes import router as admin_billing_reconciliation_router
 from .admin_billing_revenue_breakdown_routes import router as admin_billing_revenue_breakdown_router
@@ -321,6 +322,7 @@ router.include_router(admin_optimization_acceptance_router)
 router.include_router(admin_path_analysis_router)
 router.include_router(admin_pdf_accessibility_router)
 router.include_router(admin_ats_score_router)
+router.include_router(admin_ats_coverage_router)
 router.include_router(admin_plan_health_router)
 router.include_router(admin_incident_router)
 router.include_router(admin_linter_router)
