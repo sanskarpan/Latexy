@@ -6,6 +6,7 @@ tests live in ``test_admin_credential_health.py`` and run in CI infrastructure.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -17,6 +18,7 @@ from app.core.config import Settings, settings
 from app.services import credential_health_service as service
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+REPO_DIR = BACKEND_DIR.parent
 
 SENTINELS = [
     "STATIC_SENTINEL_GITHUB_ID_2140",
@@ -149,6 +151,24 @@ def test_parse_provider_time_map_is_strict_and_never_echoes_values():
     assert service._parse_provider_time_map(None) == {}
     assert service._parse_provider_time_map(now.isoformat()) == {}
 
+    detail = service._parse_provider_time_map_detail(
+        json.dumps(
+            {
+                "dodo": "2026-01-01",
+                "resend": "not-a-date",
+                "unexpected_provider": "2026-01-01",
+            }
+        )
+    )
+    assert detail["invalid"] is True
+    assert detail["global_invalid"] is False
+    assert detail["invalid_providers"] == {"resend"}
+    assert set(detail["values"]) == {"dodo"}
+    assert "not-a-date" not in json.dumps(detail, default=str)
+    assert "unexpected_provider" not in json.dumps(detail, default=str)
+    assert service._parse_provider_time_map_detail("").get("invalid") is False
+    assert service._parse_provider_time_map_detail("{not-json")["global_invalid"] is True
+
 
 def test_oauth_and_infrastructure_rows_redact_all_values(monkeypatch):
     now = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
@@ -185,10 +205,17 @@ def test_oauth_and_infrastructure_rows_redact_all_values(monkeypatch):
         settings, "API_KEY_ENCRYPTION_KEY", "STATIC_SENTINEL_ENCRYPTION_KEY_2140"
     )
 
+    empty_detail = service._parse_provider_time_map_detail("{}")
     rows = service._oauth_rows(
-        now=now, rotated_at_map={}, expires_at_map={}, max_age_days=90
+        now=now,
+        rotation_detail=empty_detail,
+        expiry_detail=empty_detail,
+        max_age_days=90,
     ) + service._infra_rows(
-        now=now, rotated_at_map={}, expires_at_map={}, max_age_days=90
+        now=now,
+        rotation_detail=empty_detail,
+        expiry_detail=empty_detail,
+        max_age_days=90,
     )
     serialized = json.dumps(rows)
     for sentinel in SENTINELS:
@@ -196,8 +223,9 @@ def test_oauth_and_infrastructure_rows_redact_all_values(monkeypatch):
     assert "static-sentinel-bucket" not in serialized
     by_provider = {row["provider"]: row for row in rows}
     assert by_provider["github"]["configured"] is True
-    assert by_provider["github"]["status"] == "ok"
+    assert by_provider["github"]["status"] == "configured_unverified"
     assert by_provider["dropbox"]["configured"] is True
+    assert by_provider["dropbox"]["status"] == "configured_unverified"
     assert by_provider["database"]["configured"] is True
     assert by_provider["redis"]["configured"] is True
     assert by_provider["storage"]["configured"] is True
@@ -209,6 +237,10 @@ def test_oauth_and_infrastructure_rows_redact_all_values(monkeypatch):
         assert row["rotation"]["rotation_status"] == "unknown"
         assert row["last_successful_validation"] is None
         assert row["last_validation_source"] == "none"
+        assert row["usage_evidence"]["available"] is False
+        assert row["usage_evidence"]["window_days"] == 30
+        assert row["invalid_rotation_metadata"] is False
+        assert row["invalid_expiry_metadata"] is False
         for component in row["components"]:
             assert set(component) == {"name", "configured"}
             assert isinstance(component["configured"], bool)
@@ -228,6 +260,13 @@ def test_provider_row_enforces_allowlists_and_fixed_keys():
         last_validation_failure=None,
         recent_failure_count=999,
         failure_classes=[{"class": "webhook_failure", "count": 999}],
+        usage_evidence=service._usage_evidence(
+            available=True,
+            success_count=999,
+            error_count=999,
+            error_classes=[{"class": "rate_limit", "count": 999}],
+            note="informational only",
+        ),
         webhook_verification={
             "status": "bogus",
             "configured": False,
@@ -240,12 +279,25 @@ def test_provider_row_enforces_allowlists_and_fixed_keys():
             expires_at_map={},
             max_age_days=90,
         ),
+        invalid_rotation_metadata=True,
+        invalid_expiry_metadata=True,
     )
     assert row["mode"] == "not_applicable"
     assert row["status"] == "unknown"
     assert row["last_validation_source"] == "none"
     assert row["recent_failure_count"] == service.MAX_EVIDENCE_COUNT
+    assert row["failure_classes"] == [
+        {"class": "webhook_failure", "count": service.MAX_EVIDENCE_COUNT}
+    ]
+    assert row["usage_evidence"]["success_count"] == service.MAX_EVIDENCE_COUNT
+    assert row["usage_evidence"]["error_count"] == service.MAX_EVIDENCE_COUNT
+    assert row["usage_evidence"]["error_classes"] == [
+        {"class": "rate_limit", "count": service.MAX_EVIDENCE_COUNT}
+    ]
+    assert row["invalid_rotation_metadata"] is True
+    assert row["invalid_expiry_metadata"] is True
     assert row["webhook_verification"]["status"] == "not_applicable"
+    assert "failed" not in service.ALLOWED_WEBHOOK_STATUSES
     assert set(row) == {
         "provider",
         "display_name",
@@ -260,8 +312,11 @@ def test_provider_row_enforces_allowlists_and_fixed_keys():
         "last_validation_failure",
         "recent_failure_count",
         "failure_classes",
+        "usage_evidence",
         "webhook_verification",
         "rotation",
+        "invalid_rotation_metadata",
+        "invalid_expiry_metadata",
     }
 
 
@@ -311,3 +366,113 @@ def test_route_source_requires_admin_and_is_registered():
         "logger.",
     ):
         assert forbidden not in service_source
+
+    api_key_source = (
+        BACKEND_DIR / "app" / "services" / "api_key_service.py"
+    ).read_text(encoding="utf-8")
+    assert "existing.created_at = updated_at" in api_key_source
+    assert "created_at=created_at" in api_key_source
+
+
+def test_finalize_status_keeps_expiry_and_rotation_visible():
+    rotation_due = {
+        "expired": False,
+        "rotation_due": True,
+        "rotation_status": "rotation_due",
+    }
+    expired = {"expired": True, "rotation_due": True, "rotation_status": "expired"}
+    assert service._finalize_status("incomplete", expired) == "expired"
+    assert service._finalize_status("missing", expired) == "missing"
+    assert service._finalize_status("configured_unverified", rotation_due) == "rotation_due"
+    assert service._finalize_status("incomplete", rotation_due) == "incomplete"
+    assert service._finalize_status("validation_failed", rotation_due) == "validation_failed"
+    assert service._finalize_status("validation_failed", expired) == "expired"
+
+
+def test_alert_signals_read_expiry_rotation_and_invalid_metadata_independently(
+    monkeypatch,
+):
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "test")
+    monkeypatch.setattr(settings, "BILLING_MODE", "auto")
+    monkeypatch.setattr(settings, "EMAIL_ENABLED", False)
+    monkeypatch.setattr(settings, "EMAIL_PROVIDER", "resend")
+    base_row = {
+        "provider": "dodo",
+        "status": "validation_failed",
+        "configured": True,
+        "invalid_rotation_metadata": True,
+        "invalid_expiry_metadata": False,
+        "rotation": {
+            "expired": False,
+            "rotation_due": True,
+            "rotation_status": "rotation_due",
+        },
+    }
+    expired_incomplete = {
+        "provider": "resend",
+        "status": "incomplete",
+        "configured": False,
+        "invalid_rotation_metadata": False,
+        "invalid_expiry_metadata": True,
+        "rotation": {
+            "expired": True,
+            "rotation_due": True,
+            "rotation_status": "expired",
+        },
+    }
+
+    async def fake_provider_rows(db, *, now):
+        return [base_row, expired_incomplete], 90, {
+            "invalid_rotation_metadata": True,
+            "invalid_expiry_metadata": True,
+        }
+
+    monkeypatch.setattr(service, "_provider_rows", fake_provider_rows)
+    signals = asyncio.run(service.credential_alert_signals(None, now=now))
+    by_key = {signal["dedupe_key"]: signal for signal in signals}
+    assert by_key["credentials.invalid"]["payload"]["providers"] == ["dodo"]
+    assert by_key["credentials.rotation_due"]["payload"]["providers"] == ["dodo"]
+    assert by_key["credentials.expired"]["payload"]["providers"] == ["resend"]
+    metadata = by_key["credentials.metadata_invalid"]
+    assert metadata["payload"]["invalid_rotation_metadata"] is True
+    assert metadata["payload"]["invalid_expiry_metadata"] is True
+    assert metadata["payload"]["providers"] == ["dodo", "resend"]
+    assert metadata["payload"]["count"] == 2
+
+
+def test_credential_rotation_env_is_wired_into_production_runtimes():
+    compose = (REPO_DIR / "docker-compose.prod.yml").read_text(encoding="utf-8")
+    for variable in (
+        "CREDENTIAL_ROTATED_AT",
+        "CREDENTIAL_EXPIRES_AT",
+        "CREDENTIAL_ROTATION_MAX_AGE_DAYS",
+    ):
+        assert compose.count(f"{variable}=") >= 3
+    for example_path in (
+        REPO_DIR / ".env.production.example",
+        BACKEND_DIR / ".env.example",
+    ):
+        example = example_path.read_text(encoding="utf-8")
+        assert "CREDENTIAL_ROTATED_AT=" in example
+        assert "CREDENTIAL_EXPIRES_AT=" in example
+        assert "CREDENTIAL_ROTATION_MAX_AGE_DAYS=" in example
+
+    config_map = (REPO_DIR / "k8s" / "namespace.yaml").read_text(encoding="utf-8")
+    assert "credential-rotated-at:" in config_map
+    assert "credential-expires-at:" in config_map
+    assert "credential-rotation-max-age-days:" in config_map
+
+    backend_deployment = (
+        REPO_DIR / "k8s" / "backend" / "deployment.yaml"
+    ).read_text(encoding="utf-8")
+    assert backend_deployment.count("CREDENTIAL_ROTATED_AT") >= 1
+    assert backend_deployment.count("CREDENTIAL_EXPIRES_AT") >= 1
+    assert backend_deployment.count("CREDENTIAL_ROTATION_MAX_AGE_DAYS") >= 1
+
+    celery = (
+        REPO_DIR / "k8s" / "celery" / "celery-worker.yaml"
+    ).read_text(encoding="utf-8")
+    assert celery.count("CREDENTIAL_ROTATED_AT") >= 2
+    assert celery.count("CREDENTIAL_EXPIRES_AT") >= 2
+    assert celery.count("CREDENTIAL_ROTATION_MAX_AGE_DAYS") >= 2

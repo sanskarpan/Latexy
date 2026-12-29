@@ -45,10 +45,9 @@ const MODE_LABEL: Record<AdminCredentialMode, string> = {
 }
 
 const WEBHOOK_COPY: Record<AdminCredentialWebhookStatus, string> = {
-    configured: 'Configured, no events',
+    configured: 'Configured, unverified',
     unconfigured: 'Unconfigured',
     verified: 'Verified',
-    failed: 'Failed',
     not_applicable: 'Not applicable',
 }
 
@@ -71,10 +70,11 @@ function Metric({ label, value, detail }: { label: string; value: string; detail
     )
 }
 
-function ProviderRow({ row }: { row: AdminCredentialProviderHealth }) {
+export function ProviderRow({ row }: { row: AdminCredentialProviderHealth }) {
     const statusCopy = STATUS_COPY[row.status]
     const rotation = row.rotation
     const webhook = row.webhook_verification
+    const usage = row.usage_evidence
     return (
         <tr className="border-t border-line align-top">
             <th scope="row" className="px-3 py-2 text-left font-medium text-fg">
@@ -131,6 +131,19 @@ function ProviderRow({ row }: { row: AdminCredentialProviderHealth }) {
                             : ''}
                     </span>
                 )}
+                <span className="mt-1 block border-t border-line pt-1">
+                    Usage evidence ({formatNumber(usage.window_days)}d, informational
+                    only): {formatNumber(usage.success_count)} ok ·{' '}
+                    {formatNumber(usage.error_count)} errors
+                </span>
+                {usage.error_classes.length > 0 && (
+                    <span className="mt-0.5 block">
+                        {usage.error_classes
+                            .map(item => `${item.class}: ${item.count}`)
+                            .join(', ')}
+                    </span>
+                )}
+                <span className="mt-0.5 block text-[10px]">{usage.note}</span>
             </td>
             <td className="px-3 py-2 text-[11px] text-fg-3">
                 <span className="block text-fg-2">
@@ -150,6 +163,17 @@ function ProviderRow({ row }: { row: AdminCredentialProviderHealth }) {
                 {rotation.expires_at && (
                     <span className="mt-0.5 block">
                         Expires: {formatDateTime(rotation.expires_at)}
+                    </span>
+                )}
+                {(row.invalid_rotation_metadata || row.invalid_expiry_metadata) && (
+                    <span className="mt-0.5 block text-warn">
+                        Invalid{' '}
+                        {row.invalid_rotation_metadata && row.invalid_expiry_metadata
+                            ? 'rotation and expiry'
+                            : row.invalid_rotation_metadata
+                              ? 'rotation'
+                              : 'expiry'}{' '}
+                        metadata ignored
                     </span>
                 )}
             </td>
@@ -245,6 +269,23 @@ export default function AdminCredentialHealth() {
                     {error}
                 </p>
             )}
+
+            {data &&
+                (data.invalid_rotation_metadata || data.invalid_expiry_metadata) && (
+                    <p
+                        role="status"
+                        className="mx-5 mt-4 rounded border border-warn/30 bg-warn/10 px-3 py-2 text-xs text-warn"
+                    >
+                        Invalid{' '}
+                        {data.invalid_rotation_metadata && data.invalid_expiry_metadata
+                            ? 'rotation and expiry'
+                            : data.invalid_rotation_metadata
+                              ? 'rotation'
+                              : 'expiry'}{' '}
+                        metadata ignores malformed or unknown entries. Raw values are never
+                        echoed.
+                    </p>
+                )}
 
             {data ? (
                 <div className="space-y-5 px-5 py-4">

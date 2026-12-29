@@ -196,6 +196,12 @@ services:
       - OTEL_EXPORTER_MODE=${OTEL_EXPORTER_MODE:-otlp}
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://tempo:4318/v1/traces}
       - OTEL_SERVICE_NAME=${OTEL_SERVICE_NAME:-latexy}
+      # Operator-maintained credential rotation/expiry metadata for the
+      # read-only admin credential-health surface and alerts (JSON maps of
+      # allowlisted provider ids -> ISO-8601 timestamps; never secret values).
+      - CREDENTIAL_ROTATED_AT=${CREDENTIAL_ROTATED_AT:-}
+      - CREDENTIAL_EXPIRES_AT=${CREDENTIAL_EXPIRES_AT:-}
+      - CREDENTIAL_ROTATION_MAX_AGE_DAYS=${CREDENTIAL_ROTATION_MAX_AGE_DAYS:-90}
     depends_on:
       redis:
         condition: service_healthy
@@ -265,6 +271,11 @@ services:
       - OTEL_EXPORTER_MODE=${OTEL_EXPORTER_MODE:-otlp}
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://tempo:4318/v1/traces}
       - OTEL_SERVICE_NAME=${OTEL_SERVICE_NAME:-latexy}
+      # Keep rotation/expiry metadata aligned so credential-health alerts use
+      # the same operator metadata as the API service.
+      - CREDENTIAL_ROTATED_AT=${CREDENTIAL_ROTATED_AT:-}
+      - CREDENTIAL_EXPIRES_AT=${CREDENTIAL_EXPIRES_AT:-}
+      - CREDENTIAL_ROTATION_MAX_AGE_DAYS=${CREDENTIAL_ROTATION_MAX_AGE_DAYS:-90}
     depends_on:
       redis:
         condition: service_healthy
@@ -315,6 +326,11 @@ services:
       - OTEL_EXPORTER_MODE=${OTEL_EXPORTER_MODE:-otlp}
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://tempo:4318/v1/traces}
       - OTEL_SERVICE_NAME=${OTEL_SERVICE_NAME:-latexy}
+      # Scheduler triggers the credential-health alert rule; pass the same
+      # operator rotation/expiry metadata to beat as to backend/workers.
+      - CREDENTIAL_ROTATED_AT=${CREDENTIAL_ROTATED_AT:-}
+      - CREDENTIAL_EXPIRES_AT=${CREDENTIAL_EXPIRES_AT:-}
+      - CREDENTIAL_ROTATION_MAX_AGE_DAYS=${CREDENTIAL_ROTATION_MAX_AGE_DAYS:-90}
     depends_on:
       - redis
       - tempo

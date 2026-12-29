@@ -139,6 +139,21 @@ spec:
             secretKeyRef:
               name: latexy-secrets
               key: smtp-password
+        - name: CREDENTIAL_ROTATED_AT
+          valueFrom:
+            configMapKeyRef:
+              name: latexy-config
+              key: credential-rotated-at
+        - name: CREDENTIAL_EXPIRES_AT
+          valueFrom:
+            configMapKeyRef:
+              name: latexy-config
+              key: credential-expires-at
+        - name: CREDENTIAL_ROTATION_MAX_AGE_DAYS
+          valueFrom:
+            configMapKeyRef:
+              name: latexy-config
+              key: credential-rotation-max-age-days
         resources:
           requests:
             memory: "512Mi"
@@ -244,6 +259,21 @@ spec:
             secretKeyRef:
               name: latexy-secrets
               key: redis-cache-url
+        - name: CREDENTIAL_ROTATED_AT
+          valueFrom:
+            configMapKeyRef:
+              name: latexy-config
+              key: credential-rotated-at
+        - name: CREDENTIAL_EXPIRES_AT
+          valueFrom:
+            configMapKeyRef:
+              name: latexy-config
+              key: credential-expires-at
+        - name: CREDENTIAL_ROTATION_MAX_AGE_DAYS
+          valueFrom:
+            configMapKeyRef:
+              name: latexy-config
+              key: credential-rotation-max-age-days
         resources:
           requests:
             memory: "128Mi"
