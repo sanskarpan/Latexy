@@ -55,6 +55,7 @@ LandingPageKey = Literal[
     "developer",
 ]
 DeviceClass = Literal["mobile", "tablet", "desktop", "unknown"]
+UiLocale = Literal["en", "hi", "mr", "te", "pa", "bn"]
 
 _ADMIN_OVERVIEW_CACHE_SECONDS = 60
 _admin_overview_cache: Dict[tuple[int, bool], tuple[float, Dict[str, Any]]] = {}
@@ -549,6 +550,7 @@ async def track_page_view(
     variant: Optional[str] = Query(None, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"),
     device_class: Optional[DeviceClass] = None,
     route: Optional[str] = Query(None, max_length=240),
+    ui_locale: Optional[UiLocale] = Query(default=None),
     http_request: Request = None,
     db: AsyncSession = Depends(get_db),
     user_id: Optional[str] = Depends(get_current_user_optional),
@@ -577,6 +579,7 @@ async def track_page_view(
             device_class=device_class or classify_device_class(user_agent),
             country=country_from_request(http_request),
             route=route,
+            ui_locale=ui_locale,
             ip_address=ip_address,
             user_agent=user_agent
         )
@@ -602,6 +605,7 @@ async def track_page_view(
 async def track_feature_usage(
     feature: str,
     device_fingerprint: Optional[str] = None,
+    ui_locale: Optional[UiLocale] = Query(default=None),
     http_request: Request = None,
     db: AsyncSession = Depends(get_db),
     user_id: Optional[str] = Depends(get_current_user_optional),
@@ -627,6 +631,7 @@ async def track_feature_usage(
             device_fingerprint=device_fingerprint,
             feature=feature,
             country=country_from_request(http_request),
+            ui_locale=ui_locale,
             ip_address=ip_address,
             user_agent=user_agent
         )

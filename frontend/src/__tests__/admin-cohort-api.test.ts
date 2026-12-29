@@ -93,6 +93,12 @@ const methods: Method[] = [
       apiClient.getAdminOnboardingAnalytics({ days: 30, include_internal }),
   },
   {
+    name: 'localization analytics',
+    path: '/admin/analytics/localization',
+    run: (include_internal) =>
+      apiClient.getAdminAnalyticsLocalization({ days: 30, include_internal }),
+  },
+  {
     name: 'dunning recovery',
     path: '/admin/billing/dunning-recovery',
     run: (include_internal) =>

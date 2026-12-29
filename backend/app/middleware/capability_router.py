@@ -300,6 +300,9 @@ PASSTHROUGH_ENDPOINTS: dict[str, frozenset[str]] = {
     "onboarding_analytics_routes": frozenset({
         "ingest_onboarding_event", "get_admin_onboarding_analytics",
     }),
+    "localization_analytics_routes": frozenset({
+        "ingest_localization_event", "get_admin_localization_analytics",
+    }),
     "application_routes": frozenset({
         "list_submissions", "get_submission",
     }),

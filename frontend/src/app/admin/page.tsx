@@ -22,6 +22,7 @@ import AdminCompileLatency from '@/components/admin/AdminCompileLatency'
 import AdminCompileErrors from '@/components/admin/AdminCompileErrors'
 import AdminOperations from '@/components/admin/AdminOperations'
 import AdminConsentAnalytics from '@/components/admin/AdminConsentAnalytics'
+import AdminLocalization from '@/components/admin/AdminLocalization'
 import AdminPathAnalysis from '@/components/admin/AdminPathAnalysis'
 import AdminPostHogInsights from '@/components/admin/AdminPostHogInsights'
 import AdminNotebookLinks from '@/components/admin/AdminNotebookLinks'
@@ -1184,6 +1185,7 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
             <AdminDocumentComplexity />
             <AdminOperations />
             <AdminConsentAnalytics days={analyticsDays} />
+            <AdminLocalization days={analyticsDays} />
             <AdminPathAnalysis days={analyticsDays} />
             <AdminPostHogInsights days={analyticsDays} />
             <AdminNotebookLinks />
