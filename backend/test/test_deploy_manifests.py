@@ -210,6 +210,49 @@ def test_vercel_certification_is_sha_exact_bounded_and_cache_proof():
     assert "BUILD_VERSION=${{ github.sha }}" in release
 
 
+def test_vercel_skipped_build_certificate_uses_shared_source_equivalence_policy():
+    """Ignored-build skips are certified only for non-build changes since the served SHA."""
+    workflow = _read(".github/workflows/verify-vercel.yml")
+    policy = _read("frontend/scripts/vercel-build-policy.mjs")
+    ignore = _read("frontend/scripts/vercel-ignore-build.mjs")
+    certifier = _read("frontend/scripts/vercel-skip-certifier.mjs")
+
+    assert "statuses: read" in workflow
+    assert "sparse-checkout: frontend/scripts" in workflow
+    assert "actions/checkout@" in workflow
+    assert "Canceled by Ignored Build Step" in workflow
+    assert "Skipped - Not affected" in workflow
+    assert "commits/${DEPLOY_SHA}/status" in workflow
+    assert "--status \"$status_file\"" in workflow
+    assert "repos/${GITHUB_REPOSITORY}/compare/${served_sha}...${DEPLOY_SHA}" in workflow
+    assert "node frontend/scripts/vercel-skip-certifier.mjs" in workflow
+    assert "vercel-deployment-certificate" in workflow
+    assert "vercel-certificate/certificate.json" in workflow
+    assert "rm -f vercel-certificate/certificate.json" in workflow
+    assert "success() && hashFiles('vercel-certificate/certificate.json') != ''" in workflow
+    assert "!cancelled() && hashFiles('vercel-certificate/certificate.json')" not in workflow
+
+    assert "import { buildRelevantFiles } from './vercel-build-policy.mjs'" in ignore
+    assert "export function isBuildRelevant(file)" in policy
+    assert "export function buildRelevantFiles(files)" in policy
+    assert "file.startsWith('frontend/public/')" in policy
+    assert "import { buildRelevantFiles } from './vercel-build-policy.mjs'" in certifier
+    assert "MAX_COMPARE_FILES = 300" in certifier
+    assert "comparison.status !== 'ahead'" in certifier
+    assert "comparison.files.length >= MAX_COMPARE_FILES" in certifier
+    assert "previous_filename" in certifier
+    assert "comparison.changed_files" not in certifier
+    assert "mode: 'source_equivalent_skip'" in certifier
+    assert "requested_sha: requestedSha" in certifier
+    assert "served_sha: servedSha" in certifier
+    assert "build_relevant_files: []" in certifier
+    assert "Cache-Control: no-store" in certifier
+    assert "frontend build inputs changed" in certifier
+    assert "Canceled by Ignored Build Step" in certifier
+    assert "Skipped - Not affected" in certifier
+    assert "live deployment already serves the requested SHA" in certifier
+
+
 def test_node_package_manager_is_pinned_consistently():
     """CI and production images must resolve the lock with the same pnpm release."""
     package = json.loads(_read("package.json"))
