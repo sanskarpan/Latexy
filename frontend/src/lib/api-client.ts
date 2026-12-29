@@ -6793,6 +6793,115 @@ export interface AdminEmailHealthResponse {
   generated_at: string
 }
 
+export type AdminCredentialHealthStatus =
+  | 'ok'
+  | 'configured_unverified'
+  | 'missing'
+  | 'incomplete'
+  | 'validation_failed'
+  | 'rotation_due'
+  | 'expired'
+  | 'unknown'
+
+export type AdminCredentialMode = 'test' | 'live' | 'not_applicable'
+
+export type AdminCredentialWebhookStatus =
+  | 'configured'
+  | 'unconfigured'
+  | 'verified'
+  | 'failed'
+  | 'not_applicable'
+
+export type AdminCredentialRotationStatus =
+  | 'ok'
+  | 'rotation_due'
+  | 'expired'
+  | 'unknown'
+
+export interface AdminCredentialComponent {
+  name: string
+  configured: boolean
+}
+
+export interface AdminCredentialRotation {
+  rotated_at: string | null
+  key_age_days: number | null
+  rotation_due_at: string | null
+  rotation_due: boolean
+  rotation_status: AdminCredentialRotationStatus
+  rotation_source: 'operator_metadata' | 'unknown'
+  max_age_days: number
+  expires_at: string | null
+  expired: boolean
+}
+
+export interface AdminCredentialWebhookVerification {
+  status: AdminCredentialWebhookStatus
+  configured: boolean
+  last_verified_at: string | null
+}
+
+export interface AdminCredentialFailureClass {
+  class: string
+  count: number
+}
+
+export interface AdminCredentialProviderHealth {
+  provider: string
+  display_name: string
+  category: string
+  configured: boolean
+  mode: AdminCredentialMode
+  status: AdminCredentialHealthStatus
+  components: AdminCredentialComponent[]
+  missing_components: string[]
+  last_successful_validation: string | null
+  last_validation_source: string
+  last_validation_failure: string | null
+  recent_failure_count: number
+  failure_classes: AdminCredentialFailureClass[]
+  webhook_verification: AdminCredentialWebhookVerification
+  rotation: AdminCredentialRotation
+}
+
+export interface AdminCredentialByokProvider {
+  provider: string
+  active_keys: number
+  validated_keys: number
+  never_validated_keys: number
+  rotation_due_keys: number
+  stale_keys: number
+  users: number
+}
+
+export interface AdminCredentialHealthResponse {
+  generated_at: string
+  aggregate_only: boolean
+  minimum_cohort_size: number
+  rotation_max_age_days: number
+  summary: {
+    total_providers: number
+    configured: number
+    ok: number
+    configured_unverified: number
+    missing: number
+    incomplete: number
+    validation_failed: number
+    rotation_due: number
+    expired: number
+    unknown: number
+  }
+  providers: AdminCredentialProviderHealth[]
+  byok: {
+    minimum_cohort_size: number
+    rotation_max_age_days: number
+    suppressed_provider_groups: number
+    providers: AdminCredentialByokProvider[]
+    note: string
+  }
+  notes: string[]
+}
+
 export interface AdminRetentionCell {
   count: number
   eligible: number
@@ -12238,6 +12347,10 @@ class ApiClient {
     return this.request<AdminEmailHealthResponse>(
       `/admin/email/health?days=${encodeURIComponent(String(days))}`,
     )
+  }
+
+  async getAdminCredentialHealth(): Promise<AdminCredentialHealthResponse> {
+    return this.request<AdminCredentialHealthResponse>('/admin/credentials/health')
   }
 
   async getAdminBillingWebhooks(params?: {

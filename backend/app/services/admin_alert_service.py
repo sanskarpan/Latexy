@@ -381,6 +381,14 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
             },
         )
 
+    async def credential_health() -> list[dict[str, Any]]:
+        # Read-only credential presence/validation/rotation health. Signals are
+        # gated to deployment-required credentials and carry only static
+        # provider ids and bounded counts.
+        from .credential_health_service import credential_alert_signals
+
+        return await credential_alert_signals(db, now=now)
+
     async def analytics_rollup_freshness() -> dict[str, Any] | None:
         # The daily rollup is read-only optimisation, but a missing/stale
         # snapshot silently forces every dashboard back to base tables. This
@@ -426,6 +434,7 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
         ("spend.caps", spend_signals),
         ("domains.unverified", unverified_domains),
         ("capacity.redis", redis_capacity),
+        ("credentials.health", credential_health),
         ("analytics.rollup_stale", analytics_rollup_freshness),
     )
     for rule_name, rule in rules:

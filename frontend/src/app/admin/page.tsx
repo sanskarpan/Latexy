@@ -51,6 +51,7 @@ import AdminAudit from '@/components/admin/AdminAudit'
 import AdminAbuseQueue from '@/components/admin/AdminAbuseQueue'
 import AdminApprovals from '@/components/admin/AdminApprovals'
 import AdminChangeHistory from '@/components/admin/AdminChangeHistory'
+import AdminCredentialHealth from '@/components/admin/AdminCredentialHealth'
 import AdminEmailHealth from '@/components/admin/AdminEmailHealth'
 import AdminExports from '@/components/admin/AdminExports'
 import AdminGdpr from '@/components/admin/AdminGdpr'
@@ -1196,6 +1197,7 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
         {tab === 'operations' && <AdminIncidentTimeline />}
         {tab === 'operations' && (
           <div className="mt-6 space-y-6">
+            <AdminCredentialHealth />
             <AdminArtifactLifecycle />
             <AdminRetentionControls />
             {canAdmin && (
