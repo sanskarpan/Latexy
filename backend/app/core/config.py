@@ -484,6 +484,23 @@ class Settings(BaseSettings):
         default="auto",
         description="Billing mode: disabled | auto | required",
     )
+    # Operator-maintained credential rotation/expiry metadata. JSON maps of
+    # fixed provider ids -> ISO-8601 date/timestamp used only by read-only admin
+    # credential health; never secret values, and never logged.
+    CREDENTIAL_ROTATED_AT: str = Field(
+        default="{}",
+        description="JSON map of fixed provider id to ISO-8601 credential rotation timestamp/date",
+    )
+    CREDENTIAL_EXPIRES_AT: str = Field(
+        default="{}",
+        description="JSON map of fixed provider id to ISO-8601 credential expiry timestamp/date",
+    )
+    CREDENTIAL_ROTATION_MAX_AGE_DAYS: int = Field(
+        default=90,
+        ge=1,
+        le=3650,
+        description="Maximum credential age in days before rotation is due",
+    )
     TEAM_PLAN_MAX_SEATS: int = 5
     PLAN_TRIAL_DAYS: int = Field(
         default=14,
