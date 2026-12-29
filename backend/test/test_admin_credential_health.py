@@ -1347,3 +1347,35 @@ async def test_credential_alert_signals_gated_and_redacted(
     assert "credentials.invalid" not in kinds
     _assert_no_sentinels(json.dumps(invalid_signals))
     _assert_no_sentinels(json.dumps(collected))
+
+
+async def test_credential_alerts_update_repeated_evaluation_with_runbook(
+    db_session: AsyncSession, monkeypatch
+):
+    monkeypatch.setattr(settings, "BILLING_MODE", "required")
+    now = datetime.now(timezone.utc)
+    await admin_alert_service.evaluate_alerts(db_session, now=now)
+    row = (
+        await db_session.execute(
+            text(
+                "SELECT runbook_url, occurrence_count, last_seen_at FROM admin_alerts "
+                "WHERE dedupe_key = 'credentials.missing' AND state = 'open'"
+            )
+        )
+    ).one()
+    assert row.runbook_url
+    first_count = int(row.occurrence_count)
+    second = await admin_alert_service.evaluate_alerts(
+        db_session, now=now + timedelta(minutes=1)
+    )
+    assert second["updated"] >= 1
+    updated = (
+        await db_session.execute(
+            text(
+                "SELECT runbook_url, occurrence_count FROM admin_alerts "
+                "WHERE dedupe_key = 'credentials.missing' AND state = 'open'"
+            )
+        )
+    ).one()
+    assert updated.runbook_url == row.runbook_url
+    assert int(updated.occurrence_count) >= first_count + 1

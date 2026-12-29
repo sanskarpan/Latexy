@@ -476,3 +476,60 @@ def test_credential_rotation_env_is_wired_into_production_runtimes():
     assert celery.count("CREDENTIAL_ROTATED_AT") >= 2
     assert celery.count("CREDENTIAL_EXPIRES_AT") >= 2
     assert celery.count("CREDENTIAL_ROTATION_MAX_AGE_DAYS") >= 2
+
+
+def test_extreme_rotation_and_expiry_metadata_is_marked_invalid():
+    detail = service._parse_provider_time_map_detail(
+        json.dumps(
+            {
+                "dodo": "0001-01-01T00:00:00+01:00",
+                "resend": "9999-12-01T00:00:00+00:00",
+                "openai": "2026-01-01T00:00:00+00:00",
+            }
+        )
+    )
+    assert detail["invalid"] is True
+    assert detail["values"] == {
+        "openai": datetime(2026, 1, 1, tzinfo=timezone.utc)
+    }
+    assert detail["invalid_providers"] == {"dodo", "resend"}
+
+
+def test_incomplete_expired_provider_still_raises_missing_required_alert(monkeypatch):
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "test")
+    monkeypatch.setattr(settings, "BILLING_MODE", "auto")
+    monkeypatch.setattr(settings, "EMAIL_ENABLED", True)
+    monkeypatch.setattr(settings, "EMAIL_PROVIDER", "resend")
+    expired_incomplete = {
+        "provider": "resend",
+        "status": "expired",
+        "configured": False,
+        "invalid_rotation_metadata": False,
+        "invalid_expiry_metadata": False,
+        "rotation": {
+            "expired": True,
+            "rotation_due": True,
+            "rotation_status": "expired",
+        },
+    }
+
+    async def fake_provider_rows(db, *, now):
+        return [expired_incomplete], 90, {
+            "invalid_rotation_metadata": False,
+            "invalid_expiry_metadata": False,
+        }
+
+    monkeypatch.setattr(service, "_provider_rows", fake_provider_rows)
+    signals = asyncio.run(service.credential_alert_signals(None, now=now))
+    by_key = {signal["dedupe_key"]: signal for signal in signals}
+    assert by_key["credentials.missing"]["payload"]["providers"] == ["resend"]
+    assert by_key["credentials.expired"]["payload"]["providers"] == ["resend"]
+    assert "runbook_url" not in by_key["credentials.missing"]
+
+
+def test_credential_alert_wrapper_adds_runbook_url():
+    source = (BACKEND_DIR / "app" / "services" / "admin_alert_service.py").read_text(
+        encoding="utf-8"
+    )
+    assert "return [_signal(**signal) for signal in await credential_alert_signals(db, now=now)]" in source
