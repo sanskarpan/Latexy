@@ -682,6 +682,78 @@ async def test_cover_letter_content_is_applied_in_arbiter_transaction(db_session
 
 
 @pytest.mark.asyncio
+async def test_commit_success_persists_accessibility_without_artifact_or_quality(db_session_factory):
+    job_id = _job_id()
+    user_id = str(uuid4())
+    pdf_sha256 = "a" * 64
+    pdf_path = compilation_pdf_key(job_id, "owner-a")
+    report = {
+        "schema_version": 1,
+        "tagged": "yes",
+        "structure_tree": "present",
+        "pdfua_status": "not_validated",
+        "validator": "none",
+        "validator_version": None,
+        "language": "en-US",
+        "failure_reason": None,
+        "compiler": "pdflatex",
+        "compiler_version": "3.14159265",
+        "engine_fingerprint": "oci:sha256:abc",
+    }
+    async with db_session_factory() as session:
+        session.add(User(id=user_id, email=f"{job_id}@example.com"))
+        await session.flush()
+        session.add(
+            Compilation(
+                id=str(uuid4()),
+                user_id=user_id,
+                job_id=job_id,
+                status="processing",
+            )
+        )
+        await session.flush()
+        session.add(
+            JobFinalization(
+                id=str(uuid4()),
+                job_id=job_id,
+                user_id=user_id,
+                owner_token="owner-a",
+                owner_epoch=1,
+                state=FinalizationState.PENDING.value,
+                lease_expires_at=_future(),
+                expires_at=_future(),
+            )
+        )
+        await session.commit()
+
+    async with db_session_factory() as session:
+        outcome = await commit_success(
+            session,
+            job_id=job_id,
+            owner_token="owner-a",
+            owner_epoch=1,
+            result_payload={"success": True, "pdf_accessibility": report},
+            pdf_path=pdf_path,
+            pdf_sha256=pdf_sha256,
+            pdf_size=100,
+            require_pdf=True,
+        )
+        await session.commit()
+        assert outcome is FinalizationOutcome.ACCEPTED
+
+    async with db_session_factory() as session:
+        compilation = await session.scalar(select(Compilation).where(Compilation.job_id == job_id))
+        assert compilation.status == "completed"
+        assert compilation.pdf_accessibility == report
+        # PDF quality/artifact were absent; accessibility still persisted.
+        row = await recover_finalization(session, job_id=job_id)
+        assert row.result_payload["pdf_accessibility"] == report
+        await session.execute(delete(Compilation).where(Compilation.job_id == job_id))
+        await session.commit()
+    await _delete_rows(db_session_factory, job_id, user_ids=(user_id,))
+
+
+@pytest.mark.asyncio
 async def test_success_without_compilation_row_is_durable(db_session_factory):
     job_id = _job_id()
     await _seed_row(db_session_factory, job_id=job_id)

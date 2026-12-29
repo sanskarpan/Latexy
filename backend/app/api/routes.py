@@ -5,6 +5,7 @@ API routes for the application.
 import asyncio
 import hashlib
 import json
+from pathlib import Path
 from typing import Literal, Optional
 from uuid import uuid4
 
@@ -855,6 +856,38 @@ async def compile_latex_endpoint(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+async def _inspect_direct_compile_accessibility(result) -> Optional[dict]:
+    """Inspect the synchronous compile's retained PDF and return bounded metadata."""
+
+    from ..services.render_engine.tool_identity import compiler_version_from_log_file
+
+    job_dir = Path(settings.TEMP_DIR) / str(getattr(result, "job_id", ""))
+    pdf_bytes = None
+    try:
+        pdf_path = job_dir / "resume.pdf"
+        if pdf_path.is_file():
+            pdf_bytes = read_file_bounded(pdf_path, MAX_COMPILED_PDF_BYTES)
+    except (BoundedReadError, OSError, ValueError):
+        pdf_bytes = None
+    compiler_version = compiler_version_from_log_file(job_dir / "resume.log")
+    engine_fingerprint = None
+    try:
+        from ..services.render_engine.backend import effective_renderer_fingerprint
+
+        engine_fingerprint = effective_renderer_fingerprint("pdflatex")
+    except Exception:
+        engine_fingerprint = None
+    from ..services.render_engine.quality import inspect_pdf_accessibility
+
+    return await asyncio.to_thread(
+        inspect_pdf_accessibility,
+        pdf_bytes,
+        compiler="pdflatex",
+        compiler_version=compiler_version,
+        engine_fingerprint=engine_fingerprint,
+    )
+
+
 async def _record_direct_compile(
     db: AsyncSession,
     *,
@@ -872,6 +905,12 @@ async def _record_direct_compile(
     status = "completed" if bool(getattr(result, "success", False)) else "failed"
     compilation_time = getattr(result, "compilation_time", None)
     pdf_size = getattr(result, "pdf_size", None)
+    accessibility = None
+    if status == "completed":
+        try:
+            accessibility = await _inspect_direct_compile_accessibility(result)
+        except Exception:
+            accessibility = None
     try:
         row = (
             await db.execute(
@@ -889,6 +928,7 @@ async def _record_direct_compile(
                 pdf_size=pdf_size,
                 plan_family=resolve_plan_family(plan),
                 compiler="pdflatex",
+                pdf_accessibility=accessibility,
             )
             db.add(row)
         else:
@@ -900,6 +940,8 @@ async def _record_direct_compile(
                 row.pdf_size = pdf_size
             row.plan_family = row.plan_family or resolve_plan_family(plan)
             row.compiler = row.compiler or "pdflatex"
+            if accessibility is not None:
+                row.pdf_accessibility = accessibility
         await db.commit()
     except Exception as exc:
         try:

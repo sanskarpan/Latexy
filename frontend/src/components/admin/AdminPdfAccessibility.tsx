@@ -39,10 +39,17 @@ function compilerSummary(metrics: AdminPdfAccessibilityMetrics): string {
     if (metrics.compiler_versions.length === 0) return '—'
     return metrics.compiler_versions
         .map(item => {
+            if (item.compiler === 'other') {
+                return `${item.label || 'Other (folded buckets under 5)'} (${formatNumber(item.compilations)})`
+            }
             const version = item.compiler_version ? ` ${item.compiler_version}` : ''
             return `${item.compiler}${version} (${formatNumber(item.compilations)})`
         })
         .join(', ')
+}
+
+function formatMaybeNumber(value: number | null): string {
+    return value === null ? 'Withheld' : formatNumber(value)
 }
 
 function MetricCard({ label, value, detail }: { label: string; value: string; detail: string }) {
@@ -275,8 +282,9 @@ export function AdminPdfAccessibilityView({
             {data.suppressed && (
                 <div className="mt-4 rounded-[var(--radius-md)] border border-line bg-surface-2/40 px-3 py-2 text-xs text-fg-3">
                     Metrics suppressed: this selection contains fewer than{' '}
-                    {data.minimum_compilations} compilations. Widen the date range or change the
-                    plan or template filter.
+                    {data.minimum_compilations} compilations or includes a hidden template/plan
+                    group. Complementary suppression prevents isolating hidden groups. Widen the
+                    date range or change the plan or template filter.
                 </div>
             )}
 
@@ -314,7 +322,7 @@ export function AdminPdfAccessibilityView({
                         { label: 'Present', value: totals.language.present },
                         { label: 'Missing', value: totals.language.missing },
                         ...totals.language.languages.map(item => ({
-                            label: item.language,
+                            label: item.label || item.language,
                             value: item.compilations,
                         })),
                     ]}
@@ -348,11 +356,15 @@ export function AdminPdfAccessibilityView({
                         <ul className="mt-1 space-y-0.5">
                             {totals.compiler_versions.map(item => (
                                 <li key={`${item.compiler}|${item.compiler_version}|${item.engine_fingerprint}`}>
-                                    {item.compiler}
-                                    {item.compiler_version ? ` v${item.compiler_version}` : ''}:{' '}
-                                    {formatNumber(item.compilations)} compile(s)
-                                    {item.engine_fingerprint
-                                        ? ` · engine ${item.engine_fingerprint}`
+                                    {item.compiler === 'other'
+                                        ? item.label || 'Other (folded buckets under 5)'
+                                        : item.compiler}
+                                    {item.compiler !== 'other' && item.compiler_version
+                                        ? ` v${item.compiler_version}`
+                                        : ''}
+                                    : {formatNumber(item.compilations)} compile(s)
+                                    {item.compiler !== 'other' && item.engine_fingerprint
+                                        ? ` — engine ${item.engine_fingerprint}`
                                         : ''}
                                 </li>
                             ))}
@@ -420,6 +432,18 @@ export function AdminPdfAccessibilityView({
             </div>
 
             <div className="mt-4 grid gap-2 rounded-[var(--radius-md)] border border-line bg-surface-2/30 px-3 py-2.5 text-[10px] text-fg-3 md:grid-cols-2">
+                <p>
+                    Reconciliation: {formatMaybeNumber(data.reconciliation.rows_scanned)} rows
+                    scanned, {formatMaybeNumber(data.reconciliation.missing_reports)} missing
+                    reports, {formatMaybeNumber(data.reconciliation.invalid_reports)} invalid
+                    reports. {data.reconciliation.source}. Language and compiler buckets under{' '}
+                    {data.suppression.folded_bucket_threshold ?? data.minimum_compilations}{' '}
+                    compilations are folded into an explicit other bucket.
+                </p>
+                <p>
+                    {data.retention?.note ||
+                        'Accessibility status is stored durably on compilation records; older compilations report unknown/missing.'}
+                </p>
                 <p>
                     Only aggregate counts are read. No PDF bytes, extracted text, résumé or LaTeX
                     content, per-user rows or document identifiers are stored or returned.

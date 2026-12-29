@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-import pytest
 from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.services import admin_pdf_accessibility_service as accessibility_service
 
 ENDPOINT = "/admin/analytics/pdf-accessibility"
 BACKEND = Path(__file__).resolve().parents[1]
@@ -115,11 +117,17 @@ async def _seed_compile(
     job_id = f"{PREFIX}_{uuid.uuid4().hex}"
     compilation_id = str(uuid.uuid4())
     created = created_at or ANCHOR
+    if accessibility is _UNSET:
+        stored_accessibility = _report() if include_accessibility else None
+    else:
+        stored_accessibility = accessibility
     await db.execute(
         text(
             "INSERT INTO compilations "
-            "(id, user_id, job_id, status, plan_family, compiler, template_id, created_at) "
-            "VALUES (:id, :uid, :job, 'completed', :plan, :compiler, :template, :created)"
+            "(id, user_id, job_id, status, plan_family, compiler, template_id, created_at, "
+            "pdf_accessibility) "
+            "VALUES (:id, :uid, :job, 'completed', :plan, :compiler, :template, :created, "
+            "CAST(:accessibility AS jsonb))"
         ),
         {
             "id": compilation_id,
@@ -129,6 +137,11 @@ async def _seed_compile(
             "compiler": compiler,
             "template": template_id,
             "created": created,
+            "accessibility": (
+                json.dumps(stored_accessibility)
+                if stored_accessibility is not None
+                else None
+            ),
         },
     )
     if result_payload is not None:
@@ -349,8 +362,11 @@ class TestPdfAccessibilityEndpoint:
             assert totals["validator"] == {"verapdf": 7, "none": 8}
             assert totals["language"]["present"] == 7
             assert totals["language"]["missing"] == 8
-            languages = {item["language"]: item["compilations"] for item in totals["language"]["languages"]}
-            assert languages == {"de-DE": 5, "en-US": 2}
+            languages = {item["language"]: item for item in totals["language"]["languages"]}
+            assert set(languages) == {"de-DE", "other"}
+            assert languages["de-DE"]["compilations"] == 5
+            assert languages["other"]["compilations"] == 2
+            assert "label" in languages["other"]
             failures = {item["reason"]: item["count"] for item in totals["failure_reasons"]}
             assert failures["untagged_pdf"] == 6
             assert failures["report_missing"] == 1
@@ -361,8 +377,11 @@ class TestPdfAccessibilityEndpoint:
                 for item in totals["compiler_versions"]
             }
             assert identities[("pdflatex", "3.14159265", "oci:sha256:abc")] == 8
-            assert identities[("pdflatex", None, None)] == 2
             assert identities[("xelatex", "0.999", "oci:sha256:def")] == 5
+            assert identities[("other", None, None)] == 2
+            assert body["reconciliation"]["missing_reports"] == 1
+            assert body["reconciliation"]["invalid_reports"] == 0
+            assert body["reconciliation"]["missing_or_invalid_reports"] == 1
 
             by_template = {row["template_label"]: row for row in body["by_template"]}
             assert set(by_template) == {"test_tmpl_pdfa11y_classic", "test_tmpl_pdfa11y_modern"}
@@ -371,6 +390,10 @@ class TestPdfAccessibilityEndpoint:
             assert classic["tagged"]["yes"] == 7
             assert classic["tagged"]["no"] == 1
             assert classic["tagged"]["unknown"] == 2
+            classic_languages = {item["language"]: item for item in classic["language"]["languages"]}
+            assert set(classic_languages) == {"de-DE", "other"}
+            assert classic_languages["de-DE"]["compilations"] == 5
+            assert classic_languages["other"]["compilations"] == 2
             modern = by_template["test_tmpl_pdfa11y_modern"]
             assert modern["compilations"] == 5
             assert modern["tagged"]["no"] == 5
@@ -400,6 +423,19 @@ class TestPdfAccessibilityEndpoint:
             assert group["validator"] == {"verapdf": 2, "none": 3}
             assert group["language"]["present"] == 2
             assert group["language"]["missing"] == 3
+            assert group["language"]["languages"] == [
+                {
+                    "language": "other",
+                    "label": accessibility_service.OTHER_LANGUAGE_LABEL,
+                    "compilations": 2,
+                }
+            ]
+            group_identities = {
+                item["compiler"]: item for item in group["compiler_versions"]
+            }
+            assert set(group_identities) == {"other"}
+            assert group_identities["other"]["compilations"] == 5
+            assert "label" in group_identities["other"]
             group_failures = {item["reason"]: item["count"] for item in group["failure_reasons"]}
             assert group_failures["report_missing"] == 1
             assert group_failures["untagged_pdf"] == 1
@@ -486,6 +522,17 @@ class TestPdfAccessibilityEndpoint:
             assert payload["suppression"]["hidden_templates"] == 1
             assert payload["suppression"]["hidden_plans"] == 1
             assert payload["suppression"]["hidden_groups"] == 1
+            for field in (
+                "rows_scanned",
+                "joined_finalizations",
+                "missing_reports",
+                "invalid_reports",
+                "missing_or_invalid_reports",
+                "invalid_records",
+            ):
+                assert payload["reconciliation"][field] is None
+            assert payload["reconciliation"]["hidden_by_suppression"] is True
+            assert isinstance(payload["reconciliation"]["rows_truncated"], bool)
 
             await _seed_compile(
                 db_session, user_id, job_ids=job_ids, template_id=small_template, plan="pro",
@@ -516,18 +563,23 @@ class TestPdfAccessibilityEndpoint:
             mixed = await client.get(ENDPOINT, params=_params(), headers=admin_headers)
             assert mixed.status_code == 200, mixed.text
             mixed_payload = mixed.json()
-            assert mixed_payload["suppressed"] is False
-            assert mixed_payload["totals"]["compilations"] == 9
+            # Complementary suppression: a single hidden group withholds totals
+            # and visible rows so totals minus rows cannot isolate the hidden cohort.
+            assert mixed_payload["suppressed"] is True
+            assert mixed_payload["totals"]["compilations"] == 0
+            assert mixed_payload["groups"] == []
+            assert mixed_payload["by_template"] == []
+            assert mixed_payload["by_plan"] == []
+            assert mixed_payload["suppression"]["complementary_suppressed"] is True
+            assert mixed_payload["suppression"]["filtered_suppressed"] is False
             assert mixed_payload["suppression"]["hidden_templates"] == 1
             assert mixed_payload["suppression"]["hidden_plans"] == 1
             assert mixed_payload["suppression"]["hidden_groups"] == 1
+            assert mixed_payload["reconciliation"]["rows_scanned"] is None
+            assert mixed_payload["reconciliation"]["missing_or_invalid_reports"] is None
             assert "test_tmpl_pdfa11y_hidden" not in mixed.text
             assert small_other not in mixed.text
-            assert {row["template_label"] for row in mixed_payload["by_template"]} == {
-                "test_tmpl_pdfa11y_small"
-            }
-            assert {row["plan"] for row in mixed_payload["by_plan"]} == {"pro"}
-            assert len(mixed_payload["groups"]) == 1
+            assert "test_tmpl_pdfa11y_small" not in mixed.text
         finally:
             await _cleanup(
                 db_session, job_ids=job_ids, user_ids=user_ids, template_ids=template_ids
@@ -702,6 +754,7 @@ class TestPdfAccessibilityEndpoint:
                     job_ids=job_ids,
                     template_id=template_id,
                     plan="pro",
+                    accessibility=_report(compiler_version="3.14159265"),
                     result_payload=payload,
                 )
 
@@ -773,10 +826,225 @@ class TestPdfAccessibilityEndpoint:
             )
 
 
-def test_no_pdf_accessibility_migration_was_added() -> None:
-    versions = BACKEND / "alembic" / "versions"
-    names = [path.name for path in versions.glob("*.py")]
-    assert names
-    assert not any(
-        "pdf_accessibility" in name or "pdf_a11y" in name or "2149" in name for name in names
+class TestPdfAccessibilityPrivacyAndCounting:
+    async def test_language_injection_never_returned_and_small_buckets_folded(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        user_ids: list[str] = []
+        job_ids: list[str] = []
+        template_ids: list[str] = []
+        try:
+            user_id, _ = await _create_user(db_session, user_ids)
+            _admin_id, admin_headers = await _create_user(db_session, user_ids, role="admin")
+            template_id = await _seed_template(
+                db_session, template_ids, "test_tmpl_pdfa11y_injection"
+            )
+            # Legacy/synthetic raw tag and sub-threshold compiler identities.
+            for index in range(5):
+                await _seed_compile(
+                    db_session,
+                    user_id,
+                    job_ids=job_ids,
+                    template_id=template_id,
+                    plan="pro",
+                    accessibility=_report(
+                        language="en-JohnSmit",
+                        compiler_version="3.14159265" if index < 3 else "3.2",
+                    ),
+                )
+
+            response = await client.get(ENDPOINT, params=_params(), headers=admin_headers)
+            assert response.status_code == 200, response.text
+            assert "JohnSmit" not in response.text
+            assert "3.14159265" not in response.text
+            assert "3.2" not in response.text
+            body = response.json()
+            assert body["totals"]["compilations"] == 5
+            assert body["totals"]["language"]["present"] == 5
+            assert body["totals"]["language"]["languages"] == [
+                {
+                    "language": "other",
+                    "label": accessibility_service.OTHER_LANGUAGE_LABEL,
+                    "compilations": 5,
+                }
+            ]
+            assert body["totals"]["compiler_versions"] == [
+                {
+                    "compiler": "other",
+                    "compiler_version": None,
+                    "engine_fingerprint": None,
+                    "label": accessibility_service.OTHER_BUCKET_LABEL,
+                    "compilations": 5,
+                }
+            ]
+        finally:
+            await _cleanup(
+                db_session, job_ids=job_ids, user_ids=user_ids, template_ids=template_ids
+            )
+
+    async def test_single_hidden_group_triggers_complementary_suppression(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        user_ids: list[str] = []
+        job_ids: list[str] = []
+        template_ids: list[str] = []
+        try:
+            user_id, _ = await _create_user(db_session, user_ids)
+            _admin_id, admin_headers = await _create_user(db_session, user_ids, role="admin")
+            visible = await _seed_template(db_session, template_ids, "test_tmpl_pdfa11y_visible")
+            hidden = await _seed_template(db_session, template_ids, "test_tmpl_pdfa11y_hidden_one")
+            for _ in range(5):
+                await _seed_compile(
+                    db_session, user_id, job_ids=job_ids, template_id=visible, plan="pro",
+                    accessibility=_report(),
+                )
+            for _ in range(4):
+                await _seed_compile(
+                    db_session, user_id, job_ids=job_ids, template_id=hidden, plan="free",
+                    accessibility=_report(),
+                )
+
+            response = await client.get(ENDPOINT, params=_params(), headers=admin_headers)
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert body["suppressed"] is True
+            assert body["totals"]["compilations"] == 0
+            assert body["groups"] == []
+            assert body["by_template"] == []
+            assert body["by_plan"] == []
+            assert body["suppression"]["complementary_suppressed"] is True
+            assert body["suppression"]["hidden_groups"] == 1
+            assert body["suppression"]["hidden_templates"] == 1
+            assert body["suppression"]["hidden_plans"] == 1
+            assert "test_tmpl_pdfa11y_visible" not in response.text
+            assert "test_tmpl_pdfa11y_hidden_one" not in response.text
+            for field in (
+                "rows_scanned",
+                "joined_finalizations",
+                "missing_reports",
+                "invalid_reports",
+                "missing_or_invalid_reports",
+                "invalid_records",
+            ):
+                assert body["reconciliation"][field] is None
+            assert body["reconciliation"]["hidden_by_suppression"] is True
+        finally:
+            await _cleanup(
+                db_session, job_ids=job_ids, user_ids=user_ids, template_ids=template_ids
+            )
+
+    async def test_missing_and_invalid_reports_are_counted_separately(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        user_ids: list[str] = []
+        job_ids: list[str] = []
+        template_ids: list[str] = []
+        try:
+            user_id, _ = await _create_user(db_session, user_ids)
+            _admin_id, admin_headers = await _create_user(db_session, user_ids, role="admin")
+            template_id = await _seed_template(db_session, template_ids)
+            for _ in range(3):
+                await _seed_compile(
+                    db_session, user_id, job_ids=job_ids, template_id=template_id, plan="pro",
+                    accessibility=None,
+                )
+            for _ in range(2):
+                await _seed_compile(
+                    db_session, user_id, job_ids=job_ids, template_id=template_id, plan="pro",
+                    accessibility={"schema_version": 99, "tagged": "maybe"},
+                )
+
+            response = await client.get(ENDPOINT, params=_params(), headers=admin_headers)
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert body["suppressed"] is False
+            reconciliation = body["reconciliation"]
+            assert reconciliation["missing_reports"] == 3
+            assert reconciliation["invalid_reports"] == 2
+            assert reconciliation["missing_or_invalid_reports"] == 5
+            assert reconciliation["invalid_records"] == 2
+            failures = {item["reason"]: item["count"] for item in body["totals"]["failure_reasons"]}
+            assert failures["report_missing"] == 3
+            assert failures["report_invalid"] == 2
+        finally:
+            await _cleanup(
+                db_session, job_ids=job_ids, user_ids=user_ids, template_ids=template_ids
+            )
+
+    async def test_truncation_keeps_newest_rows(
+        self, client: AsyncClient, db_session: AsyncSession, monkeypatch
+    ):
+        user_ids: list[str] = []
+        job_ids: list[str] = []
+        template_ids: list[str] = []
+        try:
+            monkeypatch.setattr(accessibility_service, "MAX_ROWS", 2)
+            monkeypatch.setattr(accessibility_service, "MIN_GROUP_COMPILATIONS", 1)
+            user_id, _ = await _create_user(db_session, user_ids)
+            _admin_id, admin_headers = await _create_user(db_session, user_ids, role="admin")
+            template_id = await _seed_template(db_session, template_ids)
+            for day, tagged in ((1, "no"), (2, "unknown"), (3, "yes")):
+                await _seed_compile(
+                    db_session,
+                    user_id,
+                    job_ids=job_ids,
+                    template_id=template_id,
+                    plan="pro",
+                    created_at=datetime(2035, 1, day, 12, tzinfo=timezone.utc),
+                    accessibility=_report(tagged=tagged),
+                )
+
+            response = await client.get(
+                ENDPOINT,
+                params={"start_date": "2035-01-01", "end_date": "2035-01-03"},
+                headers=admin_headers,
+            )
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert body["reconciliation"]["rows_truncated"] is True
+            assert body["reconciliation"]["rows_scanned"] == 2
+            assert body["totals"]["compilations"] == 2
+            # Newest two rows (Jan 3 tagged yes, Jan 2 tagged unknown) are kept.
+            assert body["totals"]["tagged"]["yes"] == 1
+            assert body["totals"]["tagged"]["unknown"] == 1
+            assert body["totals"]["tagged"]["no"] == 0
+        finally:
+            await _cleanup(
+                db_session, job_ids=job_ids, user_ids=user_ids, template_ids=template_ids
+            )
+
+
+def test_pdf_accessibility_migration_0115_is_bounded_and_links_to_0114() -> None:
+    path = BACKEND / "alembic" / "versions" / "0115_pdf_accessibility_status.py"
+    assert path.is_file()
+    source = path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    assignments = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+            if isinstance(target, ast.Name):
+                try:
+                    assignments[target.id] = ast.literal_eval(node.value)
+                except ValueError:
+                    continue
+    assert assignments["revision"] == "0115_pdf_accessibility_status"
+    assert assignments["down_revision"] == "0114_tenant_branding_updated_at"
+    assert "def upgrade" in source and "def downgrade" in source
+    assert '"pdf_accessibility"' in source
+    assert "JSONB" in source
+    assert "ck_compilations_pdf_accessibility_bounded" in source
+    assert "octet_length(pdf_accessibility::text) <= 4096" in source
+    assert b"\r\n" not in path.read_bytes()
+
+
+def test_durable_model_and_service_use_compilation_column_not_finalization_payload() -> None:
+    models_source = (BACKEND / "app" / "database" / "models.py").read_text(encoding="utf-8")
+    assert "pdf_accessibility: Mapped[Optional[Dict]]" in models_source
+    assert "ck_compilations_pdf_accessibility_bounded" in models_source
+    service_source = (BACKEND / "app" / "services" / "admin_pdf_accessibility_service.py").read_text(
+        encoding="utf-8"
     )
+    assert "Compilation.pdf_accessibility" in service_source
+    assert "JobFinalization" not in service_source
+    assert "result_payload" not in service_source.split('"""', 2)[2]

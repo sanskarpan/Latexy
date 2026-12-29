@@ -3,12 +3,19 @@
 Data boundary
 -------------
 Reads only persisted aggregate metadata: ``compilations`` template/plan/compiler
-dimensions joined to ``job_finalizations.result_payload -> pdf_quality ->
-accessibility``. The accessibility report contains only allowlisted status
-labels, a bounded BCP 47 language tag, allowlisted failure codes, and bounded
-compiler identity fields. PDF bytes, extracted text, LaTeX source, user ids,
-job ids, resume ids, file paths and content hashes are never selected or
-returned.
+dimensions and the bounded ``compilations.pdf_accessibility`` JSONB written at
+compile finalization (migration 0115). The report contains only allowlisted
+status labels, a normalized BCP 47 primary/region language tag, allowlisted
+failure codes, and bounded compiler/validator identity fields. PDF bytes,
+extracted text, LaTeX source, user ids, job ids, resume ids, file paths and
+content hashes are never selected or returned.
+
+Durability
+----------
+The accessibility report is stored durably on the compilation row instead of
+inside the 40-day ``job_finalizations.result_payload``. Compilations created
+before migration 0115 have no stored report and are counted as missing/unknown
+rather than silently dropped; the API accepts at most 366 days.
 
 Honesty
 -------
@@ -23,7 +30,13 @@ Suppression
 -----------
 Template, plan and template+plan groups with fewer than five compilations are
 hidden, and all metrics are withheld when the filtered selection itself has
-fewer than five compilations.
+fewer than five compilations OR any group/template/plan bucket is hidden
+(complementary suppression prevents differencing a hidden group out of the
+totals). Language and compiler-identity buckets under five are folded into an
+explicit ``other`` bucket. Document-controlled ``/Lang`` values are normalized
+to primary language plus optional allowlisted region; non-standard values are
+never returned raw and are folded into ``other``. Reconciliation numeric counts
+are null whenever suppression applies (booleans are retained).
 """
 
 from __future__ import annotations
@@ -45,21 +58,21 @@ from ..database import models
 from .analytics_definitions import cohort_context, exclude_internal_user
 from .render_engine.quality import (
     ACCESSIBILITY_FAILURE_MESSAGES,
-    valid_language_tag,
+    normalize_language_tag,
 )
 
 Compilation = models.Compilation
-JobFinalization = models.JobFinalization
 ResumeTemplate = models.ResumeTemplate
 
 SCHEMA_VERSION = 1
 MIN_GROUP_COMPILATIONS = 5
 MAX_RANGE_DAYS = 366
 MAX_ROWS = 200_000
-MAX_LANGUAGES = 10
-MAX_COMPILER_IDENTITIES = 10
 ISSUE_URL = "https://github.com/sanskarpan/Latexy/issues/1288"
 ISSUE_REFERENCE = "#1288"
+OTHER_BUCKET = "other"
+OTHER_BUCKET_LABEL = "Other (folded buckets under 5)"
+OTHER_LANGUAGE_LABEL = "Other / non-standard (folded under 5)"
 
 TAGGED_VALUES: tuple[str, ...] = ("yes", "no", "unknown")
 STRUCTURE_VALUES: tuple[str, ...] = ("present", "missing", "unknown")
@@ -73,6 +86,12 @@ DISCLOSURE = (
     "PDF accessibility and tagging metadata is experimental diagnostic telemetry, "
     "not a PDF/UA compliance claim. Only a persisted veraPDF result counts as "
     "validator evidence; unvalidated compilations are not validated as PDF/UA."
+)
+SUPPRESSION_RULE = (
+    "Hide template/plan groups with fewer than 5 compilations; suppress all metrics "
+    "when the filtered selection has fewer than 5 compilations or any dimension has "
+    "a hidden group (complementary suppression prevents differencing hidden groups). "
+    "Language and compiler-identity buckets under 5 are folded into 'other'."
 )
 
 
@@ -126,7 +145,7 @@ def _bounded_text(value: Any, limit: int) -> str | None:
     if not isinstance(value, str):
         return None
     text = value.strip()
-    if not text or len(text) > limit or any(ord(char) < 32 for char in text):
+    if not text or len(text) > limit or any(ord(char) < 32 or ord(char) == 127 for char in text):
         return None
     return text
 
@@ -135,7 +154,18 @@ def _reject(value: Any, allowed: tuple[str, ...], fallback: str) -> str:
     return value if isinstance(value, str) and value in allowed else fallback
 
 
+def _normalize_compiler(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip().lower()
+    if _COMPILER_PATTERN.fullmatch(normalized):
+        return normalized
+    return None
+
+
 def _parse_accessibility_report(raw: Any) -> dict[str, Any] | None:
+    """Validate stored report shape. Invalid raw values are never echoed back."""
+
     if raw is None:
         return None
     if isinstance(raw, (str, bytes, bytearray)):
@@ -162,14 +192,14 @@ def _parse_accessibility_report(raw: Any) -> dict[str, Any] | None:
         validator = "none"
         failure_reason = "verapdf_unavailable"
 
-    language_value = raw.get("language")
-    language = language_value if valid_language_tag(language_value) else None
-    compiler_raw = raw.get("compiler")
-    compiler = (
-        compiler_raw.strip().lower()
-        if isinstance(compiler_raw, str) and _COMPILER_PATTERN.fullmatch(compiler_raw.strip().lower())
-        else None
-    )
+    language: str | None = None
+    raw_language = raw.get("language")
+    if isinstance(raw_language, str) and raw_language.strip():
+        normalized_language = normalize_language_tag(raw_language)
+        # A document-controlled non-standard tag is never returned raw. It is
+        # folded into the constant "other" bucket for aggregation.
+        language = normalized_language if normalized_language is not None else OTHER_BUCKET
+    compiler = _normalize_compiler(raw.get("compiler"))
     return {
         "tagged": tagged,
         "structure_tree": structure_tree,
@@ -198,24 +228,27 @@ class _Counts:
     missing_reports: int = 0
     invalid_reports: int = 0
 
+    def _add_unavailable(self, *, compiler_name: str, reason: str) -> None:
+        self.tagged["unknown"] += 1
+        self.structure_tree["unknown"] += 1
+        self.pdfua_status["unavailable"] += 1
+        self.validator["none"] += 1
+        self.language_missing += 1
+        self.failure_reasons[reason] += 1
+        self.compiler_versions[(compiler_name, None, None)] += 1
+
     def add(self, raw: Any, *, compilation_compiler: Any) -> None:
         self.compilations += 1
-        fallback_compiler = compilation_compiler if (
-            isinstance(compilation_compiler, str)
-            and _COMPILER_PATTERN.fullmatch(compilation_compiler.strip().lower())
-        ) else None
+        fallback_compiler = _normalize_compiler(compilation_compiler)
+        compiler_name = fallback_compiler or "unknown"
+        if raw is None:
+            self.missing_reports += 1
+            self._add_unavailable(compiler_name=compiler_name, reason="report_missing")
+            return
         report = _parse_accessibility_report(raw)
         if report is None:
-            self.missing_reports += 1
             self.invalid_reports += 1
-            self.tagged["unknown"] += 1
-            self.structure_tree["unknown"] += 1
-            self.pdfua_status["unavailable"] += 1
-            self.validator["none"] += 1
-            self.language_missing += 1
-            self.failure_reasons["report_missing"] += 1
-            compiler_name = fallback_compiler.strip().lower() if fallback_compiler else "unknown"
-            self.compiler_versions[(compiler_name, None, None)] += 1
+            self._add_unavailable(compiler_name=compiler_name, reason="report_invalid")
             return
 
         self.tagged[report["tagged"]] += 1
@@ -228,9 +261,7 @@ class _Counts:
             self.languages[report["language"]] += 1
         if report["failure_reason"] is not None:
             self.failure_reasons[report["failure_reason"]] += 1
-        compiler_name = report["compiler"] or (
-            fallback_compiler.strip().lower() if fallback_compiler else "unknown"
-        )
+        compiler_name = report["compiler"] or compiler_name
         self.compiler_versions[
             (compiler_name, report["compiler_version"], report["engine_fingerprint"])
         ] += 1
@@ -238,6 +269,58 @@ class _Counts:
 
 def _metrics(counts: _Counts) -> dict[str, Any]:
     total = counts.compilations
+    language_rows: list[dict[str, Any]] = []
+    folded_languages = 0
+    for language, count in counts.languages.items():
+        count_value = int(count)
+        if language == OTHER_BUCKET or count_value < MIN_GROUP_COMPILATIONS:
+            folded_languages += count_value
+        else:
+            language_rows.append({"language": language, "compilations": count_value})
+    if folded_languages:
+        language_rows.append(
+            {
+                "language": OTHER_BUCKET,
+                "label": OTHER_LANGUAGE_LABEL,
+                "compilations": folded_languages,
+            }
+        )
+    language_rows.sort(key=lambda item: (-item["compilations"], item["language"]))
+
+    compiler_rows: list[dict[str, Any]] = []
+    folded_compilers = 0
+    for (compiler, compiler_version, engine_fingerprint), count in counts.compiler_versions.items():
+        count_value = int(count)
+        if compiler == OTHER_BUCKET or count_value < MIN_GROUP_COMPILATIONS:
+            folded_compilers += count_value
+        else:
+            compiler_rows.append(
+                {
+                    "compiler": compiler,
+                    "compiler_version": compiler_version,
+                    "engine_fingerprint": engine_fingerprint,
+                    "compilations": count_value,
+                }
+            )
+    if folded_compilers:
+        compiler_rows.append(
+            {
+                "compiler": OTHER_BUCKET,
+                "compiler_version": None,
+                "engine_fingerprint": None,
+                "label": OTHER_BUCKET_LABEL,
+                "compilations": folded_compilers,
+            }
+        )
+    compiler_rows.sort(
+        key=lambda item: (
+            -item["compilations"],
+            item["compiler"],
+            item["compiler_version"] or "",
+            item["engine_fingerprint"] or "",
+        )
+    )
+
     return {
         "compilations": total,
         "tagged": {value: int(counts.tagged.get(value, 0)) for value in TAGGED_VALUES},
@@ -251,12 +334,7 @@ def _metrics(counts: _Counts) -> dict[str, Any]:
         "language": {
             "present": max(0, total - counts.language_missing),
             "missing": counts.language_missing,
-            "languages": [
-                {"language": language, "compilations": int(count)}
-                for language, count in sorted(
-                    counts.languages.items(), key=lambda item: (-item[1], item[0])
-                )[:MAX_LANGUAGES]
-            ],
+            "languages": language_rows,
         },
         "failure_reasons": [
             {
@@ -269,18 +347,7 @@ def _metrics(counts: _Counts) -> dict[str, Any]:
             )
             if count > 0
         ],
-        "compiler_versions": [
-            {
-                "compiler": compiler,
-                "compiler_version": compiler_version,
-                "engine_fingerprint": engine_fingerprint,
-                "compilations": int(count),
-            }
-            for (compiler, compiler_version, engine_fingerprint), count in sorted(
-                counts.compiler_versions.items(),
-                key=lambda item: (-item[1], item[0][0], item[0][1] or "", item[0][2] or ""),
-            )[:MAX_COMPILER_IDENTITIES]
-        ],
+        "compiler_versions": compiler_rows,
     }
 
 
@@ -321,6 +388,7 @@ async def pdf_accessibility_snapshot(
     filters: list[Any] = [
         Compilation.created_at >= start_at,
         Compilation.created_at < end_at,
+        Compilation.status == "completed",
     ]
     if plan_filter is not None:
         filters.append(Compilation.plan_family == plan_filter)
@@ -332,19 +400,18 @@ async def pdf_accessibility_snapshot(
     if internal_filter is not None:
         filters.append(internal_filter)
 
-    accessibility = JobFinalization.result_payload["pdf_quality"]["accessibility"]
     stmt = (
         select(
             Compilation.template_id,
             Compilation.plan_family,
             Compilation.compiler,
+            Compilation.pdf_accessibility,
             ResumeTemplate.name.label("template_name"),
-            accessibility.label("accessibility"),
         )
-        .join(JobFinalization, JobFinalization.job_id == Compilation.job_id)
         .outerjoin(ResumeTemplate, ResumeTemplate.id == Compilation.template_id)
         .where(*filters)
-        .order_by(Compilation.created_at, Compilation.id)
+        # Newest first so a MAX_ROWS truncation never silently keeps only old rows.
+        .order_by(Compilation.created_at.desc(), Compilation.id.desc())
         .limit(MAX_ROWS + 1)
     )
     rows = (await db.execute(stmt)).all()
@@ -371,7 +438,7 @@ async def pdf_accessibility_snapshot(
         else:
             template_labels.setdefault(template_key, template_key)
         compiler = getattr(row, "compiler", None)
-        raw_accessibility = getattr(row, "accessibility", None)
+        raw_accessibility = getattr(row, "pdf_accessibility", None)
 
         overall.add(raw_accessibility, compilation_compiler=compiler)
         by_template[template_key].add(raw_accessibility, compilation_compiler=compiler)
@@ -382,18 +449,16 @@ async def pdf_accessibility_snapshot(
         0 < overall.compilations < MIN_GROUP_COMPILATIONS
     )
     hidden_all = _hidden_counts(by_template, by_plan, by_group)
-    if filtered_suppressed:
-        hidden = {
-            "template": len(by_template),
-            "plan": len(by_plan),
-            "template_plan": len(by_group),
-        }
+    has_hidden_groups = any(hidden_all.values())
+    complementary_suppressed = has_hidden_groups and not filtered_suppressed
+    suppressed = filtered_suppressed or has_hidden_groups
+    hidden = hidden_all
+    if suppressed:
         groups: list[dict[str, Any]] = []
         template_rows: list[dict[str, Any]] = []
         plan_rows: list[dict[str, Any]] = []
         totals = _metrics(_Counts())
     else:
-        hidden = hidden_all
         groups = []
         for (template_key, plan_key), counts in by_group.items():
             if counts.compilations < MIN_GROUP_COMPILATIONS:
@@ -433,6 +498,20 @@ async def pdf_accessibility_snapshot(
         "template": template_filter,
         "plan": plan_filter,
     }
+    if suppressed:
+        rows_scanned = None
+        joined_finalizations = None
+        missing_reports = None
+        invalid_reports = None
+        missing_or_invalid_reports = None
+        invalid_records = None
+    else:
+        rows_scanned = len(rows)
+        joined_finalizations = overall.compilations
+        missing_reports = overall.missing_reports
+        invalid_reports = overall.invalid_reports
+        missing_or_invalid_reports = overall.missing_reports + overall.invalid_reports
+        invalid_records = overall.invalid_reports
     return {
         "schema_version": SCHEMA_VERSION,
         "days": days,
@@ -453,14 +532,14 @@ async def pdf_accessibility_snapshot(
         },
         "cohort": await cohort_context(db, include_internal=include_internal),
         "minimum_compilations": MIN_GROUP_COMPILATIONS,
-        "suppressed": filtered_suppressed,
+        "suppressed": suppressed,
         "suppression": {
             "minimum_compilations": MIN_GROUP_COMPILATIONS,
-            "rule": (
-                "Hide template/plan groups with fewer than 5 compilations; suppress all "
-                "metrics when the filtered selection has fewer than 5 compilations."
-            ),
+            "rule": SUPPRESSION_RULE,
             "filtered_suppressed": filtered_suppressed,
+            "complementary_suppressed": complementary_suppressed,
+            "folded_bucket_threshold": MIN_GROUP_COMPILATIONS,
+            "folded_bucket_label": OTHER_BUCKET_LABEL,
             "hidden_groups": hidden["template_plan"],
             "hidden_templates": hidden["template"],
             "hidden_plans": hidden["plan"],
@@ -495,24 +574,41 @@ async def pdf_accessibility_snapshot(
                 "not_validated/unavailable never imply compliance."
             ),
             "language": (
-                "Catalog /Lang metadata when it matches a bounded BCP 47 tag; invalid or "
-                "missing values count as missing."
+                "Catalog /Lang normalized to BCP 47 primary language plus optional allowlisted "
+                "region; missing/invalid values are not shown raw and non-standard tags are "
+                "folded into 'other'. Buckets under 5 compilations are folded into 'other'."
             ),
             "failure_reason": "Allowlisted code only; never raw validator output or document text.",
-            "compiler": "Persisted compile compiler, compiler version and engine fingerprint.",
+            "compiler": (
+                "Persisted compile compiler, compiler version and engine fingerprint from the "
+                "compile log/probe/known profile; identity buckets under 5 fold into 'other'."
+            ),
+        },
+        "retention": {
+            "source": "compilations.pdf_accessibility (migration 0115)",
+            "durable_with_compilation": True,
+            "max_query_days": MAX_RANGE_DAYS,
+            "pre_migration_rows": "missing/unknown",
+            "note": (
+                "Accessibility metadata is stored durably on the compilation row and does not "
+                "expire with the 40-day job_finalizations payload. Compilations created before "
+                "migration 0115 have no stored report and count as missing/unknown."
+            ),
         },
         "totals": totals,
         "groups": groups,
         "by_template": template_rows,
         "by_plan": plan_rows,
         "reconciliation": {
-            "rows_scanned": len(rows),
+            "rows_scanned": rows_scanned,
             "rows_truncated": truncated,
-            "joined_finalizations": overall.compilations,
-            "missing_or_invalid_reports": overall.missing_reports,
-            "invalid_records": overall.invalid_reports,
-            "hidden_by_suppression": filtered_suppressed,
-            "source": "compilations joined to durable finalizations",
+            "joined_finalizations": joined_finalizations,
+            "missing_reports": missing_reports,
+            "invalid_reports": invalid_reports,
+            "missing_or_invalid_reports": missing_or_invalid_reports,
+            "invalid_records": invalid_records,
+            "hidden_by_suppression": suppressed,
+            "source": "compilations.pdf_accessibility durable compilation metadata (0115)",
         },
         "privacy": {
             "aggregate_only": True,
@@ -522,7 +618,7 @@ async def pdf_accessibility_snapshot(
                 "compilation template/plan/compiler dimensions",
                 "compilation creation timestamp",
                 "compilation owner flag (cohort filter only)",
-                "persisted accessibility report allowlisted fields",
+                "compilations.pdf_accessibility allowlisted report fields",
                 "template display label",
             ],
             "content_fields_excluded": [
@@ -532,6 +628,7 @@ async def pdf_accessibility_snapshot(
                 "user, job, resume and document identifiers",
                 "PDF/source content hashes and storage paths",
                 "raw validator output",
+                "raw document /Lang tags",
                 "per-document and per-user rows",
             ],
         },
@@ -539,9 +636,11 @@ async def pdf_accessibility_snapshot(
             "PDF accessibility metadata is experimental diagnostic telemetry, not a PDF/UA compliance claim.",
             "Tagged unknown means the catalog could not be inspected or the report is missing; it is distinct from tagged no and pdfua fail.",
             "PDF/UA pass/fail requires persisted veraPDF validator evidence from the compile; unvalidated compilations are never marked compliant.",
-            "Language metadata is reported only when the catalog /Lang value matches a bounded BCP 47 tag.",
+            "Language metadata is normalized to primary language plus optional allowlisted region; non-standard tags are never returned raw and fold into 'other'.",
+            "Template and plan groups with fewer than 5 compilations are suppressed; small filtered cohorts or any hidden group withhold all metrics (complementary suppression) and null reconciliation counts.",
+            "Language and compiler-identity buckets under 5 compilations are folded into an explicit 'other' bucket; reconciliation counts are withheld whenever suppression applies.",
+            "Accessibility status is stored durably on compilations (migration 0115); pre-migration rows report unknown/missing rather than being dropped, and query windows are capped at 366 days.",
             "Only aggregate counts are returned; no PDF bytes, extracted text, LaTeX source, per-user rows or document identifiers are stored or returned.",
-            "Template and plan groups with fewer than 5 compilations are suppressed; small filtered cohorts withhold all metrics.",
             f"Tracking issue: {ISSUE_URL}",
         ],
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -553,5 +652,7 @@ __all__ = [
     "ISSUE_REFERENCE",
     "ISSUE_URL",
     "MIN_GROUP_COMPILATIONS",
+    "OTHER_BUCKET",
+    "OTHER_BUCKET_LABEL",
     "pdf_accessibility_snapshot",
 ]

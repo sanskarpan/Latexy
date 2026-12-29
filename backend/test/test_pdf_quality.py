@@ -1,15 +1,18 @@
 """Exact-PDF diagnostics must expose clipping and never certify failed inspection."""
 import json
+import os
 import subprocess
 import sys
 import time
+import zlib
 from hashlib import sha256
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from pydantic import ValidationError
 
-from app.services.render_engine import quality
+from app.services.render_engine import quality, tool_identity
 
 
 def xml(word="Readable", *, x=10, x2=70, height=11):
@@ -150,6 +153,67 @@ def _minimal_pdf(catalog: bytes, objects: bytes = b"") -> bytes:
     )
 
 
+def _classic_pdf(catalog: bytes, objects: bytes = b"", *, size: int = 2) -> bytes:
+    """Build a valid classic-xref PDF so xref resolution (not regex) is tested."""
+
+    body = bytearray(b"%PDF-1.4\n")
+    offsets = {}
+    offsets[1] = len(body)
+    body += b"1 0 obj\n<< /Type /Catalog " + catalog + b" >>\nendobj\n"
+    if objects:
+        offsets[2] = len(body)
+        body += objects
+    xref_pos = len(body)
+    body += f"xref\n0 {size}\n".encode()
+    body += b"0000000000 65535 f \n"
+    for object_id in range(1, size):
+        offset = offsets.get(object_id, 0)
+        body += f"{offset:010d} 00000 n \n".encode()
+    body += f"trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode()
+    return bytes(body)
+
+
+def _object_stream_pdf(entries: list[tuple[int, bytes]]) -> bytes:
+    """Build a PDF 1.5 with compressed objects + a compressed xref stream."""
+
+    header = bytearray()
+    body = bytearray()
+    for object_id, data in entries:
+        header += f"{object_id} {len(body)} ".encode()
+        body += data + b" "
+    first = len(header)
+    compressed = zlib.compress(bytes(header) + bytes(body))
+    output = bytearray(b"%PDF-1.5\n")
+    max_object = max(object_id for object_id, _ in entries)
+    stream_object = max_object + 1
+    xref_object = max_object + 2
+    offsets = {stream_object: len(output)}
+    output += (
+        f"{stream_object} 0 obj\n<< /Type /ObjStm /N {len(entries)} /First {first} "
+        f"/Filter /FlateDecode /Length {len(compressed)} >>\nstream\n"
+    ).encode()
+    output += compressed + b"\nendstream\nendobj\n"
+    offsets[xref_object] = len(output)
+    size = xref_object + 1
+    index_by_object = {object_id: index for index, (object_id, _) in enumerate(entries)}
+    xref_entries = bytearray()
+    for object_id in range(size):
+        if object_id in index_by_object:
+            xref_entries += bytes([2]) + stream_object.to_bytes(4, "big") + bytes([index_by_object[object_id]])
+        elif object_id in offsets:
+            xref_entries += bytes([1]) + offsets[object_id].to_bytes(4, "big") + bytes([0])
+        else:
+            xref_entries += bytes([0]) + (0).to_bytes(4, "big") + bytes([0])
+    compressed_xref = zlib.compress(bytes(xref_entries))
+    output += (
+        f"{xref_object} 0 obj\n<< /Type /XRef /Size {size} /W [1 4 1] /Root 1 0 R "
+        f"/Filter /FlateDecode /Length {len(compressed_xref)} >>\nstream\n"
+    ).encode()
+    output += compressed_xref + b"\nendstream\nendobj\n"
+    output += f"startxref\n{offsets[xref_object]}\n%%EOF\n".encode()
+    return bytes(output)
+
+
 TAGGED_PDF = _minimal_pdf(
     b"/MarkInfo << /Marked true >> /StructTreeRoot 2 0 R /Lang (en-US) ",
     b"2 0 obj\n<< /Type /StructTreeRoot >>\nendobj\n",
@@ -202,13 +266,113 @@ def test_indirect_markinfo_hex_language_and_utf16_language_are_parsed(monkeypatc
     assert report["language"] == "en-US"
 
     utf16_language_pdf = _minimal_pdf(
-        b"/Lang <FEFF0065006E002D00470042002D0078002D0075006B> "
+        b"/Lang <FEFF00640065002D00440045> "
     )
     report = quality.inspect_pdf_accessibility(utf16_language_pdf)
-    assert report["language"] == "en-GB-x-uk"
+    assert report["language"] == "de-DE"
 
     marked_false_pdf = _minimal_pdf(b"/MarkInfo << /Marked false >> ")
     assert quality.inspect_pdf_accessibility(marked_false_pdf)["tagged"] == "no"
+
+
+def test_document_controlled_language_is_normalized_and_never_echoed(monkeypatch):
+    monkeypatch.setattr(quality.shutil, "which", lambda _: None)
+    for raw, expected in (
+        (b"en-us", "en-US"),
+        (b"en-JohnSmit", None),
+        (b"en-GB-x-uk", None),
+        (b"english_us", None),
+        (b"zz", None),
+        (b"en-ZZ", None),
+    ):
+        pdf = _minimal_pdf(b"/MarkInfo << /Marked true >> /Lang (" + raw + b") ")
+        report = quality.inspect_pdf_accessibility(pdf)
+        assert report["language"] == expected
+        assert "JohnSmit" not in json.dumps(report)
+
+
+def test_compressed_object_stream_catalog_is_parsed(monkeypatch):
+    monkeypatch.setattr(quality.shutil, "which", lambda _: None)
+    pdf = _object_stream_pdf([
+        (
+            1,
+            b"<< /Type /Catalog /MarkInfo << /Marked true >> "
+            b"/StructTreeRoot 2 0 R /Lang (en-US) >>",
+        ),
+        (2, b"<< /Type /StructTreeRoot >>"),
+    ])
+    report = quality.inspect_pdf_accessibility(pdf)
+    assert report["tagged"] == "yes"
+    assert report["structure_tree"] == "present"
+    assert report["language"] == "en-US"
+    assert report["pdfua_status"] == "not_validated"
+
+
+def test_incremental_update_uses_latest_revision_catalog(monkeypatch):
+    monkeypatch.setattr(quality.shutil, "which", lambda _: None)
+    base = _classic_pdf(b"")
+    old_xref = int(base.split(b"startxref\n")[-1].split(b"\n")[0])
+    updated = bytearray(base)
+    new_catalog_offset = len(updated)
+    updated += (
+        b"1 0 obj\n<< /Type /Catalog /MarkInfo << /Marked true >> "
+        b"/StructTreeRoot 2 0 R /Lang (en-US) >>\nendobj\n"
+    )
+    new_tree_offset = len(updated)
+    updated += b"2 0 obj\n<< /Type /StructTreeRoot >>\nendobj\n"
+    new_xref = len(updated)
+    updated += b"xref\n0 3\n0000000000 65535 f \n"
+    updated += f"{new_catalog_offset:010d} 00000 n \n{new_tree_offset:010d} 00000 n \n".encode()
+    updated += (
+        f"trailer\n<< /Size 3 /Root 1 0 R /Prev {old_xref} >>\n"
+        f"startxref\n{new_xref}\n%%EOF\n"
+    ).encode()
+    report = quality.inspect_pdf_accessibility(bytes(updated))
+    assert report["tagged"] == "yes"
+    assert report["structure_tree"] == "present"
+    assert report["language"] == "en-US"
+
+
+def test_large_catalog_arrays_are_not_capped(monkeypatch):
+    monkeypatch.setattr(quality.shutil, "which", lambda _: None)
+    pairs = b"".join(
+        f"(label-{index}) << /S /D /St {index + 1} >> ".encode() for index in range(40)
+    )
+    catalog = (
+        b"/PageLabels << /Nums [" + pairs + b"] >> "
+        b"/MarkInfo << /Marked true >> /StructTreeRoot << /Type /StructTreeRoot >> "
+        b"/Lang (en-US) "
+    )
+    pdf = _classic_pdf(catalog)
+    report = quality.inspect_pdf_accessibility(pdf)
+    assert report["tagged"] == "yes"
+    assert report["structure_tree"] == "present"
+    assert report["language"] == "en-US"
+
+
+def test_truncated_and_decompression_bomb_pdfs_are_unknown_not_failed(monkeypatch):
+    monkeypatch.setattr(quality.shutil, "which", lambda _: None)
+    truncated = TAGGED_PDF[: TAGGED_PDF.index(b"StructTreeRoot")]
+    report = quality.inspect_pdf_accessibility(truncated)
+    assert report["tagged"] == "unknown"
+    assert report["structure_tree"] == "unknown"
+    assert report["pdfua_status"] == "unavailable"
+    assert report["failure_reason"] == "structure_unparseable"
+
+    bomb = zlib.compress(b"0" * (5 * 1024 * 1024))
+    pdf = bytearray(b"%PDF-1.5\n")
+    pdf += (
+        b"1 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length "
+        + str(len(bomb)).encode()
+        + b" >>\nstream\n"
+        + bomb
+        + b"\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+    )
+    started = time.monotonic()
+    report = quality.inspect_pdf_accessibility(bytes(pdf))
+    assert report["tagged"] == "unknown"
+    assert report["failure_reason"] == "structure_unparseable"
+    assert time.monotonic() - started < 3
 
 
 def test_invalid_language_and_unresolved_markinfo_report_unknown_not_fail(monkeypatch):
@@ -256,7 +420,7 @@ def _mock_verapdf(monkeypatch, outcome):
     return calls
 
 
-def test_verapdf_pass_requires_persisted_validator_evidence(monkeypatch):
+def test_verapdf_pass_uses_version_probe_and_persisted_validator_evidence(monkeypatch):
     calls = _mock_verapdf(monkeypatch, (0, b"veraPDF 1.26.2\nValidation Profile: PDF/UA-1\nPASS\n"))
     report = quality.inspect_pdf_accessibility(TAGGED_PDF)
     assert report["pdfua_status"] == "pass"
@@ -264,8 +428,45 @@ def test_verapdf_pass_requires_persisted_validator_evidence(monkeypatch):
     assert report["validator_version"] == "1.26.2"
     assert report["failure_reason"] is None
     assert calls and calls[0][0].endswith("verapdf")
-    assert "--flavour" in calls[0] and "ua1" in calls[0]
-    assert calls[0][-1].endswith("document.pdf")
+    assert "--version" in calls[0]
+    validation = [call for call in calls if "--flavour" in call]
+    assert validation and validation[0][0].endswith("verapdf")
+    assert "ua1" in validation[0]
+    assert validation[0][-1].endswith("document.pdf")
+
+
+def test_verapdf_version_probe_is_separate_from_text_sparse_pass_output(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        quality.shutil, "which", lambda tool: "/usr/bin/verapdf" if tool == "verapdf" else None
+    )
+
+    def fake_run(arguments, deadline, limit):
+        calls.append(arguments)
+        if "--version" in arguments:
+            return 0, b"veraPDF 1.26.2\n"
+        return 0, b"PASS\n"
+
+    monkeypatch.setattr(quality, "_run_bounded_command", fake_run)
+    report = quality.inspect_pdf_accessibility(TAGGED_PDF)
+    assert report["pdfua_status"] == "pass"
+    assert report["validator_version"] == "1.26.2"
+
+
+def test_verapdf_version_is_null_when_probe_and_output_omit_it(monkeypatch):
+    monkeypatch.setattr(
+        quality.shutil, "which", lambda tool: "/usr/bin/verapdf" if tool == "verapdf" else None
+    )
+
+    def fake_run(arguments, deadline, limit):
+        if "--version" in arguments:
+            return 1, b""
+        return 0, b"PASS\n"
+
+    monkeypatch.setattr(quality, "_run_bounded_command", fake_run)
+    report = quality.inspect_pdf_accessibility(TAGGED_PDF)
+    assert report["pdfua_status"] == "pass"
+    assert report["validator_version"] is None
 
 
 def test_verapdf_fail_is_reported_as_fail_with_allowlisted_reason(monkeypatch):
@@ -291,6 +492,89 @@ def test_verapdf_execution_failure_is_unavailable_never_pass(monkeypatch, outcom
     assert report["validator"] == "verapdf"
     assert report["failure_reason"] == reason
     assert report["pdfua_status"] != "pass"
+
+
+def test_watchdog_timeout_raises_timeout_error_not_generic_failure(monkeypatch):
+    real_popen = subprocess.Popen
+    children = []
+
+    def child(_arguments, **kwargs):
+        process = real_popen([sys.executable, "-c", "import time; time.sleep(30)"], **kwargs)
+        children.append(process)
+        return process
+
+    monkeypatch.setattr(quality.subprocess, "Popen", child)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        quality._run_bounded_command(["verapdf"], time.monotonic() + 0.2, 1024)
+    assert time.monotonic() - started < 5
+    assert len(children) == 1 and children[0].poll() is not None
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process-group semantics")
+def test_verapdf_timeout_kills_process_group_holding_stdout(monkeypatch, tmp_path):
+    child_pid_file = tmp_path / "grandchild.pid"
+    script = (
+        "import pathlib, subprocess, sys, time\n"
+        "grandchild = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        f"pathlib.Path({str(child_pid_file)!r}).write_text(str(grandchild.pid))\n"
+        "time.sleep(30)\n"
+    )
+    real_popen = subprocess.Popen
+    children = []
+
+    def child(_arguments, **kwargs):
+        process = real_popen([sys.executable, "-c", script], **kwargs)
+        children.append(process)
+        return process
+
+    monkeypatch.setattr(quality.subprocess, "Popen", child)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        quality._run_bounded_command(["verapdf"], time.monotonic() + 0.3, 1024)
+    assert time.monotonic() - started < 5
+    assert len(children) == 1 and children[0].poll() is not None
+    assert child_pid_file.is_file()
+    grandchild_pid = int(child_pid_file.read_text())
+    time.sleep(0.2)
+    with pytest.raises(ProcessLookupError):
+        os.kill(grandchild_pid, 0)
+
+
+def test_compiler_version_log_probe_and_honesty(monkeypatch, tmp_path):
+    banner = (
+        "This is pdfTeX, Version 3.141592653-2.6-1.40.25 (TeX Live 2023) "
+        "(preloaded format=pdflatex)\n"
+    )
+    assert tool_identity.compiler_version_from_log_text(banner) == "3.141592653-2.6-1.40.25"
+    assert tool_identity.compiler_version_from_log_text("no banner here") is None
+    log_path = tmp_path / "resume.log"
+    log_path.write_text("This is LuaHBTeX, Version 1.17.0 (TeX Live 2023)\n", encoding="utf-8")
+    assert (
+        tool_identity.resolve_compiler_version("lualatex", log_path=log_path) == "1.17.0"
+    )
+    assert (
+        tool_identity.compiler_version_from_probe_output(
+            b"pdfTeX 3.141592653-2.6-1.40.25 (TeX Live 2023)\n"
+        )
+        == "3.141592653-2.6-1.40.25"
+    )
+    assert tool_identity.compiler_version_from_probe_output(b"unknown\n") is None
+    monkeypatch.setattr(tool_identity.shutil, "which", lambda _: None)
+    assert tool_identity.resolve_compiler_version("pdflatex", allow_probe=True) is None
+    monkeypatch.setattr(tool_identity.shutil, "which", lambda _: "/usr/bin/pdflatex")
+    completed = SimpleNamespace(returncode=0, stdout=b"pdfTeX 3.141592653 (TeX Live 2023)\n")
+    monkeypatch.setattr(tool_identity.subprocess, "run", lambda *_, **__: completed)
+    assert (
+        tool_identity.resolve_compiler_version("pdflatex", allow_probe=True)
+        == "3.141592653"
+    )
+    assert (
+        tool_identity.resolve_compiler_version(
+            "pdflatex", trusted_format_profile={"compiler_version": "9.9.9"}, allow_probe=False
+        )
+        == "9.9.9"
+    )
 
 
 def test_unvalidated_pass_claim_and_extra_fields_are_rejected():
@@ -384,6 +668,44 @@ def test_review_pdf_persists_compiler_identity_and_runs_optional_validator(monke
     assert report["accessibility"]["engine_fingerprint"] == "oci:sha256:abc"
     assert any(str(call[0]).endswith("verapdf") for call in calls)
     assert SECRET_DOCUMENT_MARKER not in json.dumps(report["accessibility"])
+
+
+def test_review_pdf_parses_structure_once_on_success_and_failure(monkeypatch):
+    source = "source"
+    document = {"source_sha256": sha256(b"source").hexdigest()}
+    monkeypatch.setattr(quality.shutil, "which", lambda tool: "/usr/bin/" + tool)
+    real_inspect = quality.inspect_pdf_structure
+    calls = []
+
+    def counted_inspect(pdf):
+        calls.append(len(pdf))
+        return real_inspect(pdf)
+
+    monkeypatch.setattr(quality, "inspect_pdf_structure", counted_inspect)
+
+    def fake_run(arguments, deadline, limit):
+        executable = str(arguments[0]).rsplit("/", 1)[-1]
+        if executable == "pdftotext":
+            return 0, xml()
+        if executable == "pdffonts":
+            return 0, b"font Type1 yes yes yes 0 0\n"
+        if executable == "pdfinfo":
+            return 0, b"Title: fixture\n"
+        if executable == "verapdf":
+            if "--version" in arguments:
+                return 0, b"veraPDF 1.26.2\n"
+            return 0, b"PASS\n"
+        raise AssertionError(arguments)
+
+    monkeypatch.setattr(quality, "_run_bounded_command", fake_run)
+    report = quality.review_pdf(TAGGED_PDF, document, source)
+    assert report["status"] == "checked"
+    assert calls == [len(TAGGED_PDF)]
+    calls.clear()
+    monkeypatch.setattr(quality.shutil, "which", lambda tool: None)
+    report = quality.review_pdf(TAGGED_PDF, document, source)
+    assert report["status"] == "unavailable"
+    assert calls == [len(TAGGED_PDF)]
 
 
 def test_review_pdf_unavailable_keeps_compiler_identity_and_unknown_distinct(monkeypatch):

@@ -63,6 +63,9 @@ function fixture(
             minimum_compilations: 5,
             rule: 'Hide template/plan groups with fewer than 5 compilations.',
             filtered_suppressed: false,
+            complementary_suppressed: false,
+            folded_bucket_threshold: 5,
+            folded_bucket_label: 'Other (folded buckets under 5)',
             hidden_groups: 0,
             hidden_templates: 0,
             hidden_plans: 0,
@@ -83,6 +86,13 @@ function fixture(
         definitions: {
             tagged: 'yes = catalog declares /Marked true; unknown = unparseable.',
             pdfua_status: 'pass/fail only with persisted validator evidence.',
+        },
+        retention: {
+            source: 'compilations.pdf_accessibility (migration 0115)',
+            durable_with_compilation: true,
+            max_query_days: 366,
+            pre_migration_rows: 'missing/unknown',
+            note: 'Accessibility metadata is stored durably on the compilation row.',
         },
         totals,
         groups: [
@@ -105,10 +115,12 @@ function fixture(
             rows_scanned: 5,
             rows_truncated: false,
             joined_finalizations: 5,
+            missing_reports: 0,
+            invalid_reports: 0,
             missing_or_invalid_reports: 0,
             invalid_records: 0,
             hidden_by_suppression: false,
-            source: 'compilations joined to durable finalizations',
+            source: 'compilations.pdf_accessibility durable compilation metadata (0115)',
         },
         privacy: {
             aggregate_only: true,
@@ -237,6 +249,8 @@ describe('admin PDF accessibility surface', () => {
         expect(html).toContain('untagged_pdf')
         expect(html).toContain('pdflatex')
         expect(html).toContain('Classic · pro')
+        expect(html).toContain('Reconciliation:')
+        expect(html).toContain('stored durably on the compilation row')
         expect(html).toContain('not a PDF/UA compliance claim')
         expect(html).not.toMatch(/\bATS\b/)
         expect(html.toLowerCase()).not.toContain('is pdf/ua compliant')
@@ -258,10 +272,24 @@ describe('admin PDF accessibility surface', () => {
                     groups: [],
                     by_template: [],
                     by_plan: [],
+                    reconciliation: {
+                        rows_scanned: null,
+                        rows_truncated: false,
+                        joined_finalizations: null,
+                        missing_reports: null,
+                        invalid_reports: null,
+                        missing_or_invalid_reports: null,
+                        invalid_records: null,
+                        hidden_by_suppression: true,
+                        source: 'compilations.pdf_accessibility durable compilation metadata (0115)',
+                    },
                     suppression: {
                         minimum_compilations: 5,
                         rule: 'Hide template/plan groups with fewer than 5 compilations.',
                         filtered_suppressed: true,
+                        complementary_suppressed: false,
+                        folded_bucket_threshold: 5,
+                        folded_bucket_label: 'Other (folded buckets under 5)',
                         hidden_groups: 1,
                         hidden_templates: 1,
                         hidden_plans: 1,
@@ -271,6 +299,8 @@ describe('admin PDF accessibility surface', () => {
             }),
         )
         expect(suppressed).toContain('Metrics suppressed')
+        expect(suppressed).toContain('Complementary suppression')
         expect(suppressed).toContain('No visible aggregate rows')
+        expect(suppressed).toContain('Withheld')
     })
 })

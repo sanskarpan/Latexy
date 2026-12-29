@@ -27,11 +27,13 @@ class ProcessWatchdog:
         timeout: Optional[float],
         is_cancelled: Optional[Callable[[], bool]] = None,
         poll_interval: float = 1.0,
+        terminate: Optional[Callable[[subprocess.Popen], None]] = None,
     ) -> None:
         self._process = process
         self._timeout = timeout
         self._is_cancelled = is_cancelled
         self._poll_interval = max(0.01, poll_interval)
+        self._terminate_fn = terminate
         self._started_at = time.monotonic()
         self._stop = threading.Event()
         self._reason: Optional[StopReason] = None
@@ -69,7 +71,10 @@ class ProcessWatchdog:
     def _terminate(self, reason: StopReason) -> None:
         self._reason = reason
         try:
-            self._process.kill()
+            if self._terminate_fn is not None:
+                self._terminate_fn(self._process)
+            else:
+                self._process.kill()
         except (OSError, ProcessLookupError):
             # The child may have exited between the last stdout read and this check.
             return

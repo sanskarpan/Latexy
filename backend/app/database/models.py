@@ -484,6 +484,13 @@ class Compilation(Base):
             "section_count IS NULL OR (section_count >= 0 AND section_count <= 500)",
             name="ck_compilations_section_count_bounded",
         ),
+        # Durable bounded PDF accessibility/tagging metadata (0115). No PDF
+        # bytes, extracted text, LaTeX source or document identifiers.
+        CheckConstraint(
+            "pdf_accessibility IS NULL OR (jsonb_typeof(pdf_accessibility) = 'object' "
+            "AND octet_length(pdf_accessibility::text) <= 4096)",
+            name="ck_compilations_pdf_accessibility_bounded",
+        ),
         # DB-013: composite index supports queries filtering by resume filtered by status
         Index("idx_compilations_resume_status", "resume_id", "status"),
         # Compile-latency analytics scan completed rows by status in a bounded
@@ -528,6 +535,10 @@ class Compilation(Base):
     # column stores LaTeX/PDF text or any other document content.
     page_count: Mapped[Optional[int]] = mapped_column(Integer)
     section_count: Mapped[Optional[int]] = mapped_column(Integer)
+    # Bounded PDF accessibility/tagging report written at compile
+    # finalization (0115). Older rows remain NULL and are reported as
+    # unknown/missing rather than guessed or dropped.
+    pdf_accessibility: Mapped[Optional[Dict]] = mapped_column(JSONB, nullable=True)
     # Normalized compile-error taxonomy (0083). Classified at write time from
     # bounded parser/finalization signals; raw logs and document text are never
     # copied into this column or exported to analytics.

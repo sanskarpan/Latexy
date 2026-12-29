@@ -3233,6 +3233,7 @@ export interface AdminPdfAccessibilityCompilerIdentity {
   compiler_version: string | null
   engine_fingerprint: string | null
   compilations: number
+  label?: string
 }
 
 export interface AdminPdfAccessibilityMetrics {
@@ -3244,7 +3245,7 @@ export interface AdminPdfAccessibilityMetrics {
   language: {
     present: number
     missing: number
-    languages: Array<{ language: string; compilations: number }>
+    languages: Array<{ language: string; compilations: number; label?: string }>
   }
   failure_reasons: AdminPdfAccessibilityFailureReason[]
   compiler_versions: AdminPdfAccessibilityCompilerIdentity[]
@@ -3290,6 +3291,9 @@ export interface AdminPdfAccessibilityResponse {
     minimum_compilations: number
     rule: string
     filtered_suppressed: boolean
+    complementary_suppressed?: boolean
+    folded_bucket_threshold?: number
+    folded_bucket_label?: string
     hidden_groups: number
     hidden_templates: number
     hidden_plans: number
@@ -3311,16 +3315,25 @@ export interface AdminPdfAccessibilityResponse {
     not_validated: string
   }
   definitions: Record<string, string>
+  retention?: {
+    source: string
+    durable_with_compilation: boolean
+    max_query_days: number
+    pre_migration_rows: string
+    note: string
+  }
   totals: AdminPdfAccessibilityMetrics
   groups: AdminPdfAccessibilityGroup[]
   by_template: AdminPdfAccessibilityTemplateRow[]
   by_plan: AdminPdfAccessibilityPlanRow[]
   reconciliation: {
-    rows_scanned: number
+    rows_scanned: number | null
     rows_truncated: boolean
-    joined_finalizations: number
-    missing_or_invalid_reports: number
-    invalid_records: number
+    joined_finalizations: number | null
+    missing_reports: number | null
+    invalid_reports: number | null
+    missing_or_invalid_reports: number | null
+    invalid_records: number | null
     hidden_by_suppression: boolean
     source: string
   }
