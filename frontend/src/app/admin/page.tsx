@@ -38,6 +38,7 @@ import AdminCollaboration from '@/components/admin/AdminCollaboration'
 import AdminCareerAdoption from '@/components/admin/AdminCareerAdoption'
 import AdminIntegrations from '@/components/admin/AdminIntegrations'
 import AdminContentLibraryQuality from '@/components/admin/AdminContentLibraryQuality'
+import AdminChangelogAdoption from '@/components/admin/AdminChangelogAdoption'
 import AdminTemplateHealth from '@/components/admin/AdminTemplateHealth'
 import AdminTemplatePerformance from '@/components/admin/AdminTemplatePerformance'
 import AdminOptimizationAcceptance from '@/components/admin/AdminOptimizationAcceptance'
@@ -1184,6 +1185,7 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
             <AdminDocumentComplexity />
             <AdminOperations />
             <AdminConsentAnalytics days={analyticsDays} />
+            <AdminChangelogAdoption />
             <AdminPathAnalysis days={analyticsDays} />
             <AdminPostHogInsights days={analyticsDays} />
             <AdminNotebookLinks />

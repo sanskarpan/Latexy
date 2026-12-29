@@ -72,6 +72,7 @@ class AnalyticsService:
         ip_address: Optional[str] = None,
         user_agent: Optional[str] = None,
         is_test_account: Optional[bool] = None,
+        resource_type: Optional[str] = None,
     ) -> bool:
         """Track a user event for analytics."""
         try:
@@ -84,11 +85,16 @@ class AnalyticsService:
                 # to the PostHog mirror (bounded boolean property) so internal
                 # traffic can be filtered downstream without a join.
                 event_metadata["is_test_account"] = True
+            resolved_resource_type = (
+                resource_type
+                if resource_type is not None
+                else (metadata.get('resource_type') if metadata else None)
+            )
             analytics_record = UsageAnalytics(
                 user_id=user_id,
                 device_fingerprint=device_fingerprint,
                 action=event_type,
-                resource_type=metadata.get('resource_type') if metadata else None,
+                resource_type=resolved_resource_type,
                 event_metadata=event_metadata,
                 ip_address=ip_address,
                 user_agent=user_agent,
