@@ -16,11 +16,14 @@ from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services import admin_ats_coverage_service as coverage_module
 from app.services.admin_ats_coverage_service import (
     ATS_KEYWORD_COVERAGE_ACTION,
     build_keyword_coverage_metadata,
+    count_latex_profile_keyword_hits,
     count_profile_keyword_hits,
     parse_keyword_event_metadata,
+    record_ats_score_keyword_coverage,
 )
 from app.services.industry_ats_profiles import INDUSTRY_PROFILES
 
@@ -46,6 +49,28 @@ class TestAtsCoverageHelpers:
         assert count_profile_keyword_hits("python sql", "not_a_profile") == (0, 0)
         assert count_profile_keyword_hits("python sql", "generic") == (0, 0)
         assert count_profile_keyword_hits(None, "tech_saas") == (0, TECH_KEYWORD_COUNT)
+
+    def test_latex_keyword_hits_use_extracted_text_and_shared_matcher(self):
+        latex = (
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "\\textbf{Python} % Kubernetes\n"
+            "Docker experience.\n"
+            "\\end{document}\n"
+        )
+        # The raw source still contains the commented keyword; extracted text
+        # removes comments so both optimization and ats_score count 2 hits.
+        assert count_profile_keyword_hits(latex, "tech_saas")[0] == 3
+        assert count_latex_profile_keyword_hits(latex, "tech_saas") == (
+            2,
+            TECH_KEYWORD_COUNT,
+        )
+        assert count_latex_profile_keyword_hits(latex, "technology") == (
+            2,
+            TECH_KEYWORD_COUNT,
+        )
+        assert count_latex_profile_keyword_hits(None, "tech_saas") == (0, TECH_KEYWORD_COUNT)
+        assert count_latex_profile_keyword_hits(latex, "not_a_profile") == (0, 0)
 
     def test_build_keyword_coverage_metadata_is_allowlisted(self):
         metadata = build_keyword_coverage_metadata(
@@ -401,6 +426,13 @@ class TestAtsCoverageEndpoint:
         assert all(row["coverage_status"] == "no_analyses" for row in rows.values())
         assert all(row["suppressed"] is False for row in rows.values())
         assert payload["reconciliation"]["reconciled"] is True
+        assert "date windows" in payload["suppression"]["rule"]
+        assert any("date windows" in note for note in payload["notes"])
+        assert any(
+            "period-window" in risk
+            for risk in payload["privacy"]["accepted_residual_risks"]
+        )
+        assert any("Standalone ATS scoring" in note for note in payload["notes"])
 
     async def test_totals_keyword_metrics_and_reconciliation(
         self, client: AsyncClient, db_session: AsyncSession
@@ -553,6 +585,7 @@ class TestAtsCoverageEndpoint:
         assert filtered.status_code == 200, filtered.text
         filtered_payload = filtered.json()
         assert filtered_payload["filters"]["industry"] == ["unknown"]
+        assert {row["industry"] for row in filtered_payload["by_industry"]} == {"unknown"}
         assert filtered_payload["totals"]["analyses"] == 5
         assert filtered_payload["totals"]["keyword_hits"] == 25
 
@@ -630,6 +663,33 @@ class TestAtsCoverageEndpoint:
         assert payload["suppression"]["filtered_suppressed"] is False
         assert payload["suppression"]["complementary_suppression"] is True
         assert payload["suppression"]["suppressed_industry_rows"] == 1
+        # Numeric reconciliation/excluded counts leak hidden cohort sizes, so
+        # every count is withheld while boolean reconciliation metadata stays.
+        reconciliation = payload["reconciliation"]
+        assert reconciliation["suppressed"] is True
+        assert reconciliation["source"] == "optimizations+usage_analytics"
+        assert reconciliation["reconciled"] is True
+        assert reconciliation["keyword_events_truncated"] is False
+        assert payload["excluded"] == {
+            "invalid_scores": None,
+            "auto_save_rows_excluded": True,
+            "unlinked_keyword_events": None,
+            "suppressed": True,
+        }
+        for field in (
+            "rows_scanned",
+            "included",
+            "excluded_invalid",
+            "excluded_filtered",
+            "unknown_industry",
+            "unknown_industry_keyword_events",
+            "keyword_events",
+            "keyword_events_scanned",
+            "keyword_events_unlinked",
+            "keyword_events_invalid",
+            "keyword_events_filtered",
+        ):
+            assert reconciliation[field] is None
         # Profile rows overlap with the hidden industry cohort, so they are all
         # withheld too (no cross-dimension differencing).
         profile_rows = {row["profile"]: row for row in payload["by_profile"]}
@@ -647,6 +707,21 @@ class TestAtsCoverageEndpoint:
         assert only_small["suppressed"] is True
         assert only_small["suppression"]["filtered_suppressed"] is True
         assert only_small["totals"]["analyses"] is None
+        assert only_small["totals"]["distinct_users"] is None
+        assert only_small["totals"]["keyword_hits"] is None
+        # Small-cohort response must not expose hidden row or event counts.
+        assert only_small["reconciliation"]["rows_scanned"] is None
+        assert only_small["reconciliation"]["included"] is None
+        assert only_small["reconciliation"]["excluded_filtered"] is None
+        assert only_small["reconciliation"]["keyword_events"] is None
+        assert only_small["reconciliation"]["suppressed"] is True
+        assert only_small["reconciliation"]["reconciled"] is True
+        assert only_small["excluded"]["invalid_scores"] is None
+        assert only_small["excluded"]["unlinked_keyword_events"] is None
+        assert only_small["excluded"]["suppressed"] is True
+        # Filtered industry requests list only the selected industry row, not
+        # the full catalog of zero-usage industries.
+        assert {row["industry"] for row in only_small["by_industry"]} == {"healthcare"}
         small_row = {row["industry"]: row for row in only_small["by_industry"]}["healthcare"]
         assert small_row["coverage_status"] == "insufficient_sample"
         assert small_row["suppressed"] is True
@@ -679,6 +754,10 @@ class TestAtsCoverageEndpoint:
         assert payload["suppressed"] is True
         assert payload["totals"]["analyses"] is None
         assert payload["totals"]["keyword_hit_rate_pct"] is None
+        assert payload["reconciliation"]["rows_scanned"] is None
+        assert payload["reconciliation"]["keyword_events_scanned"] is None
+        assert payload["excluded"]["invalid_scores"] is None
+        assert payload["excluded"]["unlinked_keyword_events"] is None
 
     async def test_historical_analyses_without_events_are_not_instrumented(
         self, client: AsyncClient, db_session: AsyncSession
@@ -802,17 +881,297 @@ class TestAtsCoverageEndpoint:
         assert payload["filters"]["industry"] == ["tech_saas"]
         assert payload["filters"]["profile"] == ["startup"]
         assert payload["filters"]["plan"] == ["pro"]
+        assert {row["industry"] for row in payload["by_industry"]} == {"tech_saas"}
+        assert {row["profile"] for row in payload["by_profile"]} == {"startup"}
         assert payload["totals"]["analyses"] == 5
         assert payload["totals"]["keyword_hits"] == 20
+        assert payload["suppression"]["filter_complement_suppression"] is False
         assert payload["reconciliation"]["excluded_filtered"] >= 5
         assert payload["reconciliation"]["keyword_events_filtered"] >= 5
 
         free_payload = (await client.get(f"{ENDPOINT}?plan=free", headers=admin)).json()
+        # The excluded pro complement has 5 distinct users, so differencing
+        # resolves to a publishable (not small) cohort and is not suppressed.
+        assert free_payload["suppression"]["plan_complement_suppression"] is False
         assert free_payload["totals"]["analyses"] == 5
         assert free_payload["totals"]["keyword_hits"] == 30
         assert {row["industry"] for row in free_payload["by_industry"] if row["analyses"]} == {
             "healthcare"
         }
+
+    async def test_plan_filter_complement_suppression_blocks_differencing(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        pro_users = await _seed_analysis_cohort(
+            db_session, count=5, industry="tech_saas", profile="startup", plan="pro", score=70.0
+        )
+        await _seed_keyword_cohort(
+            db_session,
+            user_ids=pro_users,
+            industry="tech_saas",
+            profile="startup",
+            hits=4,
+            total=20,
+        )
+        free_users = await _seed_analysis_cohort(
+            db_session, count=2, industry="tech_saas", profile="startup", plan="free", score=60.0
+        )
+        await _seed_keyword_cohort(
+            db_session,
+            user_ids=free_users,
+            industry="tech_saas",
+            profile="startup",
+            hits=8,
+            total=20,
+        )
+        admin = await _admin_headers(db_session)
+        unfiltered = (await client.get(ENDPOINT, headers=admin)).json()
+        assert unfiltered["suppressed"] is False
+        assert unfiltered["totals"]["analyses"] == 7
+        assert unfiltered["reconciliation"]["included"] == 7
+
+        filtered = (await client.get(f"{ENDPOINT}?plan=pro", headers=admin)).json()
+        assert filtered["suppressed"] is True
+        assert filtered["suppression"]["filter_complement_suppression"] is True
+        assert filtered["suppression"]["plan_complement_suppression"] is True
+        assert filtered["suppression"]["profile_complement_suppression"] is False
+        assert filtered["totals"]["analyses"] is None
+        tech_row = {row["industry"]: row for row in filtered["by_industry"]}["tech_saas"]
+        assert tech_row["suppressed"] is True
+        assert tech_row["analyses"] is None
+        assert tech_row["keyword_hits"] is None
+        assert "complement_cohort_below_minimum" in tech_row["suppression_reasons"]
+        startup_row = {row["profile"]: row for row in filtered["by_profile"]}["startup"]
+        assert startup_row["suppressed"] is True
+        assert startup_row["analyses"] is None
+        assert "complement_cohort_below_minimum" in startup_row["suppression_reasons"]
+        assert filtered["reconciliation"]["rows_scanned"] is None
+        assert filtered["reconciliation"]["included"] is None
+        assert filtered["reconciliation"]["suppressed"] is True
+        assert filtered["excluded"]["invalid_scores"] is None
+        assert filtered["excluded"]["suppressed"] is True
+
+    async def test_profile_filter_complement_suppression_checks_each_cell(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        startup_tech = await _seed_analysis_cohort(
+            db_session, count=5, industry="tech_saas", profile="startup", score=72.0
+        )
+        await _seed_keyword_cohort(
+            db_session,
+            user_ids=startup_tech,
+            industry="tech_saas",
+            profile="startup",
+            hits=4,
+            total=20,
+        )
+        enterprise_tech = await _seed_analysis_cohort(
+            db_session, count=2, industry="tech_saas", profile="enterprise", score=55.0
+        )
+        await _seed_keyword_cohort(
+            db_session,
+            user_ids=enterprise_tech,
+            industry="tech_saas",
+            profile="enterprise",
+            hits=3,
+            total=20,
+        )
+        startup_finance = await _seed_analysis_cohort(
+            db_session, count=5, industry="finance_banking", profile="startup", score=68.0
+        )
+        await _seed_keyword_cohort(
+            db_session,
+            user_ids=startup_finance,
+            industry="finance_banking",
+            profile="startup",
+            hits=5,
+            total=20,
+        )
+        enterprise_finance = await _seed_analysis_cohort(
+            db_session, count=5, industry="finance_banking", profile="enterprise", score=58.0
+        )
+        await _seed_keyword_cohort(
+            db_session,
+            user_ids=enterprise_finance,
+            industry="finance_banking",
+            profile="enterprise",
+            hits=2,
+            total=20,
+        )
+        admin = await _admin_headers(db_session)
+        unfiltered = (await client.get(ENDPOINT, headers=admin)).json()
+        assert unfiltered["suppressed"] is False
+        assert unfiltered["totals"]["analyses"] == 17
+
+        filtered = (await client.get(f"{ENDPOINT}?profile=startup", headers=admin)).json()
+        # Total complement is 7 users (publishable), but the tech_saas cell's
+        # complement is only the 2 enterprise users, so that cell is withheld.
+        assert filtered["suppression"]["filter_complement_suppression"] is True
+        assert filtered["suppression"]["profile_complement_suppression"] is True
+        assert filtered["suppression"]["plan_complement_suppression"] is False
+        assert filtered["suppressed"] is True
+        assert filtered["totals"]["analyses"] is None
+        industry_rows = {row["industry"]: row for row in filtered["by_industry"]}
+        assert industry_rows["tech_saas"]["suppressed"] is True
+        assert industry_rows["tech_saas"]["analyses"] is None
+        assert "complement_cohort_below_minimum" in industry_rows["tech_saas"]["suppression_reasons"]
+        assert industry_rows["finance_banking"]["suppressed"] is False
+        assert industry_rows["finance_banking"]["analyses"] == 5
+        profile_rows = {row["profile"]: row for row in filtered["by_profile"]}
+        assert profile_rows["startup"]["suppressed"] is True
+        assert profile_rows["startup"]["analyses"] is None
+        assert filtered["reconciliation"]["rows_scanned"] is None
+        assert filtered["reconciliation"]["included"] is None
+        assert filtered["excluded"]["unlinked_keyword_events"] is None
+
+    async def test_joint_profile_and_plan_filter_complement_is_suppressed(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        async def seed(profile: str, plan: str, count: int) -> None:
+            users = await _seed_analysis_cohort(
+                db_session,
+                count=count,
+                industry="tech_saas",
+                profile=profile,
+                plan=plan,
+                score=65.0,
+            )
+            await _seed_keyword_cohort(
+                db_session,
+                user_ids=users,
+                industry="tech_saas",
+                profile=profile,
+                hits=3,
+                total=20,
+            )
+
+        await seed("startup", "pro", 5)
+        await seed("startup", "free", 5)
+        await seed("enterprise", "pro", 5)
+        await seed("enterprise", "free", 2)
+        admin = await _admin_headers(db_session)
+        # Each single filter's complement has 7 users (publishable), but the
+        # joint complement for profile=startup&plan=pro has only 2 users.
+        single = (await client.get(f"{ENDPOINT}?profile=startup", headers=admin)).json()
+        assert single["suppressed"] is False
+        assert single["totals"]["analyses"] == 10
+        assert single["suppression"]["joint_complement_suppression"] is False
+
+        filtered = (
+            await client.get(
+                f"{ENDPOINT}?profile=startup&plan=pro", headers=admin
+            )
+        ).json()
+        assert filtered["suppressed"] is True
+        assert filtered["suppression"]["filter_complement_suppression"] is True
+        assert filtered["suppression"]["joint_complement_suppression"] is True
+        assert filtered["suppression"]["profile_complement_suppression"] is False
+        assert filtered["suppression"]["plan_complement_suppression"] is False
+        assert filtered["totals"]["analyses"] is None
+        tech_row = {row["industry"]: row for row in filtered["by_industry"]}["tech_saas"]
+        assert tech_row["suppressed"] is True
+        assert tech_row["analyses"] is None
+        assert "complement_cohort_below_minimum" in tech_row["suppression_reasons"]
+        assert filtered["reconciliation"]["rows_scanned"] is None
+        assert filtered["reconciliation"]["included"] is None
+
+    async def test_keyword_event_truncation_keeps_newest_events(
+        self, client: AsyncClient, db_session: AsyncSession, monkeypatch
+    ):
+        monkeypatch.setattr(coverage_module, "MAX_EVENT_ROWS", 5)
+        users = await _seed_analysis_cohort(
+            db_session, count=5, industry="tech_saas", profile="startup", score=70.0
+        )
+        now = datetime.now(UTC)
+        for user_id in users:
+            await _seed_event(
+                db_session,
+                user_id=user_id,
+                industry="tech_saas",
+                profile="startup",
+                hits=1,
+                misses=19,
+                total=20,
+                created_at=now - timedelta(hours=3),
+            )
+            await _seed_event(
+                db_session,
+                user_id=user_id,
+                industry="tech_saas",
+                profile="startup",
+                hits=7,
+                misses=13,
+                total=20,
+                created_at=now - timedelta(hours=1),
+            )
+        admin = await _admin_headers(db_session)
+        payload = (await client.get(ENDPOINT, headers=admin)).json()
+        assert payload["reconciliation"]["keyword_events_truncated"] is True
+        assert payload["reconciliation"]["reconciled"] is False
+        assert payload["reconciliation"]["keyword_events_scanned"] == 5
+        assert payload["totals"]["suppressed"] is False
+        assert payload["totals"]["keyword_hits"] == 35
+        assert payload["totals"]["keyword_misses"] == 65
+        assert payload["totals"]["keyword_sample_runs"] == 5
+        assert payload["totals"]["keyword_sample_users"] == 5
+
+    async def test_ats_score_worker_event_is_idempotent_per_job(
+        self, db_session: AsyncSession, db_session_factory
+    ):
+        user_id, _headers = await _create_user(db_session, plan="pro")
+        latex = (
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "\\textbf{Python} and Docker experience.\n"
+            "\\end{document}\n"
+        )
+        job_id = str(uuid.uuid4())
+        first = await record_ats_score_keyword_coverage(
+            latex_content=latex,
+            job_id=job_id,
+            user_id=user_id,
+            industry_key="tech_saas",
+            has_job_description=True,
+            session_factory=db_session_factory,
+        )
+        second = await record_ats_score_keyword_coverage(
+            latex_content=latex,
+            job_id=job_id,
+            user_id=user_id,
+            industry_key="tech_saas",
+            has_job_description=True,
+            session_factory=db_session_factory,
+        )
+        assert first is True
+        assert second is False
+        rows = (
+            await db_session.execute(
+                text(
+                    "SELECT event_metadata FROM usage_analytics "
+                    "WHERE action = :action AND user_id = :uid"
+                ),
+                {"action": ATS_KEYWORD_COVERAGE_ACTION, "uid": user_id},
+            )
+        ).mappings().all()
+        assert len(rows) == 1
+        metadata = rows[0]["event_metadata"]
+        if isinstance(metadata, str):
+            metadata = json.loads(metadata)
+        assert set(metadata) == {
+            "industry",
+            "profile",
+            "keyword_hits",
+            "keyword_total",
+            "keyword_misses",
+            "has_job_description",
+            "source",
+        }
+        assert metadata["industry"] == "tech_saas"
+        assert metadata["profile"] == "unknown"
+        assert metadata["source"] == "ats_score"
+        assert metadata["keyword_hits"] == 2
+        assert metadata["keyword_total"] == TECH_KEYWORD_COUNT
+        assert metadata["has_job_description"] is True
 
     async def test_record_optimization_writes_count_only_keyword_event(
         self, client: AsyncClient, db_session: AsyncSession

@@ -3149,6 +3149,10 @@ export interface AdminAtsCoverageResponse {
     rule: string
     filtered_suppressed: boolean
     complementary_suppression: boolean
+    filter_complement_suppression: boolean
+    profile_complement_suppression: boolean
+    plan_complement_suppression: boolean
+    joint_complement_suppression: boolean
     suppressed_industry_rows: number
     suppressed_profile_rows: number
   }
@@ -3157,25 +3161,27 @@ export interface AdminAtsCoverageResponse {
   by_industry: AdminAtsCoverageIndustryRow[]
   by_profile: AdminAtsCoverageProfileRow[]
   excluded: {
-    invalid_scores: number
+    invalid_scores: number | null
     auto_save_rows_excluded: boolean
-    unlinked_keyword_events: number
+    unlinked_keyword_events: number | null
+    suppressed: boolean
   }
   reconciliation: {
     source: string
-    rows_scanned: number
-    included: number
-    excluded_invalid: number
-    excluded_filtered: number
-    unknown_industry: number
-    unknown_industry_keyword_events: number
-    keyword_events: number
-    keyword_events_scanned: number
-    keyword_events_unlinked: number
-    keyword_events_invalid: number
-    keyword_events_filtered: number
+    rows_scanned: number | null
+    included: number | null
+    excluded_invalid: number | null
+    excluded_filtered: number | null
+    unknown_industry: number | null
+    unknown_industry_keyword_events: number | null
+    keyword_events: number | null
+    keyword_events_scanned: number | null
+    keyword_events_unlinked: number | null
+    keyword_events_invalid: number | null
+    keyword_events_filtered: number | null
     keyword_events_truncated: boolean
     reconciled: boolean
+    suppressed: boolean
   }
   privacy: {
     aggregate_only: boolean
@@ -3183,6 +3189,7 @@ export interface AdminAtsCoverageResponse {
     content_fields_read: string[]
     content_fields_excluded: string[]
     stored_keyword_event_fields: string[]
+    accepted_residual_risks?: string[]
   }
   notes: string[]
   generated_at: string

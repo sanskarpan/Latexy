@@ -88,7 +88,6 @@ export interface ATSDetails {
   warnings?: string[]
   industry_label?: string | null
   industry_key?: string | null
-  profile?: string | null
   locale_key?: string | null
   locale_label?: string | null
   score_threshold?: number
