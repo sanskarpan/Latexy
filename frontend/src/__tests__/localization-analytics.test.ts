@@ -6,6 +6,7 @@ import {
   LOCALIZATION_EVENT_PATH,
   normalizeLocalizationMessageKey,
   resetLocalizationSession,
+  setLocalizationAuthToken,
   trackLocalizationEvent,
   type LocalizationEventPayload,
 } from '@/lib/analytics/localization'
@@ -20,13 +21,19 @@ const EVENT = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
 
 afterEach(() => {
   resetLocalizationSession()
+  setLocalizationAuthToken(null)
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
-function stubBrowser(consent: string | null, cookie = '') {
+function stubBrowser(
+  consent: string | null,
+  cookie = '',
+  localValues: Record<string, string> = {},
+) {
   const local = new Map<string, string>()
   if (consent) local.set('latexy-analytics-consent', consent)
+  for (const [key, value] of Object.entries(localValues)) local.set(key, value)
   const session = new Map<string, string>()
   const makeStorage = (store: Map<string, string>) => ({
     getItem: (key: string) => store.get(key) ?? null,
@@ -278,6 +285,21 @@ describe('localization consent gating and dedupe', () => {
     expect(init.method).toBe('POST')
     expect(init.credentials).toBe('include')
   })
+
+  it('sends the mirrored session bearer token with capture requests', () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true })
+    vi.stubGlobal('fetch', fetchMock)
+    stubBrowser('granted')
+    setLocalizationAuthToken('session-token-123')
+
+    expect(
+      trackLocalizationEvent({ action: 'locale_switch', uiLocale: 'hi', fromLocale: 'en' }),
+    ).toBe(true)
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    const headers = init.headers as Record<string, string>
+    expect(headers.Authorization).toBe('Bearer session-token-123')
+    expect(init.credentials).toBe('include')
+  })
 })
 
 describe('UI locale propagation', () => {
@@ -334,6 +356,7 @@ describe('UI locale propagation', () => {
     const landing = read('../lib/analytics/landing.ts')
     const client = read('../lib/api-client.ts')
     const provider = read('../components/I18nProvider.tsx')
+    const authSync = read('../components/AuthSync.tsx')
 
     expect(posthog).toContain('ui_locale: currentUiLocale()')
     expect(posthog).toContain('currentUiLocale()')
@@ -341,9 +364,40 @@ describe('UI locale propagation', () => {
     expect(posthog).toContain("'ui_locale'")
     expect(landing).toContain('ui_locale:')
     expect(client).toContain('ui_locale: uiLocale')
+    expect(client).toContain('readAnalyticsConsent')
+    expect(client).toContain('device_fingerprint')
     expect(client).toContain('/analytics/track/feature-usage')
+    expect(authSync).toContain('setLocalizationAuthToken(token)')
     expect(provider).toContain("action: 'locale_switch'")
     expect(provider).toContain('fromLocale: previous')
+  })
+
+  it('only attaches locale analytics and device fingerprint to feature usage with granted consent', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      new Response(JSON.stringify({ message: 'Feature usage tracked successfully' }), {
+        status: 201,
+        headers: { 'content-type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    stubBrowser('denied', 'latexy-ui-locale=hi', { latexy_device_fp: 'fp_test_device' })
+    await apiClient.trackFeatureUsage('compile')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    let url = new URL(String(fetchMock.mock.calls[0]?.[0]))
+    expect(url.pathname).toBe('/analytics/track/feature-usage')
+    expect(url.searchParams.get('feature')).toBe('compile')
+    expect(url.searchParams.has('ui_locale')).toBe(false)
+    expect(url.searchParams.has('device_fingerprint')).toBe(false)
+
+    fetchMock.mockClear()
+    stubBrowser('granted', 'latexy-ui-locale=hi', { latexy_device_fp: 'fp_test_device' })
+    await apiClient.trackFeatureUsage('compile')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    url = new URL(String(fetchMock.mock.calls[0]?.[0]))
+    expect(url.searchParams.get('feature')).toBe('compile')
+    expect(url.searchParams.get('ui_locale')).toBe('hi')
+    expect(url.searchParams.get('device_fingerprint')).toBe('fp_test_device')
   })
 })
 
@@ -362,6 +416,7 @@ describe('admin localization dashboard boundary', () => {
     expect(component).toContain('getAdminAnalyticsLocalization')
     expect(component).toContain('by_locale')
     expect(component).toContain('locale_switch_rate')
+    expect(component).toContain('switches_per_100_active_users')
     expect(component).toContain('coverage_gaps')
     expect(component).toContain('suppressed_cells')
     expect(component).toContain('Counts of 1-4 are suppressed')

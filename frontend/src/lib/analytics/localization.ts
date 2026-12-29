@@ -209,14 +209,29 @@ export function createLocalizationTelemetryClient(
   }
 }
 
+let localizationAuthToken: string | null = null
+
+/**
+ * Mirror the API client's Better Auth token so the capture request can resolve
+ * the optional signed-in session server-side (used only to classify internal
+ * traffic). The cookie is still sent with `credentials: include`.
+ */
+export function setLocalizationAuthToken(token: string | null): void {
+  localizationAuthToken = typeof token === 'string' && token.trim() ? token : null
+}
+
 function sendLocalizationEvent(payload: LocalizationEventPayload): void {
   try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...createTraceHeaders(),
+    }
+    if (localizationAuthToken) {
+      headers.Authorization = `Bearer ${localizationAuthToken}`
+    }
     void fetch(`${API_BASE}${LOCALIZATION_EVENT_PATH}`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...createTraceHeaders(),
-      },
+      headers,
       body: JSON.stringify(payload),
       credentials: 'include',
       keepalive: true,

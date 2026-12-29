@@ -45,11 +45,11 @@ export type { UiLocale, UiMessageKey }
 
 export const UI_LOCALE_LABELS: Record<UiLocale, string> = {
   en: 'English',
-  hi: '??????',
-  mr: '?????',
-  te: '??????',
-  pa: '??????',
-  bn: '?????',
+  hi: 'हिन्दी',
+  mr: 'मराठी',
+  te: 'తెలుగు',
+  pa: 'ਪੰਜਾਬੀ',
+  bn: 'বাংলা',
 }
 
 const englishMessages = {
@@ -221,7 +221,7 @@ export function missingUiMessageKeys(locale: UiLocale): UiMessageKey[] {
   return UI_MESSAGE_KEYS.filter((key) => !hasLocaleOverride(locale, key))
 }
 
-export const UNKNOWN_UI_MESSAGE = '?'
+export const UNKNOWN_UI_MESSAGE = '…'
 
 export function formatUiMessage(locale: UiLocale, key: UiMessageKey, values?: Record<string, string | number>): string {
   const safeLocale: UiLocale = isUiLocale(locale) ? locale : 'en'

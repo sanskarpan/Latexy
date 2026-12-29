@@ -14,9 +14,17 @@ event row contains only:
 * an optional bounded ``from_locale`` enum for switches; and
 * an opaque retry ``event_id`` when the client supplied one.
 
+The capture route optionally resolves the signed-in account only to classify
+internal/test traffic on the stored row (``is_test_event``) so switch counts and
+error coverage follow the same cohort exclusion as page/feature events. The
+account identifier is never written to a localization event row.
+
 Page views and feature-usage rows already persist their bounded metadata; this
 report reads only their ``ui_locale`` field to compute active users and event
 totals by locale. Rows with a non-enum locale are ignored rather than grouped.
+Rows with neither a user identifier nor a device fingerprint are not counted as
+active users, so identity-less repeats cannot inflate the active-user cohort or
+defeat suppression.
 
 Consent
 -------
@@ -31,9 +39,12 @@ Suppression and guardrails
 The report is aggregate-only. Locale is the explicit UI language choice; no
 language is inferred from content, name, email, location, or document language.
 Any count of 1-4 is replaced with ``null`` and named in ``suppressed_cells``.
-A locale cohort of 1-4 active users hides that locale's counts as a whole, and
-derived switch rates are withheld whenever the denominator (or numerator) is
-below five. Rates with no visible denominator are never returned.
+A locale cohort of 1-4 active users hides that locale's counts and drops its
+error/switch breakdown rows. Complementary suppression hides a parent total
+whenever a child row is hidden, preventing subtraction from visible siblings.
+Switch intensity is reported as ``switches_per_100_active_users`` (events per
+100 active users, not a percentage of users) and is withheld whenever the
+denominator or switch event count is below five.
 """
 
 from __future__ import annotations
@@ -189,6 +200,10 @@ DEFAULT_REASON = "unknown"
 MIN_COHORT_SIZE = 5
 MAX_RANGE_DAYS = 366
 MAX_EVENT_ROWS = 200_000
+# Retry dedupe is bounded to a recent window so the JSONB lookup can use the
+# indexed created_at column instead of scanning all historical metadata.
+EVENT_ID_DEDUPE_WINDOW = timedelta(days=30)
+SWITCH_METRIC = "switches_per_100_active_users"
 _IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
@@ -295,9 +310,13 @@ def _resolve_period(
         )
         return start_at, end_at
     if end_date is not None:
-        end_at = datetime.combine(
-            end_date + timedelta(days=1), time.min, tzinfo=timezone.utc
-        )
+        if end_date >= date.max:
+            raise ValueError("end_date must be on or before 9999-12-30")
+        try:
+            next_day = end_date + timedelta(days=1)
+        except OverflowError as exc:
+            raise ValueError("end_date is outside the supported range") from exc
+        end_at = datetime.combine(next_day, time.min, tzinfo=timezone.utc)
     else:
         end_at = current
     if start_date is not None:
@@ -311,12 +330,18 @@ def _resolve_period(
     return start_at, end_at
 
 
-def _identity_key(user_id: Any, device_fingerprint: Any, row_id: Any) -> str:
+def _identity_key(user_id: Any, device_fingerprint: Any) -> str | None:
+    """Return the distinct-visitor key, or None when the row is identity-less.
+
+    A row id is never used as a fallback identity: otherwise one anonymous
+    visitor without a fingerprint would be counted as one active user per event.
+    """
+
     if user_id:
         return f"u:{user_id}"
     if device_fingerprint:
         return f"d:{device_fingerprint}"
-    return f"e:{row_id}"
+    return None
 
 
 def _suppress_count(value: int) -> tuple[int | None, bool]:
@@ -385,15 +410,17 @@ def _locale_row(locale: str, stats: Mapping[str, Any]) -> tuple[dict[str, Any], 
         and not (0 < switches < MIN_COHORT_SIZE)
         and row["locale_switches"] is not None
     ):
-        row["locale_switch_rate"] = round((switches / active) * 100, 2)
+        # Switches per 100 active users, deliberately not a percentage of users:
+        # a visitor can switch more than once, so the value may exceed 100.
+        row[SWITCH_METRIC] = round((switches / active) * 100, 2)
     else:
-        row["locale_switch_rate"] = None
+        row[SWITCH_METRIC] = None
         if (
             (0 < active < MIN_COHORT_SIZE)
             or (0 < switches < MIN_COHORT_SIZE)
             or (active < MIN_COHORT_SIZE and switches > 0)
         ):
-            suppressed_cells.append("locale_switch_rate")
+            suppressed_cells.append(SWITCH_METRIC)
 
     row["missing_key"] = row.get("missing_keys")
     row["switches"] = row.get("locale_switches")
@@ -405,12 +432,30 @@ def _locale_row(locale: str, stats: Mapping[str, Any]) -> tuple[dict[str, Any], 
 def _error_counts_row(
     base: Mapping[str, Any],
     counts: Mapping[str, int],
+    *,
+    hide_missing_key: bool = False,
+    hide_fallback_en: bool = False,
 ) -> dict[str, Any]:
     row = dict(base)
     suppressed_cells: list[str] = []
-    raw_total = int(counts.get(MISSING_KEY, 0)) + int(counts.get(FALLBACK_EN, 0))
+    raw_missing = int(counts.get(MISSING_KEY, 0))
+    raw_fallback = int(counts.get(FALLBACK_EN, 0))
+    raw_total = raw_missing + raw_fallback
+    forced_fields = {
+        MISSING_KEY: hide_missing_key,
+        FALLBACK_EN: hide_fallback_en,
+    }
+    raw_fields = {
+        MISSING_KEY: raw_missing,
+        FALLBACK_EN: raw_fallback,
+    }
     for field in (MISSING_KEY, FALLBACK_EN):
-        visible, suppressed = _suppress_count(int(counts.get(field, 0)))
+        raw_value = raw_fields[field]
+        if forced_fields[field] and raw_value > 0:
+            row[field] = None
+            suppressed_cells.append(field)
+            continue
+        visible, suppressed = _suppress_count(raw_value)
         row[field] = visible
         if suppressed:
             suppressed_cells.append(field)
@@ -439,7 +484,19 @@ class LocalizationAnalyticsService:
         from_locale: Any = None,
         event_id: Any = None,
         anonymous_id: Any,
+        user_id: Any = None,
     ) -> dict[str, Any]:
+        """Persist one bounded localization event.
+
+        ``user_id`` is optional and used only to classify internal/test traffic
+        on the stored row via ``users.is_test_account``; the identifier itself
+        is never persisted on the localization row.
+
+        ``event_id`` retry deduplication is checked within
+        ``EVENT_ID_DEDUPE_WINDOW`` so the JSONB lookup stays bounded by the
+        indexed ``created_at`` column instead of scanning all history; an
+        advisory transaction lock still serializes concurrent retries.
+        """
         canonical_action = str(action or "").strip().lower()
         if canonical_action not in LOCALIZATION_ACTIONS:
             raise ValueError(
@@ -486,13 +543,23 @@ class LocalizationAnalyticsService:
                 text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
                 {"key": f"localization-event:{canonical_event_id}"},
             )
+            # Bound the unindexed JSONB event_id lookup to a recent window so it
+            # can use the created_at index instead of scanning all history. The
+            # advisory lock above still serializes concurrent retries for the
+            # same event_id inside the window.
+            dedupe_cutoff = datetime.now(timezone.utc) - EVENT_ID_DEDUPE_WINDOW
             existing = (
                 await db.execute(
                     select(UsageAnalytics.id)
                     .where(
                         UsageAnalytics.action.in_(LOCALIZATION_ACTIONS),
+                        UsageAnalytics.resource_type == LOCALIZATION_RESOURCE_TYPE,
+                        UsageAnalytics.created_at >= dedupe_cutoff,
                         UsageAnalytics.event_metadata["event_id"].as_string()
                         == canonical_event_id,
+                    )
+                    .order_by(
+                        UsageAnalytics.created_at.desc(), UsageAnalytics.id.desc()
                     )
                     .limit(1)
                 )
@@ -517,6 +584,15 @@ class LocalizationAnalyticsService:
         if canonical_event_id is not None:
             metadata["event_id"] = canonical_event_id
 
+        is_test_event = False
+        if user_id:
+            test_row = await db.execute(
+                select(models.User.is_test_account)
+                .where(models.User.id == user_id)
+                .limit(1)
+            )
+            is_test_event = test_row.scalar_one_or_none() is True
+
         db.add(
             UsageAnalytics(
                 user_id=None,
@@ -526,6 +602,7 @@ class LocalizationAnalyticsService:
                 event_metadata=metadata,
                 ip_address=None,
                 user_agent=None,
+                is_test_event=is_test_event,
             )
         )
         await db.commit()
@@ -558,7 +635,6 @@ class LocalizationAnalyticsService:
         rows = (
             await db.execute(
                 select(
-                    UsageAnalytics.id,
                     UsageAnalytics.user_id,
                     UsageAnalytics.device_fingerprint,
                     UsageAnalytics.action,
@@ -575,7 +651,9 @@ class LocalizationAnalyticsService:
                         else [internal_event_filter]
                     ),
                 )
-                .order_by(UsageAnalytics.created_at, UsageAnalytics.id)
+                # Keep the newest rows when the scan limit is reached instead of
+                # silently dropping the most recent activity in a busy window.
+                .order_by(UsageAnalytics.created_at.desc(), UsageAnalytics.id.desc())
                 .limit(MAX_EVENT_ROWS + 1)
             )
         ).all()
@@ -590,7 +668,7 @@ class LocalizationAnalyticsService:
             lambda: {MISSING_KEY: 0, FALLBACK_EN: 0}
         )
 
-        for row_id, user_id, device_fingerprint, action, metadata, created_at in rows:
+        for user_id, device_fingerprint, action, metadata, created_at in rows:
             if action not in TRACKED_ACTIONS or created_at is None:
                 continue
             safe_metadata = metadata if isinstance(metadata, Mapping) else {}
@@ -602,40 +680,177 @@ class LocalizationAnalyticsService:
 
             if action == PAGE_VIEW_ACTION:
                 stats["page_views"] += 1
-                identity = _identity_key(user_id, device_fingerprint, row_id)
-                stats["active_users"].add(identity)
-                global_active_users.add(identity)
+                identity = _identity_key(user_id, device_fingerprint)
+                if identity is not None:
+                    stats["active_users"].add(identity)
+                    global_active_users.add(identity)
             elif action == FEATURE_USAGE_ACTION:
                 stats["feature_events"] += 1
-                identity = _identity_key(user_id, device_fingerprint, row_id)
-                stats["active_users"].add(identity)
-                global_active_users.add(identity)
+                identity = _identity_key(user_id, device_fingerprint)
+                if identity is not None:
+                    stats["active_users"].add(identity)
+                    global_active_users.add(identity)
             elif action == LOCALE_SWITCH:
                 stats["locale_switches"] += 1
             elif action in (MISSING_KEY, FALLBACK_EN):
                 key = stored_message_key(safe_metadata.get("message_key"))
                 reason = stored_reason(safe_metadata.get("reason"))
-                stats[action] += 1
+                stats_key = "missing_keys" if action == MISSING_KEY else FALLBACK_EN
+                stats[stats_key] += 1
                 error_buckets[(locale, key, reason)][action] += 1
 
-        locale_rows: list[dict[str, Any]] = []
-        suppressed_rows = 0
-        suppressed_cells = 0
-        suppressed_fields: set[str] = set()
+        locale_rows_by_locale: dict[str, dict[str, Any]] = {}
+        locale_hidden_cohort: dict[str, bool] = {}
         for locale in UI_LOCALES:
-            row, hidden = _locale_row(locale, locale_stats[locale])
-            if hidden:
-                suppressed_rows += 1
-            suppressed_cells += len(row["suppressed_cells"])
-            suppressed_fields.update(row["suppressed_cells"])
-            locale_rows.append(row)
+            row, _hidden = _locale_row(locale, locale_stats[locale])
+            locale_rows_by_locale[locale] = row
+            locale_hidden_cohort[locale] = (
+                0 < len(locale_stats[locale]["active_users"]) < MIN_COHORT_SIZE
+            )
 
+        message_error_rows: list[dict[str, Any]] = []
+        message_errors_by_gap: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        dropped_error_rows = 0
+        for (locale, key, reason), counts in error_buckets.items():
+            # Error breakdowns for a hidden locale cohort are dropped entirely so
+            # they cannot expose activity for a cohort whose locale row is hidden.
+            if locale_hidden_cohort.get(locale, False):
+                dropped_error_rows += 1
+                continue
+            row = _error_counts_row(
+                {
+                    "locale": locale,
+                    "ui_locale": locale,
+                    "label": UI_LOCALE_LABELS.get(locale, locale),
+                    "message_key": key,
+                    "reason": reason,
+                },
+                counts,
+            )
+            message_error_rows.append(row)
+            message_errors_by_gap[(locale, key)].append(row)
+        message_error_rows.sort(
+            key=lambda item: (
+                -(
+                    (item["total"] or 0)
+                    if item["total"] is not None
+                    else 0
+                ),
+                UI_LOCALES.index(item["locale"])
+                if item["locale"] in UI_LOCALES
+                else len(UI_LOCALES),
+                item["message_key"],
+                item["reason"],
+            )
+        )
+
+        gap_buckets: dict[tuple[str, str], dict[str, int]] = defaultdict(
+            lambda: {MISSING_KEY: 0, FALLBACK_EN: 0}
+        )
+        for (locale, key, _reason), counts in error_buckets.items():
+            gap_buckets[(locale, key)][MISSING_KEY] += int(counts[MISSING_KEY])
+            gap_buckets[(locale, key)][FALLBACK_EN] += int(counts[FALLBACK_EN])
+
+        coverage_gaps: list[dict[str, Any]] = []
+        gaps_by_locale: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for (locale, key), counts in gap_buckets.items():
+            if locale_hidden_cohort.get(locale, False):
+                continue
+            children = message_errors_by_gap.get((locale, key), [])
+            row = _error_counts_row(
+                {
+                    "locale": locale,
+                    "ui_locale": locale,
+                    "label": UI_LOCALE_LABELS.get(locale, locale),
+                    "message_key": key,
+                },
+                counts,
+                hide_missing_key=any(
+                    "missing_key" in child["suppressed_cells"] for child in children
+                ),
+                hide_fallback_en=any(
+                    "fallback_en" in child["suppressed_cells"] for child in children
+                ),
+            )
+            if any(child["suppressed_cells"] for child in children):
+                # Complementary suppression: hide the parent total whenever any
+                # child row is hidden so subtraction cannot recover that child.
+                row["total"] = None
+                row["suppressed_cells"] = sorted(
+                    {*row["suppressed_cells"], "total"}
+                )
+                row["suppressed"] = True
+            coverage_gaps.append(row)
+            gaps_by_locale[locale].append(row)
+        coverage_gaps.sort(
+            key=lambda item: (
+                -(
+                    (item["total"] or 0)
+                    if item["total"] is not None
+                    else 0
+                ),
+                UI_LOCALES.index(item["locale"])
+                if item["locale"] in UI_LOCALES
+                else len(UI_LOCALES),
+                item["message_key"],
+            )
+        )
+
+        # Complementary suppression across the locale totals: if any gap child
+        # hides a component, hide the same component in the parent locale row.
+        for locale, row in locale_rows_by_locale.items():
+            if locale_hidden_cohort.get(locale, False):
+                continue
+            gaps = gaps_by_locale.get(locale, [])
+            hide_missing = any(
+                "missing_key" in gap["suppressed_cells"] for gap in gaps
+            )
+            hide_fallback = any(
+                "fallback_en" in gap["suppressed_cells"] for gap in gaps
+            )
+            extra_suppressed: set[str] = set()
+            if hide_missing:
+                row["missing_keys"] = None
+                extra_suppressed.add("missing_keys")
+            if hide_fallback:
+                row["fallback_en"] = None
+                extra_suppressed.add("fallback_en")
+            if extra_suppressed:
+                row["events"] = None
+                extra_suppressed.add("events")
+                row["suppressed_cells"] = sorted(
+                    {*row["suppressed_cells"], *extra_suppressed}
+                )
+            row["missing_key"] = row["missing_keys"]
+            row["switches"] = row["locale_switches"]
+            row["suppressed"] = bool(row["suppressed_cells"])
+
+        locale_rows = list(locale_rows_by_locale.values())
         locale_rows.sort(
             key=lambda item: (
                 -(item["active_users"] if item["active_users"] is not None else 0),
                 UI_LOCALES.index(item["locale"]),
             )
         )
+
+        suppressed_rows = dropped_error_rows
+        suppressed_cells = 0
+        suppressed_fields: set[str] = set()
+        for row in locale_rows:
+            if row["suppressed"]:
+                suppressed_rows += 1
+            suppressed_cells += len(row["suppressed_cells"])
+            suppressed_fields.update(row["suppressed_cells"])
+        for row in message_error_rows:
+            if row["suppressed"]:
+                suppressed_rows += 1
+            suppressed_cells += len(row["suppressed_cells"])
+            suppressed_fields.update(row["suppressed_cells"])
+        for row in coverage_gaps:
+            if row["suppressed"]:
+                suppressed_rows += 1
+            suppressed_cells += len(row["suppressed_cells"])
+            suppressed_fields.update(row["suppressed_cells"])
 
         raw_summary = {
             "active_users": len(global_active_users),
@@ -669,7 +884,7 @@ class LocalizationAnalyticsService:
                 for field in (
                     "active_users",
                     "locale_switches",
-                    "locale_switch_rate",
+                    SWITCH_METRIC,
                 )
                 if field in row["suppressed_cells"]
             ]
@@ -680,78 +895,11 @@ class LocalizationAnalyticsService:
                     "label": row["label"],
                     "locale_switches": row["locale_switches"],
                     "active_users": row["active_users"],
-                    "locale_switch_rate": row["locale_switch_rate"],
+                    SWITCH_METRIC: row[SWITCH_METRIC],
                     "suppressed": bool(rate_fields),
                     "suppressed_cells": rate_fields,
                 }
             )
-
-        message_error_rows: list[dict[str, Any]] = []
-        for (locale, key, reason), counts in error_buckets.items():
-            row = _error_counts_row(
-                {
-                    "locale": locale,
-                    "ui_locale": locale,
-                    "label": UI_LOCALE_LABELS.get(locale, locale),
-                    "message_key": key,
-                    "reason": reason,
-                },
-                counts,
-            )
-            if row["suppressed"]:
-                suppressed_rows += 1
-            suppressed_cells += len(row["suppressed_cells"])
-            message_error_rows.append(row)
-        message_error_rows.sort(
-            key=lambda item: (
-                -(
-                    (item["total"] or 0)
-                    if item["total"] is not None
-                    else 0
-                ),
-                UI_LOCALES.index(item["locale"])
-                if item["locale"] in UI_LOCALES
-                else len(UI_LOCALES),
-                item["message_key"],
-                item["reason"],
-            )
-        )
-
-        gap_buckets: dict[tuple[str, str], dict[str, int]] = defaultdict(
-            lambda: {MISSING_KEY: 0, FALLBACK_EN: 0}
-        )
-        for (locale, key, _reason), counts in error_buckets.items():
-            gap_buckets[(locale, key)][MISSING_KEY] += int(counts[MISSING_KEY])
-            gap_buckets[(locale, key)][FALLBACK_EN] += int(counts[FALLBACK_EN])
-
-        coverage_gaps: list[dict[str, Any]] = []
-        for (locale, key), counts in gap_buckets.items():
-            row = _error_counts_row(
-                {
-                    "locale": locale,
-                    "ui_locale": locale,
-                    "label": UI_LOCALE_LABELS.get(locale, locale),
-                    "message_key": key,
-                },
-                counts,
-            )
-            if row["suppressed"]:
-                suppressed_rows += 1
-            suppressed_cells += len(row["suppressed_cells"])
-            coverage_gaps.append(row)
-        coverage_gaps.sort(
-            key=lambda item: (
-                -(
-                    (item["total"] or 0)
-                    if item["total"] is not None
-                    else 0
-                ),
-                UI_LOCALES.index(item["locale"])
-                if item["locale"] in UI_LOCALES
-                else len(UI_LOCALES),
-                item["message_key"],
-            )
-        )
 
         period_days = max(1, (end_at.date() - start_at.date()).days)
         notes = [
@@ -762,10 +910,28 @@ class LocalizationAnalyticsService:
             "IP address, user-agent string, or document content is stored or returned.",
             "Ingestion requires a current first-party analytics grant; a denial or "
             "withdrawal stops new localization capture immediately.",
-            f"Counts of 1-{MIN_COHORT_SIZE - 1} are suppressed, a locale cohort "
-            f"below {MIN_COHORT_SIZE} active users hides that row, and switch "
-            f"rates are withheld when the denominator or numerator is below "
-            f"{MIN_COHORT_SIZE}.",
+            "Capture optionally resolves the signed-in session only to set the "
+            "internal/test event flag (is_test_event); the account id is never "
+            "stored on a localization event row.",
+            f"Counts of 1-{MIN_COHORT_SIZE - 1} are suppressed; a locale cohort "
+            f"below {MIN_COHORT_SIZE} active users hides that locale's counts and "
+            f"drops its error/switch breakdown rows. Complementary suppression hides "
+            f"a parent total whenever a child row is hidden.",
+            "Active users are distinct user ids or anonymous device_fingerprint "
+            "values; rows with neither identifier still count as events but are "
+            "never counted as active users.",
+            "Switch intensity is reported as switches per 100 active users "
+            "(`switches_per_100_active_users`): locale_switch events targeting the "
+            "locale divided by active users, multiplied by 100. It is not a "
+            "percentage of users and can exceed 100 when visitors switch repeatedly; "
+            f"it is withheld when either the active-user denominator or switch event "
+            f"count is below {MIN_COHORT_SIZE}.",
+            f"When more than {MAX_EVENT_ROWS:,} tracked events fall in the period, "
+            "the newest rows are kept and older rows are omitted "
+            "(truncated_events=true).",
+            "Retry event_id deduplication is bounded to the most recent "
+            f"{EVENT_ID_DEDUPE_WINDOW.days} days so the JSONB lookup can use the "
+            "created_at index; concurrent retries are serialized by an advisory lock.",
             "Reconciliation: active users, page views and feature events are read "
             "from first-party page_view/feature_usage rows carrying an allowed "
             "ui_locale enum; locale_switch, missing_key and fallback_en come from "
@@ -796,13 +962,16 @@ class LocalizationAnalyticsService:
             "truncated_events": truncated_events,
             "definitions": {
                 "active_users": (
-                    "Distinct signed-in account or anonymous device with at least "
-                    "one page_view or feature_usage row carrying an allowed "
-                    "ui_locale enum in the period."
+                    "Distinct signed-in account or anonymous device_fingerprint with "
+                    "at least one page_view or feature_usage row carrying an allowed "
+                    "ui_locale enum in the period. Rows with neither identifier are "
+                    "excluded from active users."
                 ),
-                "locale_switch_rate": (
+                SWITCH_METRIC: (
                     "locale_switch events targeting the locale divided by active "
-                    "users in that locale; hidden when either cohort is below 5."
+                    "users in that locale, multiplied by 100 (switches per 100 active "
+                    "users, not a percentage of users); withheld when the active-user "
+                    f"denominator or switch event count is below {MIN_COHORT_SIZE}."
                 ),
                 "missing_key": (
                     "A requested UI message key absent from the catalog; the key "

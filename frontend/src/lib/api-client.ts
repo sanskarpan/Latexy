@@ -5,7 +5,7 @@
  */
 
 import { createTraceHeaders, trackBusinessEvent } from './telemetry'
-import { captureAnalyticsEvent } from './analytics/posthog'
+import { captureAnalyticsEvent, readAnalyticsConsent } from './analytics/posthog'
 import { currentUiLocale } from './ui-locale'
 import type { ATSDeepAnalysis, RenderArtifact } from './event-types'
 import { readEngineCapability } from './engine-capability'
@@ -5624,7 +5624,7 @@ export interface AdminLocalizationLocaleRow {
   missing_keys: number | null
   fallback_en: number | null
   events: number | null
-  locale_switch_rate: number | null
+  switches_per_100_active_users: number | null
   suppressed: boolean
   suppressed_cells: string[]
 }
@@ -5635,7 +5635,7 @@ export interface AdminLocalizationSwitchRateRow {
   label: string
   locale_switches: number | null
   active_users: number | null
-  locale_switch_rate: number | null
+  switches_per_100_active_users: number | null
   suppressed: boolean
   suppressed_cells: string[]
 }
@@ -10567,14 +10567,27 @@ class ApiClient {
   }
 
   async trackFeatureUsage(feature: string): Promise<void> {
+    // Only attach locale analytics and the device fingerprint when the visitor
+    // granted analytics consent; denied/withdrawn visitors send only the base
+    // product feature label.
+    const consentGranted = readAnalyticsConsent() === 'granted'
     const uiLocale = currentUiLocale()
     captureAnalyticsEvent('feature_used', {
       feature,
       surface: 'product',
-      ui_locale: uiLocale,
+      ...(consentGranted ? { ui_locale: uiLocale } : {}),
     })
     try {
-      const params = new URLSearchParams({ feature, ui_locale: uiLocale })
+      const params = new URLSearchParams({ feature })
+      if (consentGranted) {
+        params.set('ui_locale', uiLocale)
+        try {
+          const fingerprint = getDeviceFingerprint()
+          if (fingerprint) params.set('device_fingerprint', fingerprint)
+        } catch {
+          // Hardened browser contexts can block storage; omit the fingerprint.
+        }
+      }
       await this.request<{ message: string }>(`/analytics/track/feature-usage?${params.toString()}`, {
         method: 'POST',
       })
@@ -14632,10 +14645,15 @@ export interface MacroExecuteResponse {
 export function getDeviceFingerprint(): string {
   if (typeof window === 'undefined') return 'server'
   const key = 'latexy_device_fp'
-  let fp = localStorage.getItem(key)
+  // Resolve through `window` first so hardened/test browser stubs that only
+  // provide `window.localStorage` behave like a real browser.
+  const storage =
+    window.localStorage ??
+    (typeof localStorage !== 'undefined' ? localStorage : null)
+  let fp = storage?.getItem(key) ?? null
   if (!fp) {
     fp = `fp_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
-    localStorage.setItem(key, fp)
+    storage?.setItem(key, fp)
   }
   return fp
 }
