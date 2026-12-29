@@ -4,29 +4,36 @@ The middleware writes only bounded, hashed aggregates to Redis:
 
 * counters keyed by UTC minute and hour windows and an allowlisted
   route/bucket label (never raw paths or query strings);
-* sorted sets of truncated SHA-256 client hashes, capped per window;
-* a bounded list of opaque request ids for recent 429 responses;
+* sorted sets of truncated, keyed HMAC-SHA256 client hashes, bounded per window;
+* a bounded list of server-validated canonical UUID request ids for recent 429
+  responses (never arbitrary client-controlled header values);
 * short TTLs so minute windows expire quickly and hour windows stay bounded.
 
-The dashboard is read-only. If Redis is unavailable or a metric write failed
-recently, reads return an explicit ``status='unavailable'`` / ``fail_open=true``
-payload instead of zero-filling counters. Middleware behaviour is unchanged:
-rate limiting remains fail-open and best-effort telemetry never raises.
+Metric writes are batched and flushed off the request path by a single bounded
+in-process worker. The worker uses a short ``asyncio.wait_for`` budget and
+``transaction=False`` pipelines; a slow or unavailable Redis never delays the
+response path. Fail-open limiter events and failed metric writes leave shared
+degraded/gap markers in Redis so the dashboard reports explicit ``unavailable``
+or ``partial`` windows instead of silently zero-filling them.
 
-Review decisions are advisory only. They are written to ``admin_audit_log`` and
-never mutate rate-limit counters, allowlists or limiter configuration. Raw IP
-addresses, bearer tokens, session tokens and user agents are never stored or
+The dashboard is read-only. Review decisions are advisory only. They are
+written to ``admin_audit_log`` and never mutate rate-limit counters, allowlists
+or limiter configuration. Raw IP addresses, bearer tokens, session tokens,
+user agents and unkeyed (reversible) client hashes are never stored or
 returned by this module.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import hmac
 import ipaddress
 import os
 import re
 import time
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Any, Literal, Mapping
 from urllib.parse import quote, urlsplit
 
@@ -36,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.config import settings
 from ..core.logging import get_logger
 from ..core.redis import redis_manager
+from ..core.request_ids import canonical_uuid
 from ..database import models
 from .admin_audit_service import AdminActor, record_admin_audit
 
@@ -49,7 +57,15 @@ WINDOW_SECONDS: dict[str, int] = {"minute": 60, "hour": 3600}
 WINDOW_TTL_SECONDS: dict[str, int] = {"minute": 120, "hour": 7200}
 
 KEY_PREFIX = "rate_limit_metrics:v1"
+DEGRADED_KEY = f"{KEY_PREFIX}:degraded"
+GAP_KEY_PREFIX = f"{KEY_PREFIX}:gap"
+DEGRADED_TTL_SECONDS = 60
 MAX_TRACKED_CLIENTS = 500
+# Client tracking is deliberately over-provisioned to 2x the soft cap and only
+# trimmed back down past that ceiling. This keeps late heavy hitters from being
+# evicted immediately on their first event (the old per-event trim dropped every
+# newcomer whenever the set was full, making top offenders trivially evadable).
+CLIENT_TRACKING_HARD_CAP = MAX_TRACKED_CLIENTS * 2
 MAX_TOP_CLIENTS = 10
 MAX_RECENT_429 = 50
 MIN_COHORT_SIZE = 5
@@ -59,14 +75,21 @@ MAX_REVIEW_PAGE = 100
 DEFAULT_REVIEW_PAGE = 50
 DEGRADED_WINDOW_SECONDS = 60.0
 DEGRADED_WARN_INTERVAL = 60.0
+WRITE_FAILURE_WARN_INTERVAL = 60.0
 
 REVIEW_ACTION = "rate_limit.review"
 REVIEW_TARGET_TYPE = "rate_limit_client"
 REVIEW_DECISIONS: frozenset[str] = frozenset({"false_positive", "expected"})
 
 CLIENT_HASH_PATTERN = re.compile(r"^[0-9a-f]{12}$")
-REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+_REQUEST_ID_PATTERN = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+)
 _SAFE_REASON_MIN = 3
+_SAFE_MARKER_REASON = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
+_EMAIL_RE = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
+_IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_IPV6_CANDIDATE_RE = re.compile(r"(?i)(?:[0-9a-f]{1,4}:){2,}[0-9a-f:]{0,}")
 
 # The same configured BYOK operation limits enforced by
 # APIKeyRateLimitMiddleware. Values are calls per rolling window in seconds.
@@ -135,34 +158,108 @@ _DEFAULT_ROUTE_PREFIXES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("/byok",), "default:byok"),
 )
 
+# Limiter fail-open local degraded marker.
 _degraded_at: float | None = None
 _degraded_reason: str | None = None
 _last_degraded_log: float = 0.0
+
+# Metric-write failure log throttle (does NOT flip the whole dashboard to
+# unavailable; failed writes are represented per-window via gap markers).
+_last_write_failure_log: float = 0.0
+
+# Bounded in-process batch buffers. All are keyed/coalesced so repeated events
+# do not grow memory linearly with request count.
+_counts_buffer: dict[tuple[int, int, str, str, str], int] = {}
+_clients_buffer: dict[tuple[int, int, str, str], int] = {}
+_recent_buffer: dict[tuple[int, int], list[str]] = {}
+_pending_gap_buckets: dict[tuple[str, int], str] = {}
+_pending_degraded_reason: str | None = None
+_pending_degraded_at: float | None = None
+_flushing = False
+_worker_task: asyncio.Task[None] | None = None
+_worker_loop: Any = None
+_MAX_PENDING_GAPS = 512
 
 
 class RateLimitReviewError(ValueError):
     """Invalid advisory rate-limit review decision."""
 
 
+# ── Configuration helpers ───────────────────────────────────────────────────
+
+
+def _metrics_enabled() -> bool:
+    return bool(getattr(settings, "RATE_LIMIT_METRICS_ENABLED", True))
+
+
+def _flush_interval() -> float:
+    try:
+        return max(0.05, float(getattr(settings, "RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS", 0.5)))
+    except (TypeError, ValueError):
+        return 0.5
+
+
+def _write_timeout() -> float:
+    try:
+        return max(0.005, float(getattr(settings, "RATE_LIMIT_METRICS_WRITE_TIMEOUT_SECONDS", 0.05)))
+    except (TypeError, ValueError):
+        return 0.05
+
+
+def _max_buffered_events() -> int:
+    try:
+        return max(16, int(getattr(settings, "RATE_LIMIT_METRICS_MAX_BUFFERED_EVENTS", 2048)))
+    except (TypeError, ValueError):
+        return 2048
+
+
+def _sanitize_marker_reason(reason: Any) -> str:
+    text = str(reason or "").strip()
+    if text and _SAFE_MARKER_REASON.fullmatch(text):
+        return text
+    return "degraded"
+
+
+# ── State / worker lifecycle ────────────────────────────────────────────────
+
+
 def reset_state() -> None:
-    """Reset in-process degraded markers (used by tests and worker reloads)."""
+    """Reset in-process buffers/markers (used by tests and worker reloads)."""
     global _degraded_at, _degraded_reason, _last_degraded_log
+    global _last_write_failure_log, _pending_degraded_reason, _pending_degraded_at
+    global _worker_task, _worker_loop, _flushing
+    task = _worker_task
+    if task is not None and not task.done():
+        try:
+            task.cancel()
+        except Exception:
+            pass
+    _worker_task = None
+    _worker_loop = None
+    _flushing = False
+    _counts_buffer.clear()
+    _clients_buffer.clear()
+    _recent_buffer.clear()
+    _pending_gap_buckets.clear()
+    _pending_degraded_reason = None
+    _pending_degraded_at = None
     _degraded_at = None
     _degraded_reason = None
     _last_degraded_log = 0.0
+    _last_write_failure_log = 0.0
 
 
 def _mark_degraded(reason: str) -> None:
-    """Record that a metric write/read failed; never log raw identifiers."""
+    """Record a limiter fail-open event locally; never log raw identifiers."""
     global _degraded_at, _degraded_reason, _last_degraded_log
     now = time.monotonic()
     _degraded_at = now
-    _degraded_reason = reason
+    _degraded_reason = _sanitize_marker_reason(reason)
     if now - _last_degraded_log >= DEGRADED_WARN_INTERVAL:
         _last_degraded_log = now
         logger.warning(
-            "Rate-limit metrics unavailable (%s); rate limiting remains fail-open",
-            reason,
+            "Rate-limit limiter failed OPEN (%s); requests allowed while Redis is unavailable/slow",
+            _degraded_reason,
         )
 
 
@@ -172,30 +269,114 @@ def degraded_recently() -> bool:
     return (time.monotonic() - _degraded_at) < DEGRADED_WINDOW_SECONDS
 
 
+def _note_write_failure(reason: str) -> None:
+    global _last_write_failure_log
+    safe_reason = _sanitize_marker_reason(reason)
+    now = time.monotonic()
+    if now - _last_write_failure_log >= WRITE_FAILURE_WARN_INTERVAL:
+        _last_write_failure_log = now
+        logger.warning(
+            "Rate-limit metric write failed (%s); affected windows marked partial",
+            safe_reason,
+        )
+
+
+def _queue_degraded_marker(reason: str) -> None:
+    global _pending_degraded_reason, _pending_degraded_at
+    _pending_degraded_reason = _sanitize_marker_reason(reason)
+    _pending_degraded_at = time.time()
+
+
+def _queue_gap_bucket(window: str, index: int, reason: str) -> None:
+    key = (window, index)
+    if key in _pending_gap_buckets:
+        return
+    if len(_pending_gap_buckets) >= _MAX_PENDING_GAPS:
+        return
+    _pending_gap_buckets[key] = _sanitize_marker_reason(reason)
+
+
+def _queue_gap_for_event(window: str, index: int, reason: str) -> None:
+    _queue_gap_bucket(window, index, reason)
+
+
+async def mark_limiter_fail_open(reason: str) -> None:
+    """Record that a limiter path failed open.
+
+    The local marker makes this process's dashboard explicitly ``unavailable``
+    immediately. A shared Redis marker (60s TTL) is written best-effort within
+    the bounded write budget so other instances see the same degraded state.
+    """
+    global _pending_degraded_reason, _pending_degraded_at
+    safe_reason = _sanitize_marker_reason(reason)
+    _mark_degraded(safe_reason)
+    _queue_degraded_marker(safe_reason)
+    if not _metrics_enabled():
+        return
+    redis = redis_manager.redis_client
+    if redis is None:
+        return
+    try:
+        pipe = _make_pipeline(redis)
+        pipe.set(DEGRADED_KEY, safe_reason, ex=DEGRADED_TTL_SECONDS)
+        await asyncio.wait_for(pipe.execute(), timeout=_write_timeout())
+        if _pending_degraded_reason == safe_reason:
+            _pending_degraded_reason = None
+            _pending_degraded_at = None
+    except Exception:
+        # Keep the pending marker so a later successful flush/recovery persists it.
+        pass
+
+
+# ── Hashing and sanitisation ────────────────────────────────────────────────
+
+
+@lru_cache(maxsize=8)
+def _derive_client_hash_key(secret: str) -> bytes:
+    return hmac.new(
+        secret.encode("utf-8"),
+        b"latexy.rate-limit.metrics.client-hash.key.v1",
+        hashlib.sha256,
+    ).digest()
+
+
+def _client_hash_key() -> bytes | None:
+    configured = (getattr(settings, "RATE_LIMIT_METRICS_HMAC_KEY", "") or "").strip()
+    if configured:
+        return _derive_client_hash_key(configured)
+    fallback = (
+        getattr(settings, "BETTER_AUTH_SECRET", "")
+        or getattr(settings, "JWT_SECRET_KEY", "")
+        or ""
+    ).strip()
+    if not fallback:
+        return None
+    return _derive_client_hash_key(fallback)
+
+
 def hash_client_id(client_id: str | None) -> str | None:
-    """Return the truncated SHA-256 hash used for client metrics/reviews."""
+    """Return a truncated keyed HMAC-SHA256 hash for client metrics/reviews.
+
+    Falls back to omitting the hash when no server secret is configured rather
+    than storing an unkeyed digest of a low-entropy address.
+    """
     if not isinstance(client_id, str) or not client_id.strip():
         return None
-    return hashlib.sha256(client_id.encode("utf-8")).hexdigest()[:CLIENT_HASH_LENGTH]
+    key = _client_hash_key()
+    if key is None:
+        return None
+    digest = hmac.new(key, client_id.encode("utf-8"), hashlib.sha256).hexdigest()
+    return digest[:CLIENT_HASH_LENGTH]
 
 
 def sanitize_request_id(value: Any) -> str | None:
-    """Keep opaque request ids only when they match the bounded safe charset."""
-    if not isinstance(value, str):
+    """Accept only strict canonical UUID request ids."""
+    canonical = canonical_uuid(value)
+    if canonical is None:
         return None
-    candidate = value.strip()
-    if not candidate or not REQUEST_ID_PATTERN.fullmatch(candidate):
+    if canonical in {".", ".."} or not _REQUEST_ID_PATTERN.fullmatch(canonical):
         return None
-    # Never let a caller smuggle a raw IP address through X-Request-ID.
-    candidate_for_ip_check = (
-        candidate[3:] if candidate.lower().startswith("ip:") else candidate
-    )
-    try:
-        ipaddress.ip_address(candidate_for_ip_check)
-        return None
-    except ValueError:
-        pass
-    return candidate
+    return canonical
 
 
 def _clean_path(path: str | None) -> str:
@@ -249,6 +430,10 @@ def _keys(window: str, bucket: int) -> dict[str, str]:
     }
 
 
+def _gap_key(window: str, bucket: int) -> str:
+    return f"{GAP_KEY_PREFIX}:{window}:{bucket}"
+
+
 def _iso(moment: float) -> str:
     return datetime.fromtimestamp(moment, tz=timezone.utc).isoformat()
 
@@ -266,8 +451,18 @@ def _to_text(value: Any) -> str:
     return str(value)
 
 
+def _to_optional_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = _to_text(value).strip()
+    return text or None
+
+
 def _rate(blocked: int, total: int) -> float:
     return round(blocked / total, 4) if total > 0 else 0.0
+
+
+# ── Log link template validation ────────────────────────────────────────────
 
 
 def _log_link_config() -> tuple[str | None, dict[str, Any]]:
@@ -281,11 +476,24 @@ def _log_link_config() -> tuple[str | None, dict[str, Any]]:
             "configured": False,
             "detail": "Log link template is not configured",
         }
-    if "{request_id}" not in raw:
+    placeholder_count = raw.count("{request_id}")
+    if placeholder_count == 0:
         return None, {
             "available": False,
             "configured": True,
             "detail": "Log link template is missing the {request_id} placeholder",
+        }
+    if placeholder_count > 1:
+        return None, {
+            "available": False,
+            "configured": True,
+            "detail": "Log link template must contain {request_id} exactly once",
+        }
+    if any(ch.isspace() or ord(ch) < 32 for ch in raw):
+        return None, {
+            "available": False,
+            "configured": True,
+            "detail": "Log link template must not contain whitespace or control characters",
         }
     probe = raw.replace("{request_id}", "00000000-0000-0000-0000-000000000000")
     try:
@@ -298,13 +506,339 @@ def _log_link_config() -> tuple[str | None, dict[str, Any]]:
             "configured": True,
             "detail": "Log link template must be an http(s) URL",
         }
+    if parsed.username is not None or parsed.password is not None:
+        return None, {
+            "available": False,
+            "configured": True,
+            "detail": "Log link template must not contain URL userinfo",
+        }
+    if not parsed.hostname:
+        return None, {
+            "available": False,
+            "configured": True,
+            "detail": "Log link template must include a hostname",
+        }
+    # The placeholder must live in the path/query/fragment, never in the authority.
+    try:
+        authority = raw.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    except IndexError:
+        authority = ""
+    if "{request_id}" in authority or "{request_id}" in parsed.netloc:
+        return None, {
+            "available": False,
+            "configured": True,
+            "detail": "Log link template placeholder must not be in the hostname",
+        }
     return raw, {"available": True, "configured": True, "detail": None}
 
 
 def _log_url(template: str | None, request_id: str) -> str | None:
     if not template:
         return None
-    return template.replace("{request_id}", quote(request_id, safe=""))
+    canonical = sanitize_request_id(request_id)
+    if canonical is None or canonical in {".", ".."}:
+        return None
+    return template.replace("{request_id}", quote(canonical, safe=""))
+
+
+# ── Batched, off-request-path metric collection ─────────────────────────────
+
+
+def _make_pipeline(redis: Any) -> Any:
+    try:
+        return redis.pipeline(transaction=False)
+    except TypeError:
+        return redis.pipeline()
+
+
+def _has_pending() -> bool:
+    return bool(
+        _counts_buffer
+        or _clients_buffer
+        or _recent_buffer
+        or _pending_gap_buckets
+        or _pending_degraded_reason
+    )
+
+
+def buffer_size() -> int:
+    """Return the number of coalesced entries currently buffered."""
+    return (
+        len(_counts_buffer)
+        + len(_clients_buffer)
+        + sum(len(ids) for ids in _recent_buffer.values())
+        + len(_pending_gap_buckets)
+    )
+
+
+def _ensure_worker() -> None:
+    global _worker_task, _worker_loop
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    if _worker_task is not None and not _worker_task.done():
+        return
+    _worker_loop = loop
+    _worker_task = loop.create_task(_worker_loop_fn())
+
+
+async def _worker_loop_fn() -> None:
+    global _worker_task, _worker_loop
+    current = asyncio.current_task()
+    try:
+        while _has_pending():
+            await asyncio.sleep(_flush_interval())
+            if not _has_pending():
+                break
+            ok = await flush_pending()
+            if not ok:
+                # Failed events were converted to pending gap markers and are
+                # persisted on recovery; stop this worker so it cannot spin on a
+                # down/slow Redis and leak a long-lived background task.
+                break
+    except asyncio.CancelledError:
+        raise
+    finally:
+        if _worker_task is current:
+            _worker_task = None
+            _worker_loop = None
+
+
+def enqueue_outcome(
+    *,
+    client_id: str | None,
+    route_bucket: str | None,
+    outcome: str,
+    category: str = "http",
+    request_id: str | None = None,
+    now: float | None = None,
+    schedule_worker: bool = True,
+) -> bool:
+    """Queue one outcome into the bounded in-process aggregator (non-blocking)."""
+    try:
+        if not _metrics_enabled():
+            return False
+        if outcome not in {"allowed", "blocked"}:
+            return False
+        category_label = "byok" if category == "byok" else "http"
+        bucket_label = sanitize_route_bucket(route_bucket, category=category_label)
+        moment = float(now if now is not None else time.time())
+        minute_index = _bucket_for("minute", moment)
+        hour_index = _bucket_for("hour", moment)
+        max_entries = _max_buffered_events()
+
+        count_key = (minute_index, hour_index, outcome, category_label, bucket_label)
+        if count_key not in _counts_buffer and len(_counts_buffer) >= max_entries:
+            _queue_gap_for_event("minute", minute_index, "buffer_overflow")
+            _queue_gap_for_event("hour", hour_index, "buffer_overflow")
+            _note_write_failure("buffer_overflow")
+            return False
+        _counts_buffer[count_key] = _counts_buffer.get(count_key, 0) + 1
+
+        client_hash = hash_client_id(client_id)
+        if client_hash:
+            client_key = (minute_index, hour_index, outcome, client_hash)
+            if client_key in _clients_buffer:
+                _clients_buffer[client_key] += 1
+            elif len(_clients_buffer) < max_entries:
+                _clients_buffer[client_key] = 1
+            else:
+                _queue_gap_for_event("minute", minute_index, "buffer_overflow")
+                _queue_gap_for_event("hour", hour_index, "buffer_overflow")
+                _note_write_failure("buffer_overflow")
+
+        if outcome == "blocked":
+            safe_request_id = sanitize_request_id(request_id)
+            if safe_request_id:
+                recent_key = (minute_index, hour_index)
+                if recent_key in _recent_buffer or len(_recent_buffer) < max_entries:
+                    ids = _recent_buffer.setdefault(recent_key, [])
+                    if safe_request_id not in ids:
+                        ids.insert(0, safe_request_id)
+                        if len(ids) > MAX_RECENT_429:
+                            del ids[MAX_RECENT_429:]
+                else:
+                    _queue_gap_for_event("minute", minute_index, "buffer_overflow")
+                    _queue_gap_for_event("hour", hour_index, "buffer_overflow")
+
+        if schedule_worker:
+            _ensure_worker()
+        return True
+    except Exception as exc:
+        _note_write_failure(type(exc).__name__)
+        return False
+
+
+def _take_snapshot() -> dict[str, Any]:
+    global _pending_degraded_reason, _pending_degraded_at
+    snapshot = {
+        "counts": dict(_counts_buffer),
+        "clients": dict(_clients_buffer),
+        "recent": {key: list(ids) for key, ids in _recent_buffer.items()},
+        "gaps": dict(_pending_gap_buckets),
+        "degraded": (_pending_degraded_reason, _pending_degraded_at),
+    }
+    _counts_buffer.clear()
+    _clients_buffer.clear()
+    _recent_buffer.clear()
+    _pending_gap_buckets.clear()
+    _pending_degraded_reason = None
+    _pending_degraded_at = None
+    return snapshot
+
+
+def _snapshot_has_data(snapshot: Mapping[str, Any]) -> bool:
+    return bool(
+        snapshot.get("counts")
+        or snapshot.get("clients")
+        or snapshot.get("recent")
+        or snapshot.get("gaps")
+        or (snapshot.get("degraded") and snapshot["degraded"][0])
+    )
+
+
+def _add_marker_ops(
+    pipe: Any,
+    gaps: Mapping[tuple[str, int], str],
+    degraded: tuple[str | None, float | None],
+) -> None:
+    for (window, index), reason in gaps.items():
+        pipe.set(_gap_key(window, index), _sanitize_marker_reason(reason), ex=WINDOW_TTL_SECONDS[window])
+    reason, marker_at = degraded
+    if reason and marker_at is not None:
+        age = max(0.0, time.time() - float(marker_at))
+        if age < DEGRADED_TTL_SECONDS:
+            pipe.set(
+                DEGRADED_KEY,
+                _sanitize_marker_reason(reason),
+                ex=max(1, int(DEGRADED_TTL_SECONDS - age)),
+            )
+
+
+def _add_batch_ops(pipe: Any, snapshot: Mapping[str, Any]) -> None:
+    counts: Mapping[tuple[int, int, str, str, str], int] = snapshot.get("counts") or {}
+    for window in ("minute", "hour"):
+        per_bucket: dict[int, dict[str, int]] = {}
+        for (minute_index, hour_index, outcome, category_label, bucket_label), amount in counts.items():
+            index = minute_index if window == "minute" else hour_index
+            fields = per_bucket.setdefault(index, {})
+            fields[f"total:{outcome}"] = fields.get(f"total:{outcome}", 0) + int(amount)
+            category_field = f"category:{category_label}:{outcome}"
+            fields[category_field] = fields.get(category_field, 0) + int(amount)
+            route_field = f"route:{bucket_label}:{outcome}"
+            fields[route_field] = fields.get(route_field, 0) + int(amount)
+        for index, fields in per_bucket.items():
+            keys = _keys(window, index)
+            for field, amount in fields.items():
+                if amount:
+                    pipe.hincrby(keys["counts"], field, amount)
+            pipe.expire(keys["counts"], WINDOW_TTL_SECONDS[window])
+
+    clients: Mapping[tuple[int, int, str, str], int] = snapshot.get("clients") or {}
+    for window in ("minute", "hour"):
+        per_bucket_clients: dict[int, dict[str, list[int]]] = {}
+        for (minute_index, hour_index, outcome, client_hash), amount in clients.items():
+            index = minute_index if window == "minute" else hour_index
+            entry = per_bucket_clients.setdefault(index, {}).setdefault(client_hash, [0, 0])
+            if outcome == "allowed":
+                entry[0] += int(amount)
+            else:
+                entry[1] += int(amount)
+        for index, entries in per_bucket_clients.items():
+            keys = _keys(window, index)
+            ttl = WINDOW_TTL_SECONDS[window]
+            for client_hash, (allowed_count, blocked_count) in entries.items():
+                total_count = allowed_count + blocked_count
+                if total_count <= 0:
+                    continue
+                pipe.zincrby(keys["clients_total"], total_count, client_hash)
+                if allowed_count:
+                    pipe.zincrby(keys["clients_allowed"], allowed_count, client_hash)
+                if blocked_count:
+                    pipe.zincrby(keys["clients_blocked"], blocked_count, client_hash)
+            trim_stop = -(CLIENT_TRACKING_HARD_CAP + 1)
+            for set_key in (keys["clients_total"], keys["clients_blocked"], keys["clients_allowed"]):
+                pipe.zremrangebyrank(set_key, 0, trim_stop)
+                pipe.expire(set_key, ttl)
+
+    recent: Mapping[tuple[int, int], list[str]] = snapshot.get("recent") or {}
+    for (minute_index, hour_index), ids in recent.items():
+        for window, index in (("minute", minute_index), ("hour", hour_index)):
+            keys = _keys(window, index)
+            seen_local: set[str] = set()
+            for request_id in reversed(ids):
+                safe_id = sanitize_request_id(request_id)
+                if safe_id is None or safe_id in seen_local:
+                    continue
+                seen_local.add(safe_id)
+                pipe.lpush(keys["recent_429"], safe_id)
+            pipe.ltrim(keys["recent_429"], 0, MAX_RECENT_429 - 1)
+            pipe.expire(keys["recent_429"], WINDOW_TTL_SECONDS[window])
+
+    _add_marker_ops(pipe, snapshot.get("gaps") or {}, snapshot.get("degraded") or (None, None))
+
+
+def _restore_failed_snapshot(snapshot: Mapping[str, Any], reason: str) -> None:
+    safe_reason = _sanitize_marker_reason(reason)
+    for minute_index, hour_index, _outcome, _category, _bucket in snapshot.get("counts") or {}:
+        _queue_gap_bucket("minute", minute_index, safe_reason)
+        _queue_gap_bucket("hour", hour_index, safe_reason)
+    for minute_index, hour_index, _outcome, _client_hash in snapshot.get("clients") or {}:
+        _queue_gap_bucket("minute", minute_index, safe_reason)
+        _queue_gap_bucket("hour", hour_index, safe_reason)
+    for minute_index, hour_index in snapshot.get("recent") or {}:
+        _queue_gap_bucket("minute", minute_index, safe_reason)
+        _queue_gap_bucket("hour", hour_index, safe_reason)
+    for (window, index), old_reason in (snapshot.get("gaps") or {}).items():
+        _queue_gap_bucket(window, index, old_reason or safe_reason)
+    degraded_reason, degraded_at = snapshot.get("degraded") or (None, None)
+    if degraded_reason and degraded_at is not None:
+        age = max(0.0, time.time() - float(degraded_at))
+        if age < DEGRADED_TTL_SECONDS:
+            _queue_degraded_marker(degraded_reason)
+    _note_write_failure(safe_reason)
+
+
+async def _execute_snapshot(redis: Any, snapshot: Mapping[str, Any], timeout: float) -> None:
+    pipe = _make_pipeline(redis)
+    _add_batch_ops(pipe, snapshot)
+    await asyncio.wait_for(pipe.execute(), timeout=timeout)
+
+
+async def flush_pending(*, timeout: float | None = None) -> bool:
+    """Flush buffered metrics/markers within a bounded Redis timeout."""
+    global _flushing
+    if not _metrics_enabled():
+        _counts_buffer.clear()
+        _clients_buffer.clear()
+        _recent_buffer.clear()
+        return False
+    while _flushing:
+        await asyncio.sleep(0.001)
+    snapshot = _take_snapshot()
+    if not _snapshot_has_data(snapshot):
+        return True
+    _flushing = True
+    try:
+        redis = redis_manager.redis_client
+        if redis is None:
+            _restore_failed_snapshot(snapshot, "redis_unavailable")
+            return False
+        budget = _write_timeout() if timeout is None else max(0.005, float(timeout))
+        try:
+            await _execute_snapshot(redis, snapshot, budget)
+        except Exception as exc:
+            reason = (
+                "write_timeout"
+                if isinstance(exc, (asyncio.TimeoutError, TimeoutError))
+                else type(exc).__name__
+            )
+            _restore_failed_snapshot(snapshot, reason)
+            return False
+        return True
+    finally:
+        _flushing = False
 
 
 async def record_outcome(
@@ -316,55 +850,49 @@ async def record_outcome(
     request_id: str | None = None,
     now: float | None = None,
 ) -> bool:
-    """Best-effort increment of minute/hour rate-limit counters.
+    """Best-effort record of one outcome, flushing within the write budget.
 
-    Never raises: telemetry failures must not change the middleware's
-    fail-open behaviour. Returns True when both window updates were queued.
+    Middleware uses :func:`enqueue_outcome` directly so responses never wait on
+    Redis. This convenience entry point remains for callers/tests that need a
+    deterministic immediate flush, and still honours the bounded timeout.
     """
-    try:
+    enqueued = enqueue_outcome(
+        client_id=client_id,
+        route_bucket=route_bucket,
+        outcome=outcome,
+        category=category,
+        request_id=request_id,
+        now=now,
+        schedule_worker=False,
+    )
+    if not enqueued:
         if outcome not in {"allowed", "blocked"}:
             return False
-        category_label = "byok" if category == "byok" else "http"
-        bucket_label = sanitize_route_bucket(route_bucket, category=category_label)
-        redis = redis_manager.redis_client
-        if redis is None:
-            _mark_degraded("redis_unavailable")
-            return False
-        moment = float(now if now is not None else time.time())
-        client_hash = hash_client_id(client_id)
-        safe_rid = sanitize_request_id(request_id) if outcome == "blocked" else None
-        pipe = redis.pipeline()
-        for window in ("minute", "hour"):
-            index = _bucket_for(window, moment)
-            keys = _keys(window, index)
-            ttl = WINDOW_TTL_SECONDS[window]
-            counts = keys["counts"]
-            pipe.hincrby(counts, f"total:{outcome}", 1)
-            pipe.hincrby(counts, f"category:{category_label}:{outcome}", 1)
-            pipe.hincrby(counts, f"route:{bucket_label}:{outcome}", 1)
-            pipe.expire(counts, ttl)
-            if client_hash:
-                pipe.zincrby(keys["clients_total"], 1, client_hash)
-                target_set = (
-                    keys["clients_blocked"] if outcome == "blocked" else keys["clients_allowed"]
-                )
-                pipe.zincrby(target_set, 1, client_hash)
-                for set_key in (
-                    keys["clients_total"],
-                    keys["clients_blocked"],
-                    keys["clients_allowed"],
-                ):
-                    pipe.zremrangebyrank(set_key, 0, -(MAX_TRACKED_CLIENTS + 1))
-                    pipe.expire(set_key, ttl)
-            if outcome == "blocked" and safe_rid:
-                pipe.lpush(keys["recent_429"], safe_rid)
-                pipe.ltrim(keys["recent_429"], 0, MAX_RECENT_429 - 1)
-                pipe.expire(keys["recent_429"], ttl)
-        await pipe.execute()
-        return True
-    except Exception as exc:
-        _mark_degraded(type(exc).__name__)
+        # Buffer overflow queued a gap marker; still attempt a bounded flush so
+        # pending gap markers can be persisted.
+        await flush_pending()
         return False
+    return await flush_pending()
+
+
+async def _persist_pending_markers(redis: Any, timeout: float) -> None:
+    global _pending_degraded_reason, _pending_degraded_at
+    gaps = dict(_pending_gap_buckets)
+    degraded = (_pending_degraded_reason, _pending_degraded_at)
+    if not gaps and not (degraded[0] and degraded[1] is not None):
+        return
+    pipe = _make_pipeline(redis)
+    _add_marker_ops(pipe, gaps, degraded)
+    await asyncio.wait_for(pipe.execute(), timeout=timeout)
+    for key, reason in gaps.items():
+        if _pending_gap_buckets.get(key) == reason:
+            _pending_gap_buckets.pop(key, None)
+    if degraded[0] and _pending_degraded_reason == degraded[0]:
+        _pending_degraded_reason = None
+        _pending_degraded_at = None
+
+
+# ── Dashboard read model ────────────────────────────────────────────────────
 
 
 def _byok_configured() -> dict[str, dict[str, Any]]:
@@ -381,7 +909,9 @@ def _byok_configured() -> dict[str, dict[str, Any]]:
 def _privacy_metadata() -> dict[str, Any]:
     return {
         "raw_identifiers_exposed": False,
-        "client_identifiers": "sha256_truncated_12_hex",
+        "client_identifiers": "hmac_sha256_keyed_truncated_12_hex",
+        "client_hash_secret_configured": _client_hash_key() is not None,
+        "request_ids": "server_validated_uuid_only",
         "route_labels": "allowlisted_route_buckets",
         "minimum_cohort_size": MIN_COHORT_SIZE,
         "review_mode": "advisory_audited_only",
@@ -390,12 +920,18 @@ def _privacy_metadata() -> dict[str, Any]:
 
 def _notes() -> list[str]:
     return [
-        "Client identifiers are SHA-256 hashed and truncated to 12 hex characters; "
-        "raw IP addresses, tokens and user agents are never stored or shown.",
-        "Route and bucket labels come from a fixed allowlist and never include raw "
-        "paths or query strings.",
+        "Client identifiers are HMAC-SHA256 hashes keyed with a server secret and "
+        "truncated to 12 hex characters; raw IP addresses, tokens, user agents and "
+        "unkeyed reversible hashes are never stored or shown.",
+        "Route and bucket labels come from a fixed allowlist returned by this endpoint "
+        "and never include raw paths or query strings.",
         "Top client rows are suppressed while fewer than 5 distinct clients are "
-        "observed in the selected window.",
+        "observed in the selected window. Client tracking is bounded with delayed "
+        "trimming so newly arriving heavy hitters are not evicted immediately.",
+        "Only server-validated canonical UUID request ids are stored for recent 429 "
+        "drill-down; arbitrary client-supplied X-Request-ID values are replaced.",
+        "Windows with failed metric writes are marked partial; limiter fail-open "
+        "events mark the dashboard unavailable instead of zero-filling counts.",
         "Review decisions are advisory only and never mutate rate-limit counters, "
         "limiter configuration or allowlists.",
     ]
@@ -426,7 +962,7 @@ def _suppression(
 def _unavailable_payload(
     *, window: str, moment: float, reason: str | None
 ) -> dict[str, Any]:
-    template, log_links = _log_link_config()
+    _, log_links = _log_link_config()
     index = _bucket_for(window, moment)
     bucket_start = index * WINDOW_SECONDS[window]
     bucket_end = bucket_start + WINDOW_SECONDS[window]
@@ -445,6 +981,8 @@ def _unavailable_payload(
             "Rate-limit metrics are unavailable; rate limiting remains fail-open. "
             "Counts are omitted rather than zero-filled."
         ),
+        "partial": False,
+        "gap": {"detected": False, "reason": None, "detail": None},
         "freshness": {
             "available": False,
             "bucket_start": _iso(bucket_start),
@@ -463,7 +1001,7 @@ def _unavailable_payload(
         },
         "recent_429": [],
         "log_links": log_links,
-        "log_link_template": template,
+        "allowed_route_buckets": list(ROUTE_BUCKET_CHOICES),
         "suppression": _suppression(distinct_clients=None, visible_clients=0, applied=False),
         "privacy": _privacy_metadata(),
         "notes": _notes(),
@@ -477,38 +1015,55 @@ async def get_dashboard(
     if window not in WINDOW_SECONDS:
         raise ValueError("window must be 'minute' or 'hour'")
     moment = float(now if now is not None else time.time())
+    if not _metrics_enabled():
+        return _unavailable_payload(window=window, moment=moment, reason="metrics_disabled")
     redis = redis_manager.redis_client
     if redis is None:
-        _mark_degraded("redis_unavailable")
-        return _unavailable_payload(
-            window=window, moment=moment, reason="redis_unavailable"
-        )
+        return _unavailable_payload(window=window, moment=moment, reason="redis_unavailable")
+    # Persist locally-retained gap/degraded markers after a recovery so shared
+    # dashboards on other instances can report the partial/degraded window too.
+    if _pending_gap_buckets or _pending_degraded_reason:
+        try:
+            await _persist_pending_markers(redis, _write_timeout())
+        except Exception:
+            pass
     if degraded_recently():
         return _unavailable_payload(
             window=window,
             moment=moment,
-            reason=_degraded_reason or "recent_fail_open",
+            reason=_degraded_reason or "limiter_fail_open",
         )
 
     index = _bucket_for(window, moment)
     keys = _keys(window, index)
+    gap_key = _gap_key(window, index)
     try:
         ping = getattr(redis, "ping", None)
         if ping is not None:
             await ping()
-        read_pipe = redis.pipeline()
+        read_pipe = _make_pipeline(redis)
         read_pipe.hgetall(keys["counts"])
-        read_pipe.zrevrange(
-            keys["clients_blocked"], 0, MAX_TOP_CLIENTS - 1, withscores=True
-        )
+        read_pipe.zrevrange(keys["clients_blocked"], 0, MAX_TOP_CLIENTS - 1, withscores=True)
         read_pipe.zcard(keys["clients_total"])
         read_pipe.lrange(keys["recent_429"], 0, MAX_RECENT_429 - 1)
-        counts_raw, blocked_raw, distinct_raw, recent_raw = await read_pipe.execute()
+        read_pipe.get(DEGRADED_KEY)
+        read_pipe.get(gap_key)
+        counts_raw, blocked_raw, distinct_raw, recent_raw, degraded_raw, gap_raw = await read_pipe.execute()
     except Exception as exc:
-        _mark_degraded(type(exc).__name__)
         return _unavailable_payload(
             window=window, moment=moment, reason=type(exc).__name__
         )
+
+    shared_degraded = _to_optional_text(degraded_raw)
+    if shared_degraded:
+        return _unavailable_payload(
+            window=window,
+            moment=moment,
+            reason=_sanitize_marker_reason(shared_degraded),
+        )
+    gap_reason_text = _to_optional_text(gap_raw)
+    gap_detected = gap_reason_text is not None
+    gap_reason = _sanitize_marker_reason(gap_reason_text) if gap_detected else None
 
     counts: dict[str, int] = {}
     if isinstance(counts_raw, Mapping):
@@ -558,12 +1113,11 @@ async def get_dashboard(
             candidates.append((member_text, score_int))
     if not suppression["applied"] and candidates:
         try:
-            score_pipe = redis.pipeline()
+            score_pipe = _make_pipeline(redis)
             for member, _score in candidates:
                 score_pipe.zscore(keys["clients_allowed"], member)
             allowed_scores = await score_pipe.execute()
         except Exception as exc:
-            _mark_degraded(type(exc).__name__)
             return _unavailable_payload(
                 window=window, moment=moment, reason=type(exc).__name__
             )
@@ -599,11 +1153,13 @@ async def get_dashboard(
 
     template, log_links = _log_link_config()
     recent_429: list[dict[str, Any]] = []
+    seen_request_ids: set[str] = set()
     if isinstance(recent_raw, (list, tuple)):
         for raw_id in recent_raw:
             rid = sanitize_request_id(_to_text(raw_id))
-            if rid is None:
+            if rid is None or rid in seen_request_ids:
                 continue
+            seen_request_ids.add(rid)
             recent_429.append(
                 {
                     "request_id": rid,
@@ -614,16 +1170,31 @@ async def get_dashboard(
     bucket_start = index * WINDOW_SECONDS[window]
     bucket_end = bucket_start + WINDOW_SECONDS[window]
     generated_at = _iso(moment)
+    partial = gap_detected
+    status = "partial" if partial else "ok"
+    detail = (
+        "Partial rate-limit metrics: metric writes failed during part of this "
+        "window, so counts may be incomplete."
+        if partial
+        else None
+    )
     return {
         "generated_at": generated_at,
         "window": window,
         "window_seconds": WINDOW_SECONDS[window],
         "bucket_start": _iso(bucket_start),
         "bucket_end": _iso(bucket_end),
-        "status": "ok",
+        "status": status,
         "fail_open": False,
-        "degraded": False,
-        "detail": None,
+        "degraded": partial,
+        "degrade_reason": gap_reason,
+        "detail": detail,
+        "partial": partial,
+        "gap": {
+            "detected": partial,
+            "reason": gap_reason,
+            "detail": detail,
+        },
         "freshness": {
             "available": True,
             "bucket_start": _iso(bucket_start),
@@ -655,7 +1226,7 @@ async def get_dashboard(
         },
         "recent_429": recent_429,
         "log_links": log_links,
-        "log_link_template": template,
+        "allowed_route_buckets": list(ROUTE_BUCKET_CHOICES),
         "suppression": suppression,
         "privacy": _privacy_metadata(),
         "notes": _notes(),
@@ -665,7 +1236,38 @@ async def get_dashboard(
 # ── Advisory review workflow ────────────────────────────────────────────────
 
 
-def _clean_review_reason(value: str | None) -> str:
+def _reason_has_identifier(text: str) -> bool:
+    if _EMAIL_RE.search(text) or _IPV4_RE.search(text):
+        return True
+    if _IPV6_CANDIDATE_RE.search(text):
+        for match in _IPV6_CANDIDATE_RE.finditer(text):
+            candidate = match.group(0).strip("[]().,;")
+            try:
+                ipaddress.ip_address(candidate)
+                return True
+            except ValueError:
+                continue
+    for raw_token in re.split(r"[\s,;()\[\]{}<>\"']+", text):
+        token = raw_token.strip(".,;:")
+        if not token:
+            continue
+        lowered = token.lower()
+        if lowered.startswith(("ip:", "user:")):
+            return True
+        try:
+            ipaddress.ip_address(token.strip("[]"))
+            return True
+        except ValueError:
+            pass
+    return False
+
+
+def validate_review_reason_text(value: str | None) -> str:
+    """Normalize and validate an advisory review reason.
+
+    Rejects raw IP addresses, email addresses and raw client identifiers so the
+    permanent audit log cannot become a PII store.
+    """
     cleaned = " ".join((value or "").split())
     if len(cleaned) < _SAFE_REASON_MIN:
         raise RateLimitReviewError("A reason of at least 3 characters is required")
@@ -673,7 +1275,109 @@ def _clean_review_reason(value: str | None) -> str:
         raise RateLimitReviewError(
             f"reason must be at most {MAX_REVIEW_REASON} characters"
         )
+    if _reason_has_identifier(cleaned):
+        raise RateLimitReviewError(
+            "reason must not contain IP addresses, email addresses or raw client identifiers"
+        )
     return cleaned
+
+
+def _validate_bucket_start(
+    window: str,
+    bucket_start: Any,
+    *,
+    now: float | None = None,
+) -> tuple[int, str]:
+    if bucket_start is None or (isinstance(bucket_start, str) and not bucket_start.strip()):
+        raise RateLimitReviewError("bucket_start is required")
+    if isinstance(bucket_start, datetime):
+        parsed = bucket_start
+    elif isinstance(bucket_start, str):
+        candidate = bucket_start.strip()
+        try:
+            parsed = datetime.fromisoformat(candidate.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise RateLimitReviewError("bucket_start must be an ISO-8601 timestamp") from exc
+    else:
+        raise RateLimitReviewError("bucket_start must be an ISO-8601 timestamp")
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    else:
+        parsed = parsed.astimezone(timezone.utc)
+    timestamp = parsed.timestamp()
+    seconds = WINDOW_SECONDS[window]
+    if timestamp < 0 or abs(timestamp - round(timestamp)) > 1e-6:
+        raise RateLimitReviewError("bucket_start must align with the window bucket")
+    rounded = int(round(timestamp))
+    if rounded % seconds != 0:
+        raise RateLimitReviewError(
+            f"bucket_start must be aligned to a {seconds}-second UTC {window} bucket"
+        )
+    if now is not None and rounded > float(now) + 1.0:
+        raise RateLimitReviewError("bucket_start cannot be in the future")
+    return rounded // seconds, _iso(float(rounded))
+
+
+def _clean_review_reason(value: str | None) -> str:
+    return validate_review_reason_text(value)
+
+
+async def _observe_review_target(
+    *,
+    client_hash: str,
+    route_bucket: str,
+    window: str,
+    bucket_index: int,
+) -> dict[str, Any]:
+    redis = redis_manager.redis_client
+    if redis is None:
+        return {
+            "observed": False,
+            "observed_client": False,
+            "observed_route": False,
+            "observation": "redis_unavailable",
+        }
+    keys = _keys(window, bucket_index)
+    try:
+        pipe = _make_pipeline(redis)
+        pipe.hgetall(keys["counts"])
+        pipe.zscore(keys["clients_total"], client_hash)
+        pipe.zscore(keys["clients_blocked"], client_hash)
+        pipe.zscore(keys["clients_allowed"], client_hash)
+        counts_raw, total_score, blocked_score, allowed_score = await asyncio.wait_for(
+            pipe.execute(), timeout=max(0.25, _write_timeout())
+        )
+    except Exception:
+        return {
+            "observed": False,
+            "observed_client": False,
+            "observed_route": False,
+            "observation": "redis_unavailable",
+        }
+    counts: dict[str, int] = {}
+    if isinstance(counts_raw, Mapping):
+        for raw_key, raw_value in counts_raw.items():
+            counts[_to_text(raw_key)] = _to_int(raw_value)
+    route_total = counts.get(f"route:{route_bucket}:allowed", 0) + counts.get(
+        f"route:{route_bucket}:blocked", 0
+    )
+    observed_route = route_total > 0
+    observed_client = any(score is not None for score in (total_score, blocked_score, allowed_score))
+    observed = bool(observed_client and observed_route)
+    if observed:
+        observation = "observed"
+    elif not observed_client and not observed_route:
+        observation = "client_and_route_not_observed"
+    elif not observed_client:
+        observation = "client_not_observed"
+    else:
+        observation = "route_not_observed"
+    return {
+        "observed": observed,
+        "observed_client": observed_client,
+        "observed_route": observed_route,
+        "observation": observation,
+    }
 
 
 def _validate_review_fields(
@@ -684,7 +1388,9 @@ def _validate_review_fields(
     decision: str | None,
     reason: str | None,
     confirm: bool,
-) -> tuple[str, str, str, str, str]:
+    bucket_start: Any = None,
+    now: float | None = None,
+) -> tuple[str, str, str, str, str, int, str]:
     normalized_hash = (client_hash or "").strip().lower()
     if not CLIENT_HASH_PATTERN.fullmatch(normalized_hash):
         raise RateLimitReviewError(
@@ -701,7 +1407,24 @@ def _validate_review_fields(
     if confirm is not True:
         raise RateLimitReviewError("confirm=true is required for a review decision")
     cleaned_reason = _clean_review_reason(reason)
-    return normalized_hash, route_bucket, window, decision, cleaned_reason
+    bucket_index, bucket_start_iso = _validate_bucket_start(window, bucket_start, now=now)
+    return (
+        normalized_hash,
+        route_bucket,
+        window,
+        decision,
+        cleaned_reason,
+        bucket_index,
+        bucket_start_iso,
+    )
+
+
+def _safe_review_reason_display(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    if _reason_has_identifier(value):
+        return "[redacted: identifier removed]"
+    return value
 
 
 def _review_summary(row: models.AdminAuditLog) -> dict[str, Any]:
@@ -715,6 +1438,9 @@ def _review_summary(row: models.AdminAuditLog) -> dict[str, Any]:
     window = metadata.get("window")
     if window not in WINDOW_SECONDS:
         window = None
+    bucket_start = metadata.get("bucket_start")
+    if not isinstance(bucket_start, str):
+        bucket_start = None
     target_id = row.target_id if isinstance(row.target_id, str) else None
     client_hash = (
         target_id if target_id and CLIENT_HASH_PATTERN.fullmatch(target_id) else None
@@ -729,7 +1455,12 @@ def _review_summary(row: models.AdminAuditLog) -> dict[str, Any]:
         "decision": decision,
         "route_bucket": route_bucket,
         "window": window,
-        "reason": row.reason,
+        "bucket_start": bucket_start,
+        "observed": bool(metadata.get("observed", False)),
+        "observed_client": bool(metadata.get("observed_client", False)),
+        "observed_route": bool(metadata.get("observed_route", False)),
+        "observation": metadata.get("observation"),
+        "reason": _safe_review_reason_display(row.reason),
         "request_id": sanitize_request_id(row.request_id),
         "advisory_only": True,
         "limiter_mutated": False,
@@ -784,8 +1515,9 @@ async def list_reviews(
             "Review decisions are advisory only. They are written to the "
             "append-only admin audit log and never mutate rate-limit counters, "
             "limiter configuration or allowlists.",
-            "Only truncated client hashes and allowlisted route/bucket labels are "
-            "returned; raw IP addresses, tokens and user agents are not stored.",
+            "Only keyed HMAC client hashes, allowlisted route/bucket labels and "
+            "window bucket starts are returned; raw IP addresses, tokens, emails "
+            "and user agents are not stored.",
         ],
     }
 
@@ -800,17 +1532,34 @@ async def create_review(
     reason: str | None,
     confirm: bool,
     actor: AdminActor,
+    bucket_start: Any = None,
     request=None,
+    now: float | None = None,
 ) -> dict[str, Any]:
-    normalized_hash, checked_bucket, checked_window, checked_decision, cleaned_reason = (
-        _validate_review_fields(
-            client_hash=client_hash,
-            route_bucket=route_bucket,
-            window=window,
-            decision=decision,
-            reason=reason,
-            confirm=confirm,
-        )
+    validated_now = float(now if now is not None else time.time())
+    (
+        normalized_hash,
+        checked_bucket,
+        checked_window,
+        checked_decision,
+        cleaned_reason,
+        bucket_index,
+        bucket_start_iso,
+    ) = _validate_review_fields(
+        client_hash=client_hash,
+        route_bucket=route_bucket,
+        window=window,
+        decision=decision,
+        reason=reason,
+        confirm=confirm,
+        bucket_start=bucket_start,
+        now=validated_now,
+    )
+    observation = await _observe_review_target(
+        client_hash=normalized_hash,
+        route_bucket=checked_bucket,
+        window=checked_window,
+        bucket_index=bucket_index,
     )
     row = await record_admin_audit(
         db,
@@ -824,6 +1573,11 @@ async def create_review(
             "decision": checked_decision,
             "route_bucket": checked_bucket,
             "window": checked_window,
+            "bucket_start": bucket_start_iso,
+            "observed": observation["observed"],
+            "observed_client": observation["observed_client"],
+            "observed_route": observation["observed_route"],
+            "observation": observation["observation"],
             "advisory_only": True,
             "limiter_mutated": False,
         },
@@ -831,6 +1585,11 @@ async def create_review(
             "decision": checked_decision,
             "route_bucket": checked_bucket,
             "window": checked_window,
+            "bucket_start": bucket_start_iso,
+            "observed": observation["observed"],
+            "observed_client": observation["observed_client"],
+            "observed_route": observation["observed_route"],
+            "observation": observation["observation"],
             "client_ref": normalized_hash,
             "advisory_only": True,
             "limiter_mutated": False,
@@ -848,6 +1607,11 @@ async def create_review(
         "decision": checked_decision,
         "route_bucket": checked_bucket,
         "window": checked_window,
+        "bucket_start": bucket_start_iso,
+        "observed": observation["observed"],
+        "observed_client": observation["observed_client"],
+        "observed_route": observation["observed_route"],
+        "observation": observation["observation"],
         "reason": cleaned_reason,
         "request_id": sanitize_request_id(row.request_id),
         "advisory_only": True,

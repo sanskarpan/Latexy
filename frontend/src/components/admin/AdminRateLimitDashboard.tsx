@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   apiClient,
   type AdminRateLimitDashboardResponse,
@@ -9,26 +9,6 @@ import {
   type AdminRateLimitWindow,
 } from '@/lib/api-client'
 import { formatDateTime, shortId } from './admin-format'
-
-const ROUTE_BUCKET_OPTIONS = [
-  'default:compile',
-  'default:optimize',
-  'default:ai',
-  'default:ats',
-  'default:resumes',
-  'default:jobs',
-  'default:templates',
-  'default:exports',
-  'default:admin',
-  'default:byok',
-  'default:other',
-  'lightweight:bootstrap',
-  'integration:connect',
-  'byok:validate',
-  'byok:add_key',
-  'byok:delete_key',
-  'byok:other',
-]
 
 const BYOK_LABEL: Record<string, string> = {
   validate: 'Validate key',
@@ -43,15 +23,22 @@ const DECISION_LABEL: Record<AdminRateLimitReviewDecision, string> = {
 
 const PRIVACY_NOTES = [
   'Raw IP addresses, tokens and user agents are never stored in these metrics or shown in this dashboard.',
-  'Client identifiers are SHA-256 hashed and truncated to 12 hex characters before storage, aggregation and display.',
-  'Route/bucket labels come from a fixed allowlist; raw paths and query strings are excluded and cardinality is capped.',
+  'Client identifiers are HMAC-SHA256 hashes keyed with a server secret and truncated to 12 hex characters before storage, aggregation and display.',
+  'Route/bucket labels come from the API allowlist; raw paths and query strings are excluded and cardinality is capped.',
   'Top offender rows are suppressed while fewer than 5 distinct clients are observed in the selected window.',
+  'Only server-validated canonical UUID request ids are stored for recent 429 drill-down; arbitrary client X-Request-ID values are replaced.',
+  'Partial windows (failed metric writes) and limiter fail-open states are reported explicitly instead of showing zero-filled counts as healthy.',
   'Review decisions are advisory only and written to the append-only admin audit log; no limiter, counter or allowlist is mutated.',
 ]
 
 function isMissingEndpoint(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
   return /^HTTP 404\b/.test(message)
+}
+
+function isAbortError(error: unknown): boolean {
+  if (error instanceof DOMException && error.name === 'AbortError') return true
+  return error instanceof Error && error.name === 'AbortError'
 }
 
 function formatPercent(value: number | null | undefined): string {
@@ -64,12 +51,35 @@ function formatCount(value: number | null | undefined): string {
   return String(value)
 }
 
+function isSafeLogUrl(value: string | null | undefined): value is string {
+  if (!value) return false
+  try {
+    const parsed = new URL(value)
+    return (
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      !parsed.username &&
+      !parsed.password
+    )
+  } catch {
+    return false
+  }
+}
+
+function currentBucketStart(window: AdminRateLimitWindow, nowMs: number = Date.now()): string {
+  const seconds = window === 'minute' ? 60 : 3600
+  const epochSeconds = Math.floor(nowMs / 1000)
+  const startSeconds = Math.floor(epochSeconds / seconds) * seconds
+  return new Date(startSeconds * 1000).toISOString()
+}
+
 export default function AdminRateLimitDashboard({ refreshKey = 0 }: { refreshKey?: number }) {
   const [window, setWindow] = useState<AdminRateLimitWindow>('minute')
   const [data, setData] = useState<AdminRateLimitDashboardResponse | null>(null)
   const [reviews, setReviews] = useState<AdminRateLimitReviewList | null>(null)
   const [loading, setLoading] = useState(true)
+  const [reviewsLoading, setReviewsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [reviewsError, setReviewsError] = useState<string | null>(null)
   const [unavailable, setUnavailable] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -82,31 +92,88 @@ export default function AdminRateLimitDashboard({ refreshKey = 0 }: { refreshKey
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
 
-  const load = useCallback(async () => {
+  const dashboardSequence = useRef(0)
+  const reviewsSequence = useRef(0)
+  const dashboardAbort = useRef<AbortController | null>(null)
+  const reviewsAbort = useRef<AbortController | null>(null)
+
+  const loadDashboard = useCallback(async () => {
+    const sequence = ++dashboardSequence.current
+    dashboardAbort.current?.abort()
+    const controller = new AbortController()
+    dashboardAbort.current = controller
     setLoading(true)
     setError(null)
+    // Never keep data from a previous window/request visible while a new load
+    // is pending or after it fails: a failed window switch must not show the
+    // old window's numbers as if they belonged to the new one.
+    setData(null)
+    setUnavailable(false)
     try {
-      const [dashboard, history] = await Promise.all([
-        apiClient.getAdminRateLimits(window),
-        apiClient.getAdminRateLimitReviews({ limit: 25 }),
-      ])
+      const dashboard = await apiClient.getAdminRateLimits(window, {
+        signal: controller.signal,
+      })
+      if (sequence !== dashboardSequence.current) return
       setData(dashboard)
-      setReviews(history)
       setUnavailable(false)
     } catch (err) {
+      if (sequence !== dashboardSequence.current || isAbortError(err)) return
+      setData(null)
       if (isMissingEndpoint(err)) {
         setUnavailable(true)
+        setError(null)
       } else {
         setError(err instanceof Error ? err.message : 'Rate-limit operations could not be loaded')
       }
     } finally {
-      setLoading(false)
+      if (sequence === dashboardSequence.current) setLoading(false)
     }
   }, [window])
 
+  const loadReviews = useCallback(async () => {
+    const sequence = ++reviewsSequence.current
+    reviewsAbort.current?.abort()
+    const controller = new AbortController()
+    reviewsAbort.current = controller
+    setReviewsLoading(true)
+    setReviewsError(null)
+    try {
+      const history = await apiClient.getAdminRateLimitReviews(
+        { limit: 25 },
+        { signal: controller.signal },
+      )
+      if (sequence !== reviewsSequence.current) return
+      setReviews(history)
+    } catch (err) {
+      if (sequence !== reviewsSequence.current || isAbortError(err)) return
+      setReviewsError(
+        err instanceof Error ? err.message : 'Review history could not be loaded',
+      )
+    } finally {
+      if (sequence === reviewsSequence.current) setReviewsLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
-    void load()
-  }, [load, refreshKey])
+    void loadDashboard()
+  }, [loadDashboard, refreshKey])
+
+  useEffect(() => {
+    void loadReviews()
+  }, [loadReviews, refreshKey])
+
+  useEffect(
+    () => () => {
+      dashboardAbort.current?.abort()
+      reviewsAbort.current?.abort()
+    },
+    [],
+  )
+
+  const refresh = () => {
+    void loadDashboard()
+    void loadReviews()
+  }
 
   const submitReview = async () => {
     const cleanedHash = clientHash.trim().toLowerCase()
@@ -127,10 +194,13 @@ export default function AdminRateLimitDashboard({ refreshKey = 0 }: { refreshKey
     setFormError(null)
     setNotice(null)
     try {
+      const bucketStart =
+        data && data.window === reviewWindow ? data.bucket_start : currentBucketStart(reviewWindow)
       const result = await apiClient.createAdminRateLimitReview({
         client_hash: cleanedHash,
         route_bucket: routeBucket,
         window: reviewWindow,
+        bucket_start: bucketStart,
         decision,
         reason: cleanedReason,
         confirm: true,
@@ -140,8 +210,7 @@ export default function AdminRateLimitDashboard({ refreshKey = 0 }: { refreshKey
       )
       setReason('')
       setConfirm(false)
-      const history = await apiClient.getAdminRateLimitReviews({ limit: 25 })
-      setReviews(history)
+      await loadReviews()
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Review decision could not be recorded')
     } finally {
@@ -152,7 +221,9 @@ export default function AdminRateLimitDashboard({ refreshKey = 0 }: { refreshKey
   if (unavailable) return null
 
   const isUnavailable = data?.status === 'unavailable' || data?.fail_open === true
+  const isPartial = !isUnavailable && (data?.status === 'partial' || data?.partial === true)
   const totals = data?.totals ?? null
+  const routeOptions = data?.allowed_route_buckets ?? []
 
   return (
     <section
@@ -190,7 +261,7 @@ export default function AdminRateLimitDashboard({ refreshKey = 0 }: { refreshKey
           </label>
           <button
             type="button"
-            onClick={() => void load()}
+            onClick={refresh}
             disabled={loading}
             className="self-end rounded-[var(--radius-md)] border border-line px-3 py-2 text-xs font-medium text-fg-2 hover:bg-surface-2 disabled:opacity-60"
           >
@@ -201,10 +272,16 @@ export default function AdminRateLimitDashboard({ refreshKey = 0 }: { refreshKey
               className={`self-end rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider ${
                 isUnavailable
                   ? 'border-warn/30 bg-warn/10 text-warn'
-                  : 'border-ok/30 bg-ok/10 text-ok'
+                  : isPartial
+                    ? 'border-warn/30 bg-warn/10 text-warn'
+                    : 'border-ok/30 bg-ok/10 text-ok'
               }`}
             >
-              {isUnavailable ? 'unavailable · fail-open' : data.status}
+              {isUnavailable
+                ? 'unavailable · fail-open'
+                : isPartial
+                  ? 'partial · metrics gap'
+                  : data.status}
             </span>
           )}
         </div>
@@ -221,7 +298,6 @@ export default function AdminRateLimitDashboard({ refreshKey = 0 }: { refreshKey
           className="mt-4 rounded-[var(--radius-md)] border border-warn/30 bg-warn/10 px-3 py-2 text-xs text-warn"
         >
           {error}
-          {data ? ' Showing the last successful data.' : ''}
         </div>
       )}
 
@@ -240,6 +316,22 @@ export default function AdminRateLimitDashboard({ refreshKey = 0 }: { refreshKey
             <p className="mt-1 font-mono text-[10px] text-fg-3">
               reason: {data.degrade_reason}
             </p>
+          )}
+        </div>
+      )}
+
+      {isPartial && data && (
+        <div
+          role="alert"
+          className="mt-4 rounded-[var(--radius-md)] border border-warn/30 bg-warn/10 px-3 py-3 text-xs text-warn"
+        >
+          <p className="font-semibold">Rate-limit metrics partial — counts may be incomplete</p>
+          <p className="mt-1">
+            {data.detail ??
+              'Metric writes failed during part of this window, so counts are incomplete rather than silently healthy.'}
+          </p>
+          {data.gap?.reason && (
+            <p className="mt-1 font-mono text-[10px] text-fg-3">gap: {data.gap.reason}</p>
           )}
         </div>
       )}
@@ -337,8 +429,8 @@ export default function AdminRateLimitDashboard({ refreshKey = 0 }: { refreshKey
           <div className="rounded-[var(--radius-lg)] border border-line p-3">
             <h3 className="text-sm font-semibold text-fg">Top hashed client ids</h3>
             <p className="mt-1 text-[11px] text-fg-3">
-              SHA-256 truncated to 12 hex characters; raw IPs, tokens and user agents are never
-              stored.
+              HMAC-SHA256 keyed with a server secret and truncated to 12 hex characters; raw IPs,
+              tokens and user agents are never stored.
             </p>
             {data.suppression.applied ? (
               <p className="mt-3 rounded-[var(--radius-md)] border border-line bg-surface-2/60 px-3 py-2 text-xs text-fg-3">
@@ -390,7 +482,7 @@ export default function AdminRateLimitDashboard({ refreshKey = 0 }: { refreshKey
         </div>
       )}
 
-      {data && (
+      {data && !isUnavailable && (
         <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_1fr]">
           <div className="rounded-[var(--radius-lg)] border border-line p-3">
             <h3 className="text-sm font-semibold text-fg">BYOK operation limits</h3>
@@ -453,7 +545,7 @@ export default function AdminRateLimitDashboard({ refreshKey = 0 }: { refreshKey
           <div className="rounded-[var(--radius-lg)] border border-line p-3">
             <h3 className="text-sm font-semibold text-fg">Recent 429 request IDs</h3>
             <p className="mt-1 text-[11px] text-fg-3">
-              Opaque request IDs only for drill-down to logs by request ID.
+              Server-validated UUID request IDs only for drill-down to logs by request ID.
             </p>
             {!data.log_links.available && (
               <p className="mt-2 rounded-[var(--radius-md)] border border-line bg-surface-2/60 px-3 py-2 text-[11px] text-fg-3">
@@ -476,11 +568,11 @@ export default function AdminRateLimitDashboard({ refreshKey = 0 }: { refreshKey
                     className="flex flex-wrap items-center justify-between gap-2 rounded border border-line px-2 py-1.5 text-[11px]"
                   >
                     <span className="font-mono text-fg-2">{entry.request_id}</span>
-                    {entry.log_url && /^https?:\/\//.test(entry.log_url) ? (
+                    {isSafeLogUrl(entry.log_url) ? (
                       <a
                         href={entry.log_url}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="font-medium text-accent-strong hover:underline"
                       >
                         Open log ↗
@@ -523,7 +615,7 @@ export default function AdminRateLimitDashboard({ refreshKey = 0 }: { refreshKey
               onChange={(event) => setRouteBucket(event.target.value)}
               className="block w-full rounded border border-line bg-bg px-3 py-2 text-xs font-normal normal-case tracking-normal text-fg"
             >
-              {ROUTE_BUCKET_OPTIONS.map((option) => (
+              {routeOptions.map((option) => (
                 <option key={option} value={option}>
                   {option}
                 </option>
@@ -605,6 +697,16 @@ export default function AdminRateLimitDashboard({ refreshKey = 0 }: { refreshKey
             {reviews?.total ?? 0} audited decision(s) · advisory only
           </span>
         </div>
+        {reviewsError && (
+          <p role="alert" className="mt-2 rounded-[var(--radius-md)] bg-warn/10 px-3 py-2 text-xs text-warn">
+            {reviewsError}
+          </p>
+        )}
+        {reviewsLoading && !reviews && !reviewsError && (
+          <p role="status" className="mt-2 text-xs text-fg-3">
+            Loading review decision history…
+          </p>
+        )}
         {reviews && reviews.items.length > 0 ? (
           <div className="mt-2 overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -615,6 +717,8 @@ export default function AdminRateLimitDashboard({ refreshKey = 0 }: { refreshKey
                   <th className="px-2 py-1.5 font-medium">Client hash</th>
                   <th className="px-2 py-1.5 font-medium">Route / bucket</th>
                   <th className="px-2 py-1.5 font-medium">Window</th>
+                  <th className="px-2 py-1.5 font-medium">Bucket start</th>
+                  <th className="px-2 py-1.5 font-medium">Observed</th>
                   <th className="px-2 py-1.5 font-medium">Decision</th>
                   <th className="px-2 py-1.5 font-medium">Reason</th>
                   <th className="px-2 py-1.5 font-medium">Request ID</th>
@@ -634,6 +738,12 @@ export default function AdminRateLimitDashboard({ refreshKey = 0 }: { refreshKey
                       {item.route_bucket ?? '—'}
                     </td>
                     <td className="px-2 py-1.5 text-fg-3">{item.window ?? '—'}</td>
+                    <td className="px-2 py-1.5 text-fg-3">
+                      {item.bucket_start ? formatDateTime(item.bucket_start) : '—'}
+                    </td>
+                    <td className="px-2 py-1.5 text-fg-3">
+                      {item.observed ? 'observed' : 'not observed'}
+                    </td>
                     <td className="px-2 py-1.5 text-fg-2">
                       {item.decision
                         ? DECISION_LABEL[item.decision]
@@ -648,9 +758,9 @@ export default function AdminRateLimitDashboard({ refreshKey = 0 }: { refreshKey
               </tbody>
             </table>
           </div>
-        ) : (
+        ) : !reviewsError && !reviewsLoading ? (
           <p className="mt-2 text-xs text-fg-3">No review decisions recorded yet.</p>
-        )}
+        ) : null}
       </div>
 
       <div className="mt-4 border-t border-line pt-3">

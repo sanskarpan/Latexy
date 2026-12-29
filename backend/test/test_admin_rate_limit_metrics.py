@@ -8,16 +8,20 @@ audit persistence and privacy boundaries in CI where Postgres is available.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import hashlib
+import hmac
 import json
 import logging
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from sqlalchemy import text
@@ -30,6 +34,36 @@ from app.services import rate_limit_metrics_service as metrics
 from app.services.admin_audit_service import AdminActor
 
 FIXED_NOW = 7_200.0  # 1970-01-01T02:00:00Z: minute 120, hour 2
+FIXED_BUCKET_START = datetime.fromtimestamp(FIXED_NOW, tz=timezone.utc)
+REQ_ALLOWED = "11111111-1111-4111-8111-111111111111"
+REQ_BLOCKED_1 = "22222222-2222-4222-8222-222222222222"
+REQ_BLOCKED_2 = "33333333-3333-4333-8333-333333333333"
+
+
+def _uuid() -> str:
+    return str(uuid.uuid4())
+
+
+def _expected_client_hash(raw_client_id: str) -> str:
+    secret = (getattr(metrics.settings, "RATE_LIMIT_METRICS_HMAC_KEY", "") or "").strip()
+    if not secret:
+        secret = (
+            getattr(metrics.settings, "BETTER_AUTH_SECRET", "")
+            or getattr(metrics.settings, "JWT_SECRET_KEY", "")
+        ).strip()
+    key = hmac.new(
+        secret.encode(),
+        b"latexy.rate-limit.metrics.client-hash.key.v1",
+        hashlib.sha256,
+    ).digest()
+    return hmac.new(key, raw_client_id.encode(), hashlib.sha256).hexdigest()[:12]
+
+
+def _bucket_start_iso(window: str = "minute", now: float | None = None) -> str:
+    moment = time.time() if now is None else now
+    seconds = metrics.WINDOW_SECONDS[window]
+    start = int(moment) // seconds * seconds
+    return metrics._iso(float(start))
 
 
 # ── Minimal in-memory Redis double ──────────────────────────────────────────
@@ -92,9 +126,19 @@ class _FakePipeline:
         self.ops.append(("zadd", (name, mapping)))
         return self
 
+    def set(self, name: str, value: str, ex: int | None = None):
+        self.ops.append(("set", (name, value, ex)))
+        return self
+
+    def get(self, name: str):
+        self.ops.append(("get", (name,)))
+        return self
+
     async def execute(self):
-        if self.redis.fail:
-            raise ConnectionError("redis down")
+        if self.redis.pipeline_delay:
+            await asyncio.sleep(self.redis.pipeline_delay)
+        if self.redis.fail or self.redis.fail_pipeline:
+            raise ConnectionError("redis pipeline down")
         return [getattr(self.redis, f"_{op}")(*args) for op, args in self.ops]
 
 
@@ -104,13 +148,18 @@ class FakeRedis:
     def __init__(self) -> None:
         self.fail = False
         self.fail_ping = False
+        self.fail_eval = False
+        self.fail_pipeline = False
+        self.pipeline_delay = 0.0
+        self.eval_delay = 0.0
         self.hashes: dict[str, dict[str, str]] = {}
         self.zsets: dict[str, dict[str, float]] = {}
         self.lists: dict[str, list[str]] = {}
+        self.strings: dict[str, str] = {}
         self.ttls: dict[str, int] = {}
         self.kv: dict[str, int] = {}
 
-    def pipeline(self):
+    def pipeline(self, transaction: bool = True):
         return _FakePipeline(self)
 
     async def ping(self):
@@ -119,8 +168,10 @@ class FakeRedis:
         return True
 
     async def eval(self, script, key_count, *args):
-        if self.fail:
-            raise ConnectionError("redis down")
+        if self.eval_delay:
+            await asyncio.sleep(self.eval_delay)
+        if self.fail or self.fail_eval:
+            raise ConnectionError("redis eval down")
         keys = args[:key_count]
         ttls = args[key_count:]
         results = []
@@ -234,6 +285,15 @@ class FakeRedis:
             return []
         return list(items[start_i : stop_i + 1])
 
+    def _set(self, name, value, ex=None):
+        self.strings[name] = value
+        if ex is not None:
+            self.ttls[name] = int(ex)
+        return True
+
+    def _get(self, name):
+        return self.strings.get(name)
+
 
 @pytest.fixture
 def fake_redis(monkeypatch):
@@ -251,6 +311,7 @@ def _snapshot_redis(redis: FakeRedis) -> dict[str, Any]:
         "hashes": copy.deepcopy(redis.hashes),
         "zsets": copy.deepcopy(redis.zsets),
         "lists": copy.deepcopy(redis.lists),
+        "strings": copy.deepcopy(redis.strings),
         "kv": copy.deepcopy(redis.kv),
     }
 
@@ -275,19 +336,34 @@ def _limiter_snapshot(redis: FakeRedis) -> dict[str, Any]:
 
 
 class TestRateLimitMetricsUnit:
-    def test_client_ids_are_sha256_hashed_and_truncated(self):
+    def test_client_ids_are_keyed_hmac_hashed_and_truncated(self, monkeypatch):
         raw_ip_id = "ip:203.0.113.55"
         raw_user_id = f"user:{hashlib.sha256(b'secret-token').hexdigest()[:32]}"
         ip_hash = metrics.hash_client_id(raw_ip_id)
         user_hash = metrics.hash_client_id(raw_user_id)
-        assert ip_hash == hashlib.sha256(raw_ip_id.encode()).hexdigest()[:12]
+        assert ip_hash == _expected_client_hash(raw_ip_id)
+        assert ip_hash != hashlib.sha256(raw_ip_id.encode()).hexdigest()[:12]
         assert len(ip_hash) == 12
         assert len(user_hash) == 12
         assert ip_hash != user_hash
+        # Same input is stable for cooldown/metrics and contains no raw address.
+        assert metrics.hash_client_id(raw_ip_id) == ip_hash
         assert "203.0.113.55" not in ip_hash
         assert "secret-token" not in user_hash
         assert metrics.hash_client_id("") is None
         assert metrics.hash_client_id(None) is None
+
+        # A different server secret produces a different digest.
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_HMAC_KEY", "dedicated-review-key")
+        changed = metrics.hash_client_id(raw_ip_id)
+        assert changed != ip_hash
+        assert changed == _expected_client_hash(raw_ip_id)
+
+        # Missing server secret fails safe: no reversible hash is stored.
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_HMAC_KEY", "")
+        monkeypatch.setattr(metrics.settings, "BETTER_AUTH_SECRET", "")
+        monkeypatch.setattr(metrics.settings, "JWT_SECRET_KEY", "")
+        assert metrics.hash_client_id(raw_ip_id) is None
 
     def test_route_bucket_normalization_is_allowlisted_and_bounded(self):
         cases = {
@@ -334,7 +410,7 @@ class TestRateLimitMetricsUnit:
             route_bucket="default:compile",
             outcome="blocked",
             category="http",
-            request_id="req-blocked-1",
+            request_id=REQ_BLOCKED_1,
             now=FIXED_NOW,
         )
         await metrics.record_outcome(
@@ -374,21 +450,21 @@ class TestRateLimitMetricsUnit:
             "rate_429": 0.25,
         }
         assert minute["recent_429"] == [
-            {"request_id": "req-blocked-1", "log_url": None}
+            {"request_id": REQ_BLOCKED_1, "log_url": None}
         ]
         # Only one client was blocked and there are 7 distinct clients in the
-        # minute bucket; the cohort floor passes and hashes are truncated.
+        # minute bucket; the cohort floor passes and hashes are keyed HMAC.
         assert len(minute["top_clients"]) == 1
         client_row = minute["top_clients"][0]
-        assert client_row["client_hash"] == hashlib.sha256(
-            b"ip:203.0.113.50"
-        ).hexdigest()[:12]
+        assert client_row["client_hash"] == _expected_client_hash("ip:203.0.113.50")
         assert client_row["blocked"] == 2
         assert client_row["allowed"] == 0
         assert minute["suppression"]["applied"] is False
         assert minute["suppression"]["distinct_clients"] == 7
         assert minute["log_links"]["available"] is False
-        assert minute["log_link_template"] is None
+        assert "log_link_template" not in minute
+        assert minute["privacy"]["client_identifiers"] == "hmac_sha256_keyed_truncated_12_hex"
+        assert minute["allowed_route_buckets"] == list(metrics.ROUTE_BUCKET_CHOICES)
 
         # TTLs are set on both windows.
         minute_counts_key = f"{metrics.KEY_PREFIX}:minute:120:counts"
@@ -424,7 +500,19 @@ class TestRateLimitMetricsUnit:
         assert "203.0.113." not in redis_dump
         assert "bad request id" not in redis_dump
         assert metrics.sanitize_request_id("203.0.113.50") is None
-        assert metrics.sanitize_request_id("req-valid-1") == "req-valid-1"
+        for malicious in (
+            "req-valid-1",
+            "sk-live-1234567890abcdef",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature",
+            "203.0.113.50:443",
+            ".",
+            "..",
+            "<script>alert(1)</script>",
+            "../admin",
+        ):
+            assert metrics.sanitize_request_id(malicious) is None
+        assert metrics.sanitize_request_id(REQ_ALLOWED) == REQ_ALLOWED
+        assert metrics.sanitize_request_id(REQ_ALLOWED.upper()) == REQ_ALLOWED
 
     async def test_suppresses_top_clients_for_small_cohorts(self, fake_redis):
         # 4 distinct clients (1-4) suppress the offender display.
@@ -446,7 +534,7 @@ class TestRateLimitMetricsUnit:
         serialized = json.dumps(dashboard)
         for index in range(4):
             assert f"198.51.100.{index}" not in serialized
-            assert hashlib.sha256(f"ip:198.51.100.{index}".encode()).hexdigest()[:12] not in serialized
+            assert _expected_client_hash(f"ip:198.51.100.{index}") not in serialized
 
         # A fifth distinct client crosses the floor; offenders appear hashed.
         await metrics.record_outcome(
@@ -466,7 +554,7 @@ class TestRateLimitMetricsUnit:
         assert visible["suppression"]["distinct_clients"] == 5
         assert len(visible["top_clients"]) == 1
         row = visible["top_clients"][0]
-        assert row["client_hash"] == hashlib.sha256(b"ip:198.51.100.0").hexdigest()[:12]
+        assert row["client_hash"] == _expected_client_hash("ip:198.51.100.0")
         assert row["blocked"] == 2
         assert row["allowed"] == 0
         assert "198.51.100.0" not in json.dumps(visible)
@@ -486,10 +574,10 @@ class TestRateLimitMetricsUnit:
         assert blocked_scores == sorted(blocked_scores, reverse=True)
         assert dashboard["suppression"]["applied"] is False
         assert dashboard["suppression"]["visible_clients"] == metrics.MAX_TOP_CLIENTS
-        # Redis only tracks a bounded set of client buckets.
+        # Redis only tracks a bounded (over-provisioned for delayed trim) set.
         assert (
             len(fake_redis.zsets[f"{metrics.KEY_PREFIX}:minute:120:clients_total"])
-            <= metrics.MAX_TRACKED_CLIENTS
+            <= metrics.CLIENT_TRACKING_HARD_CAP
         )
 
     async def test_redis_outage_is_explicit_unavailable_fail_open_not_zero_filled(
@@ -501,7 +589,7 @@ class TestRateLimitMetricsUnit:
             client_id="ip:203.0.113.9",
             route_bucket="default:compile",
             outcome="blocked",
-            request_id="req-outage",
+            request_id=REQ_BLOCKED_2,
             now=FIXED_NOW,
         )
         assert ok is False
@@ -520,7 +608,7 @@ class TestRateLimitMetricsUnit:
         assert "zero-filled" in outage["detail"]
         assert "203.0.113.9" not in json.dumps(outage)
         assert "203.0.113.9" not in caplog.text
-        assert "req-outage" not in caplog.text
+        assert REQ_BLOCKED_2 not in caplog.text
 
         # Missing Redis client produces the same explicit unavailable shape.
         metrics.reset_state()
@@ -567,7 +655,7 @@ class TestRateLimitMetricsUnit:
             route_bucket="byok:validate",
             outcome="blocked",
             category="byok",
-            request_id="req-byok-429",
+            request_id=REQ_BLOCKED_1,
             now=FIXED_NOW,
         )
         await metrics.record_outcome(
@@ -606,11 +694,11 @@ class TestRateLimitMetricsUnit:
             client_id="ip:203.0.113.12",
             route_bucket="default:compile",
             outcome="blocked",
-            request_id="req-log-link",
+            request_id=REQ_BLOCKED_1,
             now=FIXED_NOW,
         )
         unset = await metrics.get_dashboard("minute", now=FIXED_NOW)
-        assert unset["log_link_template"] is None
+        assert "log_link_template" not in unset
         assert unset["log_links"]["available"] is False
         assert unset["recent_429"][0]["log_url"] is None
 
@@ -620,21 +708,25 @@ class TestRateLimitMetricsUnit:
         )
         configured = await metrics.get_dashboard("minute", now=FIXED_NOW)
         assert configured["log_links"]["available"] is True
-        assert configured["log_link_template"].startswith("https://logs.example.com/")
+        assert "log_link_template" not in configured
         assert configured["recent_429"][0]["log_url"] == (
-            "https://logs.example.com/search?request_id=req-log-link&env=prod"
+            f"https://logs.example.com/search?request_id={REQ_BLOCKED_1}&env=prod"
         )
 
         for invalid in (
             "javascript:alert({request_id})",
             "https://logs.example.com/search",
             "not a url {request_id}",
+            "https://user:pass@logs.example.com/search?request_id={request_id}",
+            "https://{request_id}.example.com/search",
+            "https://logs.example.com/search?request_id={request_id}&other={request_id}",
         ):
             monkeypatch.setenv("OBSERVABILITY_LOG_URL_TEMPLATE", invalid)
             rejected = await metrics.get_dashboard("minute", now=FIXED_NOW)
             assert rejected["log_links"]["available"] is False
-            assert rejected["log_link_template"] is None
+            assert "log_link_template" not in rejected
             assert rejected["recent_429"][0]["log_url"] is None
+            assert "user:pass" not in json.dumps(rejected)
 
     async def test_middleware_records_http_outcomes_without_changing_429_contract(
         self, fake_redis, monkeypatch
@@ -653,31 +745,65 @@ class TestRateLimitMetricsUnit:
         ) as client:
             allowed = await client.get(
                 "/compile",
-                headers={"Authorization": "Bearer raw-secret-token", "X-Request-ID": "req-allowed"},
+                headers={"Authorization": "Bearer raw-secret-token", "X-Request-ID": REQ_ALLOWED},
             )
             assert allowed.status_code == 200
             blocked = await client.get(
                 "/compile",
                 headers={
                     "Authorization": "Bearer raw-secret-token",
-                    "X-Request-ID": "req-429-middleware",
+                    "X-Request-ID": REQ_BLOCKED_1,
                 },
             )
             assert blocked.status_code == 429
             assert blocked.json()["error"]["code"] == "rate_limited"
             assert blocked.headers["X-RateLimit-Limit"] == "1"
 
+        await metrics.flush_pending()
         dashboard = await metrics.get_dashboard("minute", now=FIXED_NOW)
         assert dashboard["status"] == "ok"
         assert dashboard["totals"]["allowed"] == 1
         assert dashboard["totals"]["blocked"] == 1
         assert dashboard["by_route"][0]["route_bucket"] == "default:compile"
         assert dashboard["recent_429"] == [
-            {"request_id": "req-429-middleware", "log_url": None}
+            {"request_id": REQ_BLOCKED_1, "log_url": None}
         ]
         serialized = json.dumps(dashboard) + json.dumps(blocked.json())
         assert "raw-secret-token" not in serialized
         assert "203.0.113" not in serialized
+
+    async def test_app_level_429_is_counted_blocked(self, fake_redis, monkeypatch):
+        monkeypatch.setattr(rate_limiting.time, "time", lambda: FIXED_NOW)
+        app = FastAPI()
+        app.add_middleware(rate_limiting.RateLimitMiddleware, calls_per_minute=60, calls_per_hour=100)
+        app.add_middleware(RequestContextMiddleware)
+
+        @app.get("/ai/limited")
+        async def app_level_limit():
+            return JSONResponse(status_code=429, content={"error": {"code": "handler_limited"}})
+
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.get(
+                "/ai/limited",
+                headers={"Authorization": "Bearer raw-secret-token", "X-Request-ID": REQ_BLOCKED_2},
+            )
+            assert response.status_code == 429
+
+        await metrics.flush_pending()
+        dashboard = await metrics.get_dashboard("minute", now=FIXED_NOW)
+        assert dashboard["totals"] == {
+            "allowed": 0,
+            "blocked": 1,
+            "total": 1,
+            "rate_429": 1.0,
+            "http": {"allowed": 0, "blocked": 1},
+            "byok": {"allowed": 0, "blocked": 0},
+        }
+        route = next(row for row in dashboard["by_route"] if row["route_bucket"] == "default:ai")
+        assert route["blocked"] == 1
+        assert dashboard["recent_429"][0]["request_id"] == REQ_BLOCKED_2
 
     async def test_byok_middleware_records_operation_buckets(self, fake_redis, monkeypatch):
         monkeypatch.setattr(rate_limiting.time, "time", lambda: FIXED_NOW)
@@ -689,15 +815,16 @@ class TestRateLimitMetricsUnit:
         async def validate_key():
             return {"valid": False}
 
+        request_ids = [_uuid() for _ in range(10)]
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
-            for index in range(10):
+            for request_id in request_ids:
                 response = await client.post(
                     "/byok/validate",
                     headers={
                         "Authorization": "Bearer raw-byok-token",
-                        "X-Request-ID": f"req-byok-{index}",
+                        "X-Request-ID": request_id,
                     },
                 )
                 assert response.status_code == 200
@@ -705,44 +832,502 @@ class TestRateLimitMetricsUnit:
                 "/byok/validate",
                 headers={
                     "Authorization": "Bearer raw-byok-token",
-                    "X-Request-ID": "req-byok-blocked",
+                    "X-Request-ID": REQ_BLOCKED_1,
                 },
             )
             assert blocked.status_code == 429
             assert blocked.json()["error"]["code"] == "rate_limited"
 
+        await metrics.flush_pending()
         dashboard = await metrics.get_dashboard("minute", now=FIXED_NOW)
         observed = dashboard["byok"]["observed"]["validate"]
         assert observed["allowed"] == 10
         assert observed["blocked"] == 1
         assert observed["total"] == 11
         assert observed["rate_429"] == round(1 / 11, 4)
-        assert dashboard["recent_429"][0]["request_id"] == "req-byok-blocked"
+        assert dashboard["recent_429"][0]["request_id"] == REQ_BLOCKED_1
         route = next(
             row for row in dashboard["by_route"] if row["route_bucket"] == "byok:validate"
         )
         assert route["category"] == "byok"
+        assert route["total"] == 11
         assert "raw-byok-token" not in json.dumps(dashboard)
+        assert len(dashboard["by_route"]) == 1
+
+    async def test_stacked_byok_middlewares_record_once_not_twice(self, fake_redis, monkeypatch):
+        monkeypatch.setattr(rate_limiting.time, "time", lambda: FIXED_NOW)
+        app = FastAPI()
+        app.add_middleware(rate_limiting.APIKeyRateLimitMiddleware)
+        app.add_middleware(
+            rate_limiting.RateLimitMiddleware,
+            calls_per_minute=60,
+            calls_per_hour=1000,
+        )
+        app.add_middleware(RequestContextMiddleware)
+
+        @app.post("/byok/validate")
+        async def validate_key():
+            return {"valid": False}
+
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/byok/validate",
+                headers={
+                    "Authorization": "Bearer raw-byok-token",
+                    "X-Request-ID": REQ_ALLOWED,
+                },
+            )
+            assert response.status_code == 200
+
+        await metrics.flush_pending()
+        dashboard = await metrics.get_dashboard("minute", now=FIXED_NOW)
+        assert dashboard["totals"]["total"] == 1
+        assert dashboard["totals"]["allowed"] == 1
+        assert dashboard["by_route"] == [
+            {
+                "route_bucket": "byok:validate",
+                "category": "byok",
+                "allowed": 1,
+                "blocked": 0,
+                "total": 1,
+                "rate_429": 0.0,
+            }
+        ]
+        assert dashboard["byok"]["observed"]["validate"]["total"] == 1
+
+    async def test_stacked_byok_blocked_429_recorded_once_with_correct_outcome(
+        self, fake_redis, monkeypatch
+    ):
+        # Simulate the inner generic limiter rejecting the first request while
+        # the outer BYOK limiter sees a 429 response. The old double-record bug
+        # recorded that inner 429 as an outer "allowed" plus a duplicate row.
+        monkeypatch.setattr(rate_limiting.time, "time", lambda: FIXED_NOW)
+        app = FastAPI()
+        app.add_middleware(
+            rate_limiting.RateLimitMiddleware,
+            calls_per_minute=0,
+            calls_per_hour=0,
+        )
+        # APIKeyRateLimitMiddleware is registered last (outermost), matching
+        # production order in app.main.
+        app.add_middleware(rate_limiting.APIKeyRateLimitMiddleware)
+        app.add_middleware(RequestContextMiddleware)
+
+        @app.post("/byok/validate")
+        async def validate_key():
+            return {"valid": False}
+
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/byok/validate",
+                headers={
+                    "Authorization": "Bearer raw-byok-token",
+                    "X-Request-ID": REQ_BLOCKED_1,
+                },
+            )
+            assert response.status_code == 429
+            assert response.json()["error"]["code"] == "rate_limited"
+
+        await metrics.flush_pending()
+        dashboard = await metrics.get_dashboard("minute", now=FIXED_NOW)
+        assert dashboard["totals"]["total"] == 1
+        assert dashboard["totals"]["allowed"] == 0
+        assert dashboard["totals"]["blocked"] == 1
+        assert dashboard["by_route"][0]["route_bucket"] == "byok:validate"
+        assert dashboard["by_route"][0]["blocked"] == 1
+        assert dashboard["byok"]["observed"]["validate"] == {
+            "allowed": 0,
+            "blocked": 1,
+            "total": 1,
+            "rate_429": 1.0,
+        }
+        assert dashboard["recent_429"][0]["request_id"] == REQ_BLOCKED_1
+
+    async def test_malicious_request_id_headers_are_rejected_and_not_persisted(
+        self, fake_redis, monkeypatch
+    ):
+        monkeypatch.setattr(rate_limiting.time, "time", lambda: FIXED_NOW)
+        app = FastAPI()
+        app.add_middleware(rate_limiting.RateLimitMiddleware, calls_per_minute=60, calls_per_hour=100)
+        app.add_middleware(RequestContextMiddleware)
+
+        @app.get("/compile")
+        async def compile_endpoint():
+            return {"ok": True}
+
+        malicious_values = [
+            "sk-live-1234567890abcdef1234567890",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature",
+            "203.0.113.50:443",
+            "req-client-supplied",
+            "../admin",
+        ]
+        accepted_ids: list[str] = []
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            for malicious in malicious_values:
+                response = await client.get(
+                    "/compile",
+                    headers={
+                        "Authorization": "Bearer raw-secret-token",
+                        "X-Request-ID": malicious,
+                    },
+                )
+                assert response.status_code == 200
+                returned_id = response.headers["X-Request-ID"]
+                assert returned_id != malicious
+                assert metrics.sanitize_request_id(returned_id) == returned_id
+                accepted_ids.append(returned_id)
+
+        # Force a blocked request carrying a malicious header; only the server
+        # generated UUID may be stored for recent_429/log links.
+        app_blocked = FastAPI()
+        app_blocked.add_middleware(
+            rate_limiting.RateLimitMiddleware, calls_per_minute=0, calls_per_hour=0
+        )
+        app_blocked.add_middleware(RequestContextMiddleware)
+
+        @app_blocked.get("/compile")
+        async def compile_blocked_endpoint():
+            return {"ok": True}
+
+        malicious_blocked = "sk-live-blocked-secret-value"
+        async with AsyncClient(
+            transport=ASGITransport(app=app_blocked), base_url="http://test"
+        ) as client:
+            blocked = await client.get(
+                "/compile",
+                headers={
+                    "Authorization": "Bearer raw-secret-token",
+                    "X-Request-ID": malicious_blocked,
+                },
+            )
+            assert blocked.status_code == 429
+            assert blocked.headers["X-Request-ID"] != malicious_blocked
+            blocked_id = blocked.headers["X-Request-ID"]
+            assert metrics.sanitize_request_id(blocked_id) == blocked_id
+            assert blocked.json()["error"]["request_id"] == blocked_id
+
+        await metrics.flush_pending()
+        dashboard = await metrics.get_dashboard("minute", now=FIXED_NOW)
+        assert [entry["request_id"] for entry in dashboard["recent_429"]] == [blocked_id]
+        serialized = json.dumps(dashboard) + json.dumps(blocked.json())
+        redis_dump = json.dumps(
+            {
+                "hashes": fake_redis.hashes,
+                "zsets": fake_redis.zsets,
+                "lists": fake_redis.lists,
+                "strings": fake_redis.strings,
+            }
+        )
+        for malicious in [*malicious_values, malicious_blocked]:
+            assert malicious not in serialized
+            assert malicious not in redis_dump
+        assert all(request_id not in serialized for request_id in accepted_ids)
+
+    async def test_slow_redis_does_not_delay_response_and_gap_becomes_partial(
+        self, fake_redis, monkeypatch
+    ):
+        monkeypatch.setattr(rate_limiting.time, "time", lambda: FIXED_NOW)
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS", 10.0)
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_WRITE_TIMEOUT_SECONDS", 0.05)
+        fake_redis.pipeline_delay = 2.0
+        app = FastAPI()
+        app.add_middleware(rate_limiting.RateLimitMiddleware, calls_per_minute=60, calls_per_hour=100)
+        app.add_middleware(RequestContextMiddleware)
+
+        @app.get("/compile")
+        async def compile_endpoint():
+            return {"ok": True}
+
+        started = time.monotonic()
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.get(
+                "/compile",
+                headers={"Authorization": "Bearer raw-secret-token", "X-Request-ID": REQ_ALLOWED},
+            )
+        elapsed = time.monotonic() - started
+        assert response.status_code == 200
+        # The request path never waits on the slow metric pipeline.
+        assert elapsed < 0.4
+
+        flush_started = time.monotonic()
+        ok = await metrics.flush_pending()
+        flush_elapsed = time.monotonic() - flush_started
+        assert ok is False
+        assert flush_elapsed < 0.4
+        assert metrics._counts_buffer == {}
+        assert metrics._clients_buffer == {}
+        assert metrics._pending_gap_buckets
+
+        # Redis recovers: the failed window is persisted as a gap marker and
+        # reported as partial (not ok/zero-filled), including from a fresh
+        # process-local state (multi-instance visibility via Redis).
+        fake_redis.pipeline_delay = 0.0
+        partial_dashboard = await metrics.get_dashboard("minute", now=FIXED_NOW)
+        assert partial_dashboard["status"] == "partial"
+        assert partial_dashboard["partial"] is True
+        assert partial_dashboard["gap"]["detected"] is True
+        assert partial_dashboard["totals"]["total"] == 0
+        assert "incomplete" in partial_dashboard["detail"]
+
+        metrics.reset_state()
+        other_instance = await metrics.get_dashboard("minute", now=FIXED_NOW)
+        assert other_instance["status"] == "partial"
+        assert other_instance["gap"]["detected"] is True
+        assert f"{metrics.GAP_KEY_PREFIX}:minute:120" in fake_redis.strings
+
+    async def test_limiter_fail_open_marks_shared_degraded_even_when_metrics_write_succeeds(
+        self, fake_redis, monkeypatch
+    ):
+        monkeypatch.setattr(rate_limiting.time, "time", lambda: FIXED_NOW)
+        fake_redis.fail_eval = True
+        app = FastAPI()
+        app.add_middleware(rate_limiting.RateLimitMiddleware, calls_per_minute=60, calls_per_hour=100)
+        app.add_middleware(RequestContextMiddleware)
+
+        @app.get("/compile")
+        async def compile_endpoint():
+            return {"ok": True}
+
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.get(
+                "/compile",
+                headers={"Authorization": "Bearer raw-secret-token", "X-Request-ID": REQ_ALLOWED},
+            )
+        assert response.status_code == 200
+        await metrics.flush_pending()
+        # Metric count write succeeded, but the limiter failed open so the
+        # dashboard must not report "ok" for this window.
+        minute_counts_key = f"{metrics.KEY_PREFIX}:minute:120:counts"
+        assert fake_redis.hashes[minute_counts_key]["total:allowed"] == "1"
+        assert fake_redis.strings[metrics.DEGRADED_KEY].startswith("limiter_fail_open")
+        degraded = await metrics.get_dashboard("minute", now=FIXED_NOW)
+        assert degraded["status"] == "unavailable"
+        assert degraded["fail_open"] is True
+        assert degraded["totals"] is None
+
+        # Shared marker is visible to another instance after local state resets.
+        metrics.reset_state()
+        other_instance = await metrics.get_dashboard("minute", now=FIXED_NOW)
+        assert other_instance["status"] == "unavailable"
+        assert other_instance["fail_open"] is True
+        assert "limiter_fail_open" in other_instance["degrade_reason"]
+
+    async def test_rotating_bearer_tokens_attribute_ip_budget_block_to_ip_hash(
+        self, fake_redis, monkeypatch
+    ):
+        monkeypatch.setattr(rate_limiting.time, "time", lambda: FIXED_NOW)
+        monkeypatch.setattr(rate_limiting, "_IP_CALLS_PER_MINUTE", 1)
+        monkeypatch.setattr(rate_limiting, "_IP_LIGHTWEIGHT_CALLS_PER_MINUTE", 1)
+        monkeypatch.setattr(rate_limiting, "_IP_INTEGRATION_CALLS_PER_MINUTE", 1)
+        app = FastAPI()
+        app.add_middleware(rate_limiting.RateLimitMiddleware, calls_per_minute=60, calls_per_hour=100)
+        app.add_middleware(RequestContextMiddleware)
+
+        @app.get("/compile")
+        async def compile_endpoint(request: Request):
+            return {"host": request.client.host if request.client else "unknown"}
+
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            first = await client.get(
+                "/compile",
+                headers={"Authorization": "Bearer token-one", "X-Request-ID": _uuid()},
+            )
+            assert first.status_code == 200
+            client_host = first.json()["host"]
+            second = await client.get(
+                "/compile",
+                headers={"Authorization": "Bearer token-two", "X-Request-ID": _uuid()},
+            )
+            assert second.status_code == 429
+
+        await metrics.flush_pending()
+        blocked_set = fake_redis.zsets[f"{metrics.KEY_PREFIX}:minute:120:clients_blocked"]
+        ip_hash = _expected_client_hash(f"ip:{client_host}")
+        assert ip_hash in blocked_set
+        assert blocked_set[ip_hash] == 1.0
+        assert _expected_client_hash("user:" + hashlib.sha256(b"token-two").hexdigest()[:32]) not in blocked_set
+
+    async def test_late_heavy_hitter_survives_delayed_trim(self, fake_redis):
+        minute_clients_total = f"{metrics.KEY_PREFIX}:minute:120:clients_total"
+        minute_clients_blocked = f"{metrics.KEY_PREFIX}:minute:120:clients_blocked"
+        fake_redis.zsets[minute_clients_total] = {
+            f"{index:012x}": 1.0 for index in range(metrics.MAX_TRACKED_CLIENTS)
+        }
+        fake_redis.zsets[minute_clients_blocked] = {
+            f"{index:012x}": 1.0 for index in range(metrics.MAX_TRACKED_CLIENTS)
+        }
+        newcomer_raw = "ip:203.0.113.250"
+        newcomer_hash = _expected_client_hash(newcomer_raw)
+        for _ in range(5):
+            await metrics.record_outcome(
+                client_id=newcomer_raw,
+                route_bucket="default:compile",
+                outcome="blocked",
+                request_id=None,
+                now=FIXED_NOW,
+            )
+        assert fake_redis.zsets[minute_clients_blocked][newcomer_hash] == 5.0
+        dashboard = await metrics.get_dashboard("minute", now=FIXED_NOW)
+        assert any(
+            row["client_hash"] == newcomer_hash and row["blocked"] == 5
+            for row in dashboard["top_clients"]
+        )
+        assert len(fake_redis.zsets[minute_clients_blocked]) <= metrics.CLIENT_TRACKING_HARD_CAP
+
+    async def test_buffer_is_bounded_and_coalesces_identical_events(self, fake_redis, monkeypatch):
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_MAX_BUFFERED_EVENTS", 16)
+        for _ in range(1000):
+            assert metrics.enqueue_outcome(
+                client_id="ip:203.0.113.88",
+                route_bucket="default:compile",
+                outcome="allowed",
+                category="http",
+                now=FIXED_NOW,
+                schedule_worker=False,
+            ) is True
+        assert metrics.buffer_size() <= 2
+        assert metrics._counts_buffer[
+            (120, 2, "allowed", "http", "default:compile")
+        ] == 1000
+
+        # Distinct buckets beyond the configured cap are dropped and leave a
+        # partial/gap marker instead of growing memory unboundedly.
+        for offset in range(40):
+            metrics.enqueue_outcome(
+                client_id=f"ip:198.51.100.{offset}",
+                route_bucket="default:other",
+                outcome="allowed",
+                category="http",
+                now=FIXED_NOW + offset * 3600,
+                schedule_worker=False,
+            )
+        assert len(metrics._counts_buffer) <= 16
+        assert metrics._pending_gap_buckets
+
+    async def test_recent_request_ids_are_deduplicated_server_side(self, fake_redis):
+        for _ in range(3):
+            await metrics.record_outcome(
+                client_id="ip:203.0.113.90",
+                route_bucket="default:compile",
+                outcome="blocked",
+                request_id=REQ_BLOCKED_1,
+                now=FIXED_NOW,
+            )
+        # Even a manually duplicated Redis list is deduplicated on read.
+        list_key = f"{metrics.KEY_PREFIX}:minute:120:recent_429"
+        fake_redis.lists[list_key] = [REQ_BLOCKED_1, REQ_ALLOWED, REQ_BLOCKED_1]
+        dashboard = await metrics.get_dashboard("minute", now=FIXED_NOW)
+        assert [entry["request_id"] for entry in dashboard["recent_429"]] == [
+            REQ_BLOCKED_1,
+            REQ_ALLOWED,
+        ]
+
+    async def test_metrics_collection_can_be_disabled_by_config(self, fake_redis, monkeypatch):
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_ENABLED", False)
+        assert await metrics.record_outcome(
+            client_id="ip:203.0.113.91",
+            route_bucket="default:compile",
+            outcome="allowed",
+            now=FIXED_NOW,
+        ) is False
+        assert fake_redis.hashes == {}
+        assert fake_redis.zsets == {}
+        disabled = await metrics.get_dashboard("minute", now=FIXED_NOW)
+        assert disabled["status"] == "unavailable"
+        assert disabled["fail_open"] is True
+        assert disabled["degrade_reason"] == "metrics_disabled"
+        assert "log_link_template" not in disabled
+
+    async def test_slow_limiter_redis_fails_open_within_budget(self, fake_redis, monkeypatch):
+        monkeypatch.setattr(rate_limiting.time, "time", lambda: FIXED_NOW)
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS", 10.0)
+        monkeypatch.setattr(
+            rate_limiting.settings, "RATE_LIMIT_REDIS_TIMEOUT_SECONDS", 0.1
+        )
+        fake_redis.eval_delay = 1.5
+        app = FastAPI()
+        app.add_middleware(rate_limiting.RateLimitMiddleware, calls_per_minute=60, calls_per_hour=100)
+        app.add_middleware(RequestContextMiddleware)
+
+        @app.get("/compile")
+        async def compile_endpoint():
+            return {"ok": True}
+
+        started = time.monotonic()
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.get(
+                "/compile",
+                headers={"Authorization": "Bearer raw-secret-token", "X-Request-ID": REQ_ALLOWED},
+            )
+        elapsed = time.monotonic() - started
+        assert response.status_code == 200
+        assert elapsed < 0.6
+        await metrics.flush_pending()
+        dashboard = await metrics.get_dashboard("minute", now=FIXED_NOW)
+        assert dashboard["status"] == "unavailable"
+        assert dashboard["fail_open"] is True
+        assert "limiter_fail_open" in dashboard["degrade_reason"]
+
+    def test_audit_request_context_only_keeps_canonical_uuid(self):
+        from types import SimpleNamespace
+
+        from app.services.admin_audit_service import audit_request_context
+
+        malicious_request = SimpleNamespace(
+            state=SimpleNamespace(request_id="sk-live-secret-203.0.113.9"),
+            client=SimpleNamespace(host="203.0.113.9"),
+        )
+        context = audit_request_context(malicious_request)
+        assert context.request_id is None
+        assert context.ip_address == "203.0.113.9"
+
+        valid_request = SimpleNamespace(
+            state=SimpleNamespace(request_id=REQ_ALLOWED.upper()),
+            client=SimpleNamespace(host="203.0.113.9"),
+        )
+        assert audit_request_context(valid_request).request_id == REQ_ALLOWED
 
     def test_review_request_model_rejects_invalid_and_extra_fields(self):
         valid = RateLimitReviewRequest(
             client_hash="0123456789ab",
             route_bucket="default:compile",
             window="minute",
+            bucket_start="2026-12-30T04:00:00Z",
             decision="false_positive",
             reason="Shared office NAT false positive",
             confirm=True,
         )
         assert valid.confirm is True
         base = valid.model_dump()
+        base["bucket_start"] = "2026-12-30T04:00:00Z"
         for patch in (
             {"confirm": False},
             {"reason": "x"},
             {"reason": "x" * 501},
+            {"reason": "Blocked client 203.0.113.5"},
+            {"reason": "Contact user@example.com"},
+            {"reason": "ip:203.0.113.5 blocked"},
             {"route_bucket": "/raw/path"},
             {"client_hash": "NOT-A-HASH"},
             {"client_hash": "0123456789ab0"},
             {"window": "day"},
+            {"bucket_start": "not-a-timestamp"},
+            {"bucket_start": "2026-12-30T04:00:30Z"},
             {"decision": "approve"},
             {"ip_address": "203.0.113.5"},
             {"user_agent": "Mozilla/5.0"},
@@ -750,8 +1335,12 @@ class TestRateLimitMetricsUnit:
             payload = {**base, **patch}
             with pytest.raises(ValidationError):
                 RateLimitReviewRequest(**payload)
+        missing_bucket = dict(base)
+        missing_bucket.pop("bucket_start")
+        with pytest.raises(ValidationError):
+            RateLimitReviewRequest(**missing_bucket)
 
-    async def test_create_review_validation_and_audit_metadata(self):
+    async def test_create_review_validation_observation_and_audit_metadata(self, fake_redis):
         class FakeDb:
             def __init__(self) -> None:
                 self.added = []
@@ -775,29 +1364,53 @@ class TestRateLimitMetricsUnit:
 
         actor = AdminActor(user_id="admin-1", email="admin@example.com", role="admin")
         db = FakeDb()
+        target_raw = "ip:203.0.113.70"
+        target_hash = _expected_client_hash(target_raw)
+        await metrics.record_outcome(
+            client_id=target_raw,
+            route_bucket="default:compile",
+            outcome="blocked",
+            request_id=REQ_BLOCKED_1,
+            now=FIXED_NOW,
+        )
+        for index in range(4):
+            await metrics.record_outcome(
+                client_id=f"ip:203.0.113.{index + 80}",
+                route_bucket="default:compile",
+                outcome="allowed",
+                now=FIXED_NOW,
+            )
         result = await metrics.create_review(
             db,
-            client_hash="0123456789ab",
+            client_hash=target_hash,
             route_bucket="default:compile",
             window="minute",
+            bucket_start=FIXED_BUCKET_START,
             decision="false_positive",
             reason="  Shared   office NAT false positive  ",
             confirm=True,
             actor=actor,
+            now=FIXED_NOW,
         )
         assert db.committed is True
         assert result["decision"] == "false_positive"
-        assert result["target_id"] == "0123456789ab"
+        assert result["target_id"] == target_hash
         assert result["advisory_only"] is True
         assert result["limiter_mutated"] is False
         assert result["reason"] == "Shared office NAT false positive"
+        assert result["bucket_start"] == metrics._iso(FIXED_NOW)
+        assert result["observed"] is True
+        assert result["observed_client"] is True
+        assert result["observed_route"] is True
         row = db.added[0]
         assert row.action == "rate_limit.review"
         assert row.target_type == "rate_limit_client"
-        assert row.target_id == "0123456789ab"
+        assert row.target_id == target_hash
         assert row.event_metadata["decision"] == "false_positive"
         assert row.event_metadata["route_bucket"] == "default:compile"
         assert row.event_metadata["window"] == "minute"
+        assert row.event_metadata["bucket_start"] == metrics._iso(FIXED_NOW)
+        assert row.event_metadata["observed"] is True
         assert row.event_metadata["advisory_only"] is True
         assert row.event_metadata["limiter_mutated"] is False
         serialized = json.dumps(
@@ -810,27 +1423,56 @@ class TestRateLimitMetricsUnit:
         )
         assert "203.0.113" not in serialized
         assert "Mozilla" not in serialized
+        assert target_raw not in serialized
 
+        # Unknown/unobserved client + route are still recorded, but explicitly
+        # marked observed:false instead of pretending the target was seen.
+        unobserved = await metrics.create_review(
+            db,
+            client_hash="fedcba987654",
+            route_bucket="default:ai",
+            window="minute",
+            bucket_start=FIXED_BUCKET_START,
+            decision="expected",
+            reason="Expected burst from unobserved bucket",
+            confirm=True,
+            actor=actor,
+            now=FIXED_NOW,
+        )
+        assert unobserved["observed"] is False
+        assert unobserved["observed_client"] is False
+        assert unobserved["observed_route"] is False
+        assert db.added[-1].event_metadata["observed"] is False
+        assert db.added[-1].event_metadata["bucket_start"] == metrics._iso(FIXED_NOW)
+
+        existing_count = len(db.added)
         for kwargs in (
             {"confirm": False},
             {"reason": "x"},
+            {"reason": "Shared office NAT for 203.0.113.5"},
+            {"reason": "Shared office NAT for person@example.com"},
             {"route_bucket": "default:/secret"},
             {"client_hash": "ip:203.0.113.5"},
             {"window": "week"},
             {"decision": "approve"},
+            {"bucket_start": None},
+            {"bucket_start": "2026-12-30T04:00:30Z"},
+            {"bucket_start": "2099-01-01T00:00:00Z"},
         ):
             args = {
-                "client_hash": "0123456789ab",
+                "client_hash": target_hash,
                 "route_bucket": "default:compile",
                 "window": "minute",
+                "bucket_start": FIXED_BUCKET_START,
                 "decision": "expected",
                 "reason": "Valid reason text",
                 "confirm": True,
+                "now": FIXED_NOW,
                 **kwargs,
             }
             with pytest.raises(metrics.RateLimitReviewError):
                 await metrics.create_review(db, actor=actor, **args)
-        assert len(db.added) == 1
+        assert len(db.added) == existing_count
 
 
 # ── Database-backed API coverage (CI Postgres) ──────────────────────────────
@@ -900,6 +1542,7 @@ class TestRateLimitAdminApi:
                         "client_hash": "0123456789ab",
                         "route_bucket": "default:compile",
                         "window": "minute",
+                        "bucket_start": _bucket_start_iso("minute"),
                         "decision": "false_positive",
                         "reason": "Not an admin",
                         "confirm": True,
@@ -926,6 +1569,7 @@ class TestRateLimitAdminApi:
                             "client_hash": "0123456789ab",
                             "route_bucket": "default:compile",
                             "window": "minute",
+                            "bucket_start": _bucket_start_iso("minute"),
                             "decision": "false_positive",
                             "reason": "Not an admin",
                             "confirm": True,
@@ -967,14 +1611,14 @@ class TestRateLimitAdminApi:
                 route_bucket="default:compile",
                 outcome="blocked",
                 category="http",
-                request_id="req-api-blocked-1",
+                request_id=REQ_BLOCKED_1,
             )
             await metrics.record_outcome(
                 client_id=target_client_id,
                 route_bucket="byok:validate",
                 outcome="blocked",
                 category="byok",
-                request_id="req-api-byok-blocked",
+                request_id=REQ_BLOCKED_2,
             )
 
             dashboard = await client.get(
@@ -989,17 +1633,19 @@ class TestRateLimitAdminApi:
             assert body["fail_open"] is False
             assert body["totals"]["blocked"] == 2
             assert body["byok"]["observed"]["validate"]["blocked"] == 1
-            assert body["recent_429"][0]["request_id"] == "req-api-byok-blocked"
-            assert body["recent_429"][1]["request_id"] == "req-api-blocked-1"
-            client_hash = hashlib.sha256(target_client_id.encode()).hexdigest()[:12]
+            assert body["recent_429"][0]["request_id"] == REQ_BLOCKED_2
+            assert body["recent_429"][1]["request_id"] == REQ_BLOCKED_1
+            client_hash = _expected_client_hash(target_client_id)
             assert any(
                 row["client_hash"] == client_hash for row in body["top_clients"]
             )
             serialized = dashboard.text
             assert "203.0.113." not in serialized
             assert raw_user_agent not in serialized
-            assert "req-api-blocked-1" in serialized
+            assert REQ_BLOCKED_1 in serialized
+            assert "log_link_template" not in body
 
+            bucket_start = body["bucket_start"]
             before = _limiter_snapshot(fake_redis)
             review = await client.post(
                 "/admin/operations/rate-limits/reviews",
@@ -1007,6 +1653,7 @@ class TestRateLimitAdminApi:
                     "client_hash": client_hash,
                     "route_bucket": "default:compile",
                     "window": "minute",
+                    "bucket_start": bucket_start,
                     "decision": "false_positive",
                     "reason": "Shared office NAT false positive",
                     "confirm": True,
@@ -1023,6 +1670,7 @@ class TestRateLimitAdminApi:
                     "client_hash": client_hash,
                     "route_bucket": "default:compile",
                     "window": "minute",
+                    "bucket_start": bucket_start,
                     "decision": "false_positive",
                     "reason": "Shared office NAT false positive",
                     "confirm": True,
@@ -1034,6 +1682,8 @@ class TestRateLimitAdminApi:
             assert decision["decision"] == "false_positive"
             assert decision["client_hash"] == client_hash
             assert decision["target_type"] == "rate_limit_client"
+            assert decision["bucket_start"] == bucket_start
+            assert decision["observed"] is True
             assert decision["advisory_only"] is True
             assert decision["limiter_mutated"] is False
             # Advisory only: limiter/allowlist state was not mutated.
@@ -1047,15 +1697,20 @@ class TestRateLimitAdminApi:
                     "reason": "Shared office NAT false positive",
                 },
                 {"confirm": True, "reason": "x"},
+                {"confirm": True, "reason": "Blocked 203.0.113.20 again"},
+                {"confirm": True, "reason": "Contact person@example.com"},
                 {"confirm": True, "route_bucket": "/raw/path"},
                 {"confirm": True, "client_hash": "203.0.113.20"},
                 {"confirm": True, "decision": "approve"},
                 {"confirm": True, "window": "day"},
+                {"confirm": True, "bucket_start": "2026-12-30T04:00:30Z"},
+                {"confirm": True, "bucket_start": "2099-01-01T00:00:00Z"},
             ):
                 payload = {
                     "client_hash": client_hash,
                     "route_bucket": "default:compile",
                     "window": "minute",
+                    "bucket_start": bucket_start,
                     "decision": "expected",
                     "reason": "Shared office NAT false positive",
                     "confirm": True,
@@ -1086,6 +1741,8 @@ class TestRateLimitAdminApi:
             assert row.event_metadata["decision"] == "false_positive"
             assert row.event_metadata["route_bucket"] == "default:compile"
             assert row.event_metadata["window"] == "minute"
+            assert row.event_metadata["bucket_start"] == bucket_start
+            assert row.event_metadata["observed"] is True
             assert row.event_metadata["advisory_only"] is True
             assert row.event_metadata["limiter_mutated"] is False
             audit_text = " ".join(
@@ -1120,6 +1777,8 @@ class TestRateLimitAdminApi:
             ]
             assert matching
             assert matching[0]["route_bucket"] == "default:compile"
+            assert matching[0]["bucket_start"] == bucket_start
+            assert matching[0]["observed"] is True
             assert matching[0]["limiter_mutated"] is False
             history_text = json.dumps(history_body)
             assert "203.0.113." not in history_text

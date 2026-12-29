@@ -4,8 +4,6 @@ Request context middleware for correlation IDs and request metrics.
 
 from __future__ import annotations
 
-from uuid import uuid4
-
 from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
@@ -21,6 +19,7 @@ from ..core.observability import (
     set_request_context,
     set_route_path,
 )
+from ..core.request_ids import canonical_uuid, new_request_id
 
 logger = get_logger(__name__)
 
@@ -32,7 +31,10 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         super().__init__(app)
 
     async def dispatch(self, request: Request, call_next):
-        request_id = request.headers.get("X-Request-ID", "").strip() or str(uuid4())
+        # Only a strict canonical UUID client header is honoured. Arbitrary
+        # client-controlled strings (tokens, JWTs, host:port, raw identifiers)
+        # must never be persisted or echoed as the correlation id.
+        request_id = canonical_uuid(request.headers.get("X-Request-ID", "")) or new_request_id()
         request.state.request_id = request_id
         context_tokens = set_request_context(request_id=request_id)
         start = request_timer()
