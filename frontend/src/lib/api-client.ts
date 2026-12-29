@@ -3153,6 +3153,7 @@ export interface AdminAtsCoverageResponse {
     profile_complement_suppression: boolean
     plan_complement_suppression: boolean
     joint_complement_suppression: boolean
+    industry_complement_suppression: boolean
     suppressed_industry_rows: number
     suppressed_profile_rows: number
   }

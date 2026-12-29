@@ -1075,6 +1075,53 @@ class TestAtsCoverageEndpoint:
         assert filtered["reconciliation"]["rows_scanned"] is None
         assert filtered["reconciliation"]["included"] is None
 
+    async def test_industry_filter_complement_suppression_blocks_differencing(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        tech_users = await _seed_analysis_cohort(
+            db_session, count=10, industry="tech_saas", profile="startup", score=80.0
+        )
+        await _seed_keyword_cohort(
+            db_session,
+            user_ids=tech_users,
+            industry="tech_saas",
+            profile="startup",
+            hits=10,
+            total=20,
+        )
+        hidden_users = await _seed_analysis_cohort(
+            db_session, count=1, industry="healthcare", profile="startup", score=37.0
+        )
+        await _seed_keyword_cohort(
+            db_session,
+            user_ids=hidden_users,
+            industry="healthcare",
+            profile="startup",
+            hits=3,
+            total=20,
+        )
+        admin = await _admin_headers(db_session)
+        unfiltered = (await client.get(ENDPOINT, headers=admin)).json()
+        assert unfiltered["suppressed"] is False
+        assert unfiltered["totals"]["analyses"] == 11
+        unfiltered_startup = {
+            row["profile"]: row for row in unfiltered["by_profile"]
+        }["startup"]
+        assert unfiltered_startup["analyses"] == 11
+
+        filtered = (await client.get(f"{ENDPOINT}?industry=tech_saas", headers=admin)).json()
+        assert filtered["suppressed"] is True
+        assert filtered["suppression"]["filter_complement_suppression"] is True
+        assert filtered["suppression"]["industry_complement_suppression"] is True
+        assert filtered["totals"]["analyses"] is None
+        startup = {row["profile"]: row for row in filtered["by_profile"]}["startup"]
+        assert startup["suppressed"] is True
+        assert startup["analyses"] is None
+        assert startup["keyword_hits"] is None
+        assert "complement_cohort_below_minimum" in startup["suppression_reasons"]
+        assert filtered["reconciliation"]["rows_scanned"] is None
+        assert filtered["reconciliation"]["included"] is None
+
     async def test_keyword_event_truncation_keeps_newest_events(
         self, client: AsyncClient, db_session: AsyncSession, monkeypatch
     ):

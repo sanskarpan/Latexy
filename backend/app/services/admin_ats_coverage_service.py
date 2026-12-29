@@ -622,6 +622,8 @@ class AdminAtsCoverageService:
         plan_comp_analysis_profile: dict[str, _AnalysisGroup] = defaultdict(_AnalysisGroup)
         joint_comp_analysis_total = _AnalysisGroup()
         joint_comp_analysis_industry: dict[str, _AnalysisGroup] = defaultdict(_AnalysisGroup)
+        industry_comp_analysis_total = _AnalysisGroup()
+        industry_comp_analysis_profile: dict[str, _AnalysisGroup] = defaultdict(_AnalysisGroup)
 
         rows_scanned = 0
         excluded_filtered = 0
@@ -669,6 +671,18 @@ class AdminAtsCoverageService:
                     if score is not None:
                         joint_comp_analysis_total.add(score=score, user_id=user_id)
                         joint_comp_analysis_industry[industry_key].add(
+                            score=score, user_id=user_id
+                        )
+                if (
+                    industries
+                    and passes_profile
+                    and passes_plan
+                    and not passes_industry
+                ):
+                    score = normalize_score(row.ats_score)
+                    if score is not None:
+                        industry_comp_analysis_total.add(score=score, user_id=user_id)
+                        industry_comp_analysis_profile[profile_key].add(
                             score=score, user_id=user_id
                         )
                 continue
@@ -720,6 +734,8 @@ class AdminAtsCoverageService:
         plan_comp_keyword_profile: dict[str, _KeywordGroup] = defaultdict(_KeywordGroup)
         joint_comp_keyword_total = _KeywordGroup()
         joint_comp_keyword_industry: dict[str, _KeywordGroup] = defaultdict(_KeywordGroup)
+        industry_comp_keyword_total = _KeywordGroup()
+        industry_comp_keyword_profile: dict[str, _KeywordGroup] = defaultdict(_KeywordGroup)
 
         keyword_events_scanned = len(event_rows)
         keyword_events_included = 0
@@ -848,6 +864,30 @@ class AdminAtsCoverageService:
                         has_jd=has_jd,
                         source=source,
                     )
+                if (
+                    industries
+                    and passes_profile
+                    and passes_plan
+                    and not passes_industry
+                ):
+                    _add_keyword(
+                        industry_comp_keyword_total,
+                        user_id=user_id,
+                        hits=hits,
+                        misses=misses,
+                        total=total,
+                        has_jd=has_jd,
+                        source=source,
+                    )
+                    _add_keyword(
+                        industry_comp_keyword_profile[profile_key],
+                        user_id=user_id,
+                        hits=hits,
+                        misses=misses,
+                        total=total,
+                        has_jd=has_jd,
+                        source=source,
+                    )
                 continue
 
             keyword_events_included += 1
@@ -954,6 +994,25 @@ class AdminAtsCoverageService:
             total_joint_complement_leak = False
             joint_complement_industry_keys = set()
 
+        if industries:
+            total_industry_complement_leak = _cohort_below_minimum(
+                industry_comp_analysis_total, industry_comp_keyword_total
+            )
+            industry_complement_profile_keys = {
+                key
+                for key in profile_keys
+                if _cohort_below_minimum(
+                    industry_comp_analysis_profile.get(key),
+                    industry_comp_keyword_profile.get(key),
+                )
+            }
+        else:
+            total_industry_complement_leak = False
+            industry_complement_profile_keys = set()
+        industry_complement_suppression = (
+            total_industry_complement_leak or bool(industry_complement_profile_keys)
+        )
+
         profile_complement_suppression = total_profile_complement_leak or bool(
             profile_complement_industry_keys
         )
@@ -967,6 +1026,7 @@ class AdminAtsCoverageService:
             profile_complement_suppression
             or plan_complement_suppression
             or joint_complement_suppression
+            or industry_complement_suppression
         )
 
         by_industry = [
@@ -1017,7 +1077,7 @@ class AdminAtsCoverageService:
             if row["industry"] in complement_industry_keys:
                 _suppress_by_complement(row)
         for row in by_profile:
-            if row["profile"] in plan_complement_profile_keys:
+            if industry_complement_suppression or row["profile"] in plan_complement_profile_keys:
                 _suppress_by_complement(row)
 
         suppressed_industry_rows = sum(1 for row in by_industry if row["suppressed"])
@@ -1110,9 +1170,10 @@ class AdminAtsCoverageService:
                     "Hide numeric metrics for rows with fewer than 5 distinct users or fewer "
                     "than 5 keyword sample runs; withhold totals when any breakdown cohort is "
                     "suppressed, the filtered selection has fewer than 5 distinct users, or a "
-                    "profile/plan filter's excluded complement within a cell has fewer than 5 "
-                    "distinct users. Comparative differencing across different date windows is "
-                    "an accepted residual risk."
+                    "industry/profile/plan filter's excluded complement within a cell has fewer "
+                    "than 5 distinct users. Comparative differencing across different date windows "
+                    "or between overlapping multi-value filter sets (for example plan=pro,basic "
+                    "minus plan=pro) is an accepted residual risk."
                 ),
                 "filtered_suppressed": filtered_suppressed,
                 "complementary_suppression": complementary_suppression,
@@ -1120,6 +1181,7 @@ class AdminAtsCoverageService:
                 "profile_complement_suppression": profile_complement_suppression,
                 "plan_complement_suppression": plan_complement_suppression,
                 "joint_complement_suppression": joint_complement_suppression,
+                "industry_complement_suppression": industry_complement_suppression,
                 "suppressed_industry_rows": suppressed_industry_rows,
                 "suppressed_profile_rows": suppressed_profile_rows,
             },
@@ -1187,7 +1249,8 @@ class AdminAtsCoverageService:
                     "source",
                 ],
                 "accepted_residual_risks": [
-                    "period-window comparative differencing (subtracting one date window's aggregate from another) is accepted residual risk"
+                    "period-window comparative differencing (subtracting one date window's aggregate from another) is accepted residual risk",
+                    "comparative differencing between overlapping multi-value filter sets is an accepted residual risk"
                 ],
             },
             "notes": [
