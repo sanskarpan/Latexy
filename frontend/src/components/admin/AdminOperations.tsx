@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import AdminOperationsHealth from '@/components/admin/AdminOperationsHealth'
+import AdminProviderStatus from '@/components/admin/AdminProviderStatus'
 import {
   apiClient,
   type AdminAlert,
@@ -706,6 +707,7 @@ export default function AdminOperations() {
       <AdminStuckJobs refreshKey={refreshKey} />
       <QueueStrip refreshKey={refreshKey} />
       <AdminDeadLetters refreshKey={refreshKey} />
+      <AdminProviderStatus refreshKey={refreshKey} />
       <AdminOperationsHealth refreshKey={refreshKey} />
     </div>
   )
