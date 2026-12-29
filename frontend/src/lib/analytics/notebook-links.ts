@@ -83,27 +83,27 @@ export const NOTEBOOK_CATALOG: ReadonlyArray<NotebookDescriptor> = [
         title: 'Compile failure investigation',
         shortLabel: 'Compile failure',
         description:
-            'Compilation failures grouped by status, sanitized route, and error_type taxonomy, linking the failed compile event to saved insight tables. LaTeX source and document text are never queried.',
-        events: ['compilation_tracked', 'backend_compile', '$exception'],
-        dimensions: ['route', 'status', 'error_type', '$release_id'],
+            'Compilation failures grouped by browser-reported status and sanitized route. backend_compile mirrors compile status but has no route and may reflect the first-emitted status rather than the terminal outcome; use compilation_tracked for terminal status and route. LaTeX source and document text are never queried.',
+        events: ['compilation_tracked', 'backend_compile'],
+        dimensions: ['route', 'status', '$release_id'],
         references: [
             { kind: 'saved_insight', label: 'Compile health' },
-            { kind: 'saved_insight', label: 'Quality triage' },
+            { kind: 'saved_insight', label: 'Product event trends' },
             {
                 kind: 'saved_query',
-                label: 'Compile failures by status, sanitized route, and error_type',
+                label: 'Compile failures by sanitized route and status on compilation_tracked',
             },
         ],
         notebookEnvVar: 'NEXT_PUBLIC_POSTHOG_NOTEBOOK_COMPILE_FAILURE_ID',
         refreshExpectation:
-            'Review monthly and after compile error taxonomy or release tagging changes.',
+            'Review monthly and after compile lifecycle statuses or release tagging changes.',
     },
     {
         id: 'checkout_failure',
         title: 'Checkout failure investigation',
         shortLabel: 'Checkout failure',
         description:
-            'Checkout and preflight failures grouped by plan_key, billing_period, failure_code, and provider. Aggregate only; payment credentials, card data, and customer emails are never queried.',
+            'Checkout failures grouped by plan_key, billing_period, failure_code, and provider. failure_code and provider come from the backend_checkout_failed event; the browser checkout_failed event carries plan_key and billing_period only. Aggregate only; payment credentials, card data, and customer emails are never queried.',
         events: [
             'checkout_started',
             'checkout_failed',
@@ -111,12 +111,12 @@ export const NOTEBOOK_CATALOG: ReadonlyArray<NotebookDescriptor> = [
             'backend_checkout_failed',
             'backend_payment_succeeded',
         ],
-        dimensions: ['plan_key', 'billing_period', 'failure_code', 'provider', 'status'],
+        dimensions: ['plan_key', 'billing_period', 'failure_code', 'provider'],
         references: [
             { kind: 'saved_insight', label: 'Billing funnel' },
             {
                 kind: 'saved_query',
-                label: 'Checkout and preflight failures by plan_key and failure_code',
+                label: 'Checkout failures on backend_checkout_failed by plan_key and failure_code',
             },
         ],
         notebookEnvVar: 'NEXT_PUBLIC_POSTHOG_NOTEBOOK_CHECKOUT_FAILURE_ID',
@@ -128,15 +128,15 @@ export const NOTEBOOK_CATALOG: ReadonlyArray<NotebookDescriptor> = [
         title: 'AI cost spike investigation',
         shortLabel: 'AI cost spike',
         description:
-            'Daily AI usage and cost drivers grouped by provider, model, feature, and plan. Uses aggregate optimization counts and token totals; prompts, résumé content, and person histories are never queried.',
+            'AI usage drivers grouped by caller-reported provider and model on optimization events plus feature usage from backend_feature_usage. Token counts and dollar cost are not emitted to PostHog (token-named properties are dropped by the privacy sanitizers); use first-party admin usage data or the optimizations database table for cost reconciliation. Browser call sites currently send provider openai and often model gpt-4o-mini, so treat provider and model as routing hints. Prompts, document content, and person histories are never queried.',
         events: ['optimization_tracked', 'backend_optimize', 'backend_feature_usage'],
-        dimensions: ['provider', 'model', 'feature', 'plan', '$release_id'],
+        dimensions: ['provider', 'model', 'feature', '$release_id'],
         references: [
             { kind: 'saved_insight', label: 'AI adoption and cost' },
             { kind: 'saved_insight', label: 'Product event trends' },
             {
                 kind: 'saved_query',
-                label: 'Daily optimization tokens_used by provider and model',
+                label: 'Daily optimization_tracked and backend_optimize counts by provider and model, with backend_feature_usage by feature',
             },
         ],
         notebookEnvVar: 'NEXT_PUBLIC_POSTHOG_NOTEBOOK_AI_COST_SPIKE_ID',
@@ -379,15 +379,56 @@ export function notebookCatalogState(input: {
         }
     }
 
+    if (linkedCount === 0 && invalidCount === 0) {
+        return {
+            status: 'incomplete',
+            configured: false,
+            projectConfigured: true,
+            label: 'PostHog notebooks need configuration',
+            detail: 'No investigation notebook short ids are configured for this project. Open the project notebooks home to create the notebooks, then set each notebook short id in deployment config.',
+            fallbackLabel: 'Project notebooks home available',
+            notebooksUrl,
+            linkedCount,
+            missingCount,
+            invalidCount,
+            totalCount,
+        }
+    }
+
+    const detailParts: string[] = []
+    if (linkedCount === 0) {
+        if (missingCount === 0) {
+            detailParts.push(
+                `All ${totalCount} investigation notebook short ids are invalid and were ignored.`
+            )
+        } else {
+            detailParts.push(
+                `${invalidCount} of ${totalCount} investigation notebook short ids are invalid and were ignored; ${missingCount} are not configured.`
+            )
+        }
+    } else {
+        detailParts.push(`${linkedCount} of ${totalCount} investigation notebooks are linked.`)
+        if (invalidCount > 0) {
+            detailParts.push(
+                `${invalidCount} ${invalidCount === 1 ? 'id is' : 'ids are'} invalid and ignored.`
+            )
+        }
+        if (missingCount > 0) {
+            detailParts.push(
+                `${missingCount} ${missingCount === 1 ? 'short id is' : 'short ids are'} not configured.`
+            )
+        }
+    }
+    detailParts.push(
+        'Open the project notebooks home to create or locate the notebooks, then set valid notebook short ids in deployment config.'
+    )
+
     return {
         status: 'incomplete',
         configured: false,
         projectConfigured: true,
         label: 'PostHog notebooks need configuration',
-        detail:
-            linkedCount === 0
-                ? 'No investigation notebook short ids are configured for this project. Open the project notebooks home to create the notebooks, then set each notebook short id in deployment config.'
-                : `${linkedCount} of ${totalCount} investigation notebooks are linked. Open the project notebooks home to create or locate the remaining notebooks, then set their notebook short ids in deployment config.`,
+        detail: detailParts.join(' '),
         fallbackLabel: 'Project notebooks home available',
         notebooksUrl,
         linkedCount,
@@ -406,7 +447,7 @@ export const POSTHOG_NOTEBOOK_GUARDRAILS = {
     noPersonalApiKey:
         'No PostHog personal API key is read, embedded, or exposed. Configuration uses only the public project id, UI host, and notebook short ids.',
     ownership:
-        'Owned by the analytics/admin surface owner (the maintainer of AdminAnalytics and docs/POSTHOG.md); review queries and narrative cells monthly and whenever event taxonomy, billing providers, or model routing changes.',
+        'Owned by the analytics/admin surface owner (the maintainer of AdminAnalytics and docs/POSTHOG.md). Review each notebook on the cadence listed on its card: monthly for Signup drop, Compile failure, and Checkout failure; weekly for AI cost spike; and whenever event taxonomy, billing providers, or model routing changes.',
     refresh:
         'Notebook cells run live against PostHog when opened. Narrative cells and saved query references are reviewed on the cadence documented in docs/POSTHOG.md.',
 } as const

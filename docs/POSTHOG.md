@@ -68,6 +68,14 @@ the CI guard in the same pull request.
 | `NEXT_PUBLIC_POSTHOG_NOTEBOOK_AI_COST_SPIKE_ID` | Optional short id for the **AI cost spike investigation** notebook. |
 | `NEXT_PUBLIC_APP_RELEASE` | Deployed git SHA or semver tag. Bounded to 64 safe characters and sent as `release` / `$release_id`; leave blank when unattested rather than inventing a version. |
 
+All `NEXT_PUBLIC_POSTHOG_*` variables are build-time values. Vercel reads them
+from project environment variables; Docker/self-host builds accept them as build
+args in `frontend/Dockerfile.prod`, passed by `docker-compose.prod.yml` from
+`.env.production`, and by `.github/workflows/release.yml` from repository
+`vars.*` (Settings → Variables). `frontend/.env.example`,
+`frontend/.env.production.example`, and `.env.production.example` list the same
+names so Vercel, release, and compose builds stay in sync.
+
 Leave the key blank to disable analytics without changing code. If the release
 is not configured, quality links omit the release filter and label it as
 missing instead of pretending every event belongs to an unknown release.
@@ -90,10 +98,10 @@ The secret is attached through `_base_secrets` in `backend/modal_app.py`.
 | --- | --- | --- |
 | `$pageview` | `path`, sanitized `$current_url`, sanitized `$referrer` | `AnalyticsProvider` on route change |
 | `$autocapture` | sanitized URL/route only; clicked element text and DOM chains are stripped | PostHog autocapture (`autocapture: true`) |
-| `compilation_tracked` | `status`, `duration_ms` | `apiClient.trackCompilation` |
-| `optimization_tracked` | `provider`, `model`, `tokens_used` | `apiClient.trackOptimization` |
-| `feature_used` | `feature` | `apiClient.trackFeatureUsage` |
-| `checkout_started` / `checkout_failed` | `plan_key`, `billing_period`, `has_coupon` | `apiClient.createSubscription` |
+| `compilation_tracked` | `status`, `duration_ms`, `surface` (`compilation`), plus derived `route` and `$release_id` | `apiClient.trackCompilation` |
+| `optimization_tracked` | `provider`, `model`, `surface` (`optimization`), plus derived `route` and `$release_id`; `tokens_used` is dropped by the privacy sanitizer and is not emitted | `apiClient.trackOptimization` |
+| `feature_used` | `feature`, `surface` (`product`) | `apiClient.trackFeatureUsage` |
+| `checkout_started` / `checkout_failed` | `plan_key`, `billing_period`, `surface`; `checkout_started` also has `has_coupon` (no `failure_code`, `provider`, or `status`) | `apiClient.createSubscription` |
 | `subscription_cancel_requested` | none | `apiClient.cancelSubscription` |
 | `export_completed` / `export_failed` | `format`, `guided_builder` | `apiClient.exportResume` |
 | `cover_letter_generated` | none | `apiClient.generateCoverLetter` |
@@ -133,13 +141,23 @@ Career generations use the same names as their first-party actions:
 `backend_career_analysis_generated`. Signup, public share views, checkout start,
 tenant upgrade intent and ATS scores are mirrored from their owning services.
 
+Properties on the mirrored events used by the investigation notebooks:
+
+| Event | Properties actually forwarded |
+| --- | --- |
+| `backend_signup` | `provider`, `surface` (`auth`), `event_type`, `source` |
+| `backend_resume_created` | `resource_type`, `document_type`, `event_type`, `source` |
+| `backend_compile` | `status`, `compilation_time`, `template_id`, `plan`, `event_type`, `source` (no `route`); queued jobs emit at admission (`processing`) and later terminal updates only update the first-party row, so `status` may reflect the first-emitted status rather than the terminal outcome |
+| `backend_optimize` | `provider`, `model`, `event_type`, `source` (no `plan`, `feature`, or `tokens_used`; token-named keys are dropped by the sanitizer) |
+| `backend_feature_usage` | `feature`, `event_type`, `source` |
+
 Explicit lifecycle events:
 
 | Event | Properties |
 | --- | --- |
 | `backend_job_submitted` | `job_type`, `plan_key`, `cached` |
 | `backend_checkout_created` | `plan_key`, `billing_period`, `provider` |
-| `backend_checkout_failed` | `plan_key`, `billing_period`, `failure_code` |
+| `backend_checkout_failed` | `plan_key`, `billing_period`, `failure_code`, `provider` |
 | `backend_payment_succeeded` | `plan_key`, `amount`, `currency`, `provider` |
 | `backend_subscription_status_changed` | `plan_key`, `status`, `provider` |
 | `backend_refund_status_changed` | `status`, `amount`, `currency`, `provider` |
@@ -190,8 +208,12 @@ the admin Analytics tab when their short ids are configured.
    `optimization_tracked`, and `checkout_started`, grouped by sanitized `route`.
 3. **Compile health**: `compilation_tracked` broken down by `status`; alert on
    failure rate over 10% for 30 minutes.
-4. **AI adoption and cost**: `optimization_tracked` by `model`; sum
-   `tokens_used`; compare against plan.
+4. **AI adoption and cost**: `optimization_tracked` and `backend_optimize`
+   counts by `provider` and `model`, plus `backend_feature_usage` by `feature`.
+   Treat `provider`/`model` as caller-reported routing hints (the browser call
+   sites currently send `openai` and often `gpt-4o-mini`). Token counts and
+   dollar cost are not sent to PostHog because both sanitizers drop token-named
+   properties; reconcile cost with first-party admin usage data instead.
 5. **Billing funnel**: `checkout_started` → `backend_payment_succeeded` →
    `backend_subscription_status_changed`.
 6. **Weekly retention** (saved insight): weekly retained users after first
@@ -290,9 +312,30 @@ It provides four reusable starting points for the most common investigations:
 | Notebook | Env var short id | Saved insight / query references | Allowed aggregate dimensions |
 | --- | --- | --- | --- |
 | Signup drop investigation | `NEXT_PUBLIC_POSTHOG_NOTEBOOK_SIGNUP_DROP_ID` | Activation funnel, Navigation paths, signup pageviews → `backend_signup` conversion query | sanitized `route`, `$release_id` |
-| Compile failure investigation | `NEXT_PUBLIC_POSTHOG_NOTEBOOK_COMPILE_FAILURE_ID` | Compile health, Quality triage, failures by status/route/`error_type` query | `route`, `status`, `error_type`, `$release_id` |
-| Checkout failure investigation | `NEXT_PUBLIC_POSTHOG_NOTEBOOK_CHECKOUT_FAILURE_ID` | Billing funnel, checkout and preflight failures by `plan_key`/`failure_code` query | `plan_key`, `billing_period`, `failure_code`, `provider`, `status` |
-| AI cost spike investigation | `NEXT_PUBLIC_POSTHOG_NOTEBOOK_AI_COST_SPIKE_ID` | AI adoption and cost, Product event trends, daily `optimization_tracked` `tokens_used` by provider/model query | `provider`, `model`, `feature`, `plan`, `$release_id` |
+| Compile failure investigation | `NEXT_PUBLIC_POSTHOG_NOTEBOOK_COMPILE_FAILURE_ID` | Compile health, Product event trends, `compilation_tracked` failures by sanitized `route` and `status` query | `route`, `status`, `$release_id` |
+| Checkout failure investigation | `NEXT_PUBLIC_POSTHOG_NOTEBOOK_CHECKOUT_FAILURE_ID` | Billing funnel, `backend_checkout_failed` failures by `plan_key`/`failure_code` query | `plan_key`, `billing_period`, `failure_code`, `provider` |
+| AI cost spike investigation | `NEXT_PUBLIC_POSTHOG_NOTEBOOK_AI_COST_SPIKE_ID` | AI adoption and cost, Product event trends, daily `optimization_tracked`/`backend_optimize` counts by provider and model plus `backend_feature_usage` by feature query | `provider`, `model`, `feature`, `$release_id` |
+
+**Field caveats for notebook queries.**
+
+- The compile notebook uses `compilation_tracked` for terminal `status` and
+  sanitized `route`, with `backend_compile` as a secondary status/plan signal.
+  `backend_compile` carries no `route` or `error_type`, and because queued jobs
+  emit it at admission while terminal updates only modify the first-party row,
+  its `status` may not be terminal. Browser `$exception` events carry
+  `error_type` but are blocked on `/workspace*` and `/try` document surfaces, so
+  the compile notebook does not rely on them.
+- The checkout failure query is based on `backend_checkout_failed`, which
+  carries `failure_code` and `provider`. The browser `checkout_failed` event
+  carries only `plan_key`, `billing_period`, and `surface`; neither event has a
+  `status` property.
+- The AI cost notebook does not query `tokens_used`, `plan`, or any cost field:
+  both PostHog sanitizers drop keys containing `token`, `plan` is not attached
+  to optimization or feature-usage events, and browser call sites currently
+  report `provider: openai` with `model` often fixed to `gpt-4o-mini`. Use
+  `backend_feature_usage` (and `feature_used`) for feature adoption and
+  first-party admin usage data / the `optimizations.tokens_used` database field
+  for token/cost reconciliation.
 
 **How to create and configure a notebook.** In the PostHog project (`756020`)
 open **Notebooks → New notebook**, add the saved insight or SQL/trend query
@@ -300,7 +343,9 @@ cells listed above (saved queries/insights must already exist in the project),
 and keep any narrative text free of individual user data. Copy the notebook
 short id from the notebook URL
 (`https://us.posthog.com/project/756020/notebooks/<SHORT_ID>`) and set the
-matching `NEXT_PUBLIC_POSTHOG_NOTEBOOK_*_ID` variable for the frontend build.
+matching `NEXT_PUBLIC_POSTHOG_NOTEBOOK_*_ID` variable for the frontend build
+(Vercel environment variable, Docker compose `.env.production` build arg, or
+GitHub Actions repository variable — see the environment section above).
 The admin link is then
 `{NEXT_PUBLIC_POSTHOG_UI_HOST}/project/{NEXT_PUBLIC_POSTHOG_PROJECT_ID}/notebooks/{SHORT_ID}`.
 Short ids are validated against a bounded allowlist (letters, digits, hyphen,
@@ -310,15 +355,16 @@ characters are rejected rather than linked or echoed.
 **Missing configuration is explicit.** If `NEXT_PUBLIC_POSTHOG_PROJECT_ID` is
 missing or invalid, the panel labels the notebooks unavailable and generates no
 links. If the project is configured but a notebook short id is blank or
-invalid, that card shows **Notebook link unavailable** with the missing env var
-name, and the panel still links to the configured project notebooks home
+invalid, that card shows **Notebook link unavailable** with the env var name,
+the panel summary distinguishes missing from invalid ids, and the panel still
+links to the configured project notebooks home
 (`/project/{PROJECT_ID}/notebooks`) so an admin can create or locate the
-notebook. No link is fabricated from a missing id.
+notebook. No link is fabricated from a missing or invalid id.
 
-**Ownership and refresh expectations.** The notebook catalog and admin panel
-are owned by the analytics/admin surface owner (the maintainer of
-`AdminAnalytics` and this document). Notebook cells execute live in PostHog
-when opened, so counts are never mirrored into Latexy. Review each notebook
+**Ownership and refresh expectations.** Owner: the analytics/admin surface
+owner (the maintainer of `AdminAnalytics` and this document). Notebook cells
+execute live in PostHog when opened, so counts are never mirrored into Latexy.
+Review each notebook
 narrative and its saved query/insight references on the cadence listed in the
 catalog: monthly for signup, compile, and checkout investigations; weekly for
 the AI cost spike investigation. Also review immediately whenever the event
