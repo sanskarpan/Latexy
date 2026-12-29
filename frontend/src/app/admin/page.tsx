@@ -1018,6 +1018,7 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
   const canAdmin = role === 'admin'
   const tabs = canAdmin ? ADMIN_TABS : SUPPORT_TABS
   const [tab, setTab] = useState<TabId>(canAdmin ? 'matrix' : 'customers')
+  const [queueLoaded, setQueueLoaded] = useState(false)
   const [analyticsDays, setAnalyticsDays] = useState<number>(30)
   const [appliedView, setAppliedView] = useState<{
     id: string
@@ -1202,7 +1203,22 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
                   <h2 className="mt-1 text-xl font-semibold text-fg">Job Queue</h2>
                 </div>
                 <div id="admin-job-queue" className="rounded-[var(--radius-lg)] border border-line bg-surface p-5">
-                  <JobQueue maxJobs={50} showFilters showSearch />
+                  {queueLoaded ? (
+                    <JobQueue maxJobs={50} showFilters showSearch />
+                  ) : (
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <p className="text-sm text-fg-2">
+                        Loading the job queue queries <code>/jobs/health</code> and the queue endpoints. Load it on demand to keep this tab fast.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setQueueLoaded(true)}
+                        className="shrink-0 rounded-md border border-line px-4 py-2 text-sm font-medium text-fg hover:bg-surface-2"
+                      >
+                        Load job queue
+                      </button>
+                    </div>
+                  )}
                 </div>
               </section>
             )}
