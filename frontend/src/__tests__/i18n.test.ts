@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 import {
+  UI_LOCALE_LABELS,
   UI_LOCALES,
   UI_MESSAGES,
+  UNKNOWN_UI_MESSAGE,
   currentUiLocale,
   formatUiMessage,
   formatUiPlural,
@@ -89,6 +92,25 @@ describe('B55 UI localisation contract', () => {
   it('does not make UI locale the document translation locale', () => {
     expect(formatUiMessage('hi', 'locale.documentLanguageHint')).toMatch(/इंटरफ़ेस|रिज़्यूमे/)
     expect(UI_MESSAGES.en['workspace.documentLanguage']).toBe('Document language')
+  })
+
+  it('preserves native UTF-8 locale labels and an uncorrupted unknown-key placeholder', () => {
+    expect(UI_LOCALE_LABELS).toEqual({
+      en: 'English',
+      hi: 'हिन्दी',
+      mr: 'मराठी',
+      te: 'తెలుగు',
+      pa: 'ਪੰਜਾਬੀ',
+      bn: 'বাংলা',
+    })
+    for (const label of Object.values(UI_LOCALE_LABELS)) {
+      expect(label).not.toContain('?')
+      expect(label).not.toContain('\uFFFD')
+    }
+    expect(UNKNOWN_UI_MESSAGE).toBe('…')
+    const source = readFileSync(new URL('../lib/i18n.ts', import.meta.url), 'utf8')
+    expect(source).not.toContain('???')
+    expect(source).not.toContain("UNKNOWN_UI_MESSAGE = '?'")
   })
 })
 

@@ -28,8 +28,8 @@ function Count({
   return <>{formatNumber(value)}</>
 }
 
-function formatRate(value: number | null | undefined): string {
-  return value == null || !Number.isFinite(value) ? '—' : `${value.toFixed(1)}%`
+function formatSwitchesPer100(value: number | null | undefined): string {
+  return value == null || !Number.isFinite(value) ? '—' : value.toFixed(1)
 }
 
 function Metric({
@@ -68,7 +68,7 @@ function LocaleTable({ rows }: { rows: AdminLocalizationLocaleRow[] }) {
             <th scope="col" className="px-3 py-2 text-right font-semibold">Page views</th>
             <th scope="col" className="px-3 py-2 text-right font-semibold">Feature events</th>
             <th scope="col" className="px-3 py-2 text-right font-semibold">Switches</th>
-            <th scope="col" className="px-3 py-2 text-right font-semibold">Switch rate</th>
+            <th scope="col" className="px-3 py-2 text-right font-semibold">Switches / 100 users</th>
             <th scope="col" className="px-3 py-2 text-right font-semibold">Missing keys</th>
             <th scope="col" className="px-3 py-2 text-right font-semibold">English fallbacks</th>
           </tr>
@@ -110,16 +110,16 @@ function LocaleTable({ rows }: { rows: AdminLocalizationLocaleRow[] }) {
                 />
               </td>
               <td className="px-3 py-1.5 text-right font-semibold text-fg">
-                {row.locale_switch_rate == null ? (
+                {row.switches_per_100_active_users == null ? (
                   <Hidden
                     label={
-                      row.suppressed_cells.includes('locale_switch_rate')
+                      row.suppressed_cells.includes('switches_per_100_active_users')
                         ? 'hidden (<5)'
                         : 'no activity'
                     }
                   />
                 ) : (
-                  formatRate(row.locale_switch_rate)
+                  formatSwitchesPer100(row.switches_per_100_active_users)
                 )}
               </td>
               <td className="px-3 py-1.5 text-right text-fg-2">
@@ -275,11 +275,12 @@ export default function AdminLocalization({ days }: { days: number }) {
           </div>
 
           <div>
-            <h4 className="text-xs font-semibold text-fg">Locale switch rate by target locale</h4>
+            <h4 className="text-xs font-semibold text-fg">Switches per 100 active users by target locale</h4>
             <p className="mt-1 text-[10px] leading-relaxed text-fg-3">
-              Switch events targeting a locale divided by active users in that
-              locale. Rates are withheld when the denominator or switch cohort is
-              below {data.minimum_cohort_size}.
+              Switch events targeting a locale per 100 active users in that
+              locale, not a percentage of users: values above 100 mean visitors
+              switched more than once on average. Withheld when the denominator or
+              switch event count is below {data.minimum_cohort_size}.
             </p>
             <div className="mt-3 overflow-x-auto rounded-md border border-line">
               <table className="w-full min-w-[520px] border-collapse text-xs">
@@ -288,7 +289,7 @@ export default function AdminLocalization({ days }: { days: number }) {
                     <th scope="col" className="px-3 py-2 text-left font-semibold">Target locale</th>
                     <th scope="col" className="px-3 py-2 text-right font-semibold">Active users</th>
                     <th scope="col" className="px-3 py-2 text-right font-semibold">Switches</th>
-                    <th scope="col" className="px-3 py-2 text-right font-semibold">Switch rate</th>
+                    <th scope="col" className="px-3 py-2 text-right font-semibold">Switches / 100 users</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -311,16 +312,16 @@ export default function AdminLocalization({ days }: { days: number }) {
                         />
                       </td>
                       <td className="px-3 py-1.5 text-right font-semibold text-fg">
-                        {row.locale_switch_rate == null ? (
+                        {row.switches_per_100_active_users == null ? (
                           <Hidden
                             label={
-                              row.suppressed_cells.includes('locale_switch_rate')
+                              row.suppressed_cells.includes('switches_per_100_active_users')
                                 ? 'suppressed (<5)'
                                 : 'no activity'
                             }
                           />
                         ) : (
-                          formatRate(row.locale_switch_rate)
+                          formatSwitchesPer100(row.switches_per_100_active_users)
                         )}
                       </td>
                     </tr>

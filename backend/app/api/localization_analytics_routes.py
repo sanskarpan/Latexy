@@ -3,10 +3,13 @@
 The capture route is intentionally unauthenticated so anonymous visitors on
 public pages can report a UI language switch or a missing translation, but it
 requires a current first-party analytics grant for the opaque browser id in the
-payload. The request model forbids unknown fields, and the service validates
-every field against closed enums/allowlists, so a client cannot smuggle
-translated text, interpolation values, a name, an email, document text, IP
-address, user agent, or free-form metadata into the stored JSONB.
+payload. Authentication is optional: when a signed-in session is present it is
+resolved only to derive the internal/test event flag from
+``users.is_test_account`` and is never stored on the localization row. The
+request model forbids unknown fields, and the service validates every field
+against closed enums/allowlists, so a client cannot smuggle translated text,
+interpolation values, a name, an email, document text, IP address, user agent,
+or free-form metadata into the stored JSONB.
 
 The admin route is read-only, aggregate-only, and admin-only. It returns no
 account id, anonymous id, event id, translated text, IP address, user agent, or
@@ -23,7 +26,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database.connection import get_db
-from ..middleware.auth_middleware import require_admin_actor
+from ..middleware.auth_middleware import (
+    get_current_user_optional,
+    require_admin_actor,
+)
 from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..services.admin_audit_service import AdminActor
 from ..services.localization_analytics_service import (
@@ -71,6 +77,7 @@ class LocalizationEventRequest(BaseModel):
 async def ingest_localization_event(
     payload: LocalizationEventRequest,
     db: AsyncSession = Depends(get_db),
+    user_id: str | None = Depends(get_current_user_optional),
 ) -> dict[str, Any]:
     """Record one privacy-safe localization usage or error event."""
 
@@ -84,6 +91,7 @@ async def ingest_localization_event(
             from_locale=payload.from_locale,
             event_id=payload.event_id,
             anonymous_id=payload.anonymous_id,
+            user_id=user_id,
         )
     except ConsentRequiredError as exc:
         raise HTTPException(

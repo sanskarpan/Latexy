@@ -141,6 +141,7 @@ class LocalizationSeed:
         is_test_event: bool = False,
         ip_address: str | None = None,
         user_agent: str | None = None,
+        identityless: bool = False,
     ) -> None:
         metadata: dict[str, object] = {}
         if locale is not None:
@@ -148,7 +149,11 @@ class LocalizationSeed:
         if metadata_extra:
             metadata.update(metadata_extra)
         fingerprint = device_fingerprint
-        if user_id is None and fingerprint is None:
+        if identityless:
+            user_id = None
+            fingerprint = None
+            metadata["test_marker"] = _id("test-localization-row")
+        elif user_id is None and fingerprint is None:
             fingerprint = _id("test-localization-device")
         row = UsageAnalytics(
             user_id=user_id,
@@ -235,6 +240,7 @@ class LocalizationSeed:
             text(
                 "DELETE FROM usage_analytics "
                 "WHERE event_metadata->>'event_id' LIKE 'test-localization-%' "
+                "OR event_metadata->>'test_marker' LIKE 'test-localization-%' "
                 "OR device_fingerprint LIKE 'test-localization-%' "
                 "OR (action IN ('consent_granted', 'consent_denied', "
                 "'consent_withdrawn') AND event_metadata->>'anonymous_id' = ANY(:ids))"
@@ -609,6 +615,96 @@ class TestLocalizationCapture:
         assert by_action["page_view"]["ui_locale"] == "hi"
         assert by_action["feature_usage"]["ui_locale"] == "mr"
 
+    async def test_internal_account_capture_sets_test_flag_without_storing_user_id(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        localization_seed: LocalizationSeed,
+    ) -> None:
+        internal_user = await localization_seed.user(is_test_account=True)
+        headers = await localization_seed.session_headers(internal_user)
+        anonymous_id = await localization_seed.consent()
+        event_ids: list[str] = []
+        for _ in range(5):
+            event_id = _id("test-localization-event")
+            event_ids.append(event_id)
+            response = await client.post(
+                EVENTS,
+                json=_payload(
+                    action="missing_key",
+                    ui_locale="pa",
+                    message_key="nav.workspace",
+                    reason="unknown_key",
+                    anonymous_id=anonymous_id,
+                    event_id=event_id,
+                ),
+                headers=headers,
+            )
+            assert response.status_code == 202, response.text
+
+        rows = (
+            await db_session.execute(
+                text(
+                    "SELECT user_id, device_fingerprint, is_test_event "
+                    "FROM usage_analytics "
+                    "WHERE event_metadata->>'event_id' = ANY(:ids)"
+                ),
+                {"ids": event_ids},
+            )
+        ).all()
+        assert len(rows) == 5
+        assert all(row.user_id is None for row in rows)
+        assert all(row.device_fingerprint is None for row in rows)
+        assert all(row.is_test_event is True for row in rows)
+
+        admin_headers = await localization_seed.admin_headers()
+        default = await _report(client, admin_headers)
+        pa = next(row for row in default["by_locale"] if row["locale"] == "pa")
+        assert pa["missing_keys"] == 0
+        assert not [
+            row for row in default["message_errors"] if row["locale"] == "pa"
+        ]
+
+        included = await _report(
+            client,
+            admin_headers,
+            {**RANGE, "include_internal": "true"},
+        )
+        pa_included = next(
+            row for row in included["by_locale"] if row["locale"] == "pa"
+        )
+        assert pa_included["missing_keys"] == 5
+
+    async def test_regular_signed_in_capture_is_not_flagged_internal_and_keeps_no_user_id(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        localization_seed: LocalizationSeed,
+    ) -> None:
+        user_id = await localization_seed.user(is_test_account=False)
+        headers = await localization_seed.session_headers(user_id)
+        anonymous_id = await localization_seed.consent()
+        event_id = _id("test-localization-event")
+        response = await client.post(
+            EVENTS,
+            json=_payload(anonymous_id=anonymous_id, event_id=event_id),
+            headers=headers,
+        )
+        assert response.status_code == 202, response.text
+        row = (
+            await db_session.execute(
+                text(
+                    "SELECT user_id, device_fingerprint, is_test_event "
+                    "FROM usage_analytics "
+                    "WHERE event_metadata->>'event_id' = :event_id"
+                ),
+                {"event_id": event_id},
+            )
+        ).one()
+        assert row.user_id is None
+        assert row.device_fingerprint is None
+        assert row.is_test_event is False
+
 
 class TestLocalizationReport:
     async def test_aggregates_active_locales_switch_rate_and_errors(
@@ -660,13 +756,13 @@ class TestLocalizationReport:
         assert by_locale["hi"]["locale_switches"] == 5
         assert by_locale["hi"]["missing_keys"] == 5
         assert by_locale["hi"]["fallback_en"] == 5
-        assert by_locale["hi"]["locale_switch_rate"] == 100.0
+        assert by_locale["hi"]["switches_per_100_active_users"] == 100.0
         assert by_locale["hi"]["suppressed"] is False
         assert by_locale["en"]["active_users"] == 5
         assert by_locale["en"]["page_views"] == 5
 
         switch_rates = {row["locale"]: row for row in body["locale_switch_rate"]}
-        assert switch_rates["hi"]["locale_switch_rate"] == 100.0
+        assert switch_rates["hi"]["switches_per_100_active_users"] == 100.0
         assert switch_rates["hi"]["active_users"] == 5
         assert switch_rates["hi"]["locale_switches"] == 5
 
@@ -735,20 +831,302 @@ class TestLocalizationReport:
         assert hi["page_views"] is None
         assert hi["feature_events"] is None
         assert hi["fallback_en"] is None
-        assert hi["locale_switch_rate"] is None
+        assert hi["switches_per_100_active_users"] is None
         assert "active_users" in hi["suppressed_cells"]
         assert "fallback_en" in hi["suppressed_cells"]
 
+        # A hidden locale cohort also drops its error breakdown rows and
+        # suppresses its switch breakdown instead of exposing counts there.
+        assert not [
+            row for row in body["coverage_gaps"] if row["locale"] == "hi"
+        ]
+        assert not [
+            row for row in body["message_errors"] if row["locale"] == "hi"
+        ]
+        switch_row = next(
+            row for row in body["locale_switch_rate"] if row["locale"] == "hi"
+        )
+        assert switch_row["active_users"] is None
+        assert switch_row["locale_switches"] is None
+        assert switch_row["switches_per_100_active_users"] is None
+        assert switch_row["suppressed"] is True
+        assert body["suppressed_rows"] > 0
+        assert body["suppressed_cells"] > 0
+
+    async def test_anonymous_repeats_count_one_visitor_and_suppress(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        localization_seed: LocalizationSeed,
+    ) -> None:
+        device = _id("test-localization-device")
+        for _ in range(5):
+            await localization_seed.usage(
+                "feature_usage", "hi", device_fingerprint=device
+            )
+
+        body = await _report(client, await localization_seed.admin_headers())
+        hi = next(row for row in body["by_locale"] if row["locale"] == "hi")
+        assert hi["active_users"] is None
+        assert hi["feature_events"] is None
+        assert hi["suppressed"] is True
+        assert "active_users" in hi["suppressed_cells"]
+        assert "feature_events" in hi["suppressed_cells"]
+        assert body["summary"]["active_users"] is None
+        assert body["summary"]["feature_events"] is None
+
+    async def test_distinct_anonymous_devices_count_as_distinct_users(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        localization_seed: LocalizationSeed,
+    ) -> None:
+        for _ in range(5):
+            await localization_seed.usage(
+                "feature_usage",
+                "mr",
+                device_fingerprint=_id("test-localization-device"),
+            )
+        body = await _report(client, await localization_seed.admin_headers())
+        mr = next(row for row in body["by_locale"] if row["locale"] == "mr")
+        assert mr["active_users"] == 5
+        assert mr["feature_events"] == 5
+        assert mr["suppressed"] is False
+
+    async def test_identityless_rows_are_not_counted_as_active_users(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        localization_seed: LocalizationSeed,
+    ) -> None:
+        for _ in range(5):
+            await localization_seed.usage(
+                "feature_usage", "te", identityless=True
+            )
+        body = await _report(client, await localization_seed.admin_headers())
+        te = next(row for row in body["by_locale"] if row["locale"] == "te")
+        assert te["active_users"] == 0
+        assert te["feature_events"] == 5
+        assert body["summary"]["active_users"] == 0
+        assert body["summary"]["feature_events"] == 5
+
+    async def test_complementary_suppression_hides_parent_when_child_error_is_hidden(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        localization_seed: LocalizationSeed,
+    ) -> None:
+        users = [await localization_seed.user() for _ in range(5)]
+        for user_id in users:
+            await localization_seed.usage("page_view", "hi", user_id=user_id)
+        for _ in range(5):
+            await localization_seed.locale_event(
+                "fallback_en",
+                "hi",
+                message_key="nav.dashboard",
+                reason="missing_override",
+            )
+        # Second key has a hidden count (1): a visible parent fallback_en of 6
+        # would let a caller subtract 5 from 6 to recover this hidden count.
+        await localization_seed.locale_event(
+            "fallback_en",
+            "hi",
+            message_key="auth.email",
+            reason="missing_override",
+        )
+
+        body = await _report(client, await localization_seed.admin_headers())
+        hi = next(row for row in body["by_locale"] if row["locale"] == "hi")
+        assert hi["fallback_en"] is None
+        assert "fallback_en" in hi["suppressed_cells"]
+        assert hi["events"] is None
+        assert hi["missing_keys"] == 0
+
+        gaps = {
+            (row["locale"], row["message_key"]): row for row in body["coverage_gaps"]
+        }
+        assert gaps[("hi", "nav.dashboard")]["fallback_en"] == 5
+        assert gaps[("hi", "nav.dashboard")]["total"] == 5
+        hidden_gap = gaps[("hi", "auth.email")]
+        assert hidden_gap["fallback_en"] is None
+        assert hidden_gap["total"] is None
+        assert hidden_gap["suppressed"] is True
+        assert body["summary"]["fallback_en"] is None
+
+    async def test_complementary_suppression_hides_gap_when_reason_child_is_hidden(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        localization_seed: LocalizationSeed,
+    ) -> None:
+        users = [await localization_seed.user() for _ in range(5)]
+        for user_id in users:
+            await localization_seed.usage("page_view", "hi", user_id=user_id)
+        for _ in range(5):
+            await localization_seed.locale_event(
+                "missing_key",
+                "hi",
+                message_key="workspace.noSearchResults",
+                reason="unknown_key",
+            )
+        # Same locale/key, second reason has count 1. A visible gap total of 6
+        # would reveal it by subtraction from the visible reason row of 5.
+        await localization_seed.locale_event(
+            "missing_key",
+            "hi",
+            message_key="workspace.noSearchResults",
+            reason="missing_override",
+        )
+
+        body = await _report(client, await localization_seed.admin_headers())
         gap = next(
             row
             for row in body["coverage_gaps"]
-            if row["locale"] == "hi" and row["message_key"] == "nav.dashboard"
+            if row["locale"] == "hi"
+            and row["message_key"] == "workspace.noSearchResults"
         )
-        assert gap["fallback_en"] is None
+        assert gap["missing_key"] is None
         assert gap["total"] is None
+        assert "missing_key" in gap["suppressed_cells"]
         assert gap["suppressed"] is True
-        assert body["suppressed_rows"] > 0
-        assert body["suppressed_cells"] > 0
+
+        hi = next(row for row in body["by_locale"] if row["locale"] == "hi")
+        assert hi["missing_keys"] is None
+        assert "missing_keys" in hi["suppressed_cells"]
+        assert hi["events"] is None
+        assert body["summary"]["missing_keys"] is None
+
+        errors = {
+            (row["locale"], row["message_key"], row["reason"]): row
+            for row in body["message_errors"]
+        }
+        visible = errors[("hi", "workspace.noSearchResults", "unknown_key")]
+        assert visible["missing_key"] == 5
+        assert visible["total"] == 5
+        hidden = errors[("hi", "workspace.noSearchResults", "missing_override")]
+        assert hidden["missing_key"] is None
+        assert hidden["total"] is None
+
+    async def test_hidden_cohort_drops_error_rows_even_when_error_count_is_large(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        localization_seed: LocalizationSeed,
+    ) -> None:
+        users = [await localization_seed.user() for _ in range(2)]
+        for user_id in users:
+            await localization_seed.usage("page_view", "hi", user_id=user_id)
+        for _ in range(5):
+            await localization_seed.locale_event(
+                "fallback_en",
+                "hi",
+                message_key="nav.dashboard",
+                reason="missing_override",
+            )
+            await localization_seed.locale_event(
+                "locale_switch", "hi", from_locale="en", reason="user_selected"
+            )
+
+        body = await _report(client, await localization_seed.admin_headers())
+        hi = next(row for row in body["by_locale"] if row["locale"] == "hi")
+        assert hi["active_users"] is None
+        assert hi["fallback_en"] is None
+        assert not [
+            row for row in body["message_errors"] if row["locale"] == "hi"
+        ]
+        assert not [
+            row for row in body["coverage_gaps"] if row["locale"] == "hi"
+        ]
+        switch_row = next(
+            row for row in body["locale_switch_rate"] if row["locale"] == "hi"
+        )
+        assert switch_row["active_users"] is None
+        assert switch_row["locale_switches"] is None
+        assert switch_row["switches_per_100_active_users"] is None
+        assert switch_row["suppressed"] is True
+
+    async def test_switch_metric_can_exceed_100_when_visitors_switch_repeatedly(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        localization_seed: LocalizationSeed,
+    ) -> None:
+        users = [await localization_seed.user() for _ in range(5)]
+        for user_id in users:
+            await localization_seed.usage("page_view", "hi", user_id=user_id)
+        for _ in range(10):
+            await localization_seed.locale_event(
+                "locale_switch",
+                "hi",
+                from_locale="en",
+                reason="user_selected",
+            )
+
+        body = await _report(client, await localization_seed.admin_headers())
+        hi = next(row for row in body["by_locale"] if row["locale"] == "hi")
+        assert hi["active_users"] == 5
+        assert hi["locale_switches"] == 10
+        assert hi["switches_per_100_active_users"] == 200.0
+        switch_row = next(
+            row for row in body["locale_switch_rate"] if row["locale"] == "hi"
+        )
+        assert switch_row["switches_per_100_active_users"] == 200.0
+        definition = body["definitions"]["switches_per_100_active_users"].lower()
+        assert "per 100 active users" in definition
+        assert "not a percentage" in definition
+
+    async def test_truncation_keeps_newest_events_not_oldest(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        localization_seed: LocalizationSeed,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from app.services import localization_analytics_service as service_module
+
+        monkeypatch.setattr(service_module, "MAX_EVENT_ROWS", 5)
+        base = datetime(2019, 5, 3, 12, 0, tzinfo=timezone.utc)
+        te_users = [await localization_seed.user() for _ in range(2)]
+        hi_users = [await localization_seed.user() for _ in range(5)]
+        for offset, user_id in enumerate(te_users):
+            await localization_seed.usage(
+                "page_view",
+                "te",
+                user_id=user_id,
+                created_at=base + timedelta(minutes=offset),
+            )
+        for offset, user_id in enumerate(hi_users):
+            await localization_seed.usage(
+                "page_view",
+                "hi",
+                user_id=user_id,
+                created_at=base + timedelta(minutes=10 + offset),
+            )
+
+        body = await _report(client, await localization_seed.admin_headers())
+        assert body["truncated_events"] is True
+        hi = next(row for row in body["by_locale"] if row["locale"] == "hi")
+        te = next(row for row in body["by_locale"] if row["locale"] == "te")
+        assert hi["active_users"] == 5
+        assert hi["page_views"] == 5
+        assert te["active_users"] == 0
+        assert te["page_views"] == 0
+        assert body["summary"]["page_views"] == 5
+
+    async def test_extreme_dates_are_rejected_with_422(
+        self,
+        client: AsyncClient,
+        localization_seed: LocalizationSeed,
+    ) -> None:
+        headers = await localization_seed.admin_headers()
+        for params in (
+            {"end_date": "9999-12-31"},
+            {"start_date": "0001-01-01", "end_date": "9999-12-31"},
+            {"start_date": "0001-01-01"},
+            {"start_date": "9999-12-31", "end_date": "9999-12-31"},
+        ):
+            response = await client.get(REPORT, params=params, headers=headers)
+            assert response.status_code == 422, (params, response.text)
 
     async def test_period_filter_and_empty_range(
         self,
