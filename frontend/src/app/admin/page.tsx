@@ -43,6 +43,7 @@ import AdminTemplatePerformance from '@/components/admin/AdminTemplatePerformanc
 import AdminOptimizationAcceptance from '@/components/admin/AdminOptimizationAcceptance'
 import AdminLinterRules from '@/components/admin/AdminLinterRules'
 import AdminAtsScoreDistribution from '@/components/admin/AdminAtsScoreDistribution'
+import AdminAtsCoverage from '@/components/admin/AdminAtsCoverage'
 import AdminDocumentComplexity from '@/components/admin/AdminDocumentComplexity'
 import AdminFlagExposure from '@/components/admin/AdminFlagExposure'
 import AdminCohorts from '@/components/admin/AdminCohorts'
@@ -1181,6 +1182,7 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
               onDaysChange={handleAnalyticsDays}
             />
             <AdminAtsScoreDistribution />
+            <AdminAtsCoverage />
             <AdminDocumentComplexity />
             <AdminOperations />
             <AdminConsentAnalytics days={analyticsDays} />

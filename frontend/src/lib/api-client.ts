@@ -3067,6 +3067,127 @@ export interface AdminAtsScoreDistributionResponse {
   generated_at: string
 }
 
+export interface AdminAtsCoverageCatalogEntry {
+  key: string
+  label: string
+  keyword_count: number
+  total_weight: number
+  supported: boolean
+  keyword_instrumented: boolean
+}
+
+export interface AdminAtsCoverageBucket {
+  bucket: string
+  lower_bound: number
+  upper_bound: number
+  upper_inclusive: boolean
+  count: number
+  pct: number
+}
+
+export type AdminAtsCoverageStatus =
+  | 'measured'
+  | 'insufficient_sample'
+  | 'not_instrumented'
+  | 'no_analyses'
+
+export interface AdminAtsCoverageMetrics {
+  analyses: number | null
+  distinct_users: number | null
+  mean_score: number | null
+  median_score: number | null
+  score_distribution: AdminAtsCoverageBucket[]
+  keyword_hits: number | null
+  keyword_misses: number | null
+  keyword_total: number | null
+  keyword_hit_rate_pct: number | null
+  keyword_sample_runs: number | null
+  keyword_sample_users: number | null
+  keyword_jd_runs: number | null
+  suppressed: boolean
+  suppression_reasons: string[]
+}
+
+export interface AdminAtsCoverageIndustryRow extends AdminAtsCoverageMetrics {
+  industry: string
+  label: string
+  supported: boolean
+  keyword_instrumented: boolean
+  coverage_status: AdminAtsCoverageStatus
+}
+
+export interface AdminAtsCoverageProfileRow extends AdminAtsCoverageMetrics {
+  profile: string
+  label: string
+  supported: boolean
+  keyword_instrumented: boolean
+  coverage_status: AdminAtsCoverageStatus
+}
+
+export interface AdminAtsCoverageResponse {
+  cohort?: AdminAnalyticsCohort
+  days: number
+  start_date: string
+  end_date: string
+  timezone: 'UTC'
+  date_range: { start: string; end: string; days: number; timezone: 'UTC' }
+  filters: {
+    days: number
+    start_date: string
+    end_date: string
+    industry: string[] | null
+    profile: string[] | null
+    plan: string[] | null
+    timezone: 'UTC'
+  }
+  minimum_users: number
+  minimum_keyword_runs: number
+  suppressed: boolean
+  suppression: {
+    minimum_users: number
+    minimum_keyword_runs: number
+    rule: string
+    filtered_suppressed: boolean
+    complementary_suppression: boolean
+    suppressed_industry_rows: number
+    suppressed_profile_rows: number
+  }
+  catalog: AdminAtsCoverageCatalogEntry[]
+  totals: AdminAtsCoverageMetrics
+  by_industry: AdminAtsCoverageIndustryRow[]
+  by_profile: AdminAtsCoverageProfileRow[]
+  excluded: {
+    invalid_scores: number
+    auto_save_rows_excluded: boolean
+    unlinked_keyword_events: number
+  }
+  reconciliation: {
+    source: string
+    rows_scanned: number
+    included: number
+    excluded_invalid: number
+    excluded_filtered: number
+    unknown_industry: number
+    unknown_industry_keyword_events: number
+    keyword_events: number
+    keyword_events_scanned: number
+    keyword_events_unlinked: number
+    keyword_events_invalid: number
+    keyword_events_filtered: number
+    keyword_events_truncated: boolean
+    reconciled: boolean
+  }
+  privacy: {
+    aggregate_only: boolean
+    per_user_rows: boolean
+    content_fields_read: string[]
+    content_fields_excluded: string[]
+    stored_keyword_event_fields: string[]
+  }
+  notes: string[]
+  generated_at: string
+}
+
 export interface AdminOptimizationAcceptanceResponse {
   cohort?: AdminAnalyticsCohort
   days: number
@@ -11779,6 +11900,29 @@ class ApiClient {
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminAtsScoreDistributionResponse>(
       `/admin/analytics/ats-score-distribution${suffix}`,
+    )
+  }
+
+  async getAdminAtsCoverage(params?: {
+    days?: number
+    start_date?: string
+    end_date?: string
+    industry?: string
+    profile?: string
+    plan?: string
+    include_internal?: boolean
+  }): Promise<AdminAtsCoverageResponse> {
+    const qs = new URLSearchParams()
+    if (params?.days != null) qs.set('days', String(params.days))
+    if (params?.start_date) qs.set('start_date', params.start_date)
+    if (params?.end_date) qs.set('end_date', params.end_date)
+    if (params?.industry) qs.set('industry', params.industry)
+    if (params?.profile) qs.set('profile', params.profile)
+    if (params?.plan) qs.set('plan', params.plan)
+    applyCohortQuery(qs, params?.include_internal)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminAtsCoverageResponse>(
+      `/admin/analytics/ats-coverage${suffix}`,
     )
   }
 
