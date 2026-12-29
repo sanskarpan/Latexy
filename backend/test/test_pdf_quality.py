@@ -1,4 +1,5 @@
 """Exact-PDF diagnostics must expose clipping and never certify failed inspection."""
+import json
 import subprocess
 import sys
 import time
@@ -135,3 +136,271 @@ def test_durable_review_cannot_attach_to_different_artifact(changed):
         report[changed] = "e" * 64
     result = bounded_result_payload("job", {"success": True, "artifact": artifact, "pdf_quality": report})
     assert ("pdf_quality" in result) is (changed is None)
+
+
+SECRET_DOCUMENT_MARKER = "PRIVATE_DOCUMENT_MARKER_2149"
+
+
+def _minimal_pdf(catalog: bytes, objects: bytes = b"") -> bytes:
+    return (
+        b"%PDF-1.7\n"
+        b"1 0 obj\n<< /Type /Catalog " + catalog + b" >>\nendobj\n"
+        + objects
+        + b"trailer\n<< /Root 1 0 R >>\n%%EOF\n"
+    )
+
+
+TAGGED_PDF = _minimal_pdf(
+    b"/MarkInfo << /Marked true >> /StructTreeRoot 2 0 R /Lang (en-US) ",
+    b"2 0 obj\n<< /Type /StructTreeRoot >>\nendobj\n",
+)
+UNTAGGED_PDF = _minimal_pdf(b"")
+MALFORMED_PDF = b"%PDF-1.7\nthis is not a parseable pdf catalog\n"
+
+
+def test_tagged_fixture_reports_catalog_markers_and_language(monkeypatch):
+    monkeypatch.setattr(quality.shutil, "which", lambda _: None)
+    report = quality.inspect_pdf_accessibility(
+        TAGGED_PDF,
+        compiler="pdflatex",
+        compiler_version="3.14159265",
+        engine_fingerprint="oci:sha256:abc",
+    )
+    assert report["schema_version"] == 1
+    assert report["tagged"] == "yes"
+    assert report["structure_tree"] == "present"
+    assert report["language"] == "en-US"
+    assert report["validator"] == "none"
+    assert report["pdfua_status"] == "not_validated"
+    assert report["failure_reason"] is None
+    assert report["compiler"] == "pdflatex"
+    assert report["compiler_version"] == "3.14159265"
+    assert report["engine_fingerprint"] == "oci:sha256:abc"
+
+
+def test_untagged_fixture_is_no_and_missing_never_unknown(monkeypatch):
+    monkeypatch.setattr(quality.shutil, "which", lambda _: None)
+    report = quality.inspect_pdf_accessibility(UNTAGGED_PDF, compiler="xelatex")
+    assert report["tagged"] == "no"
+    assert report["structure_tree"] == "missing"
+    assert report["language"] is None
+    assert report["pdfua_status"] == "not_validated"
+    assert report["validator"] == "none"
+    assert report["failure_reason"] == "untagged_pdf"
+    assert report["compiler"] == "xelatex"
+
+
+def test_indirect_markinfo_hex_language_and_utf16_language_are_parsed(monkeypatch):
+    monkeypatch.setattr(quality.shutil, "which", lambda _: None)
+    hex_language_pdf = _minimal_pdf(
+        b"/MarkInfo 3 0 R /StructTreeRoot << /Type /StructTreeRoot >> /Lang <656E2D5553> ",
+        b"3 0 obj\n<< /Marked true >>\nendobj\n",
+    )
+    report = quality.inspect_pdf_accessibility(hex_language_pdf)
+    assert report["tagged"] == "yes"
+    assert report["structure_tree"] == "present"
+    assert report["language"] == "en-US"
+
+    utf16_language_pdf = _minimal_pdf(
+        b"/Lang <FEFF0065006E002D00470042002D0078002D0075006B> "
+    )
+    report = quality.inspect_pdf_accessibility(utf16_language_pdf)
+    assert report["language"] == "en-GB-x-uk"
+
+    marked_false_pdf = _minimal_pdf(b"/MarkInfo << /Marked false >> ")
+    assert quality.inspect_pdf_accessibility(marked_false_pdf)["tagged"] == "no"
+
+
+def test_invalid_language_and_unresolved_markinfo_report_unknown_not_fail(monkeypatch):
+    monkeypatch.setattr(quality.shutil, "which", lambda _: None)
+    invalid_language = _minimal_pdf(b"/MarkInfo << /Marked true >> /Lang (english_us) ")
+    report = quality.inspect_pdf_accessibility(invalid_language)
+    assert report["tagged"] == "yes"
+    assert report["language"] is None
+    assert report["failure_reason"] is None
+
+    unresolved = _minimal_pdf(b"/MarkInfo 9 0 R ")
+    report = quality.inspect_pdf_accessibility(unresolved)
+    assert report["tagged"] == "unknown"
+    assert report["structure_tree"] == "missing"
+    assert report["failure_reason"] is None
+
+
+def test_malformed_pdf_is_unknown_and_never_no_or_fail(monkeypatch):
+    monkeypatch.setattr(quality.shutil, "which", lambda _: None)
+    report = quality.inspect_pdf_accessibility(MALFORMED_PDF)
+    assert report["tagged"] == "unknown"
+    assert report["structure_tree"] == "unknown"
+    assert report["language"] is None
+    assert report["pdfua_status"] == "unavailable"
+    assert report["failure_reason"] == "structure_unparseable"
+    assert report["tagged"] != "no"
+    assert report["pdfua_status"] != "fail"
+
+
+def _mock_verapdf(monkeypatch, outcome):
+    calls = []
+    monkeypatch.setattr(
+        quality.shutil,
+        "which",
+        lambda tool: "/usr/bin/verapdf" if tool == "verapdf" else None,
+    )
+
+    def fake_run(arguments, deadline, limit):
+        calls.append(arguments)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(quality, "_run_bounded_command", fake_run)
+    return calls
+
+
+def test_verapdf_pass_requires_persisted_validator_evidence(monkeypatch):
+    calls = _mock_verapdf(monkeypatch, (0, b"veraPDF 1.26.2\nValidation Profile: PDF/UA-1\nPASS\n"))
+    report = quality.inspect_pdf_accessibility(TAGGED_PDF)
+    assert report["pdfua_status"] == "pass"
+    assert report["validator"] == "verapdf"
+    assert report["validator_version"] == "1.26.2"
+    assert report["failure_reason"] is None
+    assert calls and calls[0][0].endswith("verapdf")
+    assert "--flavour" in calls[0] and "ua1" in calls[0]
+    assert calls[0][-1].endswith("document.pdf")
+
+
+def test_verapdf_fail_is_reported_as_fail_with_allowlisted_reason(monkeypatch):
+    _mock_verapdf(monkeypatch, (1, b"veraPDF 1.26.2\nFAIL\n"))
+    report = quality.inspect_pdf_accessibility(TAGGED_PDF)
+    assert report["pdfua_status"] == "fail"
+    assert report["validator"] == "verapdf"
+    assert report["failure_reason"] == "verapdf_failed"
+
+
+@pytest.mark.parametrize(
+    ("outcome", "reason"),
+    [
+        ((2, b"boom"), "verapdf_unavailable"),
+        (TimeoutError("deadline"), "verapdf_timeout"),
+        (OSError("missing binary"), "verapdf_unavailable"),
+    ],
+)
+def test_verapdf_execution_failure_is_unavailable_never_pass(monkeypatch, outcome, reason):
+    _mock_verapdf(monkeypatch, outcome)
+    report = quality.inspect_pdf_accessibility(TAGGED_PDF)
+    assert report["pdfua_status"] == "unavailable"
+    assert report["validator"] == "verapdf"
+    assert report["failure_reason"] == reason
+    assert report["pdfua_status"] != "pass"
+
+
+def test_unvalidated_pass_claim_and_extra_fields_are_rejected():
+    with pytest.raises(ValidationError):
+        quality.PDFAccessibilityReport(pdfua_status="pass", validator="none")
+    with pytest.raises(ValidationError):
+        quality.PDFAccessibilityReport(pdfua_status="fail", validator="none")
+    with pytest.raises(ValidationError):
+        quality.PDFAccessibilityReport(language="not a valid language tag")
+    with pytest.raises(ValidationError):
+        quality.PDFAccessibilityReport(failure_reason="raw validator output")
+    with pytest.raises(ValidationError):
+        quality.PDFQualityReport(
+            status="checked",
+            pdf_sha256="0" * 64,
+            source_sha256="1" * 64,
+            accessibility={
+                "tagged": "yes",
+                "pdfua_status": "pass",
+                "validator": "verapdf",
+                "document_text": SECRET_DOCUMENT_MARKER,
+            },
+        )
+
+
+def test_accessibility_report_never_contains_document_content(monkeypatch):
+    monkeypatch.setattr(quality.shutil, "which", lambda _: None)
+    pdf = _minimal_pdf(
+        b"/MarkInfo << /Marked true >> /StructTreeRoot 2 0 R /Lang (en-US) ",
+        (
+            b"2 0 obj\n<< /Length 64 >>\nstream\nBT ("
+            + SECRET_DOCUMENT_MARKER.encode()
+            + b") Tj ET\nendstream\nendobj\n"
+        ),
+    )
+    report = quality.inspect_pdf_accessibility(pdf, compiler="pdflatex")
+    serialized = json.dumps(report)
+    assert SECRET_DOCUMENT_MARKER not in serialized
+    assert "document_text" not in report
+    assert "pdf_sha256" not in report and "source_sha256" not in report
+    assert set(report) == {
+        "schema_version",
+        "tagged",
+        "structure_tree",
+        "pdfua_status",
+        "validator",
+        "validator_version",
+        "language",
+        "failure_reason",
+        "compiler",
+        "compiler_version",
+        "engine_fingerprint",
+    }
+
+
+def test_review_pdf_persists_compiler_identity_and_runs_optional_validator(monkeypatch):
+    source = "source"
+    document = {"source_sha256": sha256(b"source").hexdigest()}
+    monkeypatch.setattr(quality.shutil, "which", lambda tool: "/usr/bin/" + tool)
+    calls = []
+    secret_pdf = TAGGED_PDF + b"% " + SECRET_DOCUMENT_MARKER.encode() + b"\n"
+
+    def fake_run(arguments, deadline, limit):
+        calls.append(arguments)
+        executable = str(arguments[0]).rsplit("/", 1)[-1]
+        if executable == "pdftotext":
+            return 0, xml()
+        if executable == "pdffonts":
+            return 0, b"font Type1 yes yes yes 0 0\n"
+        if executable == "pdfinfo":
+            return 0, b"Title: fixture\n"
+        if executable == "verapdf":
+            return 0, b"veraPDF 1.26.2\nValidation Profile: PDF/UA-1\nPASS\n"
+        raise AssertionError(arguments)
+
+    monkeypatch.setattr(quality, "_run_bounded_command", fake_run)
+    report = quality.review_pdf(
+        secret_pdf,
+        document,
+        source,
+        compiler="pdflatex",
+        compiler_version="3.14159265",
+        engine_fingerprint="oci:sha256:abc",
+    )
+    assert report["status"] == "checked"
+    assert report["accessibility"]["tagged"] == "yes"
+    assert report["accessibility"]["pdfua_status"] == "pass"
+    assert report["accessibility"]["validator"] == "verapdf"
+    assert report["accessibility"]["compiler"] == "pdflatex"
+    assert report["accessibility"]["compiler_version"] == "3.14159265"
+    assert report["accessibility"]["engine_fingerprint"] == "oci:sha256:abc"
+    assert any(str(call[0]).endswith("verapdf") for call in calls)
+    assert SECRET_DOCUMENT_MARKER not in json.dumps(report["accessibility"])
+
+
+def test_review_pdf_unavailable_keeps_compiler_identity_and_unknown_distinct(monkeypatch):
+    monkeypatch.setattr(quality.shutil, "which", lambda tool: None)
+    report = quality.review_pdf(
+        MALFORMED_PDF,
+        {"source_sha256": sha256(b"source").hexdigest()},
+        "source",
+        compiler="xelatex",
+        compiler_version="3.14",
+        engine_fingerprint="oci:abc",
+    )
+    assert report["status"] == "unavailable"
+    accessibility = report["accessibility"]
+    assert accessibility["tagged"] == "unknown"
+    assert accessibility["pdfua_status"] == "unavailable"
+    assert accessibility["failure_reason"] == "structure_unparseable"
+    assert accessibility["compiler"] == "xelatex"
+    assert accessibility["compiler_version"] == "3.14"
+    assert accessibility["engine_fingerprint"] == "oci:abc"

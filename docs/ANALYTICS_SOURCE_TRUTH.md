@@ -119,7 +119,7 @@ The peripheral dashboard drill-downs use the same predicate and expose the same
 `include_internal` toggle and `cohort` block: referral analytics, coupon and
 student performance, career adoption, ATS score distribution, credential mix,
 feature adoption, editor modes, integrations, document complexity,
-optimization acceptance, team seats, traffic sources, privacy breakdowns,
+PDF accessibility/tagging status, optimization acceptance, team seats, traffic sources, privacy breakdowns,
 onboarding, dunning recovery, path analysis and share/portfolio performance.
 Event-scoped surfaces also
 filter `usage_analytics.is_test_event`; owner-scoped surfaces exclude

@@ -3222,6 +3222,119 @@ export interface AdminOptimizationAcceptanceResponse {
   generated_at: string
 }
 
+export interface AdminPdfAccessibilityFailureReason {
+  reason: string
+  label: string
+  count: number
+}
+
+export interface AdminPdfAccessibilityCompilerIdentity {
+  compiler: string
+  compiler_version: string | null
+  engine_fingerprint: string | null
+  compilations: number
+}
+
+export interface AdminPdfAccessibilityMetrics {
+  compilations: number
+  tagged: { yes: number; no: number; unknown: number }
+  structure_tree: { present: number; missing: number; unknown: number }
+  pdfua_status: { pass: number; fail: number; not_validated: number; unavailable: number }
+  validator: { verapdf: number; none: number }
+  language: {
+    present: number
+    missing: number
+    languages: Array<{ language: string; compilations: number }>
+  }
+  failure_reasons: AdminPdfAccessibilityFailureReason[]
+  compiler_versions: AdminPdfAccessibilityCompilerIdentity[]
+}
+
+export interface AdminPdfAccessibilityGroup extends AdminPdfAccessibilityMetrics {
+  template_id: string | null
+  template_label: string
+  plan: string
+}
+
+export interface AdminPdfAccessibilityTemplateRow extends AdminPdfAccessibilityMetrics {
+  template_id: string | null
+  template_label: string
+}
+
+export interface AdminPdfAccessibilityPlanRow extends AdminPdfAccessibilityMetrics {
+  plan: string
+}
+
+export interface AdminPdfAccessibilityResponse {
+  schema_version: number
+  cohort?: AdminAnalyticsCohort
+  days: number
+  period: {
+    start: string
+    end: string
+    days: number
+    timezone: 'UTC'
+    half_open: boolean
+  }
+  filters: {
+    days: number
+    start_date: string | null
+    end_date: string | null
+    template_id: string | null
+    plan: string | null
+    include_internal: boolean
+  }
+  minimum_compilations: number
+  suppressed: boolean
+  suppression: {
+    minimum_compilations: number
+    rule: string
+    filtered_suppressed: boolean
+    hidden_groups: number
+    hidden_templates: number
+    hidden_plans: number
+    by_dimension: {
+      template: number
+      plan: number
+      template_plan: number
+    }
+  }
+  experimental: boolean
+  pdfua_compliance_claimed: boolean
+  pdfua_validator_evidence_required: boolean
+  issue_url: string
+  issue_reference: string
+  disclosure: string
+  labels: {
+    experimental: string
+    unvalidated: string
+    not_validated: string
+  }
+  definitions: Record<string, string>
+  totals: AdminPdfAccessibilityMetrics
+  groups: AdminPdfAccessibilityGroup[]
+  by_template: AdminPdfAccessibilityTemplateRow[]
+  by_plan: AdminPdfAccessibilityPlanRow[]
+  reconciliation: {
+    rows_scanned: number
+    rows_truncated: boolean
+    joined_finalizations: number
+    missing_or_invalid_reports: number
+    invalid_records: number
+    hidden_by_suppression: boolean
+    source: string
+  }
+  privacy: {
+    aggregate_only: boolean
+    per_user_rows: boolean
+    document_content_stored: boolean
+    content_fields_read: string[]
+    content_fields_excluded: string[]
+  }
+  notes: string[]
+  generated_at: string
+}
+
 // ------------------------------------------------------------------ //
 //  Entitlements / Admin Control Plane                                 //
 // ------------------------------------------------------------------ //
@@ -11596,6 +11709,27 @@ class ApiClient {
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminDocumentComplexityResponse>(
       `/admin/analytics/document-complexity${suffix}`,
+    )
+  }
+
+  async getAdminPdfAccessibility(params?: {
+    days?: number
+    start_date?: string
+    end_date?: string
+    template_id?: string
+    plan?: string
+    include_internal?: boolean
+  }): Promise<AdminPdfAccessibilityResponse> {
+    const qs = new URLSearchParams()
+    if (params?.days != null) qs.set('days', String(params.days))
+    if (params?.start_date) qs.set('start_date', params.start_date)
+    if (params?.end_date) qs.set('end_date', params.end_date)
+    if (params?.template_id) qs.set('template_id', params.template_id)
+    if (params?.plan) qs.set('plan', params.plan)
+    applyCohortQuery(qs, params?.include_internal)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminPdfAccessibilityResponse>(
+      `/admin/analytics/pdf-accessibility${suffix}`,
     )
   }
 
