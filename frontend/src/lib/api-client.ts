@@ -841,6 +841,50 @@ export interface AdminActivityFeedResponse {
   generated_at: string
 }
 
+export type AdminHogQLTemplateId =
+  | 'activation_funnel'
+  | 'event_trends'
+  | 'weekly_retention'
+  | 'replay_health'
+  | 'replay_errors'
+
+export interface AdminHogQLQueryRequest {
+  template: AdminHogQLTemplateId | string
+  params?: Record<string, string | number>
+}
+
+export interface AdminHogQLSuppressionMetadata {
+  min_cohort_size: number
+  suppressed_rows: number
+  suppressed_cells: number
+  primary_suppressed_cells: number
+  complementary_suppressed_cells: number
+  rule: string
+}
+
+export interface AdminHogQLQueryResponse {
+  status: 'ok'
+  template: AdminHogQLTemplateId | string
+  label: string
+  description: string
+  category: 'funnel' | 'trends' | 'retention' | 'replay' | string
+  params: Record<string, string | number>
+  params_hash: string
+  columns: string[]
+  rows: Array<Record<string, string | number | boolean | null>>
+  row_count: number
+  suppressed_count: number
+  suppressed_rows: number
+  suppressed_cells: number
+  suppression: AdminHogQLSuppressionMetadata
+  truncated: boolean
+  limit: number
+  min_cohort_size: number
+  read_only: boolean
+  aggregate_only: boolean
+  generated_at: string
+}
+
 export interface AdminOperationsSummary {
   queued_jobs: number
   processing_jobs: number
@@ -9058,6 +9102,41 @@ class ApiClient {
     if (params?.limit != null) qs.set('limit', String(params.limit))
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminActivityFeedResponse>(`/admin/analytics/activity${suffix}`)
+  }
+
+  /**
+   * Run one server-side allowlisted HogQL template. The method intentionally
+   * sends only a template id and validated params; there is no raw SQL field.
+   */
+  async queryAdminHogQL(payload: AdminHogQLQueryRequest): Promise<AdminHogQLQueryResponse> {
+    const res = await this.authedFetch(`${API_BASE}/admin/analytics/hogql`, {
+      method: 'POST',
+      body: JSON.stringify({
+        template: payload.template,
+        params: payload.params ?? {},
+      }),
+    })
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '')
+      const error = new Error(
+        `HTTP ${res.status}: ${parseApiErrorMessage(bodyText, res.statusText)}`,
+      ) as Error & { code?: string; status?: string; statusCode?: number }
+      error.statusCode = res.status
+      try {
+        const parsed = JSON.parse(bodyText) as { detail?: unknown }
+        const detail = parsed?.detail
+        if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+          const code = (detail as { code?: unknown }).code
+          const status = (detail as { status?: unknown }).status
+          if (typeof code === 'string') error.code = code
+          if (typeof status === 'string') error.status = status
+        }
+      } catch {
+        // Non-JSON error bodies keep only the generic HTTP status message.
+      }
+      throw error
+    }
+    return res.json() as Promise<AdminHogQLQueryResponse>
   }
 
   // ---------------------------------------------------------------- //

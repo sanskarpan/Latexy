@@ -588,7 +588,7 @@ export const POSTHOG_INSIGHT_GUARDRAILS = {
   embedding:
     'No PostHog iframe or embed is rendered. PostHog embeds require a public sharing token and a CSP frame-src review, so this view links out to the authenticated project instead.',
   parity:
-    'PostHog is link-only. The admin never reads counts from PostHog, so PostHog-vs-DB parity is checked manually in the PostHog UI; programmatic parity requires the planned server-side HogQL proxy (X10).',
+    'PostHog links are read-only. Aggregate server-side templates are available in the separate PostHog HogQL templates panel; the first-party KPI cards above remain authoritative for billing, compile, and account counts.',
 } as const
 
 export const POSTHOG_INSIGHT_EMBED_POLICY = {
