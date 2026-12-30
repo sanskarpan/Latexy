@@ -51,6 +51,7 @@ const OPAQUE_PATH_SEGMENTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\/r\/[^/]+/g, '/r/:token'],
   [/\/u\/[^/]+/g, '/u/:username'],
   [/\/share\/[^/]+/g, '/share/:token'],
+  [/\/application-signal\/[^/]+/g, '/application-signal/:token'],
   [/\/portfolio\/[^/]+/g, '/portfolio/:username'],
   [/\/workspace\/(?!builder(?:\/|$)|variant(?:\/|$))[^/]+/g, '/workspace/:resumeId'],
   [/\/workspaces\/[^/]+/g, '/workspaces/:workspaceId'],

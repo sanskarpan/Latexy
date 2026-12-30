@@ -129,7 +129,10 @@ def test_sync_blob_uses_pool_compatible_transaction_local_timeouts(monkeypatch):
         "SET LOCAL statement_timeout = '2s'",
         "SET LOCAL lock_timeout = '1s'",
     ]
-    assert "SELECT role, subscription_plan, user_metadata FROM users" in statements[2]
+    assert (
+        "SELECT role, subscription_plan, user_metadata, subscription_id, "
+        "subscription_status FROM users"
+    ) in statements[2]
     assert "FROM feature_flags" in statements[3]
     assert blob["identity"] == ("user", "free", None)
     connection.close.assert_called_once_with()

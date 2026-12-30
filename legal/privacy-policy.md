@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last reviewed: November 21, 2026**
+**Last reviewed: December 30, 2026**
 
 This policy explains what Latexy collects, why it is used, where it may be sent,
 and the choices available to you. It describes the service as it operates today;
@@ -31,6 +31,17 @@ PDFs or exports.
 Résumé and job-description text is sensitive personal content. Do not include
 information you do not want processed for the feature you select.
 
+For the optional application-outcome features, we process outcomes and
+rejection reasons you choose to report, private notes you add (up to 500
+characters), a self-reported priority flag, and timestamps. For connected
+employer/ATS integrations we process allowlisted employer events (such as
+viewed, downloaded, responded, rejected, interview or offer), event identifiers
+and timestamps, plus an HMAC-SHA256 hash derived from the applicant email and a
+keyed correlation to the matching submission; we do not store the raw applicant
+email for this purpose. Integration credentials are stored only as a bounded
+prefix and SHA-256 hash. These features are off by default and gated by
+admin-only runtime flags.
+
 ### Integrations and AI providers
 
 When you deliberately use an AI feature, the prompt and document content needed
@@ -51,6 +62,31 @@ LanguageTool, Crossref, and ORCID. URL-import features request the URL you
 provide, which necessarily reveals a request from Latexy infrastructure to that
 site.
 
+### DigiLocker identity verification (optional, India pilot)
+
+When the DigiLocker verification pilot is enabled by the service operator and
+you choose “Verify with DigiLocker” in Settings, Latexy redirects you to the
+official DigiLocker service to complete consent. DigiLocker then returns an
+OAuth authorization code and a signed OpenID Connect ID token to Latexy. We
+verify the token’s signature and the standard issuer, audience, expiry, issued-at
+and subject claims, exchange the code only to complete that verification, and
+discard or best-effort revoke the access and refresh tokens. We do not request
+or store your documents, raw DigiLocker subject identifier, ID token, OAuth
+tokens, name, date of birth, address or other identity-document contents.
+
+If verification succeeds, Latexy stores only the provider and issuer names, a
+one-way keyed HMAC-SHA256 digest of the DigiLocker subject (used to detect
+duplicate links without retaining the raw identifier), an assurance-level
+label, and verification timestamps, linked to your account. OAuth state and
+one-time completion tickets are kept briefly in Redis (10 minutes and 5 minutes
+respectively) and are not written to the database. Verification is private to
+your Settings in this pilot: it is not shown on public portfolios or share pages
+and does not represent a background check and is not a government endorsement. You can
+unlink it at any time in Settings, which deletes the stored verification record;
+account deletion also removes it. DigiLocker is operated by the Government of
+India and receives the authorization request when you use this feature under
+its own terms and privacy practices.
+
 ### Technical, security, and usage data
 
 We process IP addresses, user-agent/browser information, request identifiers,
@@ -61,6 +97,13 @@ device and network signals to enforce limits and prevent abuse.
 The web application sends first-party Web Vitals and a small allow-listed set of
 business events to the Latexy backend. Those events are recorded in service
 metrics and structured logs.
+
+Latexy also keeps aggregate daily usage counters for the public API, browser
+extension, and TUI (surface, canonical route template, HTTP status class,
+account identifier, request and quota counts, and last-request time) for admin
+capacity and product analytics. These counters contain no API key, key prefix,
+request or response body, IP address, user agent, or device identifier; they
+are included in data exports and removed during account deletion.
 
 Latexy uses PostHog for two distinct purposes. First, limited server-side
 service analytics (feature usage, compilation and job outcomes, and billing
@@ -75,7 +118,10 @@ cross-context behavioral advertising, or keystroke-capture SDKs on
 document-editing surfaces. The PostHog project is configured to discard client
 IP addresses. You can withdraw browser analytics consent at any time through
 “Privacy choices” in the footer; withdrawing consent stops future browser
-capture and replay.
+capture and replay. When you are signed in, that withdrawal also records an
+analytics opt-out signal in PostHog; if your account is deleted, Latexy requests
+deletion of your PostHog person data, events and recordings as part of the
+deletion workflow.
 
 To honour and evidence that choice, Latexy records the consent decision
 (granted, denied, or withdrawn), the surface where you made it, a server
@@ -111,6 +157,13 @@ pending, but automated redaction may not identify every sensitive detail. Review
 content before sharing and revoke links or disable portfolio visibility when they
 are no longer needed.
 
+An opt-in application-signal link exposes only a "Priority candidate" label and
+a disclosure that the signal is self-reported and not verified or endorsed by
+Latexy or an employer. It does not show the company, role, application outcomes,
+notes, email, contact details, event analytics, or the link token in page
+content, and the page is excluded from analytics capture. Turning sharing off
+permanently clears that token; sharing again creates a new link.
+
 ## 4. Service providers and disclosures
 
 Latexy uses service providers to operate the product. Current infrastructure
@@ -120,7 +173,10 @@ includes Vercel (web hosting), Modal (API and worker compute), Neon
 States). Dodo Payments handles hosted checkout and billing, and Resend or a
 configured SMTP provider may deliver email.
 The AI and optional integration providers described above receive data only when
-their corresponding feature is used.
+their corresponding feature is used. If you choose DigiLocker identity
+verification, the official DigiLocker service (Government of India) receives
+the authorization request and returns only the verification response described
+in section 1.
 
 These providers process data under their own contracts and may operate in
 different countries. We may also disclose information when required by law, to
@@ -159,7 +215,19 @@ retroactively delete recordings already retained under the applicable period.
 Security, billing, audit, and backup records may be retained longer when needed
 for fraud prevention, financial recordkeeping, dispute resolution, recovery, or
 legal obligations. Deletion from active systems may not immediately remove data
-from limited-access backups or another provider you connected.
+from limited-access backups or another provider you connected. A DigiLocker
+verification record is kept while linked to your account (or until you unlink
+it in Settings) and is removed with account deletion.
+
+We may preserve account records, documents, and related metadata when reasonably
+necessary for legal claims, investigations, dispute resolution, or legal
+obligations. While a legal hold is active, account deletion, retention cleanup,
+and some self-service deletions may be paused or limited for the affected
+records, and held scopes may be exported to authorized legal staff under
+audit and confidentiality controls. Held records are retained until the hold is
+released or the legal matter concludes, after which normal retention and
+deletion rules apply. The legal-hold freeze scope and export contents are under
+counsel review and may be updated as that review completes.
 
 There is not currently a self-service account-deletion control. To request
 account deletion or ask about a specific retention period, email
@@ -177,11 +245,13 @@ incident. Report a suspected security or privacy issue to privacy@latexy.xyz.
 
 You can edit or delete individual résumés and other supported records, revoke
 public share links, disable portfolio visibility, disconnect integrations,
-remove BYOK credentials, control available notification preferences, and change
-your analytics choice through “Privacy choices” in the footer. Withdrawing
-browser analytics consent disables future browser analytics and session replay
-for that browser; limited server-side service and billing analytics described in
-section 1 may continue as part of operating the service.
+unlink any DigiLocker identity verification in Settings, remove self-reported
+application outcomes, turn off or revoke your priority signal link, remove BYOK
+credentials, control available notification preferences, and change your
+analytics choice through "Privacy choices" in the footer. Withdrawing browser
+analytics consent disables future browser analytics and session replay for that
+browser; limited server-side service and billing analytics described in section
+1 may continue as part of operating the service.
 
 Depending on where you live, applicable law may give you rights to access,
 correct, delete, restrict, object to, or receive a portable copy of personal

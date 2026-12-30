@@ -424,9 +424,10 @@ worker_image = (
 _base_secrets = [
     modal.Secret.from_name("latexy-backend-secrets"),
     modal.Secret.from_name("latexy-storage"),
-    # Dedicated, opt-in analytics secret so rotating the PostHog project token
-    # or the server-only admin HogQL personal API key never requires rewriting
-    # the opaque backend secret.
+    # Dedicated, opt-in analytics secret so rotating the PostHog project token,
+    # the server-only admin HogQL personal API key or the dedicated CDP privacy
+    # key (POSTHOG_PRIVACY_API_KEY) never requires rewriting the opaque backend
+    # secret. Placeholders live in backend/.env.example and docs/POSTHOG.md only.
     modal.Secret.from_name("latexy-posthog"),
     # Resend (Svix) webhook signing secret. Kept separate so rotating it never
     # requires rewriting the opaque backend secret.
@@ -1098,6 +1099,22 @@ def run_scheduled_admin_alert_evaluation() -> None:
     timeout=300,
 )
 @_require_worker_dispatch
+def run_scheduled_posthog_propagation() -> None:
+    """Process due PostHog CDP privacy propagation jobs (five-minute cadence)."""
+
+    from app.workers.posthog_propagation_worker import (
+        run_due_posthog_propagation_jobs_task,
+    )
+
+    run_due_posthog_propagation_jobs_task.apply(throw=False)
+
+
+@app.function(
+    image=worker_image,
+    secrets=_secrets,
+    timeout=300,
+)
+@_require_worker_dispatch
 def run_scheduled_daily_metrics_refresh() -> None:
     """Refresh the bounded admin daily-metrics rollup (cadence: five-minute maintenance).
 
@@ -1147,6 +1164,12 @@ def scheduled_five_minute_maintenance() -> None:
     except Exception as exc:
         print(f"scheduled admin-alert evaluation spawn failed: {type(exc).__name__}")
         spawn_failures.append("run_scheduled_admin_alert_evaluation")
+
+    try:
+        run_scheduled_posthog_propagation.spawn()
+    except Exception as exc:
+        print(f"scheduled posthog-propagation spawn failed: {type(exc).__name__}")
+        spawn_failures.append("run_scheduled_posthog_propagation")
 
     if spawn_failures:
         raise RuntimeError(

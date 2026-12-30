@@ -26,6 +26,7 @@ from ..core.config import (
     QUOTA_DIMENSIONS,
     get_plan_quota,
     get_plan_quota_window,
+    is_fixed_term_plan,
     resolve_plan_family,
 )
 from ..core.errors import error_body
@@ -49,6 +50,9 @@ from ..core.plan_capability_matrix import (
 from ..database.models import FeatureFlag, PlanFeature, RoleFeature, Subscription, TeamSeat, User
 
 logger = get_logger(__name__)
+# Staff roles that administer the control plane. ``legal`` is deliberately not
+# listed: legal accounts are staff-only and denied product capabilities because
+# ``legal`` is absent from CAPABILITY_ROLES.
 _ADMIN_ROLES = frozenset({"admin", "support"})
 
 REDIS_BLOB_KEY = "latexy:entitlements"
@@ -652,6 +656,11 @@ class EntitlementService:
                             stored_plan=stored_plan, effective_plan="free",
                             status=unverified_status, reason="unverified_suspended",
                         )
+                    if is_fixed_term_plan(stored_plan):
+                        return _effective_state(
+                            stored_plan=stored_plan, effective_plan="free",
+                            status=unverified_status or "inactive", reason="fixed_term_unverified",
+                        )
                     return _effective_state(
                         stored_plan=stored_plan, effective_plan=stored_plan,
                         status=unverified_status or "inactive", reason="unverified_plan",
@@ -691,7 +700,7 @@ class EntitlementService:
                     values.update(overrides)
                     return _effective_state(**values)
 
-                if provider_status == "trialing":
+                if provider_status == "trialing" and not is_fixed_term_plan(provider_plan or stored_plan):
                     trial_end = period_end or trial_ends_at
                     if trial_end is not None and trial_end > now:
                         return state(
@@ -708,10 +717,25 @@ class EntitlementService:
                         not stored_plan
                         or resolve_plan_family(stored_plan) == "free"
                         or resolve_plan_family(stored_plan) != resolve_plan_family(provider_plan)
+                        or (
+                            (is_fixed_term_plan(stored_plan) or is_fixed_term_plan(provider_plan))
+                            and stored_plan != provider_plan
+                        )
                     ):
                         return state("free", "plan_mismatch")
                     if provider_status in suspended_statuses:
                         return state("free", f"provider_{provider_status}")
+                    if is_fixed_term_plan(provider_plan):
+                        # A fixed-term pass is active only inside its verified
+                        # paid window. Missing, unverified or lapsed periods
+                        # fail closed to Free on every request.
+                        if provider_status != "active":
+                            return state("free", f"provider_{provider_status or 'unknown'}")
+                        if period_end is None:
+                            return state("free", "fixed_term_period_missing")
+                        if period_end <= now:
+                            return state("free", "fixed_term_expired")
+                        return state(stored_plan, "active")
                     if provider_status in {"past_due", "cancel_scheduled"}:
                         # Scheduled cancellation ends access at the paid term
                         # even when its final provider webhook is delayed.
@@ -727,6 +751,11 @@ class EntitlementService:
                     if provider_status != "active":
                         return state("free", f"provider_{provider_status or 'unknown'}")
                     return state(stored_plan, "active")
+
+                if is_fixed_term_plan(stored_plan):
+                    if status in suspended_statuses | {"past_due", "cancel_scheduled"}:
+                        return state("free", f"status_{status}")
+                    return state("free", "fixed_term_unverified")
 
                 if status == "trialing":
                     if trial_ends_at is not None and trial_ends_at > now:
@@ -750,6 +779,27 @@ class EntitlementService:
                 stored_plan=stored_plan, effective_plan="free",
                 status=str(subscription_status or "inactive"), reason="lookup_failed",
             )
+
+    async def resolve_effective_plan_id(
+        self, user_id: str | None, plan: Optional[str] = None
+    ) -> str:
+        """Return the effective plan id for quota/priority/limit callers.
+
+        Uses the same billing authority as capability enforcement so lapsed
+        fixed-term passes can never retain paid limits through stale stored
+        plans. Lookup failures fail closed to Free.
+        """
+        if not user_id:
+            return "free"
+        try:
+            state = await self.resolve_effective_plan_state(user_id, plan)
+            return state.effective_plan or "free"
+        except Exception:
+            logger.warning(
+                "Effective plan resolution unavailable",
+                extra={"error_type": "lookup_failed"},
+            )
+            return "free"
 
     async def _effective_plan_for_billing_status(
         self,
@@ -1194,6 +1244,11 @@ class EntitlementService:
 
         allowed = limit is None or raw_used >= 0
 
+        if allowed:
+            from ..core.surface_context import record_surface_quota_units
+
+            record_surface_quota_units(cost)
+
         return QuotaTicket(
             dimension=dimension,
             user_id=user_id,
@@ -1497,12 +1552,46 @@ class EntitlementService:
                 identity = None
                 if user_id is not None:
                     cursor.execute(
-                        "SELECT role, subscription_plan, user_metadata FROM users WHERE id = %s",
+                        "SELECT role, subscription_plan, user_metadata, subscription_id, "
+                        "subscription_status FROM users WHERE id = %s",
                         (user_id,),
                     )
-                    identity = cursor.fetchone()
-                    if identity is None:
+                    row = cursor.fetchone()
+                    if row is None:
                         raise LookupError("Entitlement owner no longer exists")
+                    padded = (tuple(row) + (None, None, None, None, None))[:5]
+                    role, stored_plan, metadata, subscription_id, _subscription_status = padded
+                    effective_plan = (stored_plan or "free").strip().lower() or "free"
+                    if is_fixed_term_plan(effective_plan):
+                        # Mirror the async resolver's fail-closed fixed-term
+                        # rule using this short-lived read-only connection.
+                        effective_plan = "free"
+                        if subscription_id:
+                            cursor.execute(
+                                "SELECT plan_id, status, current_period_end FROM subscriptions "
+                                "WHERE id = %s AND user_id = %s AND provider = 'dodo'",
+                                (subscription_id, user_id),
+                            )
+                            subscription = cursor.fetchone()
+                            if subscription is not None:
+                                provider_plan, raw_status, period_end = (
+                                    tuple(subscription) + (None, None, None)
+                                )[:3]
+                                canonical_stored = (stored_plan or "").strip().lower()
+                                canonical_provider = (provider_plan or "").strip().lower()
+                                if (
+                                    canonical_provider == canonical_stored
+                                    and str(raw_status or "").strip().lower() == "active"
+                                    and period_end is not None
+                                ):
+                                    period_end_utc = (
+                                        period_end
+                                        if getattr(period_end, "tzinfo", None) is not None
+                                        else period_end.replace(tzinfo=timezone.utc)
+                                    )
+                                    if period_end_utc > datetime.now(timezone.utc):
+                                        effective_plan = canonical_stored
+                    identity = (role, effective_plan, metadata)
                 cursor.execute(
                     "SELECT 'kill', key, '', enabled FROM feature_flags "
                     "UNION ALL SELECT 'matrix', feature_key, plan_family, enabled FROM plan_features "

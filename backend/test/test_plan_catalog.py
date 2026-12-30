@@ -218,6 +218,25 @@ async def test_missing_optional_provider_prices_stay_unavailable(monkeypatch):
     assert not admin["lifetime"]["purchasable"]
 
 
+@pytest.mark.asyncio
+async def test_configured_weekly_catalog_is_a_one_time_7_day_pass(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.plan_catalog_service.is_b57_sku_configured", lambda sku: sku == "weekly",
+    )
+    service = PlanCatalogService()
+    public = await service.list_plans(None, provider_available=True)
+    weekly = public["weekly"]
+    assert weekly["purchase_type"] == "one_time"
+    assert weekly["access_days"] == 7
+    assert weekly["interval"] == "week"
+    assert weekly["billing_period"] == "weekly"
+    assert weekly["plan_family"] == "pro"
+    assert "one-time" in weekly["description"]
+    assert "7-day" in weekly["description"]
+    assert "auto-renew" in weekly["description"]
+    assert service.defaults("weekly")["description"] == weekly["description"]
+
+
 def test_catalog_guard_only_covers_new_checkout_not_subscription_lifecycle():
     source = (Path(__file__).parents[1] / "app/api/routes.py").read_text()
     assert 'require_new_purchase(db, concrete_sku, user_id=user_id)' in source

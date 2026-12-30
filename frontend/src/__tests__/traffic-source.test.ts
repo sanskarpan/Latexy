@@ -36,6 +36,9 @@ describe('traffic-source URL sanitation', () => {
     expect(sanitizeLandingPath('/r/abc123?token=secret#frag')).toBe('/r/:token')
     expect(sanitizeLandingPath('/pricing?utm_source=google')).toBe('/pricing')
     expect(sanitizeLandingPath('/u/sanskar')).toBe('/u/:username')
+    expect(sanitizeLandingPath('/application-signal/secret-token?token=secret')).toBe(
+      '/application-signal/:token',
+    )
     expect(sanitizeLandingPath('/workspace/550e8400-e29b-41d4-a716-446655440000/edit')).toBe(
       '/workspace/:resumeId/edit',
     )

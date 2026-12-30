@@ -662,6 +662,7 @@ def test_verapdf_pass_uses_version_probe_and_persisted_validator_evidence(monkey
     assert report["pdfua_status"] == "pass"
     assert report["validator"] == "verapdf"
     assert report["validator_version"] == "1.26.2"
+    assert report["validator_flavour"] == "ua1"
     assert report["failure_reason"] is None
     assert calls and calls[0][0].endswith("verapdf")
     assert "--version" in calls[0]
@@ -669,6 +670,32 @@ def test_verapdf_pass_uses_version_probe_and_persisted_validator_evidence(monkey
     assert validation and validation[0][0].endswith("verapdf")
     assert "ua1" in validation[0]
     assert validation[0][-1].endswith("document.pdf")
+
+
+def test_verapdf_ua2_flavour_is_explicit_and_persisted(monkeypatch):
+    calls = _mock_verapdf(monkeypatch, (0, b"veraPDF 1.30.0\nValidation Profile: PDF/UA-2\nPASS\n"))
+    report = quality.inspect_pdf_accessibility(
+        TAGGED_PDF,
+        flavour="ua2",
+        tagging_status="applied",
+    )
+    validation = [call for call in calls if "--flavour" in call]
+    assert validation and validation[0][validation[0].index("--flavour") + 1] == "ua2"
+    assert report["validator_flavour"] == "ua2"
+    assert report["tagging_status"] == "applied"
+    assert report["pdfua_status"] == "pass"
+
+
+def test_verapdf_flavour_requires_verapdf_evidence(monkeypatch):
+    _mock_verapdf(monkeypatch, (0, b"veraPDF 1.30.0\nPASS\n"))
+    report = quality.inspect_pdf_accessibility(TAGGED_PDF, flavour="ua2", check_validator=False)
+    assert report["validator"] == "none"
+    assert report["validator_flavour"] is None
+    _mock_verapdf(monkeypatch, (2, b"boom"))
+    report = quality.inspect_pdf_accessibility(TAGGED_PDF, flavour="ua2")
+    assert report["validator"] == "verapdf"
+    assert report["validator_flavour"] == "ua2"
+    assert report["pdfua_status"] == "unavailable"
 
 
 def test_verapdf_version_probe_is_separate_from_text_sparse_pass_output(monkeypatch):
@@ -836,6 +863,129 @@ def test_unvalidated_pass_claim_and_extra_fields_are_rejected():
         )
 
 
+def test_accessibility_report_tagging_fields_default_and_validate():
+    default = quality.PDFAccessibilityReport()
+    assert default.tagging_status == "not_requested"
+    assert default.tagging_fallback_reason is None
+    assert default.validator_flavour is None
+
+    applied = quality.PDFAccessibilityReport(
+        tagged="yes",
+        structure_tree="present",
+        tagging_status="applied",
+    )
+    assert applied.tagging_status == "applied"
+    with pytest.raises(ValidationError):
+        quality.PDFAccessibilityReport(tagging_status="applied", tagged="no", structure_tree="missing")
+    with pytest.raises(ValidationError):
+        quality.PDFAccessibilityReport(tagging_status="applied", tagged="unknown", structure_tree="unknown")
+    with pytest.raises(ValidationError):
+        quality.PDFAccessibilityReport(
+            tagged="yes",
+            structure_tree="present",
+            tagging_status="applied",
+            tagging_fallback_reason="feature_disabled",
+        )
+
+    fallback = quality.PDFAccessibilityReport(
+        tagging_status="fallback",
+        tagging_fallback_reason="feature_disabled",
+    )
+    assert fallback.tagging_status == "fallback"
+    with pytest.raises(ValidationError):
+        quality.PDFAccessibilityReport(tagging_status="fallback")
+    with pytest.raises(ValidationError):
+        quality.PDFAccessibilityReport(
+            tagging_status="fallback",
+            tagging_fallback_reason="raw document output",
+        )
+    with pytest.raises(ValidationError):
+        quality.PDFAccessibilityReport(
+            tagging_status="not_requested",
+            tagging_fallback_reason="feature_disabled",
+        )
+
+    assert quality.PDFAccessibilityReport(
+        validator="verapdf",
+        validator_flavour="ua2",
+    ).validator_flavour == "ua2"
+    with pytest.raises(ValidationError):
+        quality.PDFAccessibilityReport(validator_flavour="ua2")
+    with pytest.raises(ValidationError):
+        quality.PDFAccessibilityReport(validator="verapdf", validator_flavour="ua3")
+
+
+def test_inspect_pdf_accessibility_fails_closed_on_tagging_claims(monkeypatch):
+    monkeypatch.setattr(quality.shutil, "which", lambda _: None)
+    applied = quality.inspect_pdf_accessibility(
+        TAGGED_PDF,
+        tagging_status="applied",
+    )
+    assert applied["tagging_status"] == "applied"
+    assert applied["tagging_fallback_reason"] is None
+    assert applied["validator_flavour"] is None
+
+    untagged = quality.inspect_pdf_accessibility(
+        UNTAGGED_PDF,
+        tagging_status="applied",
+    )
+    assert untagged["tagging_status"] == "fallback"
+    assert untagged["tagging_fallback_reason"] == "untagged_output"
+
+    disabled = quality.inspect_pdf_accessibility(
+        UNTAGGED_PDF,
+        tagging_status="fallback",
+        tagging_fallback_reason="feature_disabled",
+    )
+    assert disabled["tagging_status"] == "fallback"
+    assert disabled["tagging_fallback_reason"] == "feature_disabled"
+
+    missing_reason = quality.inspect_pdf_accessibility(
+        UNTAGGED_PDF,
+        tagging_status="fallback",
+    )
+    assert missing_reason["tagging_status"] == "fallback"
+    assert missing_reason["tagging_fallback_reason"] == "verification_failed"
+
+
+def test_review_pdf_forwards_flavour_and_tagging_metadata(monkeypatch):
+    source = "source"
+    document = {"source_sha256": sha256(b"source").hexdigest()}
+    monkeypatch.setattr(quality.shutil, "which", lambda tool: "/usr/bin/" + tool)
+    calls = []
+
+    def fake_run(arguments, deadline, limit):
+        calls.append(arguments)
+        executable = str(arguments[0]).rsplit("/", 1)[-1]
+        if executable == "pdftotext":
+            return 0, xml()
+        if executable == "pdffonts":
+            return 0, b"font Type1 yes yes yes 0 0\n"
+        if executable == "pdfinfo":
+            return 0, b"Title: fixture\n"
+        if executable == "verapdf":
+            if "--version" in arguments:
+                return 0, b"veraPDF 1.30.0\n"
+            return 0, b"PASS\n"
+        raise AssertionError(arguments)
+
+    monkeypatch.setattr(quality, "_run_bounded_command", fake_run)
+    report = quality.review_pdf(
+        TAGGED_PDF,
+        document,
+        source,
+        flavour="ua2",
+        tagging_status="applied",
+    )
+    assert report["status"] == "checked"
+    accessibility = report["accessibility"]
+    assert accessibility["tagging_status"] == "applied"
+    assert accessibility["validator_flavour"] == "ua2"
+    assert accessibility["pdfua_status"] == "pass"
+    validation = [call for call in calls if "--flavour" in call]
+    assert validation and "ua2" in validation[0]
+
+
 def test_accessibility_report_never_contains_document_content(monkeypatch):
     monkeypatch.setattr(quality.shutil, "which", lambda _: None)
     pdf = _minimal_pdf(
@@ -860,6 +1010,9 @@ def test_accessibility_report_never_contains_document_content(monkeypatch):
         "validator_version",
         "language",
         "failure_reason",
+        "tagging_status",
+        "tagging_fallback_reason",
+        "validator_flavour",
         "compiler",
         "compiler_version",
         "engine_fingerprint",

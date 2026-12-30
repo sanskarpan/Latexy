@@ -10,6 +10,15 @@ Owner surface: `/admin` and `/admin/tenant`.
 > `docs/ADMIN_CONTROL_ROOM.md`. The tracker issues remain open for the
 > remaining Phase 1 follow-ups (needs-attention queue, job actions, export)
 > and the rest of Phases 2-3.
+>
+> PostHog-native admin work (#2171/#2172): native allowlisted dashboards and
+> lifecycle-only CDP propagation are implemented as server-side projections.
+> **Public-token caveat:** PostHog public sharing/embed links are bearer
+> capabilities and are not used; admin dashboards render native metadata/panels
+> with authenticated fallback links, keep the strict CSP without `frame-src`,
+> and never request/return public share tokens, embed URLs or iframes. CDP
+> destination setup stays operator-only; Latexy exports only the static
+> lifecycle allowlist and an audited privacy-propagation outbox.
 
 ## 1. What the admin dashboard holds today
 
@@ -229,8 +238,8 @@ Priority: **P0** = launch/operational necessity, **P1** = next high-value layer,
 | L6 | Notebooks for investigations | P2 | PostHog notebooks |
 | L7 | HogQL queries from admin | P2 | Server-side proxy with a **personal** API key; never expose the key |
 | L8 | Warehouse joins with Neon read replica | P2 | PostHog data warehouse | Join billing/entitlements safely |
-| L9 | Embedded dashboards | P2 | PostHog sharing/embed with access control |
-| L10 | CDP exports to support/email | P2 | PostHog destinations | PII review required |
+| L9 | Native allowlisted dashboards (#2171) | P2 | Server-only dashboard-id allowlist + authenticated PostHog API projection; **no public share tokens, embed URLs or iframes** (public-token caveat; CSP unchanged) |
+| L10 | Lifecycle-only CDP propagation (#2172) | P2 | Operator-only destinations; static lifecycle allowlist + privacy-key outbox for opt-out/deletion; no PII/content |
 
 ## 4. Data and API work required
 
@@ -287,7 +296,8 @@ visible by plan; template and compile regressions are attributable.
 ### Phase 3 — optimization and scale (5–8 weeks)
 
 1. Experiments and surveys with guardrail metrics.
-2. HogQL proxy and embedded PostHog dashboards.
+2. HogQL proxy and native allowlisted PostHog dashboards (no public embed
+   tokens/iframes; CSP unchanged).
 3. Warehouse joins with a Neon read replica.
 4. Scheduled digests, anomaly detection, incident timeline.
 5. Access reviews, approvals, GDPR workflow automation.

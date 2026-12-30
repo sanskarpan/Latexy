@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CircleAlert, Gavel, Loader2, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react'
 import {
   apiClient,
-  type GdprLegalHold,
   type GdprRequestStatus,
   type GdprRequestSummary,
   type GdprRequestType,
@@ -36,7 +35,6 @@ function statusTone(status: GdprRequestStatus): string {
 
 export default function AdminGdpr() {
   const [items, setItems] = useState<GdprRequestSummary[]>([])
-  const [holds, setHolds] = useState<GdprLegalHold[]>([])
   const [total, setTotal] = useState(0)
   const [status, setStatus] = useState<'' | GdprRequestStatus>('legal_review')
   const [requestType, setRequestType] = useState<'' | GdprRequestType>('deletion')
@@ -46,9 +44,6 @@ export default function AdminGdpr() {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [holdUserId, setHoldUserId] = useState('')
-  const [holdReason, setHoldReason] = useState('')
-  const [releaseReasons, setReleaseReasons] = useState<Record<string, string>>({})
 
   const selected = useMemo(
     () => items.find((item) => item.id === selectedId) ?? null,
@@ -59,17 +54,13 @@ export default function AdminGdpr() {
     setLoading(true)
     setError(null)
     try {
-      const [next, nextHolds] = await Promise.all([
-        apiClient.getAdminGdprRequests({
-          status: status || undefined,
-          request_type: requestType || undefined,
-          limit: 100,
-        }),
-        apiClient.getAdminGdprLegalHolds(true),
-      ])
+      const next = await apiClient.getAdminGdprRequests({
+        status: status || undefined,
+        request_type: requestType || undefined,
+        limit: 100,
+      })
       setItems(next.items)
       setTotal(next.total)
-      setHolds(nextHolds.items)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load the GDPR queue')
     } finally {
@@ -123,35 +114,6 @@ export default function AdminGdpr() {
     )
   }
 
-  const placeHold = () => {
-    if (!holdUserId.trim() || holdReason.trim().length < 5) {
-      setError('A user id and a reason of at least 5 characters are required')
-      return
-    }
-    void runAction(
-      'place-hold',
-      () =>
-        apiClient.placeAdminGdprLegalHold({
-          user_id: holdUserId.trim(),
-          reason: holdReason.trim(),
-        }),
-      'Legal hold placed. Deletion execution is now blocked for this account.',
-    )
-  }
-
-  const releaseHold = (hold: GdprLegalHold) => {
-    const reason = (releaseReasons[hold.id] || '').trim()
-    if (reason.length < 5) {
-      setError('A release reason of at least 5 characters is required')
-      return
-    }
-    void runAction(
-      `release:${hold.id}`,
-      () => apiClient.releaseAdminGdprLegalHold(hold.id, reason),
-      'Legal hold released.',
-    )
-  }
-
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -159,7 +121,8 @@ export default function AdminGdpr() {
           <h2 className="text-lg font-semibold text-fg">Privacy & deletion review</h2>
           <p className="text-xs text-fg-3">
             Legal review is admin-only. Approval never executes automatically; execution records a
-            per-table result and is blocked while a legal hold is active.
+            per-table result and is blocked while a legal hold is active. Holds and case exports
+            are managed only by verified legal accounts in the counsel console.
           </p>
         </div>
         <button
@@ -422,85 +385,6 @@ export default function AdminGdpr() {
           )}
         </div>
       </div>
-
-      <div className="rounded-[var(--radius-lg)] border border-line bg-surface p-4 space-y-3">
-        <div className="flex items-center gap-2">
-          <Gavel size={14} className="text-fg-2" />
-          <h3 className="text-sm font-semibold text-fg">Legal holds</h3>
-        </div>
-        <p className="text-xs text-fg-3">
-          A hold blocks every deletion step until released. Holds are admin-only and audited.
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <input
-            value={holdUserId}
-            onChange={(event) => setHoldUserId(event.target.value)}
-            placeholder="User UUID"
-            className="min-w-[260px] flex-1 rounded-[var(--radius-md)] border border-line bg-bg px-3 py-2 font-mono text-xs text-fg outline-none focus:border-accent"
-          />
-          <input
-            value={holdReason}
-            onChange={(event) => setHoldReason(event.target.value)}
-            placeholder="Hold reason (litigation, investigationâ€¦)"
-            className="min-w-[260px] flex-1 rounded-[var(--radius-md)] border border-line bg-bg px-3 py-2 text-xs text-fg outline-none focus:border-accent"
-          />
-          <button
-            type="button"
-            onClick={() => placeHold()}
-            disabled={busy !== null}
-            className="rounded-[var(--radius-md)] bg-err px-3 py-2 text-xs font-semibold text-err-fg disabled:opacity-60"
-          >
-            Place hold
-          </button>
-        </div>
-
-        {holds.length > 0 ? (
-          <ul className="space-y-2">
-            {holds.map((hold) => (
-              <li
-                key={hold.id}
-                className="rounded-[var(--radius-md)] border border-line bg-surface-2 p-3 text-xs"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="font-mono text-[10px] text-fg-3">{hold.id}</p>
-                    <p className="text-fg-2">
-                      {hold.user_email_masked || 'anonymized'} Â· {hold.user_id}
-                    </p>
-                    <p className="text-fg-3">
-                      {hold.reason} Â· placed {formatDateTime(hold.placed_at)}
-                    </p>
-                  </div>
-                  <div className="flex gap-2">
-                    <input
-                      value={releaseReasons[hold.id] || ''}
-                      onChange={(event) =>
-                        setReleaseReasons((previous) => ({
-                          ...previous,
-                          [hold.id]: event.target.value,
-                        }))
-                      }
-                      placeholder="Release reason"
-                      className="w-44 rounded-[var(--radius-md)] border border-line bg-bg px-2 py-1 text-[11px] text-fg outline-none focus:border-accent"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => releaseHold(hold)}
-                      disabled={busy !== null}
-                      className="rounded-[var(--radius-md)] border border-line px-2 py-1 text-[11px] font-semibold text-fg-2 disabled:opacity-60"
-                    >
-                      Release
-                    </button>
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-xs text-fg-3">No active legal holds.</p>
-        )}
-      </div>
     </div>
   )
 }
-

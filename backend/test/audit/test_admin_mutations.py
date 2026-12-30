@@ -51,7 +51,6 @@ ADMIN_MUTATION_KEYS = [
     ("POST", "/admin/exports"),
     ("PUT", "/admin/exports/digest"),
     ("POST", "/admin/exports/digest/dry-run"),
-    ("POST", "/admin/gdpr/legal-holds"),
     ("POST", "/admin/operations/artifacts/cleanup"),
     ("POST", "/admin/operations/incidents"),
     ("POST", "/admin/saved-views"),
@@ -278,8 +277,6 @@ async def _payload_for(
             },
             None,
         )
-    if path == "/admin/gdpr/legal-holds":
-        return {"user_id": ids["user_target"], "reason": "Audit2359 local legal hold reason"}, None
     if path == "/admin/operations/artifacts/cleanup":
         return (
             {

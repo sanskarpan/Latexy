@@ -40,10 +40,11 @@ from ..database.models import (
     GdprLegalHold,
     GdprRequest,
     GdprRequestEvent,
+    PosthogPropagationJob,
     User,
 )
 from ..middleware.auth_middleware import extract_session_token
-from . import admin_approval_service
+from . import admin_approval_service, posthog_cdp_service
 from .admin_audit_service import AdminActor, record_admin_audit
 from .admin_user_service import mask_email
 
@@ -137,6 +138,8 @@ _SENSITIVE_KEY_PARTS = (
     "encrypted",
     "private_key",
     "refresh",
+    "webhook",
+    "signing",
 )
 
 _MAX_EXPORT_ROWS = 1000
@@ -190,6 +193,14 @@ class GdprLegalHoldBlocked(GdprError):
     def __init__(self, request_payload: Mapping[str, Any]):
         super().__init__("An active legal hold blocks this deletion")
         self.request_payload = dict(request_payload)
+
+
+class ExportRowCapExceeded(Exception):
+    """Strict export callers fail closed instead of silently truncating rows."""
+
+    def __init__(self, collection: str):
+        super().__init__(f"Row cap exceeded while exporting {collection}")
+        self.collection = collection
 
 
 @dataclass(frozen=True)
@@ -333,6 +344,20 @@ DELETION_STEPS: tuple[DeletionStep, ...] = (
         "delete",
         "DELETE FROM interview_prep WHERE user_id = CAST(:uid AS uuid)",
         "Interview preparation",
+    ),
+    DeletionStep(
+        "application_outcome_events",
+        "application_outcome_events",
+        "delete",
+        "DELETE FROM application_outcome_events WHERE user_id = CAST(:uid AS uuid)",
+        "Candidate and employer application outcome events",
+    ),
+    DeletionStep(
+        "application_candidate_signals",
+        "application_candidate_signals",
+        "delete",
+        "DELETE FROM application_candidate_signals WHERE user_id = CAST(:uid AS uuid)",
+        "Candidate priority signals and public share tokens",
     ),
     DeletionStep(
         "job_applications",
@@ -574,6 +599,13 @@ DELETION_STEPS: tuple[DeletionStep, ...] = (
         "Usage analytics with IP and user-agent",
     ),
     DeletionStep(
+        "surface_usage_daily",
+        "surface_usage_daily",
+        "delete",
+        "DELETE FROM surface_usage_daily WHERE user_id = CAST(:uid AS uuid)",
+        "Aggregate daily public API, extension and TUI usage counters",
+    ),
+    DeletionStep(
         "auth_sessions",
         "session",
         "delete",
@@ -647,6 +679,13 @@ DELETION_STEPS: tuple[DeletionStep, ...] = (
         "update",
         "UPDATE feature_requests SET moderated_by = NULL WHERE moderated_by = CAST(:uid AS uuid)",
         "Feature request moderation attribution",
+    ),
+    DeletionStep(
+        "identity_verifications",
+        "identity_verifications",
+        "delete",
+        "DELETE FROM identity_verifications WHERE user_id = CAST(:uid AS uuid)",
+        "Private DigiLocker identity verification metadata (keyed subject digest)",
     ),
     DeletionStep(
         "user_profile",
@@ -812,18 +851,22 @@ def public_policy() -> Dict[str, Any]:
                 "resume_metadata_and_latex_source",
                 "cover_letters",
                 "job_applications",
+                "application_outcome_signals",
                 "payments_and_subscription_summary",
                 "product_feedback",
                 "usage_summary",
                 "credential_metadata_without_secret_values",
+                "identity_verification_metadata",
                 "feature_requests_and_votes",
             ],
             "excluded": [
                 "passwords_and_password_hashes",
                 "OAuth access and refresh tokens",
+                "DigiLocker raw subject, ID token and OAuth tokens (never stored)",
                 "BYOK encrypted keys and developer key hashes",
                 "other users' data",
                 "binary PDF import content (metadata and checksum only)",
+                "application outcome public share tokens",
             ],
         },
     }
@@ -1141,6 +1184,7 @@ def _admin_request_payload(
     *,
     user_email: str | None,
     legal_hold_active: bool,
+    posthog_propagation: Mapping[str, Any] | None = None,
 ) -> Dict[str, Any]:
     payload = _user_request_payload(row)
     payload.update(
@@ -1152,7 +1196,34 @@ def _admin_request_payload(
             "retention_exceptions": row.retention_exceptions or _retention_exceptions(),
         }
     )
+    if row.request_type == DELETION:
+        payload["posthog_propagation"] = (
+            dict(posthog_propagation)
+            if posthog_propagation is not None
+            else {
+                "action": "deletion",
+                "status": "not_queued",
+                "queued": False,
+                "attempts": 0,
+                "last_error_code": None,
+                "created_at": None,
+                "updated_at": None,
+                "completed_at": None,
+                "completed": False,
+            }
+        )
     return payload
+
+
+async def _propagation_status_for_user(
+    db: AsyncSession, user_id: str | None
+) -> Dict[str, Any]:
+    if not user_id:
+        return posthog_cdp_service.safe_job_status(None, action="deletion")
+    job = await posthog_cdp_service.get_job_for_subject(
+        db, action="deletion", user_id=str(user_id)
+    )
+    return posthog_cdp_service.safe_job_status(job, action="deletion")
 
 
 async def _active_holds_for(db: AsyncSession, user_ids: Iterable[str]) -> set[str]:
@@ -1174,7 +1245,30 @@ async def _active_holds_for(db: AsyncSession, user_ids: Iterable[str]) -> set[st
 
 
 async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRequest) -> Dict[str, Any]:
+    return await build_subject_export_data(
+        db,
+        user,
+        reference_id=str(request_row.id),
+    )
+
+
+async def build_subject_export_data(
+    db: AsyncSession,
+    user: User,
+    *,
+    reference_id: str,
+    strict_caps: bool = False,
+) -> Dict[str, Any]:
+    """Build one subject's scrubbed GDPR export payload.
+
+    Shared by the data-subject export and counsel case exports so both apply
+    the same secret exclusions (passwords/hashes, sessions, OAuth tokens,
+    BYOK ciphertext, developer key hashes, webhook secrets, binary PDFs).
+    With ``strict_caps`` any collection exceeding its bound fails closed.
+    """
     uid = str(user.id)
+    limit_value = _MAX_EXPORT_ROWS + 1 if strict_caps else _MAX_EXPORT_ROWS
+    recent_limit = _MAX_RECENT_USAGE_ROWS + 1 if strict_caps else _MAX_RECENT_USAGE_ROWS
     profile = {
         "id": str(user.id),
         "email": user.email,
@@ -1213,7 +1307,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
     for resume in resumes:
         for key in ("metadata", "structured_content"):
@@ -1229,7 +1323,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
     for item in resume_files:
         item["content_included"] = False
@@ -1248,7 +1342,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
 
     applications = await _fetch_rows(
@@ -1262,7 +1356,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
 
     payments = await _fetch_rows(
@@ -1275,7 +1369,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
 
     subscriptions = await _fetch_rows(
@@ -1288,7 +1382,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
 
     usage_summary = await _fetch_rows(
@@ -1311,7 +1405,19 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY created_at DESC
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_RECENT_USAGE_ROWS},
+        {"uid": uid, "limit": recent_limit},
+    )
+    surface_usage = await _fetch_rows(
+        db,
+        """
+        SELECT day, surface, route, status_class, requests, quota_units,
+               metered_requests, last_request_at
+        FROM surface_usage_daily
+        WHERE user_id = CAST(:uid AS uuid)
+        ORDER BY day DESC, surface, route, status_class
+        LIMIT :limit
+        """,
+        {"uid": uid, "limit": limit_value},
     )
 
     byok_keys = await _fetch_rows(
@@ -1335,6 +1441,18 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         """,
         {"uid": uid},
     )
+    identity_verifications = await _fetch_rows(
+        db,
+        """
+        SELECT provider, issuer, subject_hash, assurance_level,
+               verified_at, created_at, updated_at
+        FROM identity_verifications
+        WHERE user_id = CAST(:uid AS uuid)
+        ORDER BY created_at
+        LIMIT :limit
+        """,
+        {"uid": uid, "limit": limit_value},
+    )
     product_feedback = await _fetch_rows(
         db,
         """
@@ -1347,7 +1465,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
 
     feature_requests = await _fetch_rows(
@@ -1361,8 +1479,34 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
+    application_outcome_events = await _fetch_rows(
+        db,
+        """
+        SELECT id, application_id, source, event, reason_code, note,
+               occurred_at, received_at
+        FROM application_outcome_events
+        WHERE user_id = CAST(:uid AS uuid)
+        ORDER BY occurred_at, id
+        LIMIT :limit
+        """,
+        {"uid": uid, "limit": limit_value},
+    )
+    application_candidate_signals = await _fetch_rows(
+        db,
+        """
+        SELECT application_id, priority, visible_to_employer,
+               (share_token IS NOT NULL) AS share_link_active,
+               share_token_created_at, created_at, updated_at
+        FROM application_candidate_signals
+        WHERE user_id = CAST(:uid AS uuid)
+        ORDER BY created_at
+        LIMIT :limit
+        """,
+        {"uid": uid, "limit": limit_value},
+    )
+
     feature_request_votes = await _fetch_rows(
         db,
         """
@@ -1382,12 +1526,37 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY v.created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
+
+    if strict_caps:
+        collections = (
+            ("resumes", resumes),
+            ("resume_files", resume_files),
+            ("cover_letters", cover_letters),
+            ("job_applications", applications),
+            ("payments", payments),
+            ("subscriptions", subscriptions),
+            ("usage_summary", usage_summary),
+            ("recent_usage", recent_usage),
+            ("byok_keys", byok_keys),
+            ("developer_keys", developer_keys),
+            ("identity_verifications", identity_verifications),
+            ("application_outcome_events", application_outcome_events),
+            ("application_candidate_signals", application_candidate_signals),
+            ("surface_usage", surface_usage),
+            ("product_feedback", product_feedback),
+            ("feature_requests", feature_requests),
+            ("feature_request_votes", feature_request_votes),
+        )
+        for name, rows in collections:
+            cap = _MAX_RECENT_USAGE_ROWS if name == "recent_usage" else _MAX_EXPORT_ROWS
+            if len(rows) > cap:
+                raise ExportRowCapExceeded(name)
 
     return {
         "schema_version": 1,
-        "request_id": str(request_row.id),
+        "request_id": str(reference_id),
         "generated_at": _now(),
         "subject_user_id": uid,
         "profile": profile,
@@ -1395,6 +1564,8 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         "resume_files": resume_files,
         "cover_letters": cover_letters,
         "job_applications": applications,
+        "application_outcome_events": application_outcome_events,
+        "application_candidate_signals": application_candidate_signals,
         "payments": payments,
         "subscriptions": subscriptions,
         "product_feedback": product_feedback,
@@ -1406,11 +1577,13 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
                 "this export to avoid leaking third-party or credential data."
             ),
         },
+        "surface_usage": surface_usage,
         "credentials": {
             "byok_keys": byok_keys,
             "developer_keys": developer_keys,
             "note": "Secret values, hashes and encrypted material are never exported.",
         },
+        "identity_verifications": identity_verifications,
         "feature_requests": feature_requests,
         "feature_request_votes": feature_request_votes,
         "retention_exceptions": _retention_exceptions(),
@@ -1698,6 +1871,9 @@ async def request_deletion(
     await db.commit()
     await db.refresh(row)
     logger.info("GDPR deletion requested request_id=%s", str(row.id))
+    posthog_cdp_service.emit_cdp_lifecycle_event(
+        str(user_id), "backend_account_deletion_requested"
+    )
     return {
         "request": _user_request_payload(row),
         "created": True,
@@ -1792,9 +1968,13 @@ async def preview_deletion(
             .limit(1)
         )
     ).scalar_one_or_none()
+    from . import legal_service
+
+    legal_hold_active = await legal_service.is_user_held(db, user_id)
 
     return {
         "dry_run": True,
+        "legal_hold_active": legal_hold_active,
         "generated_at": _iso(now),
         "confirmation": DELETION_CONFIRMATION,
         "reauth_max_age_minutes": int(settings.GDPR_REAUTH_MAX_AGE_MINUTES),
@@ -1935,14 +2115,55 @@ async def list_admin_requests(
         )
     ).all()
     hold_map = await _active_holds_for(db, [str(row[0].user_id) for row in rows if row[0].user_id])
-    items = [
-        _admin_request_payload(
-            request_row,
-            user_email=email,
-            legal_hold_active=str(request_row.user_id) in hold_map if request_row.user_id else False,
+    deletion_digests = {
+        posthog_cdp_service.subject_digest("deletion", str(request_row.user_id)): str(
+            request_row.user_id
         )
-        for request_row, email in rows
-    ]
+        for request_row, _email in rows
+        if request_row.request_type == DELETION and request_row.user_id
+    }
+    job_by_digest: Dict[str, PosthogPropagationJob] = {}
+    if deletion_digests:
+        job_rows = (
+            (
+                await db.execute(
+                    select(PosthogPropagationJob).where(
+                        PosthogPropagationJob.action == "deletion",
+                        PosthogPropagationJob.subject_digest.in_(
+                            list(deletion_digests)
+                        ),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        job_by_digest = {row.subject_digest: row for row in job_rows}
+    items = []
+    for request_row, email in rows:
+        propagation = None
+        if request_row.request_type == DELETION:
+            digest = (
+                posthog_cdp_service.subject_digest("deletion", str(request_row.user_id))
+                if request_row.user_id
+                else None
+            )
+            propagation = posthog_cdp_service.safe_job_status(
+                job_by_digest.get(digest) if digest else None,
+                action="deletion",
+            )
+        items.append(
+            _admin_request_payload(
+                request_row,
+                user_email=email,
+                legal_hold_active=(
+                    str(request_row.user_id) in hold_map
+                    if request_row.user_id
+                    else False
+                ),
+                posthog_propagation=propagation,
+            )
+        )
     return {
         "items": items,
         "total": total,
@@ -2035,10 +2256,12 @@ async def review_request(
         str(actor.user_id)[:36],
     )
     hold_map = await _active_holds_for(db, [str(row.user_id)] if row.user_id else [])
+    propagation = await _propagation_status_for_user(db, row.user_id)
     return _admin_request_payload(
         row,
         user_email=user_email,
         legal_hold_active=str(row.user_id) in hold_map if row.user_id else False,
+        posthog_propagation=propagation,
     )
 
 
@@ -2070,10 +2293,12 @@ async def execute_deletion(
     if row.status == "completed":
         # Idempotent replay: return the stored per-table report without
         # touching any data or incrementing attempts.
+        propagation = await _propagation_status_for_user(db, row.user_id)
         return _admin_request_payload(
             row,
             user_email=None,
             legal_hold_active=False,
+            posthog_propagation=propagation,
         )
     if row.legal_review_status != "approved":
         raise GdprConflict(
@@ -2370,136 +2595,45 @@ async def execute_deletion(
             note=note,
             request=request,
         )
+        # The DB erasure steps have completed and the request is transitioning
+        # to completed. Enqueue PostHog deletion propagation only now; the job
+        # row carries no PII/content and is processed asynchronously.
+        try:
+            await posthog_cdp_service.enqueue_deletion_job(
+                db,
+                user_id=str(row.user_id),
+                requested_by=str(actor.user_id),
+                commit=False,
+            )
+        except Exception as exc:  # noqa: BLE001 - propagation must not fail erasure
+            logger.warning(
+                "GDPR PostHog propagation enqueue failed request_id=%s error_type=%s",
+                str(row.id),
+                type(exc).__name__,
+            )
         await db.commit()
         await db.refresh(row)
         logger.info("GDPR deletion completed request_id=%s", str(row.id))
-
-    return _admin_request_payload(row, user_email=None, legal_hold_active=False)
-
-
-async def place_legal_hold(
-    db: AsyncSession,
-    *,
-    user_id: str,
-    reason: str,
-    actor: AdminActor,
-    request: Request | None = None,
-) -> Dict[str, Any]:
-    user = await db.get(User, str(user_id))
-    if user is None:
-        raise GdprNotFound("Account not found")
-    if user.email.endswith("@privacy.invalid"):
-        raise GdprConflict("Account is already anonymized", code="already_anonymized")
-    existing = (
-        await db.execute(
-            select(GdprLegalHold).where(
-                GdprLegalHold.user_id == str(user_id),
-                GdprLegalHold.active.is_(True),
+        try:
+            posthog_cdp_service.emit_cdp_lifecycle_event(
+                str(row.user_id), "backend_account_deletion_completed"
             )
-        )
-    ).scalar_one_or_none()
-    if existing is not None:
-        raise GdprConflict("An active legal hold already exists", code="hold_exists")
-    row = GdprLegalHold(
-        id=str(uuid.uuid4()),
-        user_id=str(user_id),
-        active=True,
-        reason=(reason or "").strip()[:2000],
-        placed_by=str(actor.user_id)[:36],
-        placed_email=actor.email,
+        except Exception as exc:  # noqa: BLE001 - analytics must not fail erasure
+            logger.warning(
+                "GDPR PostHog deletion event failed request_id=%s error_type=%s",
+                str(row.id),
+                type(exc).__name__,
+            )
+
+    propagation = await _propagation_status_for_user(db, row.user_id)
+    return _admin_request_payload(
+        row,
+        user_email=None,
+        legal_hold_active=False,
+        posthog_propagation=propagation,
     )
-    db.add(row)
-    await record_admin_audit(
-        db,
-        actor=actor,
-        action="gdpr.legal_hold.placed",
-        target_type="gdpr_legal_hold",
-        target_id=str(row.id),
-        reason=row.reason,
-        after={"active": True, "user_id": str(user_id)},
-        metadata={
-            "gdpr_legal_hold_id": str(row.id),
-            "target_user_id": str(user_id),
-        },
-        request=request,
-    )
-    await db.commit()
-    await db.refresh(row)
-    logger.warning(
-        "GDPR legal hold placed hold_id=%s target_user_id=%s actor=%s",
-        str(row.id),
-        str(user_id),
-        str(actor.user_id)[:36],
-    )
-    return _legal_hold_payload(row, user_email=user.email)
 
 
-async def release_legal_hold(
-    db: AsyncSession,
-    *,
-    hold_id: str,
-    reason: str,
-    actor: AdminActor,
-    request: Request | None = None,
-) -> Dict[str, Any]:
-    row = (
-        await db.execute(
-            select(GdprLegalHold)
-            .where(GdprLegalHold.id == str(hold_id), GdprLegalHold.active.is_(True))
-            .with_for_update()
-        )
-    ).scalar_one_or_none()
-    if row is None:
-        raise GdprNotFound("Active legal hold not found")
-    row.active = False
-    row.released_by = str(actor.user_id)[:36]
-    row.released_email = actor.email
-    row.released_at = _now()
-    row.release_reason = (reason or "").strip()[:2000]
-    await record_admin_audit(
-        db,
-        actor=actor,
-        action="gdpr.legal_hold.released",
-        target_type="gdpr_legal_hold",
-        target_id=str(row.id),
-        reason=row.release_reason,
-        before={"active": True},
-        after={"active": False},
-        metadata={
-            "gdpr_legal_hold_id": str(row.id),
-            "target_user_id": str(row.user_id),
-        },
-        request=request,
-    )
-    await db.commit()
-    await db.refresh(row)
-    user = await db.get(User, str(row.user_id))
-    logger.info(
-        "GDPR legal hold released hold_id=%s target_user_id=%s",
-        str(row.id),
-        str(row.user_id),
-    )
-    return _legal_hold_payload(row, user_email=user.email if user else None)
-
-
-def _legal_hold_payload(row: GdprLegalHold, *, user_email: str | None) -> Dict[str, Any]:
-    return {
-        "id": str(row.id),
-        "user_id": str(row.user_id),
-        "user_email_masked": mask_email(user_email),
-        "active": bool(row.active),
-        "reason": row.reason,
-        "placed_by": row.placed_by,
-        "placed_at": _iso(row.placed_at),
-        "released_by": row.released_by,
-        "released_at": _iso(row.released_at),
-        "release_reason": row.release_reason,
-    }
-
-
-async def list_legal_holds(db: AsyncSession, *, active_only: bool = True, limit: int = 100) -> List[Dict[str, Any]]:
-    stmt = select(GdprLegalHold, User.email).outerjoin(User, GdprLegalHold.user_id == User.id)
-    if active_only:
-        stmt = stmt.where(GdprLegalHold.active.is_(True))
-    rows = (await db.execute(stmt.order_by(GdprLegalHold.placed_at.desc()).limit(max(1, min(limit, 200))))).all()
-    return [_legal_hold_payload(row, user_email=email) for row, email in rows]
+# Legal holds, cases and exports live in legal_service / legal_routes. The
+# former admin GDPR legal-hold endpoints were removed so admin operators cannot
+# read or mutate counsel holds; those paths now return 404.

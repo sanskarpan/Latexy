@@ -100,7 +100,8 @@ async def import_from_url(
     plan_result = await db.execute(
         select(User.subscription_plan).where(User.id == user_id)
     )
-    user_plan = plan_result.scalar_one_or_none() or "free"
+    stored_plan = plan_result.scalar_one_or_none()
+    user_plan = await entitlement_service.resolve_effective_plan_id(user_id, stored_plan)
     # Resolve the LLM key the same way optimize / GitHub import do: the user's
     # own OpenAI key (BYOK) when present, else the platform key (api_key=None →
     # extract_projects uses settings.OPENAI_API_KEY via the lazy openai client).

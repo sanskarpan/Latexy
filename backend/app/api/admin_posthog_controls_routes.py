@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +24,8 @@ from ..core.logging import get_logger
 from ..database.connection import get_db
 from ..middleware.auth_middleware import get_current_user_required, require_admin_actor
 from ..services import posthog_admin_service as posthog
+from ..services import posthog_cdp_service as cdp
+from ..services import posthog_embed_service as embeds
 from ..services import survey_experiment_events_service as samples
 from ..services.admin_audit_service import AdminActor, record_admin_audit
 
@@ -217,6 +219,139 @@ async def get_admin_posthog_status(
     """Return safe configured-state metadata; the personal key is never sent."""
 
     return posthog.admin_status()
+
+
+@admin_router.get("/embeds")
+async def get_admin_posthog_embeds(
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    actor: AdminActor = Depends(require_admin_actor),
+) -> dict[str, Any]:
+    """Return native dashboard projections for the server-only allowlist."""
+
+    response.headers["Cache-Control"] = "no-store"
+    await _release_db(db)
+    try:
+        result = await embeds.list_embeddable_dashboards()
+    except posthog.PostHogAdminError as exc:
+        outcome = (
+            "not_configured"
+            if isinstance(exc, posthog.PostHogNotConfigured)
+            else "failed"
+        )
+        await _record_admin_audit(
+            db,
+            actor=actor,
+            action="admin.posthog.embeds.read",
+            target_type="posthog_embeds",
+            target_id=None,
+            reason=None,
+            metadata={"outcome": outcome, "code": exc.code},
+            request=request,
+        )
+        raise _http(exc) from None
+    await _record_admin_audit(
+        db,
+        actor=actor,
+        action="admin.posthog.embeds.read",
+        target_type="posthog_embeds",
+        target_id=None,
+        reason=None,
+        metadata={
+            "outcome": "ok",
+            "dashboard_count": result.get("dashboard_count"),
+            "native_only": True,
+            "public_sharing_used": False,
+        },
+        request=request,
+    )
+    return result
+
+
+@admin_router.get("/cdp/status")
+async def get_admin_posthog_cdp_status(
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    actor: AdminActor = Depends(require_admin_actor),
+) -> dict[str, Any]:
+    """Return safe CDP config, destination projection and outbox status."""
+
+    from datetime import datetime, timezone
+
+    response.headers["Cache-Control"] = "no-store"
+    await _release_db(db)
+    try:
+        upstream = await cdp.fetch_destination_status()
+    except posthog.PostHogAdminError as exc:
+        await _record_admin_audit(
+            db,
+            actor=actor,
+            action="admin.posthog.cdp.status",
+            target_type="posthog_cdp",
+            target_id=None,
+            reason=None,
+            metadata={"outcome": "failed", "code": exc.code},
+            request=request,
+        )
+        raise _http(exc) from None
+    except Exception as exc:  # noqa: BLE001 - safe fixed error boundary
+        logger.warning("PostHog CDP status failed (%s)", type(exc).__name__)
+        await _record_admin_audit(
+            db,
+            actor=actor,
+            action="admin.posthog.cdp.status",
+            target_type="posthog_cdp",
+            target_id=None,
+            reason=None,
+            metadata={"outcome": "failed", "code": "internal_error"},
+            request=request,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={
+                "code": "upstream_error",
+                "message": "PostHog CDP status failed.",
+            },
+        ) from None
+    try:
+        queue = await cdp.queue_status(db)
+    finally:
+        await _release_db(db)
+    config = cdp.cdp_config_status()
+    result = {
+        **config,
+        **upstream,
+        "lifecycle_events": [
+            {"event": event, "properties": sorted(props)}
+            for event, props in cdp.CDP_LIFECYCLE_EVENTS.items()
+        ],
+        "queue": queue,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "read_only": True,
+        "destination_setup": "operator_only",
+        "secrets_exposed": False,
+    }
+    outcome = "ok" if upstream.get("destinations_status") == "ok" else "degraded"
+    await _record_admin_audit(
+        db,
+        actor=actor,
+        action="admin.posthog.cdp.status",
+        target_type="posthog_cdp",
+        target_id=None,
+        reason=None,
+        metadata={
+            "outcome": outcome,
+            "config_status": config.get("status"),
+            "destinations_status": upstream.get("destinations_status"),
+            "destinations_count": len(upstream.get("destinations") or []),
+            "queue_pending": queue.get("pending"),
+            "queue_failed": queue.get("failed"),
+        },
+        request=request,
+    )
+    return result
 
 
 @admin_router.get("/samples")

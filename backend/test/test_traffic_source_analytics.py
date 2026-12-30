@@ -184,6 +184,10 @@ class TestSanitizers:
         assert sanitize_landing_path("/r/abc123?token=secret#frag") == "/r/:token"
         assert sanitize_landing_path("/pricing?utm_source=google") == "/pricing"
         assert sanitize_landing_path("/u/sanskar") == "/u/:username"
+        assert (
+            sanitize_landing_path("/application-signal/secret-token?token=secret#frag")
+            == "/application-signal/:token"
+        )
         with pytest.raises(ValueError):
             sanitize_landing_path("https://evil.example/r/secret?token=x")
         with pytest.raises(ValueError):

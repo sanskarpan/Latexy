@@ -441,11 +441,18 @@ function BillingPageContent() {
     !currentSubscription || currentSubscription.planId === 'free'
   const cancellationScheduled = currentSubscription?.status === 'cancel_scheduled'
   const currentPaidPlanId =
-    currentSubscription?.subscriptionId &&
+    currentSubscription &&
     currentSubscription.planId !== 'free' &&
     ['active', 'cancel_scheduled'].includes(currentSubscription.status)
       ? currentSubscription.planId
       : null
+  // One-time passes (Weekly/Lifetime) have no provider subscription ID and
+  // never auto-renew. Their access ends automatically at the pass term.
+  const currentIsOneTimePass = currentPaidPlanId !== null && (
+    currentPaidPlanId === 'weekly'
+    || currentPaidPlanId === 'lifetime'
+    || plans[currentPaidPlanId]?.purchase_type === 'one_time'
+  )
 
   const appliedCoupon = couponState?.valid ? couponState : null
   const couponScopePlan = couponPlanId ? plans[couponPlanId] ?? null : null
@@ -528,11 +535,10 @@ function BillingPageContent() {
   // billing cycle, so the UI must not claim that access ends immediately.
   const handleDowngradeToFree = async () => {
     if (!dodoBackendReady) return
-    if (
-      !confirm(
-        'Cancel renewal and switch to Free after this billing cycle? Your paid access continues until then.',
-      )
-    ) return
+    const confirmMessage = currentIsOneTimePass
+      ? 'Switch to Free? This one-time pass does not auto-renew. Your paid access continues until it ends.'
+      : 'Cancel renewal and switch to Free after this billing cycle? Your paid access continues until then.'
+    if (!confirm(confirmMessage)) return
     const context = captureBillingContext()
     setActivePlan('free')
     const result = await apiClient.cancelSubscription(context)
@@ -542,7 +548,10 @@ function BillingPageContent() {
       toast.error(result.error || 'Failed to downgrade to Free')
       return
     }
-    toast.success(result.message || 'Cancellation scheduled for the end of the billing cycle.')
+    const successMessage = currentIsOneTimePass
+      ? (result.message || 'This one-time pass does not auto-renew; your access ends automatically.')
+      : (result.message || 'Cancellation scheduled for the end of the billing cycle.')
+    toast.success(successMessage)
     const refreshed = await apiClient.getCurrentSubscription(context)
     if (!context.isCurrent()) return
     setSubscriptionRefreshKey((key) => key + 1)
@@ -972,7 +981,9 @@ function BillingPageContent() {
                       <p className="mt-2 text-xs text-fg-3">
                         {cancellationScheduled
                           ? 'Your paid access continues through the current billing period, then your account returns to Free.'
-                          : 'Selecting Free schedules cancellation at the end of your current billing period. Your paid access continues until then.'}
+                          : currentIsOneTimePass
+                            ? 'This one-time pass does not auto-renew. Your paid access continues until it ends, then your account returns to Free.'
+                            : 'Selecting Free schedules cancellation at the end of your current billing period. Your paid access continues until then.'}
                       </p>
                     )}
                   </div>

@@ -20,6 +20,7 @@ from ..services.developer_key_service import (
     developer_key_service,
     rate_limit_headers,
 )
+from ..services.entitlement_service import entitlement_service
 
 router = APIRouter(prefix="/developer", tags=["developer"])
 
@@ -108,7 +109,8 @@ def _key_to_response(key: DeveloperAPIKey) -> DeveloperKeyResponse:
 
 async def _get_user_plan(db: AsyncSession, user_id: str) -> str:
     result = await db.execute(select(User.subscription_plan).where(User.id == user_id))
-    return result.scalar_one_or_none() or "free"
+    stored_plan = result.scalar_one_or_none()
+    return await entitlement_service.resolve_effective_plan_id(user_id, stored_plan)
 
 
 async def _usage_headers(db: AsyncSession, user_id: str) -> dict[str, str]:

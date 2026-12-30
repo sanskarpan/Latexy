@@ -1067,7 +1067,12 @@ async def retry_stuck_job(
         )
 
     new_job_id = str(uuid.uuid4())
-    plan = (await db.scalar(select(models.User.subscription_plan).where(models.User.id == owner_id))) or "free"
+    from .entitlement_service import entitlement_service
+
+    stored_plan = await db.scalar(
+        select(models.User.subscription_plan).where(models.User.id == owner_id)
+    )
+    plan = await entitlement_service.resolve_effective_plan_id(owner_id, stored_plan)
     compiler = compilation.compiler if compilation is not None else None
     if compiler not in settings.ALLOWED_LATEX_COMPILERS:
         compiler = settings.DEFAULT_LATEX_COMPILER

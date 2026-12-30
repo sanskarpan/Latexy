@@ -61,6 +61,7 @@ export interface CompileSettings {
   extra_packages?: string[]
   halt_on_error?: boolean
   draft_mode?: boolean
+  tagged_pdf?: boolean
 }
 
 // ── Collaboration (Feature 40) ─────────────────────────────────────────────
@@ -261,6 +262,8 @@ export interface HealthResponse {
   commit_sha?: string | null
   /** "modal" | "production" | "local" - descriptive observability metadata. */
   deployment_target?: string
+  /** Server rollout capability for the opt-in LuaLaTeX tagged-PDF pilot. */
+  tagged_pdf_available?: boolean
 }
 
 export interface BillingAvailability {
@@ -512,7 +515,7 @@ export interface MeResponse {
   id: string
   email: string
   plan: string
-  role: 'user' | 'support' | 'admin'
+  role: UserRole
   preferences: UserPreferences
 }
 
@@ -2722,7 +2725,7 @@ export interface AdminAccessReviewAccount {
   user_id: string
   email_masked: string | null
   name_masked: string | null
-  role: 'admin' | 'support'
+  role: 'admin' | 'legal' | 'support'
   two_factor_enabled: boolean
   passkey_count: number
   strong_auth: boolean
@@ -2751,19 +2754,25 @@ export interface AdminAccessReviewFlag {
 export interface AdminAccessReviewSummary {
   total: number
   admins: number
+  legal: number
   support: number
   two_factor_enabled: number
   without_two_factor: number
   admins_without_2fa: number
+  legal_without_2fa: number
   support_without_2fa: number
   strong_auth_enabled: number
   without_strong_auth: number
   admins_without_strong_auth: number
+  legal_without_strong_auth?: number
+  support_without_strong_auth?: number
   stale: number
   stale_admins: number
+  stale_legal: number
   stale_support: number
   never_used: number
   never_used_admins: number
+  never_used_legal: number
   never_used_support: number
   active_sessions: number
   flagged: number
@@ -2783,8 +2792,10 @@ export interface AdminAccessReviewAttestation {
   attested_by_email_masked: string | null
   roster_size: number | null
   admins: number | null
+  legal?: number | null
   support: number | null
   admins_without_2fa: number | null
+  legal_without_2fa?: number | null
   support_without_2fa: number | null
   stale: number | null
   never_used: number | null
@@ -2839,7 +2850,7 @@ export interface AdminAccessReviewResponse {
 export interface AdminAccessReviewAttestRequest {
   quarter: string
   expected_snapshot_hash: string
-  expected_accounts: Array<{ user_id: string; role: 'admin' | 'support' }>
+  expected_accounts: Array<{ user_id: string; role: 'admin' | 'legal' | 'support' }>
   decision: AdminAccessReviewDecision
   note: string
   confirm: boolean
@@ -3889,6 +3900,12 @@ export interface AdminPdfAccessibilityFailureReason {
   count: number
 }
 
+export interface AdminPdfAccessibilityTaggingFallbackReason {
+  reason: string
+  label: string
+  count: number
+}
+
 export interface AdminPdfAccessibilityCompilerIdentity {
   compiler: string
   compiler_version: string | null
@@ -3909,6 +3926,8 @@ export interface AdminPdfAccessibilityMetrics {
     languages: Array<{ language: string; compilations: number; label?: string }>
   }
   failure_reasons: AdminPdfAccessibilityFailureReason[]
+  tagging_status: { not_requested: number; applied: number; fallback: number }
+  tagging_fallback_reasons: AdminPdfAccessibilityTaggingFallbackReason[]
   compiler_versions: AdminPdfAccessibilityCompilerIdentity[]
 }
 
@@ -4051,8 +4070,9 @@ export interface AdminEntitlementsState {
   role_matrix?: Record<string, Record<string, boolean>>
 }
 
-export type UserRole = 'user' | 'support' | 'admin'
-export type EntitlementRole = 'anonymous' | UserRole
+export type UserRole = 'user' | 'support' | 'admin' | 'legal'
+export type AccountRole = UserRole
+export type EntitlementRole = 'anonymous' | 'user' | 'support' | 'admin'
 
 export interface AdminUser {
   id: string
@@ -6312,22 +6332,84 @@ export interface GdprRequestList {
   offset?: number
 }
 
-export interface GdprLegalHold {
+export type LegalScopeType = 'user' | 'resume' | 'payment'
+export type LegalExportStatus = 'ready' | 'downloaded' | 'expired' | 'revoked' | 'failed'
+
+export interface LegalCase {
   id: string
+  case_number: string
+  title: string
+  description: string | null
+  created_by: string
+  created_by_email: string | null
+  created_at: string | null
+  immutable: boolean
+}
+
+export interface LegalHold {
+  id: string
+  case_id: string
   user_id: string
   user_email_masked: string | null
+  scope_type: LegalScopeType
+  scope_id: string
   active: boolean
   reason: string
   placed_by: string
+  placed_email: string | null
   placed_at: string | null
   released_by: string | null
+  released_email: string | null
   released_at: string | null
   release_reason: string | null
 }
 
-export interface GdprLegalHoldList {
-  items: GdprLegalHold[]
+export interface LegalCaseExport {
+  id: string
+  case_id: string
+  status: LegalExportStatus
+  stored_status?: LegalExportStatus
+  reason: string
+  created_by: string
+  created_by_email: string | null
+  created_at: string | null
+  expires_at: string | null
+  expired: boolean
+  downloaded_at: string | null
+  downloaded_by: string | null
+  downloaded_email: string | null
+  revoked_at: string | null
+  revoked_by: string | null
+  revoked_email: string | null
+  revoke_reason: string | null
+  payload_sha256: string | null
+  bundle_sha256: string | null
+  size_bytes: number | null
+  scope_snapshot: Array<Record<string, unknown>>
+  row_counts: Record<string, unknown>
+  failure_code: string | null
+  single_use: boolean
+}
+
+export interface LegalCaseDetail extends LegalCase {
+  holds: LegalHold[]
+  active_holds: LegalHold[]
+  exports: LegalCaseExport[]
+}
+
+export interface LegalCaseList {
+  items: LegalCase[]
   total: number
+  limit?: number
+  offset?: number
+}
+
+export interface LegalCaseExportIssueResponse {
+  export: LegalCaseExport
+  download_token: string
+  download_token_header: string
+  download_path: string
+  expires_at: string | null
 }
 
 export interface AdminActivationStep {
@@ -7350,6 +7432,125 @@ export interface AdminPostHogStatus {
   generated_at: string
 }
 
+export interface AdminPostHogEmbedInsight {
+  id: string | null
+  short_id: string | null
+  name: string
+  description: string | null
+  type: string
+  updated_at: string | null
+  last_refresh: string | null
+}
+
+export interface AdminPostHogEmbedDashboard {
+  key: string
+  dashboard_id: string
+  label: string
+  description: string | null
+  name: string
+  created_at: string | null
+  updated_at: string | null
+  insights: AdminPostHogEmbedInsight[]
+  insight_count: number
+  total_insights: number
+  insights_truncated: boolean
+  posthog_url: string | null
+  fallback_url: string | null
+  native_panel: boolean
+}
+
+export interface AdminPostHogEmbedsResponse {
+  status: 'ok'
+  enabled: boolean
+  generated_at: string
+  dashboard_count: number
+  dashboards: AdminPostHogEmbedDashboard[]
+  embed_policy: {
+    native_only: boolean
+    public_sharing_used: boolean
+    iframe_allowed: boolean
+    posthog_js_used: boolean
+    personal_api_key_exposed: boolean
+    pii_fields_accepted: string[]
+    csp_frame_src_changed: boolean
+  }
+}
+
+export interface AdminPostHogCdpLifecycleEvent {
+  event: string
+  properties: string[]
+}
+
+export interface AdminPostHogCdpDeliverySeries {
+  name: string
+  points: number
+  total: number | null
+  last: number | null
+}
+
+export interface AdminPostHogCdpDelivery {
+  status: 'ok' | 'unknown'
+  series: AdminPostHogCdpDeliverySeries[]
+  total: number | null
+  points: number
+  reason_code?: string | null
+}
+
+export interface AdminPostHogCdpDestination {
+  id: string
+  name: string
+  type: string
+  enabled: boolean
+  approved: boolean
+  updated_at: string | null
+  delivery: AdminPostHogCdpDelivery
+}
+
+export interface AdminPostHogCdpQueue {
+  pending: number
+  processing: number
+  completed: number
+  failed: number
+  total: number
+  oldest_pending_age_seconds: number | null
+  oldest_processing_age_seconds: number | null
+  oldest_failed_age_seconds: number | null
+  last_error_code: string | null
+}
+
+export interface AdminPostHogCdpStatus {
+  status: 'disabled' | 'configured' | 'not_configured'
+  enabled: boolean
+  configured: boolean
+  privacy_api_key_configured: boolean
+  project_id: string | null
+  api_host: string | null
+  approved_destination_ids: string[]
+  approved_destination_count: number
+  approved_destinations_valid: boolean
+  config_error: string | null
+  missing: string[]
+  required_env: string[]
+  privacy_key_repr_hidden: boolean
+  broad_admin_key_used_for_writes: boolean
+  destinations_status: 'ok' | 'not_configured' | 'error'
+  destinations_error_code: string | null
+  destinations: AdminPostHogCdpDestination[]
+  fallback_url: string | null
+  lifecycle_events: AdminPostHogCdpLifecycleEvent[]
+  queue: AdminPostHogCdpQueue
+  generated_at: string
+  read_only: boolean
+  destination_setup: string
+  secrets_exposed: boolean
+}
+
+export interface AnalyticsOptOutResponse {
+  status: 'accepted'
+  action: 'opt_out'
+  queued: boolean
+}
+
 export interface AdminPostHogSurveyQuestion {
   id: string
   type: string
@@ -7876,6 +8077,82 @@ export interface AdminTrafficSourcesResponse {
   notes?: Record<string, string>
   generated_at: string
 }
+
+export interface AdminSeoPerformanceSummary {
+  clicks: number
+  impressions: number
+  ctr: number
+  average_position: number | null
+}
+
+export interface AdminSeoPerformanceTrendPoint {
+  date: string
+  clicks: number
+  impressions: number
+  ctr: number
+  average_position: number | null
+}
+
+export interface AdminSeoPerformanceQueryRow {
+  query: string
+  clicks: number
+  impressions: number
+  ctr: number
+  average_position: number | null
+}
+
+export interface AdminSeoPerformancePageRow {
+  page: string
+  clicks: number
+  impressions: number
+  ctr: number
+  average_position: number | null
+}
+
+export interface AdminSeoPerformanceReport {
+  status: 'ready'
+  configured: boolean
+  property: string
+  period: {
+    days: number
+    start_date: string
+    end_date: string
+    timezone: string
+    data_state: string
+    search_type?: string
+  }
+  data_through: string
+  cached: boolean
+  generated_at: string
+  summary: AdminSeoPerformanceSummary
+  trend: AdminSeoPerformanceTrendPoint[]
+  top_queries: AdminSeoPerformanceQueryRow[]
+  top_pages: AdminSeoPerformancePageRow[]
+  truncated: {
+    top_queries: boolean
+    top_pages: boolean
+  }
+  limits?: {
+    top_queries?: number
+    top_pages?: number
+    trend_days?: number
+  }
+  limitations: string[]
+}
+
+export interface AdminSeoPerformanceNotConfigured {
+  status: 'not_configured'
+  configured: false
+  reason?: string
+  property: null
+  days: number
+  message?: string
+  limitations?: string[]
+}
+
+export type AdminSeoPerformanceResponse =
+  | AdminSeoPerformanceReport
+  | AdminSeoPerformanceNotConfigured
 
 export interface AdminTrialAttributionRow {
   label: string
@@ -9514,6 +9791,201 @@ export interface AdminFeatureAdoptionResponse {
   generated_at: string
 }
 
+export type AdminSurfaceUsageSurfaceKey = 'public_api' | 'browser_extension' | 'tui'
+
+export interface AdminSurfaceUsageRouteRow {
+  route: string
+  active_users: number
+  requests: number
+  requests_2xx: number
+  requests_3xx: number
+  requests_4xx: number
+  requests_5xx: number
+  errors: number
+  error_rate: number
+  quota_units: number
+  metered_requests: number
+  last_activity: string | null
+}
+
+export interface AdminSurfaceUsageSurfaceRow {
+  surface: AdminSurfaceUsageSurfaceKey
+  label: string
+  suppressed: boolean
+  active_users: number | null
+  active_accounts_clients: number | null
+  active_keys: number | null
+  enabled_keys: number | null
+  requests: number | null
+  requests_2xx: number | null
+  requests_3xx: number | null
+  requests_4xx: number | null
+  requests_5xx: number | null
+  errors: number | null
+  error_rate: number | null
+  quota_units: number | null
+  metered_requests: number | null
+  last_activity: string | null
+  by_route: AdminSurfaceUsageRouteRow[]
+}
+
+export interface AdminSurfaceUsageReconciliation {
+  source: string
+  suppressed: boolean
+  lifetime_authorization_successes: number | null
+  request_count_lifetime: number | null
+  surface_requests: number | null
+  surface_requests_in_range: number | null
+  unattributed_lifetime_requests: number | null
+  difference: number | null
+  instrumented: boolean
+  history_complete: boolean
+  backfilled: boolean
+  note: string
+}
+
+export interface AdminSurfaceUsageResponse {
+  cohort?: AdminAnalyticsCohort
+  days: number
+  start_date: string
+  end_date: string
+  timezone: string
+  date_range: {
+    start: string
+    end: string
+    days: number
+    timezone: string
+  }
+  filters: {
+    days: number
+    surface: AdminSurfaceUsageSurfaceKey | null
+    plan: string[] | null
+    include_internal: boolean
+    timezone: string
+  }
+  minimum_cohort_size: number
+  surfaces: AdminSurfaceUsageSurfaceRow[]
+  by_surface: Partial<Record<AdminSurfaceUsageSurfaceKey, AdminSurfaceUsageSurfaceRow>>
+  public_api_reconciliation: AdminSurfaceUsageReconciliation
+  reconciliation: AdminSurfaceUsageReconciliation
+  definitions: Record<string, string>
+  limitations: string[]
+  generated_at: string
+}
+
+export interface AdminPowerChurnPlanCell {
+  plan: string
+  label: string
+  count: number | null
+  share_pct: number | null
+  suppressed: boolean
+}
+
+export interface AdminPowerChurnSupportSignal {
+  users: number
+  count: number
+}
+
+export interface AdminPowerChurnCohortMetrics {
+  cohort_size: number
+  feature_breadth: { mean: number; median: number | null }
+  feature_depth: { mean: number; median: number | null }
+  activation: {
+    core_value_definition: string
+    activated_users: number
+    median_days_signup_to_first_core_value: number | null
+    within_7d_users: number
+    within_7d_rate_pct: number
+    within_7d_ci_95_pct: [number, number] | null
+    within_7d_among_activated_pct: number
+  }
+  ai_usage: {
+    users: number
+    rate_pct: number
+    ci_95_pct: [number, number] | null
+    optimizations: number
+    feature_events: number
+  }
+  exports: {
+    users: number
+    events: number
+    rate_pct: number
+    ci_95_pct: [number, number] | null
+  }
+  plan_mix: AdminPowerChurnPlanCell[]
+  suppressed_plan_cells: number
+  support_signals: {
+    users_with_any_signal: number
+    rate_pct: number
+    ci_95_pct: [number, number] | null
+    admin_notes: AdminPowerChurnSupportSignal
+    admin_tags: AdminPowerChurnSupportSignal
+    refund_goodwill_requests: AdminPowerChurnSupportSignal
+    support_audit_actions: AdminPowerChurnSupportSignal
+  }
+}
+
+export interface AdminPowerChurnCohort {
+  key: 'power' | 'churned'
+  label: string
+  suppressed: boolean
+  visible: boolean
+  count: number | null
+  metrics: AdminPowerChurnCohortMetrics | null
+}
+
+export interface AdminPowerChurnComparisonRow {
+  metric: string
+  label: string
+  kind: 'proportion' | 'continuous'
+  power: number | null
+  churned: number | null
+  difference_pp?: number | null
+  ci_95_pp?: [number, number] | null
+  difference?: number | null
+  ci_95?: null
+  ci_method: string | null
+  inference: string
+}
+
+export interface AdminPowerChurnResponse {
+  cohort?: AdminAnalyticsCohort
+  definition_version: string
+  days: number
+  start_date: string
+  end_date: string
+  timezone: string
+  metric_window: {
+    days: number
+    start_date: string
+    end_date: string
+    start: string
+    end: string
+    timezone: string
+  }
+  filters: {
+    days: number
+    plan: string[] | null
+    include_internal: boolean
+    timezone: string
+  }
+  minimum_cohort_size: number
+  suppressed: boolean
+  suppressed_cohorts: number
+  windows: Record<string, number | boolean>
+  definitions: Record<string, string>
+  cohorts: Record<'power' | 'churned', AdminPowerChurnCohort>
+  comparison: {
+    available: boolean
+    suppressed: boolean
+    ci_method: string | null
+    continuous_inference: string
+    rows: AdminPowerChurnComparisonRow[]
+  }
+  caveats: string[]
+  generated_at: string
+}
+
 export interface AdminCollaborationCommentMetrics {
   total: number
   resolved: number
@@ -10029,6 +10501,23 @@ export interface DropboxSyncResponse {
 export interface DropboxPullResponse {
   success: boolean
   latex_content: string
+}
+
+// DigiLocker India identity verification pilot (#1343). Private to Settings;
+// verification is server-side metadata only (no documents, raw subject/tokens).
+export interface DigiLockerStatusResponse {
+  enabled: boolean
+  verified: boolean
+  verified_at: string | null
+  assurance_level: string | null
+}
+
+export interface DigiLockerCompleteResponse {
+  success: boolean
+  verified: boolean
+  verified_at: string
+  assurance_level: string
+  provider: string
 }
 
 // Google Drive export (B50a). The server stores OAuth credentials; the client
@@ -13236,6 +13725,13 @@ class ApiClient {
     return this.request<AdminTrafficSourcesResponse>(`/admin/analytics/traffic-sources${suffix}`)
   }
 
+  async getAdminSeoPerformance(days = 30): Promise<AdminSeoPerformanceResponse> {
+    const qs = new URLSearchParams({ days: String(days) })
+    return this.request<AdminSeoPerformanceResponse>(
+      `/admin/analytics/search-console?${qs}`,
+    )
+  }
+
   async getAdminCampaignCosts(params?: {
     campaign?: string
     currency?: string
@@ -13609,8 +14105,53 @@ class ApiClient {
     )
   }
 
+  private async adminPostHogRead<T>(path: string): Promise<T> {
+    const res = await this.authedFetch(`${API_BASE}${path}`, { method: 'GET' })
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '')
+      const error = new Error(
+        `HTTP ${res.status}: ${parseApiErrorMessage(bodyText, res.statusText)}`,
+      ) as Error & { code?: string; status?: string; statusCode?: number }
+      error.statusCode = res.status
+      try {
+        const parsed = JSON.parse(bodyText) as { detail?: unknown }
+        const detail = parsed?.detail
+        if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+          const code = (detail as { code?: unknown }).code
+          const status = (detail as { status?: unknown }).status
+          if (typeof code === 'string') error.code = code
+          if (typeof status === 'string') error.status = status
+        }
+      } catch {
+        // Non-JSON error bodies keep only the generic HTTP status message.
+      }
+      throw error
+    }
+    return res.json() as Promise<T>
+  }
+
   async getAdminPostHogStatus(): Promise<AdminPostHogStatus> {
     return this.request<AdminPostHogStatus>('/admin/posthog/status')
+  }
+
+  async getAdminPostHogEmbeds(): Promise<AdminPostHogEmbedsResponse> {
+    return this.adminPostHogRead<AdminPostHogEmbedsResponse>('/admin/posthog/embeds')
+  }
+
+  async getAdminPostHogCdpStatus(): Promise<AdminPostHogCdpStatus> {
+    return this.adminPostHogRead<AdminPostHogCdpStatus>('/admin/posthog/cdp/status')
+  }
+
+  async recordAnalyticsOptOut(): Promise<AnalyticsOptOutResponse> {
+    const res = await this.authedFetch(`${API_BASE}/account/privacy/analytics-opt-out`, {
+      method: 'POST',
+      keepalive: true,
+    })
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '')
+      throw new Error(`HTTP ${res.status}: ${parseApiErrorMessage(bodyText, res.statusText)}`)
+    }
+    return res.json() as Promise<AnalyticsOptOutResponse>
   }
 
   async getAdminPostHogSamples(params?: {
@@ -14151,6 +14692,34 @@ class ApiClient {
     applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminFeatureAdoptionResponse>(`/admin/analytics/feature-adoption${suffix}`)
+  }
+
+  async getAdminSurfaceUsage(params?: {
+    days?: number
+    surface?: AdminSurfaceUsageSurfaceKey
+    plan?: string
+    include_internal?: boolean
+  }): Promise<AdminSurfaceUsageResponse> {
+    const qs = new URLSearchParams()
+    if (params?.days != null) qs.set('days', String(params.days))
+    if (params?.surface) qs.set('surface', params.surface)
+    if (params?.plan) qs.set('plan', params.plan)
+    applyCohortQuery(qs, params?.include_internal)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminSurfaceUsageResponse>(`/admin/analytics/surface-usage${suffix}`)
+  }
+
+  async getAdminPowerChurn(params?: {
+    days?: number
+    plan?: string
+    include_internal?: boolean
+  }): Promise<AdminPowerChurnResponse> {
+    const qs = new URLSearchParams()
+    if (params?.days != null) qs.set('days', String(params.days))
+    if (params?.plan) qs.set('plan', params.plan)
+    applyCohortQuery(qs, params?.include_internal)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminPowerChurnResponse>(`/admin/analytics/power-churn${suffix}`)
   }
 
   async getAdminCollaborationAnalytics(params?: {
@@ -15956,31 +16525,84 @@ class ApiClient {
     )
   }
 
-  async getAdminGdprLegalHolds(
-    activeOnly = true,
-  ): Promise<GdprLegalHoldList> {
-    const suffix = activeOnly ? '?active_only=true' : '?active_only=false'
-    return this.request<GdprLegalHoldList>(`/admin/gdpr/legal-holds${suffix}`)
+  // ---------------------------------------------------------------- //
+  //  Counsel-only legal cases, holds and case exports (#2142)        //
+  // ---------------------------------------------------------------- //
+
+  async listLegalCases(params?: { limit?: number; offset?: number }): Promise<LegalCaseList> {
+    const qs = new URLSearchParams()
+    if (params?.limit != null) qs.set('limit', String(params.limit))
+    if (params?.offset != null) qs.set('offset', String(params.offset))
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<LegalCaseList>(`/legal/cases${suffix}`)
   }
 
-  async placeAdminGdprLegalHold(body: {
-    user_id: string
-    reason: string
-  }): Promise<GdprLegalHold> {
-    return this.request<GdprLegalHold>('/admin/gdpr/legal-holds', {
+  async createLegalCase(body: {
+    case_number: string
+    title: string
+    description?: string | null
+  }): Promise<LegalCase> {
+    return this.request<LegalCase>('/legal/cases', {
       method: 'POST',
       body: JSON.stringify(body),
     })
   }
 
-  async releaseAdminGdprLegalHold(
-    id: string,
+  async getLegalCase(id: string): Promise<LegalCaseDetail> {
+    return this.request<LegalCaseDetail>(`/legal/cases/${encodeURIComponent(id)}`)
+  }
+
+  async placeLegalHold(
+    caseId: string,
+    body: { scope_type: LegalScopeType; scope_id: string; reason: string },
+  ): Promise<LegalHold> {
+    return this.request<LegalHold>(`/legal/cases/${encodeURIComponent(caseId)}/holds`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  }
+
+  async releaseLegalHold(holdId: string, reason: string): Promise<LegalHold> {
+    return this.request<LegalHold>(`/legal/holds/${encodeURIComponent(holdId)}/release`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    })
+  }
+
+  async createLegalCaseExport(
+    caseId: string,
     reason: string,
-  ): Promise<GdprLegalHold> {
-    return this.request<GdprLegalHold>(
-      `/admin/gdpr/legal-holds/${encodeURIComponent(id)}/release`,
+  ): Promise<LegalCaseExportIssueResponse> {
+    return this.request<LegalCaseExportIssueResponse>(
+      `/legal/cases/${encodeURIComponent(caseId)}/exports`,
       { method: 'POST', body: JSON.stringify({ reason }) },
     )
+  }
+
+  async revokeLegalCaseExport(exportId: string, reason: string): Promise<LegalCaseExport> {
+    return this.request<LegalCaseExport>(
+      `/legal/case-exports/${encodeURIComponent(exportId)}/revoke`,
+      { method: 'POST', body: JSON.stringify({ reason }) },
+    )
+  }
+
+  async downloadLegalCaseExport(
+    exportId: string,
+    token: string,
+  ): Promise<{ blob: Blob; payloadSha256: string | null; bundleSha256: string | null }> {
+    const response = await this.authedFetch(
+      `${API_BASE}/legal/case-exports/${encodeURIComponent(exportId)}/download`,
+      { headers: { 'X-Legal-Export-Token': token } },
+    )
+    if (!response.ok) {
+      const bodyText = await response.text().catch(() => '')
+      throw new Error(`HTTP ${response.status}: ${parseApiErrorMessage(bodyText, response.statusText)}`)
+    }
+    return {
+      blob: await response.blob(),
+      payloadSha256: response.headers.get('X-Legal-Export-Payload-SHA256'),
+      bundleSha256: response.headers.get('X-Legal-Export-SHA256'),
+    }
   }
 
   // ---------------------------------------------------------------- //
@@ -16001,6 +16623,59 @@ class ApiClient {
 
   async getApplication(id: string): Promise<JobApplication> {
     return this.request<JobApplication>(`/tracker/applications/${encodeURIComponent(id)}`)
+  }
+
+  async getTrackerOutcomeCapabilities(): Promise<TrackerOutcomeCapabilities> {
+    return this.request<TrackerOutcomeCapabilities>('/tracker/outcomes/capabilities')
+  }
+
+  async getApplicationOutcomes(id: string): Promise<ApplicationOutcomesResponse> {
+    return this.request<ApplicationOutcomesResponse>(
+      `/tracker/applications/${encodeURIComponent(id)}/outcomes`,
+    )
+  }
+
+  async recordCandidateOutcome(
+    id: string,
+    body: CandidateOutcomeRecordRequest,
+  ): Promise<CandidateOutcomeRecordResponse> {
+    return this.request<CandidateOutcomeRecordResponse>(
+      `/tracker/applications/${encodeURIComponent(id)}/outcomes`,
+      { method: 'POST', body: JSON.stringify(body) },
+    )
+  }
+
+  async deleteCandidateOutcome(id: string, eventId: string): Promise<void> {
+    return this.request<void>(
+      `/tracker/applications/${encodeURIComponent(id)}/outcomes/${encodeURIComponent(eventId)}`,
+      { method: 'DELETE' },
+    )
+  }
+
+  async updateCandidateSignal(
+    id: string,
+    body: CandidateSignalUpdateRequest,
+  ): Promise<ApplicationCandidateSignal> {
+    return this.request<ApplicationCandidateSignal>(
+      `/tracker/applications/${encodeURIComponent(id)}/candidate-signal`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    )
+  }
+
+  /**
+   * Public signal page fetch. Intentionally unauthenticated, no-store, and
+   * free of business analytics/capture or credential headers.
+   */
+  async getPublicApplicationSignal(token: string): Promise<PublicApplicationSignalResponse> {
+    const res = await fetch(
+      `${API_BASE}/application-signal/${encodeURIComponent(token)}`,
+      { method: 'GET', cache: 'no-store' },
+    )
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '')
+      throw new Error(`HTTP ${res.status}: ${parseApiErrorMessage(bodyText, res.statusText)}`)
+    }
+    return res.json() as Promise<PublicApplicationSignalResponse>
   }
 
   async updateApplication(id: string, body: Partial<CreateApplicationRequest>): Promise<JobApplication> {
@@ -16465,6 +17140,31 @@ class ApiClient {
     return this.request<DropboxPullResponse>(`/dropbox/resumes/${encodeURIComponent(resumeId)}/pull`, {
       method: 'POST',
     })
+  }
+
+  // ---------------------------------------------------------------- //
+  //  DigiLocker India identity verification pilot (#1343)           //
+  // ---------------------------------------------------------------- //
+
+  async getDigiLockerStatus(accountContext?: AccountPreferenceRequestContext): Promise<DigiLockerStatusResponse> {
+    return this.request<DigiLockerStatusResponse>('/identity/digilocker/status', {}, accountContext)
+  }
+
+  async startDigiLockerVerification(): Promise<OAuthStartResponse> {
+    return this.request<OAuthStartResponse>('/identity/digilocker/connect', { method: 'POST' })
+  }
+
+  async completeDigiLockerVerification(ticket: string): Promise<DigiLockerCompleteResponse> {
+    return this.request<DigiLockerCompleteResponse>('/identity/digilocker/complete', {
+      method: 'POST',
+      body: JSON.stringify({ ticket }),
+    })
+  }
+
+  async unlinkDigiLockerVerification(
+    accountContext?: AccountPreferenceRequestContext,
+  ): Promise<{ success: boolean; message: string }> {
+    return this.request('/identity/digilocker', { method: 'DELETE' }, accountContext)
   }
 
   // ---------------------------------------------------------------- //
@@ -17820,6 +18520,84 @@ export interface NotificationPrefs {
 //  Job Application Tracker types                                     //
 // ------------------------------------------------------------------ //
 
+export type CandidateOutcomeEventType = 'interview' | 'offer' | 'rejected' | 'withdrawn' | 'no_response'
+export type EmployerOutcomeEventType = 'viewed' | 'downloaded' | 'responded' | 'rejected' | 'offer' | 'interview'
+export type OutcomeEventSource = 'candidate' | 'employer'
+export type OutcomeRejectionReason = 'qualifications' | 'experience' | 'timing' | 'role_closed' | 'other'
+
+export interface ApplicationOutcomeEvent {
+  id: string
+  application_id: string
+  source: OutcomeEventSource
+  event: string
+  reason_code: string | null
+  note: string | null
+  occurred_at: string
+  received_at: string
+}
+
+export interface LatestEmployerOutcomeEvent {
+  event: string
+  occurred_at: string
+  reason_code: string | null
+}
+
+export interface ApplicationOutcomeSummary {
+  employer_viewed_at: string | null
+  employer_downloaded_at: string | null
+  first_employer_response_at: string | null
+  days_to_first_employer_response: number | null
+  latest_employer_event: LatestEmployerOutcomeEvent | null
+  candidate_no_response_reported: boolean
+  priority: boolean
+  visible_to_employer: boolean
+}
+
+export interface ApplicationCandidateSignal {
+  application_id?: string
+  priority: boolean
+  visible_to_employer: boolean
+  share_url: string | null
+  share_token_created_at: string | null
+}
+
+export interface ApplicationOutcomesResponse {
+  application_id: string
+  summary: ApplicationOutcomeSummary
+  events: ApplicationOutcomeEvent[]
+  candidate_signal: ApplicationCandidateSignal
+}
+
+export interface TrackerOutcomeCapabilities {
+  candidate_outcomes: boolean
+  candidate_signal: boolean
+  employer_outcomes: boolean
+}
+
+export interface CandidateOutcomeRecordRequest {
+  event: CandidateOutcomeEventType
+  reason_code?: OutcomeRejectionReason | null
+  note?: string | null
+  occurred_at?: string | null
+  update_tracker_status?: boolean
+}
+
+export interface CandidateOutcomeRecordResponse {
+  event: ApplicationOutcomeEvent
+  application: JobApplication
+}
+
+export interface CandidateSignalUpdateRequest {
+  priority?: boolean
+  visible_to_employer?: boolean
+}
+
+export interface PublicApplicationSignalResponse {
+  priority: boolean
+  label: string
+  disclosure: string
+}
+
 export interface JobApplication {
   id: string
   user_id: string
@@ -17835,6 +18613,7 @@ export interface JobApplication {
   applied_at: string
   updated_at: string
   created_at: string
+  outcome_summary?: ApplicationOutcomeSummary
 }
 
 export interface TrackerListResponse {

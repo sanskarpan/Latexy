@@ -1,9 +1,11 @@
-"""Admin legal-review queue for GDPR deletion requests and legal holds.
+"""Admin legal-review queue for GDPR deletion requests.
 
 Review and execution are deliberately separate: approving a deletion does not
 run it, and execution requires an approved review plus no active legal hold.
 Every mutation writes an append-only admin audit row with actor, target user,
-request id and request context.
+request id and request context. Legal holds and case exports are counsel-only
+(``/legal/*`` with ``require_legal_actor``); the old admin hold routes were
+removed, so admin callers receive 404 there and 403 on counsel routes.
 """
 
 from __future__ import annotations
@@ -24,7 +26,6 @@ from ..services.admin_audit_service import AdminActor
 router = APIRouter(prefix="/admin/gdpr", tags=["admin", "gdpr"])
 
 ReviewNote = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=2000)]
-HoldReason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=2000)]
 ExecuteNote = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
 
 
@@ -39,19 +40,6 @@ class ExecuteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     note: ExecuteNote | None = None
-
-
-class LegalHoldRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    user_id: UUID
-    reason: HoldReason
-
-
-class LegalHoldReleaseRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    reason: HoldReason
 
 
 def _http_error(exc: gdpr_service.GdprError) -> HTTPException:
@@ -125,56 +113,6 @@ async def execute_gdpr_deletion(
             request_id=str(request_id),
             actor=actor,
             note=body.note if body else None,
-            request=request,
-        )
-    except (gdpr_service.GdprError, ApprovalError) as exc:
-        raise _workflow_error(exc) from None
-
-
-@router.get("/legal-holds")
-async def list_gdpr_legal_holds(
-    active_only: bool = Query(default=True),
-    limit: int = Query(default=100, ge=1, le=200),
-    db: AsyncSession = Depends(get_db),
-    _: AdminActor = Depends(require_admin_actor),
-) -> dict[str, Any]:
-    items = await gdpr_service.list_legal_holds(db, active_only=active_only, limit=limit)
-    return {"items": items, "total": len(items)}
-
-
-@router.post("/legal-holds", status_code=201)
-async def place_gdpr_legal_hold(
-    body: LegalHoldRequest,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-    actor: AdminActor = Depends(require_admin_actor),
-) -> dict[str, Any]:
-    try:
-        return await gdpr_service.place_legal_hold(
-            db,
-            user_id=str(body.user_id),
-            reason=body.reason,
-            actor=actor,
-            request=request,
-        )
-    except (gdpr_service.GdprError, ApprovalError) as exc:
-        raise _workflow_error(exc) from None
-
-
-@router.post("/legal-holds/{hold_id}/release")
-async def release_gdpr_legal_hold(
-    hold_id: UUID,
-    body: LegalHoldReleaseRequest,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-    actor: AdminActor = Depends(require_admin_actor),
-) -> dict[str, Any]:
-    try:
-        return await gdpr_service.release_legal_hold(
-            db,
-            hold_id=str(hold_id),
-            reason=body.reason,
-            actor=actor,
             request=request,
         )
     except (gdpr_service.GdprError, ApprovalError) as exc:

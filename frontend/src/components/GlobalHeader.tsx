@@ -74,6 +74,7 @@ export default function GlobalHeader() {
   const [isSigningOut, setIsSigningOut] = useState(false)
   const { role: accountRole } = useAccountRole()
   const canOpenAdmin = accountRole === 'admin' || accountRole === 'support'
+  const canOpenLegal = accountRole === 'legal'
   const [tenantBrand, setTenantBrand] = useState<{ name: string; logoUrl: string | null } | null>(null)
   const { canInstall, prompt: promptInstall } = usePWAInstall()
   // framer-motion honours the OS "reduce motion" preference (the CSS floor in
@@ -361,6 +362,9 @@ export default function GlobalHeader() {
                     {canOpenAdmin && (
                       <Link href="/admin" prefetch={false} className={`${menuLink} px-4 py-2.5`} onClick={() => setIsMobileMenuOpen(false)}>{t('nav.admin')}</Link>
                     )}
+                    {canOpenLegal && (
+                      <Link href="/legal" prefetch={false} className={`${menuLink} px-4 py-2.5`} onClick={() => setIsMobileMenuOpen(false)}>Legal</Link>
+                    )}
                     <Link href="/privacy" prefetch={false} className={`${menuLink} px-4 py-2.5`} onClick={() => setIsMobileMenuOpen(false)}>{t('nav.privacy')}</Link>
                     <Link href="/terms" prefetch={false} className={`${menuLink} px-4 py-2.5`} onClick={() => setIsMobileMenuOpen(false)}>{t('nav.terms')}</Link>
                     <button
@@ -507,6 +511,9 @@ export default function GlobalHeader() {
                        <Link href="/settings" prefetch={false} role="menuitem" tabIndex={-1} className={menuLink} onClick={() => setIsUserMenuOpen(false)}>{t('nav.settings')}</Link>
                       {canOpenAdmin && (
                         <Link href="/admin" prefetch={false} role="menuitem" tabIndex={-1} className={menuLink} onClick={() => setIsUserMenuOpen(false)}>{t('nav.admin')}</Link>
+                      )}
+                      {canOpenLegal && (
+                        <Link href="/legal" prefetch={false} role="menuitem" tabIndex={-1} className={menuLink} onClick={() => setIsUserMenuOpen(false)}>Legal</Link>
                       )}
                       <div className="my-1 h-px bg-line" />
                       {/* Legal links, reachable from every app surface (the marketing footer is hidden here). */}

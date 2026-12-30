@@ -63,6 +63,13 @@ describe('account-role UI authorization', () => {
     await vi.advanceTimersByTimeAsync(8000)
     expect(h.render().role).toBeNull(); expect(h.render().error).toContain('timed out')
   })
+  it('accepts the legal role while still rejecting unknown roles', async () => {
+    const h = await harness(); h.getMe.mockResolvedValue({ id: 'a', role: 'legal' })
+    h.render(); h.fetch(); await flush(); expect(h.render().role).toBe('legal')
+    h.render().refresh(); h.getMe.mockResolvedValue({ id: 'a', role: 'contractor' })
+    h.render(); h.fetch(); await flush()
+    expect(h.render().role).toBeNull(); expect(h.render().error).toBeTruthy()
+  })
   it('expires cached role verification instead of granting while hidden indefinitely', async () => {
     const h = await harness(); h.getMe.mockResolvedValue({ id: 'a', role: 'admin' })
     h.render(); h.fetch(); await flush(); h.render(); h.expire()

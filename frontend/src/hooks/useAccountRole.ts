@@ -38,7 +38,7 @@ export function useAccountRole() {
     const timer = window.setTimeout(() => deny('Account access check timed out'), TIMEOUT_MS)
     apiClient.getMe().then((account) => {
       if (!active) return
-      if (account.id !== userId || !['user', 'support', 'admin'].includes(account.role)) {
+      if (account.id !== userId || !['user', 'support', 'admin', 'legal'].includes(account.role)) {
         deny('Could not verify account access')
         return
       }

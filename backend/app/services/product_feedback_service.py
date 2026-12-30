@@ -86,7 +86,8 @@ ROLE_ASSIGNABLE = ("admin", "support")
 
 _ROUTE_RE = re.compile(r"^/[A-Za-z0-9/_.:-]{0,127}$")
 _BLOCKED_ROUTE_RE = re.compile(
-    r"^/(?:workspace|workspaces|try|r|u|share|portfolio)(?:/|$)", re.IGNORECASE
+    r"^/(?:workspace|workspaces|try|r|u|share|portfolio|application-signal)(?:/|$)",
+    re.IGNORECASE,
 )
 _ROUTE_TOKEN_RE = re.compile(r"/r/[^/]+")
 _USERNAME_ROUTE_RE = re.compile(r"/u/[^/]+")

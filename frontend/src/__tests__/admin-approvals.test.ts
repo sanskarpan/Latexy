@@ -37,6 +37,14 @@ describe('admin two-person approvals', () => {
         expect(apiClient).toContain('approval_id')
         expect(apiClient).toContain('options?.approvalId')
         expect(approvals).toContain("request_type: 'role_escalation'")
+        expect(page).toContain("const ROLES: UserRole[] = ['user', 'support', 'admin', 'legal']")
+        expect(page).toContain('Granting the legal role (or moving between admin and legal) requires a second admin approval')
+        expect(page).toContain("role === 'admin' || role === 'legal'")
+    })
+
+    it('denies the admin control plane to legal accounts', () => {
+        expect(page).toContain("if (role !== 'admin' && role !== 'support')")
+        expect(page).toContain('Legal accounts use the counsel console at /legal')
     })
 
     it('shows only bounded action metadata, never document or customer payloads', () => {

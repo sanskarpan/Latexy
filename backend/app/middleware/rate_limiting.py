@@ -238,6 +238,7 @@ _INTEGRATION_PATHS = {
     "/mendeley/connect",
     "/dropbox/connect",
     "/google-drive/connect",
+    "/identity/digilocker/connect",
 }
 _INTEGRATION_CALLS_PER_MINUTE = 10
 _INTEGRATION_CALLS_PER_HOUR = 100

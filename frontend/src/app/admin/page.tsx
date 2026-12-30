@@ -30,6 +30,8 @@ import AdminFeedbackInbox from '@/components/admin/AdminFeedbackInbox'
 import AdminLocalization from '@/components/admin/AdminLocalization'
 import AdminPathAnalysis from '@/components/admin/AdminPathAnalysis'
 import AdminHogQLQuery from '@/components/admin/AdminHogQLQuery'
+import AdminPostHogEmbeds from '@/components/admin/AdminPostHogEmbeds'
+import AdminPostHogCdp from '@/components/admin/AdminPostHogCdp'
 import AdminPostHogInsights from '@/components/admin/AdminPostHogInsights'
 import AdminNotebookLinks from '@/components/admin/AdminNotebookLinks'
 import AdminQualityTriage from '@/components/admin/AdminQualityTriage'
@@ -106,7 +108,20 @@ function asSavedViewScope(tab: TabId): AdminSavedViewScope | null {
   return SAVED_VIEW_SCOPES.has(tab as AdminSavedViewScope) ? (tab as AdminSavedViewScope) : null
 }
 
-const OPERATIONAL_FLAGS = new Set(['trial_limits', 'deep_analysis_trial', 'compile_timeouts', 'task_priority', 'billing', 'upgrade_ctas'])
+// Admin Feature Flags tab shows runtime flags: the six operational controls
+// plus the three admin-only application-outcome gates (default off). Public
+// /config/feature-flags and experiment/exposure keys remain the six only.
+const RUNTIME_FLAG_KEYS = new Set([
+  'trial_limits',
+  'deep_analysis_trial',
+  'compile_timeouts',
+  'task_priority',
+  'billing',
+  'upgrade_ctas',
+  'tracker_candidate_outcomes',
+  'tracker_candidate_signal',
+  'tracker_employer_outcomes',
+])
 
 const ADMIN_TABS: Array<{ id: TabId; label: string }> = [
   { id: 'analytics', label: 'Analytics' },
@@ -202,7 +217,7 @@ function FeatureFlagsTab() {
   useEffect(() => {
     apiClient
       .getAdminFeatureFlags()
-      .then((data) => setFlags(data.filter((flag) => OPERATIONAL_FLAGS.has(flag.key))))
+      .then((data) => setFlags(data.filter((flag) => RUNTIME_FLAG_KEYS.has(flag.key))))
       .catch((err: unknown) => {
         const msg = err instanceof Error ? err.message : String(err)
         setError(msg || 'Failed to load feature flags')
@@ -718,7 +733,7 @@ function AlwaysOnDot({ reason }: { reason?: string | null }) {
 
 // ── Tab 3: users & roles ──────────────────────────────────────────────────────
 
-const ROLES: UserRole[] = ['user', 'support', 'admin']
+const ROLES: UserRole[] = ['user', 'support', 'admin', 'legal']
 const PAGE_SIZE = 20
 
 // A pasted user UUID or Dodo provider ID (pay_/sub_/chk_/sess_/ref_) is resolved
@@ -806,11 +821,16 @@ function UsersTab({ canAdmin }: { canAdmin: boolean }) {
 
   const changeRole = async (user: AdminUser, role: UserRole) => {
     if (role === user.role) return
+    // Legal grants and admin<->legal moves require a second admin approval,
+    // matching the backend maker-checker rule for every admin/legal target.
     const promotingToAdmin = role === 'admin' && user.role !== 'admin'
+    const requiresApproval = role === 'admin' || role === 'legal'
     let approvalId: string | undefined
-    if (promotingToAdmin) {
+    if (requiresApproval) {
       const input = window.prompt(
-        'Promoting a user to admin requires a second admin approval. Paste the approval ID from the Approvals tab:',
+        role === 'admin'
+          ? 'Promoting a user to admin requires a second admin approval. Paste the approval ID from the Approvals tab:'
+          : 'Granting the legal role (or moving between admin and legal) requires a second admin approval. Paste the approval ID from the Approvals tab:',
       )
       if (!input?.trim()) return
       approvalId = input.trim()
@@ -820,7 +840,7 @@ function UsersTab({ canAdmin }: { canAdmin: boolean }) {
     try {
       const updated = await apiClient.updateUserRole(user.id, role, {
         approvalId,
-        reason: promotingToAdmin ? 'Promotion approved by a second admin' : undefined,
+        reason: requiresApproval ? 'Promotion approved by a second admin' : undefined,
       })
       setUsers((prev) => prev?.map((u) => (u.id === user.id ? updated : u)) ?? null)
       toast.success(`${updated.email} is now ${updated.role}`)
@@ -830,6 +850,8 @@ function UsersTab({ canAdmin }: { canAdmin: boolean }) {
       const msg = err instanceof Error ? err.message : String(err)
       if (msg.includes('last_admin') || msg.toLowerCase().includes('last remaining admin')) {
         toast.error('Cannot demote the last remaining admin.')
+      } else if (msg.includes('last_legal') || msg.toLowerCase().includes('last legal')) {
+        toast.error('Cannot demote the last legal account while active legal holds exist.')
       } else if (msg.toLowerCase().includes('approval')) {
         toast.error(msg)
       } else {
@@ -1034,7 +1056,10 @@ export default function AdminPage() {
   </div>
   if (role !== 'admin' && role !== 'support') return <div className="flex min-h-[60vh] flex-col items-center justify-center gap-3">
     <p className="text-lg font-semibold text-fg-2">Not authorized</p>
-    <p className="text-sm text-fg-3">Support or admin access required. Ask an administrator to grant you the right role.</p>
+    <p className="text-sm text-fg-3">
+      Support or admin access required. Legal accounts use the counsel console at /legal; ask an
+      administrator to grant the right role.
+    </p>
   </div>
   // Changing identity remounts every private tab before it can display old data.
   return <AuthorizedAdminPage key={`${scopeKey}:${role}`} role={role} />
@@ -1216,6 +1241,7 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
             <AdminPostHogInsights days={analyticsDays} />
             <AdminNotebookLinks />
             <AdminHogQLQuery days={analyticsDays} />
+            <AdminPostHogEmbeds />
             <AdminCompileLatency days={analyticsDays} />
             <AdminAiLatencyRetry days={analyticsDays} />
             <AdminAiFallbacks days={analyticsDays} />
@@ -1227,6 +1253,7 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
         {tab === 'operations' && <AdminIncidentTimeline />}
         {tab === 'operations' && (
           <div className="mt-6 space-y-6">
+            {canAdmin && <AdminPostHogCdp />}
             <AdminProviderStatus />
             <AdminCredentialHealth />
             <AdminRateLimitDashboard />

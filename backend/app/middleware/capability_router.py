@@ -130,6 +130,11 @@ ROUTE_CAPABILITIES: dict[str, dict[str, tuple[str, ...]]] = {
         "create_company": ("e08",), "update_company": ("e08",),
         "create_contact": ("e08",), "update_contact": ("e08",),
     },
+    "tracker_outcome_routes": {
+        "record_candidate_outcome": ("e05",),
+        "delete_candidate_outcome": ("e05",),
+        "update_candidate_signal": ("e05",),
+    },
     "outreach_routes": {"generate_outreach_draft": ("e09",)},
     "email_status_routes": {"parse_email_status": ("e10",)},
     "scraper_routes": {"scrape_job_description": ("e11",)},
@@ -319,6 +324,13 @@ PASSTHROUGH_ENDPOINTS: dict[str, frozenset[str]] = {
     "application_routes": frozenset({
         "list_submissions", "get_submission",
     }),
+    "application_signal_routes": frozenset({
+        "get_public_application_signal",
+    }),
+    "employer_outcome_routes": frozenset({
+        "ingest_employer_outcomes", "create_employer_integration",
+        "list_employer_integrations", "revoke_employer_integration",
+    }),
     "ats_routes": frozenset({
         "get_supported_industries", "get_industry_profiles", "get_locale_profiles",
         "list_ats_profiles",
@@ -349,6 +361,10 @@ PASSTHROUGH_ENDPOINTS: dict[str, frozenset[str]] = {
     "dropbox_routes": frozenset({
         "dropbox_callback", "dropbox_status", "dropbox_disconnect",
         "disable_dropbox_sync", "get_resume_dropbox_status",
+    }),
+    "digilocker_routes": frozenset({
+        "digilocker_status", "digilocker_connect", "digilocker_callback",
+        "digilocker_complete", "digilocker_unlink",
     }),
     "element_version_routes": frozenset({
         "list_element_versions", "restore_element_version",
@@ -440,6 +456,9 @@ PASSTHROUGH_ENDPOINTS: dict[str, frozenset[str]] = {
     "admin_privacy_breakdown_routes": frozenset({
         "get_admin_privacy_breakdowns",
     }),
+    "admin_search_console_routes": frozenset({
+        "get_admin_search_console",
+    }),
     "admin_rate_limit_routes": frozenset({
         "get_admin_rate_limits",
         "list_admin_rate_limit_reviews",
@@ -464,6 +483,9 @@ PASSTHROUGH_ENDPOINTS: dict[str, frozenset[str]] = {
     "tracker_routes": frozenset({
         "list_applications", "get_tracker_stats", "get_application",
         "delete_application",
+    }),
+    "tracker_outcome_routes": frozenset({
+        "get_tracker_outcome_capabilities", "get_application_outcomes",
     }),
     "tracker_workflow_routes": frozenset({
         "list_saved_jobs", "delete_saved_job", "bulk_delete_saved_jobs",

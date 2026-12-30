@@ -76,6 +76,12 @@ from ..services.llm_service import llm_service
 from ..services.optimization_personas import PERSONAS
 from ..services.prompt_registry import RESUME_OPTIMIZATION
 from ..services.render_engine.cancellation import CancellationPoll
+from ..services.render_engine.tagged_pdf import (
+    TaggingPlan,
+    inject_tagging_metadata,
+    inspection_kwargs_for_plan,
+    resolve_tagging_plan,
+)
 from ..services.render_engine.terminal_links import (
     attach_terminal_pdf_url,
     terminal_pdf_link_fields,
@@ -102,6 +108,7 @@ from ..workers.latex_worker import (
     _inject_draft_graphics,
     _inject_packages,
     _inspect_pdf_accessibility_for_compile,
+    _probe_tagged_pdf_candidate,
     _resolve_compile_compiler_version,
     cache_compile_log,
     cache_compile_output,
@@ -449,6 +456,7 @@ def optimize_and_compile_task(
             main_file=(compile_settings or {}).get("main_file"),
             extra_packages=(compile_settings or {}).get("extra_packages"),
             latexmk_flags=(compile_settings or {}).get("latexmk_flags"),
+            tagged_pdf=(compile_settings or {}).get("tagged_pdf") is True,
             owner_scope=render_owner_scope,
             compile_settings=compile_settings,
             cache_context=render_cache_context,
@@ -526,6 +534,8 @@ def optimize_and_compile_task(
         pdf_accessibility = None
         effective_compiler = render_cache_context.get("compiler", compiler)
         compiler_version = render_cache_context.get("compiler_version")
+        raw_tagging_plan = render_cache_context.get("tagging_plan")
+        tagging_plan = raw_tagging_plan if isinstance(raw_tagging_plan, TaggingPlan) else None
         if not isinstance(compiler_version, str) or not compiler_version.strip():
             compiler_version = _resolve_compile_compiler_version(
                 effective_compiler,
@@ -545,6 +555,7 @@ def optimize_and_compile_task(
                     compiler=effective_compiler,
                     compiler_version=compiler_version,
                     engine_fingerprint=render_cache_context.get("engine_fingerprint"),
+                    **inspection_kwargs_for_plan(tagging_plan),
                 )
             if isinstance(pdf_quality, dict):
                 pdf_accessibility = pdf_quality.get("accessibility")
@@ -555,6 +566,7 @@ def optimize_and_compile_task(
                     compiler=effective_compiler,
                     compiler_version=compiler_version,
                     engine_fingerprint=render_cache_context.get("engine_fingerprint"),
+                    tagging_plan=tagging_plan,
                 )
 
         # ================================================================ #
@@ -1297,6 +1309,7 @@ def _run_latex_stage(
     main_file: Optional[str] = None,
     extra_packages: Optional[List[str]] = None,
     latexmk_flags: Optional[List[str]] = None,
+    tagged_pdf: Optional[bool] = None,
     owner_scope: Optional[str] = None,
     compile_settings: Optional[Dict[str, Any]] = None,
     cache_context: Optional[Dict[str, Any]] = None,
@@ -1319,6 +1332,9 @@ def _run_latex_stage(
     include optimized_latex in the failure payload.
     """
     source_prepare = PhaseTimer("source_prepare")
+    tagging_plan = TaggingPlan()
+    effective_tagging_plan = tagging_plan
+    compile_source = latex_content
     try:
         requested_source = latex_content
         # Validate compiler
@@ -1329,6 +1345,14 @@ def _run_latex_stage(
         # the user's input filename.
         main_file = main_file if isinstance(main_file, str) and _MAIN_FILE_RE.fullmatch(main_file) else "resume.tex"
         custom_flags = [flag for flag in (latexmk_flags or []) if isinstance(flag, str) and flag in _ALLOWED_EXTRA_FLAGS]
+        error_mode_flags = ["-interaction=nonstopmode"]
+        if halt_on_error:
+            error_mode_flags.append("-halt-on-error")
+        requested_tagged_pdf = (
+            tagged_pdf is True
+            if tagged_pdf is not None
+            else (compile_settings or {}).get("tagged_pdf") is True
+        )
         if isinstance(extra_packages, list):
             latex_content = _inject_packages(latex_content, extra_packages)
         if draft_mode:
@@ -1356,6 +1380,33 @@ def _run_latex_stage(
             )
             return False, 0.0, error_msg, None, None
 
+        tagging_plan = resolve_tagging_plan(
+            requested=requested_tagged_pdf,
+            enabled=bool(getattr(settings, "PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED", False)),
+            compiler=compiler,
+            preview=False,
+            draft=bool(draft_mode or (compile_settings or {}).get("draft_mode") is True),
+            auto_fit=False,
+            source=latex_content,
+        )
+        effective_tagging_plan = tagging_plan
+        compile_source = (
+            inject_tagging_metadata(latex_content)
+            if tagging_plan.apply
+            else latex_content
+        )
+        canonical_settings = {
+            **(compile_settings or {}),
+            "main_file": main_file,
+            "latexmk_flags": custom_flags,
+            "halt_on_error": halt_on_error,
+            "tagged_pdf": requested_tagged_pdf,
+            # Retain inputs supplied through the legacy stage arguments too.
+            **({"bibtex": bibtex} if bibtex is not None else {}),
+            **({"extra_packages": extra_packages} if extra_packages is not None else {}),
+            **({"draft_mode": True} if draft_mode else {}),
+        }
+
         from ..services.render_engine.backend import resolve_backend
         from ..services.render_engine.modal_sandbox import ModalEngineUnavailable
         from .job_lifecycle import current_owner_epoch
@@ -1366,18 +1417,9 @@ def _run_latex_stage(
             return False, 0.0, str(exc), None, None
 
         content_cache_key = compile_cache_key(
-            latex_content,
+            compile_source,
             compiler,
-            {
-                **(compile_settings or {}),
-                "main_file": main_file,
-                "latexmk_flags": custom_flags,
-                "halt_on_error": halt_on_error,
-                # Retain inputs supplied through the legacy stage arguments too.
-                **({"bibtex": bibtex} if bibtex is not None else {}),
-                **({"extra_packages": extra_packages} if extra_packages is not None else {}),
-                **({"draft_mode": True} if draft_mode else {}),
-            },
+            canonical_settings,
             owner_scope,
         )
         if cache_context is not None:
@@ -1385,14 +1427,11 @@ def _run_latex_stage(
             cache_context["compiler"] = compiler
             cache_context["backend_kind"] = render_backend.kind
             cache_context["engine_fingerprint"] = render_backend.engine_fingerprint
+            cache_context["tagging_plan"] = tagging_plan
         prepared_request = {
             **(render_request or {}), "source": requested_source,
-            "render_source": latex_content, "compiler": compiler, "owner_scope": owner_scope,
-            "settings": {**(compile_settings or {}), "main_file": main_file,
-                         "latexmk_flags": custom_flags, "halt_on_error": halt_on_error,
-                         **({"bibtex": bibtex} if bibtex is not None else {}),
-                         **({"extra_packages": extra_packages} if extra_packages is not None else {}),
-                         **({"draft_mode": True} if draft_mode else {})},
+            "render_source": compile_source, "compiler": compiler, "owner_scope": owner_scope,
+            "settings": canonical_settings,
             "engine_fingerprint": render_backend.engine_fingerprint, "cache_key": content_cache_key,
         } if owner_scope and current_owner_epoch(job_id) is not None else None
         source_prepare.finish()
@@ -1438,6 +1477,47 @@ def _run_latex_stage(
             if render_lease:
                 render_lease.close()
             return True, 0.0, "", coalesced.get("page_count"), coalesced.pop("_pdf_bytes", None)
+    stage_timeout = float(timeout_seconds) if timeout_seconds else float(settings.COMPILE_TIMEOUT)
+    if effective_tagging_plan.apply:
+        probe_timeout = max(5.0, min(10.0, stage_timeout / 2))
+        try:
+            probe_ok, _probe_error = _probe_tagged_pdf_candidate(
+                job_id=job_id,
+                latex_content=compile_source,
+                compiler=compiler,
+                main_file=main_file,
+                custom_flags=custom_flags,
+                error_mode_flags=error_mode_flags,
+                bibtex=bibtex,
+                timeout=probe_timeout,
+            )
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception:
+            probe_ok = False
+        if not probe_ok:
+            logger.warning(
+                "Tagged PDF preflight failed for job %s; falling back to untagged output",
+                job_id,
+            )
+            effective_tagging_plan = tagging_plan.fallback("preflight_failed")
+            compile_source = latex_content
+            content_cache_key = compile_cache_key(
+                compile_source,
+                compiler,
+                canonical_settings,
+                owner_scope,
+            )
+            prepared_request = {
+                **(render_request or {}), "source": requested_source,
+                "render_source": compile_source, "compiler": compiler, "owner_scope": owner_scope,
+                "settings": canonical_settings,
+                "engine_fingerprint": render_backend.engine_fingerprint, "cache_key": content_cache_key,
+            } if owner_scope and current_owner_epoch(job_id) is not None else None
+            if cache_context is not None:
+                cache_context["key"] = content_cache_key
+                cache_context["tagging_plan"] = effective_tagging_plan
+    latex_content = compile_source
     job_dir = Path(settings.TEMP_DIR) / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
     auxiliary_workspace = None
@@ -1449,10 +1529,7 @@ def _run_latex_stage(
         if prepared_request and render_backend.cacheable:
             from ..services.render_engine.auxiliary import AuxiliaryWorkspace
 
-            auxiliary_workspace = AuxiliaryWorkspace(get_worker_redis(), job_dir, prepared_request, float(timeout_seconds or settings.COMPILE_TIMEOUT))
-        error_mode_flags = ["-interaction=nonstopmode"]
-        if halt_on_error:
-            error_mode_flags.append("-halt-on-error")
+            auxiliary_workspace = AuxiliaryWorkspace(get_worker_redis(), job_dir, prepared_request, stage_timeout)
 
         use_docker = render_backend.kind == "docker"
         if use_docker and not docker_engine_available():

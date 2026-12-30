@@ -28,6 +28,10 @@ from ..database.models import ApplicationSubmission, Compilation, JobApplication
 from ..middleware.auth_middleware import get_current_user_required
 from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..middleware.entitlements import require_feature
+from ..services.application_outcome_service import (
+    extract_external_application_id,
+    hash_applicant_email,
+)
 from ..services.greenhouse_service import ApplicantData as GHApplicant
 from ..services.greenhouse_service import greenhouse_service
 from ..services.lever_service import ApplicantData as LeverApplicant
@@ -360,7 +364,7 @@ async def apply_greenhouse(
 
     # Submit to Greenhouse
     try:
-        await greenhouse_service.submit_application(
+        provider_response = await greenhouse_service.submit_application(
             company,
             job_id,
             GHApplicant(
@@ -374,6 +378,15 @@ async def apply_greenhouse(
         )
         sub.status = "submitted"
         sub.submitted_at = datetime.now(timezone.utc)
+        # Correlation metadata stays internal (not in SubmissionResponse). Raw
+        # applicant email is hashed immediately and never persisted.
+        sub.external_application_id = extract_external_application_id(
+            provider_response, provider="greenhouse"
+        )
+        try:
+            sub.applicant_email_hash = hash_applicant_email(body.email)
+        except Exception:
+            sub.applicant_email_hash = None
 
         # Create / reuse tracker entry
         tracker_id = await _create_or_update_tracker(
@@ -481,7 +494,7 @@ async def apply_lever(
 
     # Submit to Lever
     try:
-        await lever_service.apply(
+        provider_response = await lever_service.apply(
             company,
             posting_id,
             LeverApplicant(
@@ -495,6 +508,13 @@ async def apply_lever(
         )
         sub.status = "submitted"
         sub.submitted_at = datetime.now(timezone.utc)
+        sub.external_application_id = extract_external_application_id(
+            provider_response, provider="lever"
+        )
+        try:
+            sub.applicant_email_hash = hash_applicant_email(body.email)
+        except Exception:
+            sub.applicant_email_hash = None
 
         tracker_id = await _create_or_update_tracker(
             user_id=user_id,

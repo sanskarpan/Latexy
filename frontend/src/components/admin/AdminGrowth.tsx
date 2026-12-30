@@ -22,6 +22,7 @@ import AdminLandingConversion from '@/components/admin/AdminLandingConversion'
 import AdminOnboardingAnalytics from '@/components/admin/AdminOnboardingAnalytics'
 import AdminPrivacyBreakdowns from '@/components/admin/AdminPrivacyBreakdowns'
 import AdminReferralAnalytics from '@/components/admin/AdminReferralAnalytics'
+import AdminSeoPerformance from '@/components/admin/AdminSeoPerformance'
 import AdminTrialAttribution from '@/components/admin/AdminTrialAttribution'
 import AdminTrialHealth from '@/components/admin/AdminTrialHealth'
 import AdminCredentialMix from '@/components/admin/AdminCredentialMix'
@@ -1355,6 +1356,7 @@ export default function AdminGrowth() {
       {activation && <Funnel data={activation} />}
       {activation?.signup_funnel && <SignupFunnel data={activation.signup_funnel} />}
       <AdminTrafficSources days={days} />
+      <AdminSeoPerformance days={days} />
       <AdminCampaignCosts days={days} />
       <AdminLandingConversion days={days} />
       <AdminOnboardingAnalytics days={days} />

@@ -287,6 +287,7 @@ from .admin_optimization_acceptance_routes import router as admin_optimization_a
 from .admin_path_analysis_routes import router as admin_path_analysis_router
 from .admin_pdf_accessibility_routes import router as admin_pdf_accessibility_router
 from .admin_plan_health_routes import router as admin_plan_health_router
+from .admin_power_churn_routes import router as admin_power_churn_router
 from .admin_privacy_breakdown_routes import router as admin_privacy_breakdown_router
 from .admin_rate_limit_routes import router as admin_rate_limit_router
 from .admin_referral_analytics_routes import router as admin_referral_analytics_router
@@ -295,9 +296,11 @@ from .admin_retention_routes import router as admin_retention_router
 from .admin_revenue_lifecycle_routes import router as admin_revenue_lifecycle_router
 from .admin_routes import router as admin_router
 from .admin_saved_views_routes import router as admin_saved_views_router
+from .admin_search_console_routes import router as admin_search_console_router
 from .admin_stuck_job_routes import router as admin_stuck_job_router
 from .admin_subscription_routes import router as admin_subscription_router
 from .admin_support_action_routes import router as admin_support_action_router
+from .admin_surface_usage_routes import router as admin_surface_usage_router
 from .admin_synthetic_checks_routes import router as admin_synthetic_checks_router
 from .admin_team_seat_routes import router as admin_team_seat_router
 from .admin_template_health_routes import router as admin_template_health_router
@@ -354,10 +357,13 @@ router.include_router(landing_conversion_router)
 router.include_router(admin_privacy_breakdown_router)
 router.include_router(admin_revenue_lifecycle_router)
 router.include_router(admin_saved_views_router)
+router.include_router(admin_search_console_router)
 router.include_router(admin_feature_requests_router)
 router.include_router(feature_requests_router)
 router.include_router(admin_subscription_router)
 router.include_router(admin_support_action_router)
+router.include_router(admin_surface_usage_router)
+router.include_router(admin_power_churn_router)
 router.include_router(admin_synthetic_checks_router)
 router.include_router(admin_user_notes_router)
 router.include_router(admin_team_seat_router)
@@ -403,15 +409,34 @@ from .account_gdpr_routes import router as account_gdpr_router
 
 router.include_router(account_gdpr_router)
 
+# Account-scoped analytics opt-out propagation outbox (issue #2172).
+from .account_privacy_routes import router as account_privacy_router
+
+router.include_router(account_privacy_router)
+
+# Counsel-only legal case holds and single-use case exports. Kept outside the
+# admin capability surface: admins cannot read or mutate counsel holds/exports
+# and legal accounts are denied product capabilities because "legal" is absent
+# from CAPABILITY_ROLES.
+from .legal_routes import router as legal_router
+
+router.include_router(legal_router)
+
 # Include Job Application Tracker routes
+from .application_signal_routes import router as application_signal_router
 from .email_status_routes import router as email_status_router
+from .employer_outcome_routes import router as employer_outcome_router
 from .outreach_routes import router as outreach_router
 from .referral_routes import router as referral_router
+from .tracker_outcome_routes import router as tracker_outcome_router
 from .tracker_routes import router as tracker_router
 from .tracker_workflow_routes import router as tracker_workflow_router
 
 router.include_router(tracker_router)
 router.include_router(tracker_workflow_router)
+router.include_router(tracker_outcome_router)
+router.include_router(application_signal_router)
+router.include_router(employer_outcome_router)
 router.include_router(email_status_router)
 router.include_router(outreach_router)
 router.include_router(referral_router)
@@ -472,6 +497,11 @@ router.include_router(review_router)
 from .dropbox_routes import router as dropbox_router
 
 router.include_router(dropbox_router)
+
+# Private DigiLocker India identity verification pilot (#1343)
+from .digilocker_routes import router as digilocker_router
+
+router.include_router(digilocker_router)
 
 # Include Portfolio routes (Feature 67)
 from .portfolio_routes import router as portfolio_router
@@ -781,6 +811,7 @@ async def health_check():
         commit_sha=serving_revision(),
         redis_binding_fingerprint=redis_binding_fingerprint(),
         deployment_target=deployment_target(),
+        tagged_pdf_available=bool(getattr(settings, "PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED", False)),
     )
 
 

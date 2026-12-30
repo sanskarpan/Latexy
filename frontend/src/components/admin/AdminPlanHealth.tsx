@@ -52,7 +52,7 @@ function PlanSummary({
                     <h4 className="text-xs font-semibold text-fg">{label} plan</h4>
                     <p className="mt-0.5 text-[10px] text-fg-3">
                         {plan.plan_id === 'weekly'
-                            ? 'Recurring weekly subscriptions, renewals and churn.'
+                            ? 'One-time 7-day Pro passes; no auto-renew or recurring billing.'
                             : 'One-time lifetime purchases, refunded access and retention.'}
                     </p>
                 </div>

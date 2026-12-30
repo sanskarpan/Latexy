@@ -93,11 +93,20 @@ missing instead of pretending every event belongs to an unknown release.
 | `POSTHOG_QUERY_TIMEOUT_SECONDS` | Per-query timeout (default `10` seconds, bounded). |
 | `POSTHOG_QUERY_MAX_RESPONSE_BYTES` | Upstream response-size cap (default `262144` bytes, bounded). |
 | `ADMIN_HOGQL_RATE_LIMIT_PER_MINUTE` | Per-actor query limit (default `20` per minute; Redis-backed with a bounded in-memory fallback). |
+| `POSTHOG_EMBED_ENABLED` | `false`; opt-in for native, allowlisted admin dashboard projections (#2171). |
+| `POSTHOG_EMBED_DASHBOARDS` | Empty; bounded JSON array of `{key, dashboard_id, label, description}`. Slugs and digits-only ids only; URLs, public share/embed tokens, control characters and oversized values are rejected. |
+| `POSTHOG_CDP_ENABLED` | `false`; enables the lifecycle-only CDP propagation outbox (#2172). |
+| `POSTHOG_CDP_APPROVED_DESTINATION_IDS` | Empty; bounded comma-separated UUID allowlist of approved PostHog CDP destination hog-function ids. |
+| `POSTHOG_PRIVACY_API_KEY` | Server-only dedicated PostHog privacy key used only for opt-out/deletion writes. Declared `repr=False`; no fallback to `POSTHOG_PERSONAL_API_KEY`; blank fails privacy writes closed (`503 not_configured`). |
 
 The secret is attached through `_base_secrets` in `backend/modal_app.py`.
-`POSTHOG_PERSONAL_API_KEY` is declared with `repr=False` and must stay in the
-server-side `latexy-posthog` Modal secret or backend `.env` only. It must never
-be prefixed with `NEXT_PUBLIC_` or included in a browser bundle.
+`POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PRIVACY_API_KEY` are declared with
+`repr=False` and must stay in the server-side `latexy-posthog` Modal secret or
+backend `.env` only. They must never be prefixed with `NEXT_PUBLIC_` or included
+in a browser bundle. `POSTHOG_PRIVACY_API_KEY` is a separate key with only the
+privacy write scopes needed for `person:read`/`person:write`; it is never a
+fallback for admin reads and the broad admin key is never used for CDP privacy
+writes.
 
 ## Event taxonomy
 
@@ -154,7 +163,7 @@ Properties on the mirrored events used by the investigation notebooks:
 
 | Event | Properties actually forwarded |
 | --- | --- |
-| `backend_signup` | `provider`, `surface` (`auth`), `event_type`, `source` |
+| `backend_signup` | `provider`, `surface` (`auth`) (lifecycle-only CDP allowlist; standard service/environment metadata added by the capture boundary) |
 | `backend_resume_created` | `resource_type`, `document_type`, `event_type`, `source` |
 | `backend_compile` | `status`, `compilation_time`, `template_id`, `plan`, `event_type`, `source` (no `route`); queued jobs emit at admission (`processing`) and later terminal updates only update the first-party row, so `status` may reflect the first-emitted status rather than the terminal outcome |
 | `backend_optimize` | `provider`, `model`, `event_type`, `source` (no `plan`, `feature`, or `tokens_used`; token-named keys are dropped by the sanitizer) |
@@ -169,7 +178,9 @@ Explicit lifecycle events:
 | `backend_checkout_failed` | `plan_key`, `billing_period`, `failure_code`, `provider` |
 | `backend_payment_succeeded` | `plan_key`, `amount`, `currency`, `provider` |
 | `backend_subscription_status_changed` | `plan_key`, `status`, `provider` |
-| `backend_refund_status_changed` | `status`, `amount`, `currency`, `provider` |
+| `backend_refund_status_changed` | `status`, `amount`, `currency`, `provider`, `surface` |
+| `backend_account_deletion_requested` | none (no PII) |
+| `backend_account_deletion_completed` | none (no PII) |
 | `backend_admin_flag_changed` | `feature_key`, `enabled` |
 | `backend_admin_kill_switch_changed` | `feature_key`, `disabled` |
 | `backend_admin_entitlement_changed` | `plan_key`, `feature_key`, `enabled` |
@@ -178,6 +189,15 @@ Explicit lifecycle events:
 
 IDs are opaque UUIDs. Amounts are integer minor units for payments and are not
 linked to card data. No endpoint sends a customer email or name to PostHog.
+
+Lifecycle-only CDP events pass through the static `CDP_LIFECYCLE_EVENTS`
+allowlist in `backend/app/services/posthog_cdp_service.py`. Each event accepts
+only the exact scalar properties listed above (plus `surface` where emitted by
+the writer); nested objects, arrays, non-allowlisted keys, PII-shaped values,
+control characters and email/token-shaped strings are stripped before the
+shared `posthog_service.capture` boundary adds service/environment metadata.
+Deletion lifecycle events carry no properties and are emitted once: requested
+when a deletion request is created, completed when erasure completes.
 
 ## Admin surface
 
@@ -379,6 +399,46 @@ retention, complementary suppression, missing upstream columns/date validation,
 and small-cohort/no-PII output) with PostHog HTTP mocked. Frontend coverage
 lives in `frontend/src/__tests__/admin-hogql-query.test.ts`.
 
+## Native admin dashboards (issue #2171)
+
+**Public-token caveat:** PostHog's public sharing links and embedded-dashboard
+URLs are bearer capabilities and are forbidden by the analytics guardrail;
+PostHog offers no signed/JWT embed token. Latexy therefore does **not** use
+PostHog public share tokens, embed URLs or iframes, and the strict CSP is
+unchanged (no `frame-src` exception; no `posthog-js` on admin panels). The admin **Analytics** tab mounts `AdminPostHogEmbeds`, which renders
+native panels, insight descriptor tables and authenticated fallback links.
+
+**API and configuration.** `GET /admin/posthog/embeds` requires
+`require_admin_actor`, releases the database transaction before the upstream
+PostHog call, returns `Cache-Control: no-store`, and audits the read outcome
+(`admin.posthog.embeds.read`). It is enabled only when all of these are true:
+`POSTHOG_EMBED_ENABLED=true`, `POSTHOG_EMBED_DASHBOARDS` is a valid bounded JSON
+allowlist, and the server-side PostHog admin key/project/HTTPS host are valid.
+Any missing/invalid configuration returns a safe `503 not_configured` and makes
+no PostHog request. The allowlist is a JSON array of objects with only `key`
+(slug), `dashboard_id` (digits), `label` and optional `description` (bounded
+text). URLs, `phc_`/`phx_`/bearer tokens, control characters, duplicate
+keys/dashboard ids, extra fields and oversized configs are rejected. The
+allowlist value itself is server-only; `GET /admin/posthog/status` reports only
+bounded metadata under `embeds` (enabled/configured/dashboard count/allowlist
+validity) and `embed_configured`, never the key or raw config.
+
+For each allowed id the backend fetches
+`GET /api/projects/{project_id}/dashboards/{dashboard_id}/` through the existing
+server-side PostHog helper and projects only `key`, `dashboard_id`, configured
+`label`/`description`, sanitized name/timestamps, bounded insight descriptors
+(`id`, `short_id`, sanitized name/description, allowlisted chart type,
+timestamps) and a fallback URL built from the allowlisted HTTPS host, validated
+project id and digits-only dashboard id:
+`{api_host}/project/{project_id}/dashboard/{dashboard_id}`. Upstream identity
+mismatches, timeouts, non-2xx responses, oversized bodies and missing
+configuration fail closed with safe error codes; raw upstream bodies, personal
+keys, share/embed tokens, URLs from upstream, filters, queries and PII are never
+returned. `backend/test/test_admin_posthog_embeds.py` covers parsing,
+authorization, host/SSRF restrictions, upstream errors, redaction, audit and
+the no-share-token/no-iframe boundary; frontend coverage lives in
+`frontend/src/__tests__/admin-posthog-embeds.test.ts`.
+
 **Consent parity.** PostHog browser capture starts only after an explicit
 grant, and the first-party `page_view` writer now checks the same consent state.
 A visitor who denies or withdraws analytics therefore produces neither a
@@ -396,11 +456,13 @@ PostHog event is sent for it.
 - PostHog groups with fewer than five users or events are suppressed during
   review. The panel states the policy and the helper in the module suppresses
   any small local aggregate before display.
-- **No embed.** The panel renders no iframe and generates no PostHog share or
-  embed token. PostHog embeds require a public sharing token plus a CSP
-  `frame-src` review, so this surface deliberately links out to the
-  authenticated project instead. There is no CSP exception to review for the
-  current implementation.
+- **No public embed.** The saved-insight panel renders no iframe and generates
+  no PostHog share or embed token. PostHog public sharing/embeds require a
+  public sharing token plus a CSP `frame-src` review, so this surface
+  deliberately links out to the authenticated project instead. Native
+  allowlisted dashboard projections (#2171) use the same rule: server-side
+  metadata and links out only, never public share tokens, embed URLs or iframes,
+  and no CSP exception.
 
 Tests live in `frontend/src/__tests__/saved-insights.test.ts` (URL, project,
 range, saved-id validation, breakdown allowlist, fallback, and cohort
@@ -597,6 +659,135 @@ HTTP call.
 
 Tests live in `backend/test/test_admin_posthog_surveys_experiments.py` and
 `frontend/src/__tests__/admin-posthog-surveys-experiments.test.ts`.
+
+## Lifecycle-only CDP exports and privacy propagation (issue #2172)
+
+PostHog CDP destination setup is **operator-only**. Latexy does not expose any
+destination credential, webhook URL, filter editor or destination creation
+form. The browser can only read safe status; the backend exports an exact
+allowlisted lifecycle taxonomy and propagates two privacy actions through a
+durable outbox.
+
+### Static lifecycle allowlist
+
+`backend/app/services/posthog_cdp_service.py` defines
+`CDP_LIFECYCLE_EVENTS` with exact scalar properties:
+
+| Event | Allowed scalar properties |
+| --- | --- |
+| `backend_signup` | `provider` (string), `surface` (string) |
+| `backend_checkout_created` | `plan_key`, `billing_period`, `surface`, `provider` (strings) |
+| `backend_checkout_failed` | `plan_key`, `billing_period`, `surface`, `provider`, `failure_code` (strings) |
+| `backend_payment_succeeded` | `plan_key` (string), `amount` (bounded integer minor units), `currency` (string), `provider`, `surface` (strings) |
+| `backend_subscription_status_changed` | `plan_key`, `status`, `provider`, `surface` (strings) |
+| `backend_refund_status_changed` | `status` (string), `amount` (bounded integer minor units), `currency`, `provider`, `surface` (strings) |
+| `backend_account_deletion_requested` | none |
+| `backend_account_deletion_completed` | none |
+
+All lifecycle writers (signup funnel, checkout create/fail, payment success,
+subscription status change, refund status change, GDPR request/completion) go
+through this allowlist and sanitizer. Non-allowlisted keys, nested objects or
+arrays, PII-shaped fields/values, email/token-shaped strings, control
+characters and unknown event names are dropped. The taxonomy contract test
+`backend/test/test_posthog_cdp.py::test_cdp_lifecycle_taxonomy_contracts`
+pins the event set and properties and also checks the writers use the CDP
+helper.
+
+### Config and secrets
+
+| Variable | Purpose |
+| --- | --- |
+| `POSTHOG_CDP_ENABLED` | `false` by default. Gates server-side privacy propagation writes and outbox processing. |
+| `POSTHOG_CDP_APPROVED_DESTINATION_IDS` | Empty by default. Bounded comma-separated UUIDs of operator-approved PostHog CDP destination hog-function ids. Invalid/too-many ids fail closed (`approved_destinations_valid=false`). |
+| `POSTHOG_PRIVACY_API_KEY` | Optional dedicated PostHog privacy key (`repr=False`, Modal secret `latexy-posthog` only). No fallback to `POSTHOG_PERSONAL_API_KEY`; when absent privacy writes fail closed with `503 not_configured`. Required scopes: `person:read` and `person:write` for the configured project (enough for persons lookup, `update_property` and `bulk_delete`). |
+
+Placeholders only are present in `.env.production.example`,
+`backend/.env.example`, `docker-compose.prod.yml` and this document; never put
+a real key in the repo or browser bundle.
+
+### Propagation behavior and outbox
+
+Migration `0127_cdp_export_propagation` (down-revision
+`0126_legal_cases_and_exports`) adds `posthog_propagation_jobs`: UUID `id`,
+`action` (`deletion`/`opt_out`), one-way `subject_digest` unique per action,
+nullable opaque UUID `subject_id`, `status`
+(`pending`/`processing`/`completed`/`failed`), `attempts`, `last_error_code`,
+`requested_by`, `next_attempt_at`, timestamps and `completed_at`. It stores no
+email, name, document content, provider payload, key or destination config.
+
+- **Opt-out:** authenticated `POST /account/privacy/analytics-opt-out` returns
+  `202` with `{status: accepted, action: opt_out, queued: true}` and no PII,
+  idempotently enqueuing one `opt_out` job per subject. When a signed-in browser
+  withdraws analytics consent, the frontend calls
+  `apiClient.recordAnalyticsOptOut()` once fire-and-forget; anonymous visitors
+  are unchanged. The worker resolves the person by `distinct_id` via
+  `GET /api/projects/{id}/persons/`, treats a missing person as success, and
+  sets `cdp_opt_out=true` through `POST .../persons/{person}/update_property/`
+  with the dedicated privacy key.
+- **Deletion:** `gdpr_service.execute_deletion` enqueues a `deletion` job only
+  after all database deletion steps complete successfully. The worker calls
+  `POST /api/projects/{id}/persons/bulk_delete/` with
+  `distinct_ids=[user_id]`, `delete_events=true`, `delete_recordings=true`
+  and projects only bounded counts/booleans (`persons_found`, queued/deleted
+  counts, event/recording queued flags); raw upstream bodies are discarded.
+- **Retries/backoff:** jobs start at `attempts=0`; each claim increments
+  attempts, failures record only a fixed safe code
+  (`upstream_error`, `upstream_timeout`, `not_configured`, `invalid_subject`,
+  etc.), retry with exponential backoff (60s base, capped at 1h) and mark
+  `failed` after 5 attempts. Stale `processing` rows older than 15 minutes are
+  reset to pending. The worker (`posthog_propagation_worker.py`) runs on the
+  existing five-minute Celery beat entry and the Modal
+  `scheduled_five_minute_maintenance` fan-out.
+
+**Operator destination-side deletion caveat.** PostHog's person/event/recording
+deletion is asynchronous and destination-side copies (e.g. CRM/warehouse/email
+destinations, exports or backups) may retain data until their own retention or
+deletion workflow removes it. Use the outbox status and PostHog deletion status
+for verification; do not claim destination-side erasure without checking the
+destination.
+
+### Operator runbook: PostHog destination filter rules
+
+In PostHog Data pipelines create/configure destinations manually, then put each
+destination hog-function id in `POSTHOG_CDP_APPROVED_DESTINATION_IDS`:
+
+1. Restrict destination filters to `event IN (...)` using only the eight
+   `CDP_LIFECYCLE_EVENTS` names above (never wildcard all product events).
+2. Exclude opted-out persons: filter out properties where
+   `person.properties.cdp_opt_out = true` (or equivalent person-property filter)
+   so a later event from an opted-out person is not delivered.
+3. Do not send PII; lifecycle event properties are scalar enums/amounts only.
+   Keep destination inputs/secrets in PostHog, never in Latexy config or UI.
+4. Verify the destination is enabled and approved in the admin CDP status
+   panel; unapproved destinations are flagged and must not be expected to be
+   part of the reviewed policy.
+
+### Admin CDP status
+
+`GET /admin/posthog/cdp/status` requires `require_admin_actor`, releases the
+database transaction before upstream PostHog calls, sets
+`Cache-Control: no-store`, and audits the read outcome
+(`admin.posthog.cdp.status`). It returns config state, the lifecycle event
+allowlist, local queue counts/ages/failure codes without ids or digests, and a
+projection of PostHog `hog_functions` with only `id`, `name`, `type`,
+`enabled`, `approved`, `updated_at` and safe delivery metrics from
+`/hog_functions/{id}/metrics/` (or `unknown` if unavailable). Destination
+`inputs`, URLs, filters, secrets, raw upstream bodies and keys are never
+returned. It includes an operator fallback link to the PostHog pipeline
+destinations page built from the allowlisted host and project id. The admin
+**Operations** tab mounts `AdminPostHogCdp` read-only with
+disabled/not-configured/error states and no credential/URL inputs. Coverage:
+`backend/test/test_posthog_cdp.py`,
+`frontend/src/__tests__/admin-posthog-cdp.test.ts`, GDPR and consent tests.
+
+### Monitoring and alerts
+
+The durable admin alert evaluator runs on the five-minute maintenance schedule
+and raises `posthog.cdp_propagation` (owner Analytics, high severity) when any
+propagation job is `failed` or pending/processing longer than 15 minutes. The
+payload contains only aggregate counts and ages, never subject ids/digests or
+destination secrets. Alert on failed/stale propagation before relying on
+PostHog destination data; the local queue remains the source of truth.
 
 ## Replay review workflow
 

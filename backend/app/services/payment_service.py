@@ -11,15 +11,25 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import case, select, update
+from sqlalchemy import case, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..core.config import get_dodo_product_id, get_plan_config, is_b57_sku_configured, resolve_plan_family, settings
+from ..core.config import (
+    get_dodo_product_id,
+    get_plan_access_days,
+    get_plan_config,
+    is_b57_sku_configured,
+    is_fixed_term_plan,
+    is_one_time_plan,
+    resolve_plan_family,
+    settings,
+)
 from ..core.logging import get_logger
 from ..core.observability import record_business_event
 from ..core.redis import get_redis_cache_client
 from ..database import models as db_models
+from . import posthog_cdp_service
 from .client_environment import normalize_country_code
 from .coupon_student_analytics_service import (
     record_coupon_redemption_status,
@@ -379,9 +389,51 @@ class PaymentService:
             Subscription.status.in_(LEGACY_BILLING_STATUSES),
         ).order_by(Subscription.created_at.desc()).limit(1))
 
+    @staticmethod
+    def _as_utc(value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
     def _period_delta(self, plan_id: str) -> timedelta:
+        access_days = get_plan_access_days(plan_id)
+        if access_days is not None:
+            return timedelta(days=access_days)
         interval = str(get_plan_config(plan_id).get("interval", "month")).lower()
         return {"week": timedelta(days=7), "year": timedelta(days=365)}.get(interval, timedelta(days=30))
+
+    async def _expire_lapsed_fixed_term_subscriptions(
+        self, db: AsyncSession, user_id: str, *, now: datetime | None = None,
+    ) -> int:
+        """Lazily expire lapsed fixed-term passes and reset any matching user pointer.
+
+        Request-time entitlement checks already fail closed to Free for an
+        expired pass. This durable cleanup runs before purchase/cancellation so
+        an expired row can never block a repurchase or free activation.
+        """
+        now = now or datetime.now(timezone.utc)
+        fixed_term_plan_ids = tuple(dict.fromkeys((
+            "weekly",
+            *(plan_id for plan_id in settings.SUBSCRIPTION_PLANS if is_fixed_term_plan(plan_id)),
+        )))
+        rows = (await db.scalars(
+            select(Subscription).where(
+                Subscription.user_id == user_id,
+                Subscription.provider == "dodo",
+                Subscription.status.in_(PAID_SUBSCRIPTION_STATUSES),
+                Subscription.plan_id.in_(fixed_term_plan_ids),
+                or_(
+                    Subscription.current_period_end.is_(None),
+                    Subscription.current_period_end <= now,
+                ),
+            ).order_by(Subscription.created_at.desc()).with_for_update()
+            .execution_options(populate_existing=True)
+        )).all()
+        for row in rows:
+            await self._end_subscription(
+                db, row, "expired", effective_at=now, reason="expiration",
+            )
+        return len(rows)
 
     async def create_subscription(
         self, db: AsyncSession, user_id: str, plan_id: str, customer_email: str, customer_name: str,
@@ -406,6 +458,9 @@ class PaymentService:
         if legacy:
             return {"success": False,
                     "error": "An existing subscription is still linked to the previous payment provider. Contact support to cancel it before changing plans."}
+        expired_lapsed = await self._expire_lapsed_fixed_term_subscriptions(db, user_id)
+        if expired_lapsed:
+            await db.commit()
         if concrete == "free":
             current = await self._get_live_subscription(db, user_id)
             if current and current.status in PAID_SUBSCRIPTION_STATUSES:
@@ -436,7 +491,7 @@ class PaymentService:
             if not self.is_available():
                 return {"success": False, "error": self._base_status["message"]}
             return await self._request_student_verification(db, user_id, customer_email, customer_name, student_email)
-        if concrete in {"weekly", "lifetime"} and not is_b57_sku_configured(concrete):
+        if is_one_time_plan(concrete) and not is_b57_sku_configured(concrete):
             return {"success": False, "error": f"{plan.get('name', concrete)} billing is not configured yet."}
         if not get_dodo_product_id(concrete):
             return {"success": False, "error": f"{plan.get('name', concrete)} billing is not configured yet."}
@@ -568,7 +623,7 @@ class PaymentService:
             ))
             await db.commit()
             record_business_event("subscription", "checkout_created")
-            posthog_service.capture(
+            posthog_cdp_service.emit_cdp_lifecycle_event(
                 str(user_id),
                 "backend_checkout_created",
                 {"plan_key": concrete, "billing_period": billing_period, "surface": "billing", "provider": "dodo"},
@@ -583,7 +638,7 @@ class PaymentService:
                     "short_url": checkout_url, "checkout_type": "hosted"}
         except DodoAPIError as exc:
             logger.warning("Dodo checkout creation failed", extra={"status": exc.status_code, "code": exc.code})
-            posthog_service.capture(
+            posthog_cdp_service.emit_cdp_lifecycle_event(
                 str(user_id),
                 "backend_checkout_failed",
                 {"plan_key": concrete, "billing_period": billing_period, "surface": "billing", "provider": "dodo",
@@ -755,12 +810,30 @@ class PaymentService:
         user = await db.get(User, user_id)
         if not user:
             return {"success": False, "error": "Subscription not found"}
+        expired_lapsed = await self._expire_lapsed_fixed_term_subscriptions(db, user_id)
+        if expired_lapsed:
+            await db.commit()
         sub = await self._get_live_subscription(db, user_id)
         if not sub:
             if await self._get_legacy_subscription(db, user_id):
                 return {"success": False,
                         "error": "This subscription is still linked to the previous payment provider. Contact support to cancel it."}
             return {"success": False, "error": "No active subscription found"}
+        if is_fixed_term_plan(sub.plan_id):
+            if sub.status in {"checkout_pending", "checkout_unknown", "created", "pending"}:
+                return {"success": False, "error": "This checkout has not activated yet."}
+            period_end = self._as_utc(sub.current_period_end)
+            if period_end is not None:
+                message = (
+                    "This one-time pass does not auto-renew. Your access ends automatically on "
+                    f"{period_end.date().isoformat()}; no cancellation is needed."
+                )
+            else:
+                message = (
+                    "This one-time pass does not auto-renew. Your access ends automatically; "
+                    "no cancellation is needed."
+                )
+            return {"success": True, "message": message}
         if not self.is_service_available():
             return {"success": False, "error": self._base_status["message"]}
         if not sub.provider_subscription_id:
@@ -1029,7 +1102,7 @@ class PaymentService:
                     await db.rollback()
                     return {"success": False, "status": "unavailable", "message": "Paid product did not match this plan."}
 
-                one_time = intent.plan_id == "lifetime"
+                one_time = is_one_time_plan(intent.plan_id)
                 subscription_ids = payment.get("subscription_ids")
                 provider_subscription_id = str(payment.get("subscription_id") or "")
                 if subscription_ids is not None and not isinstance(subscription_ids, list):
@@ -1037,11 +1110,11 @@ class PaymentService:
                     return {"success": False, "status": "unavailable", "message": "Subscription details did not match this checkout."}
                 provider_subscription: dict[str, Any] = {}
                 if one_time:
-                    # Lifetime is a one-time product: require direct product
-                    # proof, and never invent a recurring subscription or term.
+                    # One-time products (Weekly pass / Lifetime) require direct
+                    # product proof and never invent a recurring subscription.
                     if provider_subscription_id or subscription_ids or product_cart is None:
                         await db.rollback()
-                        return {"success": False, "status": "unavailable", "message": "Lifetime payment did not match a one-time checkout."}
+                        return {"success": False, "status": "unavailable", "message": "One-time payment did not match a one-time checkout."}
                 else:
                     if isinstance(subscription_ids, list):
                         if len(subscription_ids) != 1:
@@ -1177,18 +1250,33 @@ class PaymentService:
                     and refreshed_intent.status in {"active", "cancel_scheduled"}
                 ):
                     refreshed_intent.provider_product_id = expected_product_id
-                    if period_start:
-                        refreshed_intent.current_period_start = period_start
-                    refreshed_intent.current_period_end = period_end
-                    if (
-                        refreshed_intent.status == "cancel_scheduled"
-                        or provider_subscription.get("cancel_at_next_billing_date") is True
-                    ):
-                        refreshed_intent.status = "cancel_scheduled"
-                        refreshed_user.subscription_status = "cancel_scheduled"
-                    else:
+                    if one_time:
+                        # One-time products have no provider subscription term.
+                        # Preserve the local fixed pass end (or Lifetime's
+                        # indefinite access) when the provider omits dates.
+                        if (
+                            is_fixed_term_plan(refreshed_intent.plan_id)
+                            and refreshed_intent.current_period_end is None
+                        ):
+                            base = self._as_utc(refreshed_intent.current_period_start) or recovery_time
+                            refreshed_intent.current_period_start = base
+                            refreshed_intent.current_period_end = base + self._period_delta(refreshed_intent.plan_id)
                         refreshed_intent.status = "active"
                         refreshed_user.subscription_status = "active"
+                    else:
+                        if period_start:
+                            refreshed_intent.current_period_start = period_start
+                        if period_end is not None:
+                            refreshed_intent.current_period_end = period_end
+                        if (
+                            refreshed_intent.status == "cancel_scheduled"
+                            or provider_subscription.get("cancel_at_next_billing_date") is True
+                        ):
+                            refreshed_intent.status = "cancel_scheduled"
+                            refreshed_user.subscription_status = "cancel_scheduled"
+                        else:
+                            refreshed_intent.status = "active"
+                            refreshed_user.subscription_status = "active"
                 await record_subscription_transition(
                     db,
                     refreshed_intent,
@@ -1545,8 +1633,10 @@ class PaymentService:
             if get_dodo_product_id(plan_id) == product_id
         ]
         candidates.extend(
-            plan_id for plan_id in ("weekly", "lifetime")
-            if get_dodo_product_id(plan_id) == product_id and plan_id not in candidates
+            plan_id for plan_id in settings.SUBSCRIPTION_PLANS
+            if is_one_time_plan(plan_id)
+            and get_dodo_product_id(plan_id) == product_id
+            and plan_id not in candidates
         )
         return candidates[0] if len(candidates) == 1 else None
 
@@ -1585,7 +1675,17 @@ class PaymentService:
             and intent.provider_event_at > now
         )
         plan = get_plan_config(intent.plan_id)
+        one_time = is_one_time_plan(intent.plan_id)
         product_cart = data.get("product_cart")
+        subscription_ids = data.get("subscription_ids")
+        if one_time and (
+            data.get("subscription_id")
+            or (subscription_ids is not None and (
+                not isinstance(subscription_ids, list) or len(subscription_ids) > 0
+            ))
+            or product_cart is None
+        ):
+            return {"success": False, "error": "One-time payment does not match a one-time checkout"}
         if product_cart is None and data.get("subscription_id"):
             # Dodo's recurring payment webhook can omit product_cart. Resolve
             # the subscription with the authenticated API, then apply the same
@@ -1724,7 +1824,10 @@ class PaymentService:
                               provider_event_at=now)
             db.add(payment)
         if not terminal_intent:
-            intent.provider_subscription_id = provider_subscription_id or intent.provider_subscription_id or None
+            if one_time:
+                intent.provider_subscription_id = None
+            else:
+                intent.provider_subscription_id = provider_subscription_id or intent.provider_subscription_id or None
             webhook_customer = data.get("customer") or {}
             webhook_customer_id = webhook_customer.get("customer_id") if isinstance(webhook_customer, dict) else None
             intent.provider_customer_id = str(webhook_customer_id or intent.provider_customer_id or "") or None
@@ -1742,7 +1845,7 @@ class PaymentService:
             and (not stale_event or intent.status in {"active", "cancel_scheduled"})
             and payment.status in {"paid", "partially_refunded"}
         )
-        if intent.plan_id != "lifetime":
+        if not one_time:
             if (
                 not stale_event
                 and not was_duplicate
@@ -1763,11 +1866,21 @@ class PaymentService:
             if can_grant_access and resolve_plan_family(intent.plan_id) == "team":
                 await self._restore_team_seats(db, intent.user_id)
         else:
-            if not stale_event:
+            if is_fixed_term_plan(intent.plan_id):
+                if (
+                    not stale_event
+                    and intent.current_period_end is None
+                    and intent.status not in {"cancelled", "expired", "failed", "refunded"}
+                ):
+                    intent.current_period_start = now
+                    intent.current_period_end = now + self._period_delta(intent.plan_id)
+            elif not stale_event:
                 intent.current_period_end = None
             user = await db.get(User, intent.user_id)
             if can_grant_access and user and (not user.subscription_id or user.subscription_id == intent.id):
-                user.subscription_plan, user.subscription_status, user.subscription_id = "lifetime", "active", intent.id
+                user.subscription_plan = intent.plan_id
+                user.subscription_status = "active"
+                user.subscription_id = intent.id
         await record_subscription_transition(
             db,
             intent,
@@ -1784,7 +1897,7 @@ class PaymentService:
             await record_student_paid(db, user_id=str(intent.user_id))
         record_business_event("payment", "success")
         if not was_duplicate:
-            posthog_service.capture(
+            posthog_cdp_service.emit_cdp_lifecycle_event(
                 str(intent.user_id),
                 "backend_payment_succeeded",
                 {"plan_key": intent.plan_id, "amount": amount, "currency": currency,
@@ -2054,7 +2167,7 @@ class PaymentService:
             provider_event_id=provider_event_id,
         )
         await db.commit()
-        posthog_service.capture(
+        posthog_cdp_service.emit_cdp_lifecycle_event(
             str(intent.user_id),
             "backend_subscription_status_changed",
             {"plan_key": intent.plan_id, "status": intent.status, "provider": "dodo", "surface": "billing"},
@@ -2157,7 +2270,7 @@ class PaymentService:
             if total >= payment.amount:
                 payment.status = "refunded"
                 intent = await db.get(Subscription, payment.subscription_id) if payment.subscription_id else None
-                if intent and intent.plan_id == "lifetime":
+                if intent and is_one_time_plan(intent.plan_id):
                     await self._end_subscription(
                         db,
                         intent,
@@ -2200,7 +2313,7 @@ class PaymentService:
                 admin_request.status = "executing"
                 admin_request.last_error = None
         await db.commit()
-        posthog_service.capture(
+        posthog_cdp_service.emit_cdp_lifecycle_event(
             str(payment.user_id),
             "backend_refund_status_changed",
             {"status": status, "amount": raw_amount, "currency": currency,

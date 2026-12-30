@@ -274,6 +274,16 @@ def _derive_api_host() -> str | None:
     return f"https://{host}"
 
 
+def posthog_wire_target() -> tuple[str, str] | None:
+    """Return the validated ``(project_id, https_api_host)`` with no key check."""
+
+    project_id = _setting_str("POSTHOG_PROJECT_ID") or "756020"
+    api_host = _derive_api_host()
+    if api_host is None or not _PROJECT_ID_RE.fullmatch(project_id):
+        return None
+    return project_id, api_host
+
+
 def admin_config() -> PostHogAdminConfig:
     api_key = _setting_str("POSTHOG_PERSONAL_API_KEY")
     project_id = _setting_str("POSTHOG_PROJECT_ID") or "756020"
@@ -310,7 +320,7 @@ def admin_status() -> dict[str, Any]:
             "surveys": f"{base}/surveys",
             "experiments": f"{base}/experiments",
         }
-    return {
+    state: dict[str, Any] = {
         "configured": configured,
         "status": "configured" if configured else "not_configured",
         "personal_api_key_configured": bool(cfg.api_key),
@@ -337,6 +347,22 @@ def admin_status() -> dict[str, Any]:
         },
         "generated_at": _now_iso(),
     }
+    try:
+        from .posthog_embed_service import embed_status_metadata
+
+        embeds = embed_status_metadata()
+    except Exception:  # pragma: no cover - defensive metadata boundary
+        embeds = {
+            "enabled": False,
+            "configured": False,
+            "dashboard_count": 0,
+            "allowlist_valid": False,
+            "public_sharing_used": False,
+            "iframe_allowed": False,
+        }
+    state["embeds"] = embeds
+    state["embed_configured"] = bool(embeds.get("configured"))
+    return state
 
 
 def _require_config() -> PostHogAdminConfig:
@@ -509,18 +535,32 @@ async def _posthog_request(
     *,
     params: Mapping[str, Any] | None = None,
     json_body: Mapping[str, Any] | None = None,
+    api_key: str | None = None,
 ) -> Mapping[str, Any]:
-    """Call one fixed, internally constructed PostHog API path."""
+    """Call one fixed, internally constructed PostHog API path.
 
-    cfg = _require_config()
+    ``api_key`` is an explicit override for the dedicated privacy key used by
+    CDP writes; it is never derived from a caller-supplied value and never falls
+    back to the broad admin key.
+    """
+
+    if api_key is None:
+        cfg = _require_config()
+        key = cfg.api_key
+        api_host = cfg.api_host
+    else:
+        key = str(api_key).strip()
+        api_host = _derive_api_host()
+        if not key or api_host is None:
+            raise PostHogNotConfigured()
     if not path.startswith("/api/projects/") or ".." in path or "?" in path or "#" in path:
         # Defense in depth: callers never build paths from request input.
         raise PostHogValidationError("Invalid PostHog API path.")
-    url = f"{cfg.api_host}{path}"
+    url = f"{api_host}{path}"
     timeout = _timeout_seconds()
     max_bytes = _max_response_bytes()
     headers = {
-        "Authorization": f"Bearer {cfg.api_key}",
+        "Authorization": f"Bearer {key}",
         "Content-Type": "application/json",
         "Accept": "application/json",
     }

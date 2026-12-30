@@ -37,7 +37,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import PLAN_FAMILY_ALIASES, resolve_plan_family, settings
 from ..database import models
-from .admin_audit_service import AdminActor, record_admin_audit
+from .admin_audit_service import (
+    LEGAL_AUDIT_ACTION_PREFIX,
+    LEGAL_AUDIT_TARGET_TYPES,
+    AdminActor,
+    record_admin_audit,
+)
 from .analytics_definitions import cohort_context, exclude_internal_user
 from .email_service import email_service
 from .rate_limit_service import RateLimitRule, allow_rate_limits
@@ -822,9 +827,12 @@ def _actor_ref(actor_user_id: str | None) -> str:
 
 
 def _audit_conditions(spec: ExportSpec) -> list[Any]:
+    # Counsel-only legal audit records stay hidden from every admin report.
     conditions: list[Any] = [
         AdminAuditLog.created_at >= spec.start_at,
         AdminAuditLog.created_at < spec.end_at,
+        ~AdminAuditLog.action.like(f"{LEGAL_AUDIT_ACTION_PREFIX}%"),
+        AdminAuditLog.target_type.not_in(LEGAL_AUDIT_TARGET_TYPES),
     ]
     if "action" in spec.filters:
         conditions.append(AdminAuditLog.action == spec.filters["action"])

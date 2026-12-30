@@ -66,12 +66,27 @@ def prepare_direct_request(kwargs: dict[str, Any]) -> tuple[str, dict[str, Any]]
         prepared = _inject_watermark(prepared, watermark)
     if not latex_service.validate_latex_content(prepared):
         return None
+    from .tagged_pdf import inject_tagging_metadata, resolve_tagging_plan
+
+    metadata = kwargs.get("metadata") if isinstance(kwargs.get("metadata"), dict) else {}
+    tagging_plan = resolve_tagging_plan(
+        requested=cs.get("tagged_pdf") is True,
+        enabled=bool(getattr(settings, "PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED", False)),
+        compiler=compiler,
+        preview=metadata.get("preview") is True,
+        draft=cs.get("draft_mode") is True,
+        auto_fit=False,
+        source=prepared,
+    )
+    if tagging_plan.apply:
+        prepared = inject_tagging_metadata(prepared)
     main_file = str(cs.get("main_file") or "resume.tex")
     if not _MAIN_FILE_RE.fullmatch(main_file):
         main_file = "resume.tex"
     flags = [flag for flag in (cs.get("latexmk_flags") or []) if flag in _ALLOWED_EXTRA_FLAGS]
     canonical_settings = {**cs, "main_file": main_file, "latexmk_flags": flags,
-                          "halt_on_error": cs.get("halt_on_error") is not False}
+                          "halt_on_error": cs.get("halt_on_error") is not False,
+                          "tagged_pdf": cs.get("tagged_pdf") is True}
     key = compile_cache_key(prepared, compiler, canonical_settings, scope)
     if key is None:
         return None

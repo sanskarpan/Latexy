@@ -25,6 +25,7 @@ from .middleware.rate_limiting import APIKeyRateLimitMiddleware, RateLimitMiddle
 from .middleware.request_context import RequestContextMiddleware
 from .middleware.security_headers import SecurityHeadersMiddleware
 from .middleware.server_timing import ServerTimingMiddleware
+from .middleware.surface_usage import SurfaceUsageMiddleware
 from .middleware.tenant_middleware import TenantMiddleware, VerifiedTenantCORSMiddleware
 from .middleware.view_as_guard import ViewAsReadOnlyMiddleware
 from .services.latex_compiler import latex_compiler
@@ -92,7 +93,7 @@ async def lifespan(app: FastAPI):
                         "UPDATE users SET role = 'admin' "
                         "WHERE lower(email) = ANY(:emails) "
                         "AND email_verified IS TRUE "
-                        "AND role != 'admin' "
+                        "AND role NOT IN ('admin', 'legal') "
                         "AND NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')"
                     ),
                     {"emails": list(admin_emails)},
@@ -228,6 +229,10 @@ if settings.RATE_LIMIT_ENABLED:
 # Resolve white-label tenant from Host / X-Tenant-Slug (Feature 85)
 app.add_middleware(TenantMiddleware)
 app.add_middleware(RequestContextMiddleware)
+# Aggregate authenticated usage for /api/v1, the extension and TUI. Runs on
+# the response path after auth dependencies set request.state.user_id, and
+# writes from a fail-open background task on a fresh DB session (#2083).
+app.add_middleware(SurfaceUsageMiddleware)
 # Better Auth session cookies are ambient browser credentials. Keep explicit
 # Bearer/API-key callers unaffected while requiring a same-origin signal for
 # cookie-authenticated mutations. Registered before CORS so CORS remains the
@@ -261,7 +266,7 @@ app.add_middleware(
     allow_origins=_cors_origins,
     allow_credentials=_allow_credentials,
     allow_methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "Idempotency-Key", "X-Request-ID", "X-Device-Fingerprint", "X-Tenant-Slug", "X-GDPR-Export-Token", "X-View-As-Token", "traceparent", "tracestate"],
+    allow_headers=["Content-Type", "Authorization", "Idempotency-Key", "X-Request-ID", "X-Device-Fingerprint", "X-Tenant-Slug", "X-GDPR-Export-Token", "X-View-As-Token", "X-Latexy-Client", "traceparent", "tracestate"],
     # Without expose_headers the browser hides every non-CORS-safelisted response
     # header from JS, so the Retry-After on a 429 would be unreadable and the
     # header-carrying fix above pointless. X-Request-ID (set by

@@ -17,6 +17,23 @@ describe('compile-settings security contract', () => {
     expect(modal).toContain('Per-resume version pinning is not supported')
   })
 
+  it('gates the tagged PDF pilot option behind LuaLaTeX and server capability', () => {
+    const modal = readFileSync(
+      new URL('../components/CompileSettingsModal.tsx', import.meta.url),
+      'utf8',
+    )
+    expect(modal).toContain("compiler === 'lualatex' && serverAvailable")
+    expect(modal).toContain('disabled={!taggingAvailable}')
+    expect(modal).toContain('checked={taggingAvailable && taggedPdf}')
+    expect(modal).toContain('tagged_pdf: taggingAvailable && taggedPdf')
+    expect(modal).toContain('setTaggedPdf(false)')
+    expect(modal).toContain('experimental')
+    expect(modal).toContain('not an ATS optimization')
+    expect(modal).toContain('does not improve ATS parsing')
+    expect(modal).toContain('falls back to an untagged PDF')
+    expect(modal).toContain('no PDF/UA compliance is guaranteed')
+  })
+
   it('does not offer packages that require the prohibited flag', () => {
     const packages = readFileSync(
       new URL('../data/latex-packages.ts', import.meta.url),

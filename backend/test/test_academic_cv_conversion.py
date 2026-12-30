@@ -178,7 +178,12 @@ class TestAcademicCVRoutes:
         settings_resp = await client.patch(
             f"/resumes/{resume['id']}/settings",
             headers=auth_headers,
-            json={"compiler": "lualatex", "main_file": "cv.tex", "halt_on_error": False},
+            json={
+                "compiler": "lualatex",
+                "main_file": "cv.tex",
+                "halt_on_error": False,
+                "tagged_pdf": True,
+            },
         )
         assert settings_resp.status_code == 200, settings_resp.text
         with patch("app.api.job_routes._write_initial_redis_state", new_callable=AsyncMock) as mock_write, patch(
@@ -211,6 +216,7 @@ class TestAcademicCVRoutes:
         assert kwargs["compiler"] == "lualatex"
         assert kwargs["compile_settings"]["main_file"] == "cv.tex"
         assert kwargs["compile_settings"]["halt_on_error"] is False
+        assert kwargs["compile_settings"]["tagged_pdf"] is True
 
     async def test_convert_endpoint_rejects_non_academic_without_force(
         self,

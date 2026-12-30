@@ -68,6 +68,7 @@ _OPAQUE_PATH_SEGMENTS = (
     (re.compile(r"/r/[^/]+"), "/r/:token"),
     (re.compile(r"/u/[^/]+"), "/u/:username"),
     (re.compile(r"/share/[^/]+"), "/share/:token"),
+    (re.compile(r"/application-signal/[^/]+"), "/application-signal/:token"),
     (re.compile(r"/portfolio/[^/]+"), "/portfolio/:username"),
     (re.compile(r"/workspace/[^/]+"), "/workspace/:resumeId"),
     (re.compile(r"/workspaces/[^/]+"), "/workspaces/:workspaceId"),

@@ -438,6 +438,71 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
 
         return await collect_synthetic_alert_signals(db, now)
 
+    async def posthog_cdp_propagation() -> dict[str, Any] | None:
+        # Privacy propagation must not silently fail or stall. Aggregate-only:
+        # no subject digest, subject id, endpoint or destination credential.
+        cutoff = now - timedelta(minutes=15)
+        failed_count, failed_oldest, failed_newest = (
+            await db.execute(
+                select(
+                    func.count(models.PosthogPropagationJob.id),
+                    func.min(models.PosthogPropagationJob.created_at),
+                    func.max(models.PosthogPropagationJob.updated_at),
+                ).where(models.PosthogPropagationJob.status == "failed")
+            )
+        ).one()
+        stale_count, stale_oldest, stale_newest = (
+            await db.execute(
+                select(
+                    func.count(models.PosthogPropagationJob.id),
+                    func.min(models.PosthogPropagationJob.created_at),
+                    func.max(models.PosthogPropagationJob.updated_at),
+                ).where(
+                    models.PosthogPropagationJob.status.in_(("pending", "processing")),
+                    models.PosthogPropagationJob.created_at < cutoff,
+                )
+            )
+        ).one()
+        failed_count = int(failed_count or 0)
+        stale_count = int(stale_count or 0)
+        if failed_count == 0 and stale_count == 0:
+            return None
+        timestamps = [
+            value
+            for value in (failed_oldest, stale_oldest)
+            if value is not None
+        ]
+        newest = [
+            value
+            for value in (failed_newest, stale_newest)
+            if value is not None
+        ]
+        oldest_at = min(timestamps) if timestamps else now
+        newest_at = max(newest) if newest else oldest_at
+        if oldest_at.tzinfo is None:
+            oldest_at = oldest_at.replace(tzinfo=timezone.utc)
+        if newest_at.tzinfo is None:
+            newest_at = newest_at.replace(tzinfo=timezone.utc)
+        age = int((now - oldest_at).total_seconds())
+        if failed_count == 0 and age < int(FAILURE_GRACE.total_seconds()):
+            return None
+        return _signal(
+            kind="posthog.cdp_propagation",
+            severity="high",
+            owner="Analytics",
+            title="PostHog CDP propagation jobs failing or stale",
+            dedupe_key="posthog.cdp_propagation",
+            payload={
+                "count": failed_count + stale_count,
+                "failed_count": failed_count,
+                "stale_count": stale_count,
+                "oldest_age_seconds": age,
+                "first_event_at": oldest_at.isoformat(),
+                "last_event_at": newest_at.isoformat(),
+                "stale": age > 7 * 86400,
+            },
+        )
+
     rules = (
         ("billing.webhook_failures", webhook_failures),
         ("billing.failed_payments", failed_payments),
@@ -455,6 +520,7 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
         ("credentials.health", credential_health),
         ("analytics.rollup_stale", analytics_rollup_freshness),
         ("synthetic.checks", synthetic_checks),
+        ("posthog.cdp_propagation", posthog_cdp_propagation),
     )
     for rule_name, rule in rules:
         try:

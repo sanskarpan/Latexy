@@ -18,6 +18,7 @@ class TestHealth:
         assert "status" in data
         assert "version" in data
         assert "latex_available" in data
+        assert isinstance(data["tagged_pdf_available"], bool)
 
     async def test_health_status_value(self, client: AsyncClient):
         resp = await client.get("/health")

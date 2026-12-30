@@ -289,13 +289,11 @@ async def generate_cover_letter(
 
     # Resolve the user's subscription plan (for queue priority) and BYOK key
     # (so paid conversions spend the user's key, not the platform key).
-    user_plan = "free"
     plan_result = await db.execute(
         select(User.subscription_plan).where(User.id == user_id)
     )
     stored_plan = plan_result.scalar_one_or_none()
-    if isinstance(stored_plan, str) and stored_plan:
-        user_plan = stored_plan
+    user_plan = await entitlement_service.resolve_effective_plan_id(user_id, stored_plan)
 
     user_api_key = None
     try:
@@ -479,6 +477,9 @@ async def delete_cover_letter(
     user_id: str = Depends(get_current_user_required),
 ):
     """Delete a cover letter."""
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     cl = await _verify_cover_letter_ownership(db, cover_letter_id, user_id)
     await db.delete(cl)
     await db.commit()

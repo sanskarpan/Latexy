@@ -35,6 +35,7 @@ def test_combined_cache_uses_prepared_source_and_skips_compiler(monkeypatch):
     prepared = latex_worker._inject_draft_graphics(latex_worker._inject_packages(SOURCE, ["xcolor"]))
     expected = latex_worker.compile_cache_key(prepared, "pdflatex", {
         **settings, "main_file": "resume.tex", "latexmk_flags": [], "halt_on_error": True,
+        "tagged_pdf": False,
     }, "user:one")
     assert context["key"] == expected
     restore.assert_called_once_with(expected, "new")

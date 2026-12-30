@@ -78,7 +78,7 @@ const SENSITIVE_KEY = /(email|phone|name|address|resume|latex|content|prompt|tex
 // excluded from *all* browser telemetry, not only session replay. Exception
 // autocapture and frustration-signal events would otherwise inspect the same
 // pages that hold résumé text, share tokens, or workspace identifiers.
-const BLOCKED_ANALYTICS_SURFACE = /^\/(?:workspace|workspaces|try|r|u|share|portfolio)(?:\/|$)/i
+const BLOCKED_ANALYTICS_SURFACE = /^\/(?:workspace|workspaces|try|r|u|share|portfolio|application-signal)(?:\/|$)/i
 const EXCEPTION_TYPE_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$.]{0,63}$/
 const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g
 const TOKEN_PATTERN = /(?:phc_|phx_|sk-|Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi
@@ -205,6 +205,7 @@ export function sanitizeAnalyticsPath(pathname: string): string {
     .replace(/\/r\/[^/]+/g, '/r/:token')
     .replace(/\/u\/[^/]+/g, '/u/:username')
     .replace(/\/share\/[^/]+/g, '/share/:token')
+    .replace(/\/application-signal\/[^/]+/g, '/application-signal/:token')
     .replace(/\/portfolio\/[^/]+/g, '/portfolio/:username')
     .replace(/\/workspace\/[^/]+/g, '/workspace/:resumeId')
     .replace(/\/workspaces\/[^/]+/g, '/workspaces/:workspaceId')

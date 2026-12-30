@@ -31,6 +31,7 @@ from app.api import (
     admin_saved_views_routes,
     admin_stuck_job_routes,
     admin_support_action_routes,
+    employer_outcome_routes,
     plan_catalog_routes,
     product_feedback_routes,
     survey_routes,
@@ -102,6 +103,7 @@ ADMIN_ROUTERS = (
     product_feedback_routes.admin_router,
     admin_stuck_job_routes.router,
     admin_support_action_routes.router,
+    employer_outcome_routes.router,
     plan_catalog_routes.router,
     survey_routes.admin_router,
 )

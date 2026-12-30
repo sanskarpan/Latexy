@@ -144,7 +144,12 @@ def test_environment_precedence_is_allowlisted_without_startup(tmp_path):
     ("0121_ai_routing_prompt_telemetry", current_columns(), "known_mainline_dodo_upgrade_required"),
     ("0122_synthetic_checks", current_columns(), "known_mainline_dodo_upgrade_required"),
     ("0123_tenant_benchmark_opt_in", current_columns(), "known_mainline_dodo_upgrade_required"),
-    ("0124_campaign_cost_reporting", current_columns(), "current_dodo_head"),
+    ("0124_campaign_cost_reporting", current_columns(), "known_mainline_dodo_upgrade_required"),
+    ("0125_application_outcome_signals", current_columns(), "known_mainline_dodo_upgrade_required"),
+    ("0126_legal_cases_and_exports", current_columns(), "known_mainline_dodo_upgrade_required"),
+    ("0127_cdp_export_propagation", current_columns(), "known_mainline_dodo_upgrade_required"),
+    ("0128_identity_verifications", current_columns(), "known_mainline_dodo_upgrade_required"),
+    ("0129_surface_usage_daily", current_columns(), "current_dodo_head"),
     ("0068", {}, "schema_revision_mismatch_requires_review"),
     ("secret", current_columns(), "unknown_requires_review"),
 ])
@@ -211,7 +216,7 @@ def test_stamped_capability_revision_rejects_partial_columns(revision, table, co
 
 
 def test_d14_insert_only_revision_reuses_previous_schema_without_new_tables():
-    assert preflight.EXPECTED_HEAD == "0124_campaign_cost_reporting"
+    assert preflight.EXPECTED_HEAD == "0129_surface_usage_daily"
     assert preflight.CAPABILITY_SCHEMA_COLUMNS["0073_d14_subfeatures"] == {}
     previous_columns = {
         **{table: set(names) for table, names in preflight.CURRENT_BILLING_COLUMNS.items()},
@@ -219,7 +224,7 @@ def test_d14_insert_only_revision_reuses_previous_schema_without_new_tables():
         **{table: set(names) for revision, tables in preflight.CAPABILITY_SCHEMA_COLUMNS.items()
            if revision not in {"0073_d14_subfeatures", "0074_redis_authority_freeze", "0075_durable_quota_ledger",
                                "0076_spare_authority_handover", "0077_admin_control_room",
-                               "0078_admin_alerts", "0084_subscription_history", "0085_gdpr_requests", "0086_trial_attribution", "0087_email_delivery_events", "0088_admin_incidents", "0089_ai_latency_retry", "0090_ats_score_baseline", "0091_dunning_history", "0092_document_complexity", "0093_admin_saved_views", "0094_template_health", "0096_retention_controls", "0097_two_person_approvals", "0099_tenant_domain_health", "0100_daily_metrics", "0101_view_as_user", "0102_admin_user_notes", "0103_abuse_review", "0104_refund_requests", "0106_admin_experiments", "0108_cohort_sync", "0109_error_alerts", "0111_email_outbound_ledger", "0112_analytics_cohort", "0114_tenant_branding_updated_at", "0115_pdf_accessibility_status", "0116_release_events", "0117_payment_billing_country", "0118_in_app_surveys", "0119_product_feedback", "0120_feature_voting", "0121_ai_routing_prompt_telemetry", "0122_synthetic_checks", "0123_tenant_benchmark_opt_in", "0124_campaign_cost_reporting"}
+                               "0078_admin_alerts", "0084_subscription_history", "0085_gdpr_requests", "0086_trial_attribution", "0087_email_delivery_events", "0088_admin_incidents", "0089_ai_latency_retry", "0090_ats_score_baseline", "0091_dunning_history", "0092_document_complexity", "0093_admin_saved_views", "0094_template_health", "0096_retention_controls", "0097_two_person_approvals", "0099_tenant_domain_health", "0100_daily_metrics", "0101_view_as_user", "0102_admin_user_notes", "0103_abuse_review", "0104_refund_requests", "0106_admin_experiments", "0108_cohort_sync", "0109_error_alerts", "0111_email_outbound_ledger", "0112_analytics_cohort", "0114_tenant_branding_updated_at", "0115_pdf_accessibility_status", "0116_release_events", "0117_payment_billing_country", "0118_in_app_surveys", "0119_product_feedback", "0120_feature_voting", "0121_ai_routing_prompt_telemetry", "0122_synthetic_checks", "0123_tenant_benchmark_opt_in", "0124_campaign_cost_reporting", "0125_application_outcome_signals", "0126_legal_cases_and_exports", "0127_cdp_export_propagation", "0128_identity_verifications", "0129_surface_usage_daily"}
            for table, names in tables.items()},
     }
     previous_tables = {
@@ -241,8 +246,15 @@ def test_d14_insert_only_revision_reuses_previous_schema_without_new_tables():
         "feature_request_votes", "synthetic_check_results",
         "tenant_benchmark_opt_ins",
         "campaign_costs",
+        "legal_cases",
+        "legal_case_exports",
+        "identity_verifications",
+        "surface_usage_daily",
     }
     expected_columns = current_columns()
+    expected_columns["gdpr_legal_holds"].difference_update(
+        preflight.CAPABILITY_SCHEMA_COLUMNS["0126_legal_cases_and_exports"]["gdpr_legal_holds"]
+    )
     expected_columns["users"].discard("is_test_account")
     expected_columns["users"].difference_update(
         preflight.BILLING_COLUMNS_ADDED_BY_REVISION["0113_entitlement_matrix"]["users"]
@@ -259,6 +271,15 @@ def test_d14_insert_only_revision_reuses_previous_schema_without_new_tables():
     expected_columns.pop("email_outbound_messages", None)
     expected_columns.pop("synthetic_check_results", None)
     expected_columns.pop("tenant_benchmark_opt_ins", None)
+    expected_columns.pop("employer_integrations", None)
+    expected_columns.pop("application_outcome_events", None)
+    expected_columns.pop("application_candidate_signals", None)
+    expected_columns.pop("application_submissions", None)
+    expected_columns.pop("legal_cases", None)
+    expected_columns.pop("legal_case_exports", None)
+    expected_columns.pop("posthog_propagation_jobs", None)
+    expected_columns.pop("identity_verifications", None)
+    expected_columns.pop("surface_usage_daily", None)
     expected_columns.pop("campaign_costs", None)
     expected_columns.pop("resume_optimization_stages", None)
     assert previous_columns == {table: names for table, names in expected_columns.items()
@@ -818,7 +839,12 @@ def test_rollout_allows_explicitly_safe_disabled_sales(sales_mode, mode, api, ho
     ("0121_ai_routing_prompt_telemetry", "known_mainline_dodo_upgrade_required"),
     ("0122_synthetic_checks", "known_mainline_dodo_upgrade_required"),
     ("0123_tenant_benchmark_opt_in", "known_mainline_dodo_upgrade_required"),
-    ("0124_campaign_cost_reporting", "current_dodo_head"),
+    ("0124_campaign_cost_reporting", "known_mainline_dodo_upgrade_required"),
+    ("0125_application_outcome_signals", "known_mainline_dodo_upgrade_required"),
+    ("0126_legal_cases_and_exports", "known_mainline_dodo_upgrade_required"),
+    ("0127_cdp_export_propagation", "known_mainline_dodo_upgrade_required"),
+    ("0128_identity_verifications", "known_mainline_dodo_upgrade_required"),
+    ("0129_surface_usage_daily", "current_dodo_head"),
 ])
 def test_rollout_allows_recognized_ordinary_mainline_migration_paths(revision, schema):
     assert preflight.rollout_assessment(rollout_report(revision=revision, schema=schema))["safe_to_rollout"]
@@ -829,7 +855,8 @@ def test_rollout_allows_recognized_ordinary_mainline_migration_paths(revision, s
     ("0080_queue_snapshots", "current_dodo_head"),
     ("0092_document_complexity", "current_dodo_head"),
     ("0113_entitlement_matrix", "current_dodo_head"),
-    ("0124_campaign_cost_reporting", "known_mainline_dodo_upgrade_required"),
+    ("0124_campaign_cost_reporting", "current_dodo_head"),
+    ("0129_surface_usage_daily", "known_mainline_dodo_upgrade_required"),
     ("0073_d14_subfeatures", "current_dodo_head"),
 ])
 def test_rollout_rejects_head_revision_classification_mismatch(revision, schema):

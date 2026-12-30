@@ -120,7 +120,12 @@ class TestQuickTailorBehaviour:
         settings_resp = await client.patch(
             f"/resumes/{parent['id']}/settings",
             headers=auth_headers,
-            json={"compiler": "xelatex", "main_file": "main.tex", "draft_mode": True},
+            json={
+                "compiler": "xelatex",
+                "main_file": "main.tex",
+                "draft_mode": True,
+                "tagged_pdf": True,
+            },
         )
         assert settings_resp.status_code == 200, settings_resp.text
         with patch(
@@ -143,6 +148,7 @@ class TestQuickTailorBehaviour:
         assert kwargs["compiler"] == "xelatex"
         assert kwargs["compile_settings"]["main_file"] == "main.tex"
         assert kwargs["compile_settings"]["draft_mode"] is True
+        assert kwargs["compile_settings"]["tagged_pdf"] is False
 
     async def test_fork_has_correct_parent_resume_id(
         self, client: AsyncClient, auth_headers: dict

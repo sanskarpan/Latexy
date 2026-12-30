@@ -66,7 +66,7 @@ export function useBuilderPdf({ resumeId, prepareResume, isCurrent }: Options) {
       // Unrelated sharing/persona metadata must not invalidate the PDF cache.
       const settingsKey = JSON.stringify([compiler, ...[
         'main_file', 'extra_packages', 'latexmk_flags', 'texlive_version',
-        'bibtex', 'halt_on_error', 'draft_mode',
+        'bibtex', 'halt_on_error', 'draft_mode', 'tagged_pdf',
       ].map(key => saved.resume.metadata?.[key] ?? null)])
       if (cachedRef.current && cachedRef.current.settingsKey === settingsKey && cachedRef.current.version === saved.resume.structured_version && cachedRef.current.latex === saved.resume.latex_content) {
         setExtractedText(cachedRef.current.extractedText)

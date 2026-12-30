@@ -37,14 +37,14 @@ from ..services.admin_audit_service import AdminActor, record_admin_audit
 from ..services.admin_user_service import mask_email, mask_name
 from ..services.cohort_sync_service import cohort_sync_service
 from ..services.entitlement_service import entitlement_service
-from ..services.feature_flag_service import OPERATIONAL_FLAGS, feature_flag_service
+from ..services.feature_flag_service import RUNTIME_FLAGS, feature_flag_service
 from ..services.posthog_service import posthog_service
 
 router = APIRouter()
 logger = get_logger(__name__)
 
 # RBAC roles assignable via the admin API.
-_ASSIGNABLE_ROLES = frozenset({"user", "support", "admin"})
+_ASSIGNABLE_ROLES = frozenset({"user", "support", "admin", "legal"})
 
 # Every flag/entitlement mutation records why it happened. Keep the bound in
 # one place so flag, kill-switch, plan-cell and role-cell writes agree.
@@ -107,7 +107,7 @@ async def get_admin_feature_flags(
     db: AsyncSession = Depends(get_db),
     _: str = Depends(require_admin),
 ):
-    """Return operational flag objects only. Product capabilities use entitlements. Admin only."""
+    """Return runtime flag objects (operational + application-outcome gates). Product capabilities use entitlements. Admin only."""
     flags = await feature_flag_service.get_all_flags(db)
     return [
         FlagDetail(
@@ -118,7 +118,7 @@ async def get_admin_feature_flags(
             updated_at=f.updated_at,
         )
         for f in flags
-        if f.key in OPERATIONAL_FLAGS
+        if f.key in RUNTIME_FLAGS
     ]
 
 
@@ -130,8 +130,8 @@ async def update_feature_flag(
     db: AsyncSession = Depends(get_db),
     actor: AdminActor = Depends(require_admin_actor),
 ):
-    """Toggle an operational flag. Product capabilities use the entitlements API."""
-    if key not in OPERATIONAL_FLAGS:
+    """Toggle a runtime flag (operational or application-outcome). Product capabilities use the entitlements API."""
+    if key not in RUNTIME_FLAGS:
         raise HTTPException(
             status_code=400,
             detail=error_body(
@@ -775,16 +775,44 @@ async def update_user_role(
 
     previous_role = user.role
 
-    # Maker-checker: promoting a non-admin to admin executes through an approved
-    # request bound to (target, previous role, new role). The approval is locked
-    # and consumed in this transaction, so replay or a stale role fails safely.
-    if new_role == "admin" and previous_role != "admin":
+    # Demoting the last legal account while any legal hold is active would leave
+    # no counsel actor able to release holds. Serialized by the advisory lock.
+    if previous_role == "legal" and new_role in {"user", "support"}:
+        legal_count = (
+            await db.execute(select(func.count()).select_from(User).where(User.role == "legal"))
+        ).scalar_one()
+        if int(legal_count) <= 1:
+            active_holds = (
+                await db.execute(
+                    text("SELECT EXISTS (SELECT 1 FROM gdpr_legal_holds WHERE active)")
+                )
+            ).scalar_one()
+            if active_holds:
+                raise HTTPException(
+                    status_code=409,
+                    detail=error_body(
+                        "last_legal",
+                        "Cannot remove the last legal account while active legal holds exist.",
+                        None,
+                    ),
+                )
+
+    # Maker-checker: any grant of admin or legal — including admin<->legal
+    # moves — executes through an approved request bound to (target, previous
+    # role, new role). Demotions to user/support remain direct and audited.
+    requires_approval = new_role in {"admin", "legal"} and previous_role != new_role
+    if requires_approval:
         if not body.approval_id:
+            message = (
+                "Promoting a user to admin requires a second admin's approval."
+                if new_role == "admin"
+                else "Granting the legal role requires a second admin's approval."
+            )
             raise HTTPException(
                 status_code=409,
                 detail=error_body(
                     "approval_required",
-                    "Promoting a user to admin requires a second admin's approval.",
+                    message,
                     None,
                     {"request_type": "role_escalation", "target_user_id": user_id},
                 ),
@@ -812,7 +840,7 @@ async def update_user_role(
                 status_code=422,
                 detail=error_body(
                     "approval_not_applicable",
-                    "approval_id is only used when promoting a user to admin.",
+                    "approval_id is only used for admin or legal role grants or moves.",
                     None,
                 ),
             )

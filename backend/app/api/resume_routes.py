@@ -290,6 +290,7 @@ class ResumeSettingsUpdate(BaseModel):
     extra_packages: Optional[List[str]] = None
     halt_on_error: Optional[StrictBool] = None
     draft_mode: Optional[StrictBool] = None
+    tagged_pdf: Optional[StrictBool] = None
     last_persona: Optional[str] = None
 
     @field_validator("texlive_version")
@@ -1198,6 +1199,9 @@ async def delete_resume(
     resume_id: str, db: AsyncSession = Depends(get_db), user_id: str = Depends(get_current_user_required)
 ):
     """Delete a resume."""
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     # Guard non-UUID id (asyncpg DataError -> 500) as 404, like GET /{resume_id}.
     try:
         UUID(str(resume_id))
@@ -1254,6 +1258,8 @@ async def update_resume_settings(
         current_meta["halt_on_error"] = body.halt_on_error
     if body.draft_mode is not None:
         current_meta["draft_mode"] = body.draft_mode
+    if body.tagged_pdf is not None:
+        current_meta["tagged_pdf"] = body.tagged_pdf
     if body.last_persona is not None:
         current_meta["last_persona"] = body.last_persona
 
@@ -1703,9 +1709,16 @@ async def quick_tailor_resume(
                 "bibtex",
                 "halt_on_error",
                 "draft_mode",
+                "tagged_pdf",
             )
             if key in fork_settings and fork_settings[key] is not None
         } or None
+        if (
+            compile_settings
+            and compile_settings.get("draft_mode") is True
+            and compile_settings.get("tagged_pdf") is True
+        ):
+            compile_settings["tagged_pdf"] = False
         await submit_async(
             submit_optimize_and_compile,
             latex_content=fork.latex_content,
@@ -1803,11 +1816,9 @@ async def convert_academic_cv(
             detail="Resume does not strongly resemble an academic CV. Pass force=true to continue anyway.",
         )
 
-    user_plan = "free"
     user_result = await db.execute(select(User.subscription_plan).where(User.id == user_id))
     stored_plan = user_result.scalar_one_or_none()
-    if isinstance(stored_plan, str) and stored_plan:
-        user_plan = stored_plan
+    user_plan = await entitlement_service.resolve_effective_plan_id(user_id, stored_plan)
 
     job_id = str(uuid4())
 
@@ -1922,9 +1933,16 @@ async def convert_academic_cv(
                 "bibtex",
                 "halt_on_error",
                 "draft_mode",
+                "tagged_pdf",
             )
             if key in variant_settings and variant_settings[key] is not None
         } or None
+        if (
+            compile_settings
+            and compile_settings.get("draft_mode") is True
+            and compile_settings.get("tagged_pdf") is True
+        ):
+            compile_settings["tagged_pdf"] = False
         await submit_async(
             submit_optimize_and_compile,
             latex_content=variant.latex_content,
@@ -2428,6 +2446,9 @@ async def delete_checkpoint(
     user_id: str = Depends(get_current_user_required),
 ):
     """Delete a manual checkpoint. Only is_checkpoint=True entries can be deleted."""
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     await _verify_resume_ownership(db, resume_id, user_id)
 
     result = await db.execute(
@@ -3100,7 +3121,6 @@ async def invite_collaborator(
     """Invite a user by email to collaborate on a resume (owner only)."""
     await _verify_resume_ownership(db, resume_id, user_id)
 
-    from ..database.models import User
 
     # Look up invitee by email
     result = await db.execute(select(User).where(User.email == body.email.lower().strip()))
@@ -3153,7 +3173,6 @@ async def list_collaborators(
     """List all collaborators for a resume (owner only)."""
     await _verify_resume_ownership(db, resume_id, user_id)
 
-    from ..database.models import User
 
     result = await db.execute(
         select(ResumeCollaborator, User)
@@ -3193,7 +3212,6 @@ async def update_collaborator_role(
     """Change a collaborator's role (owner only)."""
     await _verify_resume_ownership(db, resume_id, user_id)
 
-    from ..database.models import User
 
     result = await db.execute(
         select(ResumeCollaborator).where(
@@ -3636,7 +3654,6 @@ async def generate_portfolio(
     user_id: str = Depends(get_current_user_required),
 ) -> GeneratePortfolioResponse:
     """Generate a static HTML portfolio page for a resume and store it in MinIO."""
-    from ..database.models import User
     from ..services.portfolio_generator import portfolio_generator
 
     result = await db.execute(select(Resume).where(Resume.id == resume_id, Resume.user_id == user_id))

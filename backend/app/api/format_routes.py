@@ -394,13 +394,11 @@ async def upload_for_conversion(
 
         # Resolve the user's plan (for queue priority) and BYOK key (so the
         # conversion is billed to the user's key when they have one).
-        user_plan = "free"
         plan_result = await db.execute(
             select(User.subscription_plan).where(User.id == user_id)
         )
         stored_plan = plan_result.scalar_one_or_none()
-        if isinstance(stored_plan, str) and stored_plan:
-            user_plan = stored_plan
+        user_plan = await entitlement_service.resolve_effective_plan_id(user_id, stored_plan)
 
         user_api_key = None
         try:

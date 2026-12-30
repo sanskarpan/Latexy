@@ -114,8 +114,8 @@ async def _derive_user_plan(db: AsyncSession, user_id: Optional[str]) -> str:
         return "free"
     try:
         result = await db.execute(select(User.subscription_plan).where(User.id == user_id))
-        plan = result.scalar_one_or_none()
-        return plan or "free"
+        stored_plan = result.scalar_one_or_none()
+        return await entitlement_service.resolve_effective_plan_id(user_id, stored_plan)
     except Exception:
         return "free"
 

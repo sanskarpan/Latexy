@@ -111,6 +111,9 @@ class DeveloperKeyService:
         api_key.last_used_at = datetime.now(timezone.utc)
         api_key.request_count = int(api_key.request_count or 0) + 1
         await db.commit()
+        from ..core.surface_context import record_surface_metered_request
+
+        record_surface_metered_request(1)
 
     async def consume_rate_limit(self, user_id: str, plan_id: str) -> Dict[str, Any]:
         """Atomically consume one daily request and report whether it is allowed."""

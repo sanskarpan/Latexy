@@ -2,9 +2,11 @@
 Application configuration settings.
 """
 
+import base64
 import json
 import logging
 import os
+import re
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List
@@ -17,6 +19,153 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from .disposable_cache_config import DisposableCacheEndpoint
 
 _config_logger = logging.getLogger(__name__)
+
+# Google Search Console read-only integration (#2068). The service-account key
+# is supplied as base64-encoded JSON and must only ever be parsed server-side.
+GOOGLE_SEARCH_CONSOLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
+_GOOGLE_SEARCH_CONSOLE_SERVICE_ACCOUNT_MAX_ENCODED_CHARS = 32_768
+_GOOGLE_SEARCH_CONSOLE_SERVICE_ACCOUNT_MAX_DECODED_BYTES = 16_384
+_GOOGLE_SEARCH_CONSOLE_EMAIL_RE = re.compile(
+    r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$"
+)
+_GOOGLE_SEARCH_CONSOLE_DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$"
+)
+_GOOGLE_SEARCH_CONSOLE_PRIVATE_KEY_MARKERS = (
+    ("-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"),
+    ("-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----"),
+)
+
+
+def parse_google_search_console_service_account(raw_value: str) -> dict[str, Any]:
+    """Decode and validate a base64 Google service-account JSON key.
+
+    Errors use fixed, non-secret reason strings so callers can expose a safe
+    invalid-configuration state without echoing any credential material.
+    """
+    if not isinstance(raw_value, str):
+        raise ValueError("invalid_service_account")
+    encoded = "".join(raw_value.split())
+    if not encoded:
+        raise ValueError("missing_service_account")
+    if len(encoded) > _GOOGLE_SEARCH_CONSOLE_SERVICE_ACCOUNT_MAX_ENCODED_CHARS:
+        raise ValueError("invalid_service_account")
+    try:
+        padded = encoded + "=" * (-len(encoded) % 4)
+        decoded = base64.b64decode(padded, altchars=b"-_", validate=True)
+    except Exception:
+        raise ValueError("invalid_service_account") from None
+    if (
+        not decoded
+        or len(decoded) > _GOOGLE_SEARCH_CONSOLE_SERVICE_ACCOUNT_MAX_DECODED_BYTES
+    ):
+        raise ValueError("invalid_service_account")
+    try:
+        payload = json.loads(decoded.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ValueError("invalid_service_account") from None
+    if not isinstance(payload, dict) or payload.get("type") != "service_account":
+        raise ValueError("invalid_service_account")
+
+    client_email = payload.get("client_email")
+    if (
+        not isinstance(client_email, str)
+        or len(client_email.strip()) > 320
+        or not _GOOGLE_SEARCH_CONSOLE_EMAIL_RE.fullmatch(client_email.strip())
+    ):
+        raise ValueError("invalid_service_account")
+
+    private_key = payload.get("private_key")
+    if (
+        not isinstance(private_key, str)
+        or not (100 <= len(private_key.strip()) <= 16_384)
+        or "\x00" in private_key
+    ):
+        raise ValueError("invalid_service_account")
+    key_text = private_key.strip()
+    if not any(
+        key_text.startswith(begin) and end in key_text
+        for begin, end in _GOOGLE_SEARCH_CONSOLE_PRIVATE_KEY_MARKERS
+    ):
+        raise ValueError("invalid_service_account")
+
+    token_uri = payload.get("token_uri")
+    if not isinstance(token_uri, str) or token_uri.strip() != GOOGLE_SEARCH_CONSOLE_TOKEN_URI:
+        raise ValueError("invalid_token_uri")
+
+    private_key_id = payload.get("private_key_id")
+    if private_key_id is not None:
+        if (
+            not isinstance(private_key_id, str)
+            or not private_key_id.strip()
+            or len(private_key_id.strip()) > 128
+            or any(
+                ord(character) < 32 or ord(character) == 127 or character.isspace()
+                for character in private_key_id.strip()
+            )
+        ):
+            raise ValueError("invalid_service_account")
+        private_key_id = private_key_id.strip()
+
+    return {
+        "client_email": client_email.strip(),
+        "private_key": key_text,
+        "token_uri": GOOGLE_SEARCH_CONSOLE_TOKEN_URI,
+        "private_key_id": private_key_id,
+    }
+
+
+def validate_google_search_console_property(raw_value: str) -> str:
+    """Validate and normalize a Search Console property identifier."""
+    if not isinstance(raw_value, str):
+        raise ValueError("invalid_property")
+    property_value = raw_value.strip()
+    if (
+        not property_value
+        or len(property_value) > 255
+        or any(
+            ord(character) < 32 or ord(character) == 127 or character.isspace()
+            for character in property_value
+        )
+    ):
+        raise ValueError("invalid_property")
+    if property_value.lower().startswith("sc-domain:"):
+        domain = property_value[len("sc-domain:") :].lower().rstrip(".")
+        if not _GOOGLE_SEARCH_CONSOLE_DOMAIN_RE.fullmatch(domain):
+            raise ValueError("invalid_property")
+        return property_value
+    parsed = urlsplit(property_value)
+    hostname = (parsed.hostname or "").lower().rstrip(".")
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or not _GOOGLE_SEARCH_CONSOLE_DOMAIN_RE.fullmatch(hostname)
+    ):
+        raise ValueError("invalid_property")
+    return property_value
+
+
+# Pinned official DigiLocker (India) OIDC issuer. The identity verification
+# pilot (#1343) must never be pointed at another host: discovery, authorize,
+# token and JWKS URLs are all derived from this exact origin.
+DIGILOCKER_OFFICIAL_ISSUER = "https://digilocker.meripehchaan.gov.in"
+_DIGILOCKER_PLACEHOLDER_MARKERS = (
+    "change-me",
+    "change_me",
+    "changeme",
+    "placeholder",
+    "replace_with",
+    "your_",
+    "your-",
+    "example",
+    "generate_with_openssl",
+    "not_a_real",
+    "not-a-real",
+)
 
 # Resolve paths relative to this file so they work regardless of CWD
 _backend_dir = Path(__file__).parent.parent.parent   # backend/
@@ -69,10 +218,34 @@ class Settings(BaseSettings):
     POSTHOG_QUERY_TIMEOUT_SECONDS: float = Field(default=10.0, ge=0.5, le=30.0)
     POSTHOG_QUERY_MAX_RESPONSE_BYTES: int = Field(default=256 * 1024, ge=1024, le=2 * 1024 * 1024)
     ADMIN_HOGQL_RATE_LIMIT_PER_MINUTE: int = Field(default=20, ge=1, le=600)
+    # Native admin dashboards (#2171). No PostHog public sharing token or embed
+    # URL is accepted: the server allowlist names dashboard ids and projects
+    # their metadata through the existing server-side PostHog API helper.
+    POSTHOG_EMBED_ENABLED: bool = False
+    POSTHOG_EMBED_DASHBOARDS: str = Field(
+        default="",
+        description="Bounded JSON allowlist for native admin dashboards",
+    )
+    # Lifecycle-only CDP export propagation (#2172). Destination setup remains
+    # operator-only; this deployment only propagates allowlisted lifecycle
+    # events and privacy actions through the bounded outbox below.
+    POSTHOG_CDP_ENABLED: bool = False
+    POSTHOG_CDP_APPROVED_DESTINATION_IDS: str = Field(
+        default="",
+        description="Bounded comma-separated PostHog CDP destination UUIDs",
+    )
+    POSTHOG_PRIVACY_API_KEY: str = Field(
+        default="",
+        repr=False,
+        description="Dedicated server-only PostHog privacy key for CDP writes",
+    )
 
     # LaTeX Configuration
     COMPILE_TIMEOUT: int = 30  # seconds — fallback for unauthenticated/unknown plan
     MAX_FILE_SIZE: int = 10 * 1024 * 1024  # 10MB
+    # Opt-in PDF/UA-2 tagged PDF pilot (#1288). Disabled by default; requires
+    # LuaLaTeX on TeX Live 2025+ and fails closed to the untagged compile path.
+    PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED: bool = False
     TEMP_DIR: Path = Path(os.environ.get("TEMP", "/tmp")) / "latex_compile"
     ALLOWED_LATEX_COMPILERS: List[str] = ["pdflatex", "xelatex", "lualatex"]
     # Persisted on newly-created resumes. Keep DEFAULT_LATEX_COMPILER as the
@@ -301,6 +474,22 @@ class Settings(BaseSettings):
         description="Redirect URI for GitHub OAuth (repo sync)",
     )
 
+    # Google Search Console read-only SEO/content performance analytics (#2068).
+    # The service-account JSON key is server-only and must never be exposed to
+    # the browser, logs, errors or API responses. Blank disables the panel;
+    # partial or invalid configuration fails closed.
+    GOOGLE_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON_B64: str = Field(
+        default="",
+        repr=False,
+        description="Base64-encoded Google service-account JSON key for Search Console",
+    )
+    GOOGLE_SEARCH_CONSOLE_PROPERTY: str = Field(
+        default="",
+        description="Exact Search Console property (sc-domain:example.com or https://example.com/)",
+    )
+    GOOGLE_SEARCH_CONSOLE_TIMEOUT_SECONDS: float = Field(default=10.0, ge=0.5, le=30.0)
+    GOOGLE_SEARCH_CONSOLE_CACHE_SECONDS: int = Field(default=900, ge=60, le=3600)
+
     # Better-Auth Configuration
     BETTER_AUTH_SECRET: str = Field(default="", description="Better-Auth secret key")
     BETTER_AUTH_URL: str = Field(default="http://localhost:5180", description="Better-Auth URL")
@@ -444,6 +633,15 @@ class Settings(BaseSettings):
         default="",
         description="HMAC key for signed, time-limited GDPR export bundles (falls back to auth secret derivation)",
     )
+    APPLICATION_OUTCOME_MATCH_KEY: str = Field(
+        default="",
+        repr=False,
+        description=(
+            "Dedicated HMAC-SHA256 key for hashing applicant emails used only to correlate "
+            "employer outcome events. Leave blank to derive a domain-separated key from "
+            "BETTER_AUTH_SECRET (then JWT_SECRET_KEY). Raw email is never stored or logged."
+        ),
+    )
     GDPR_EXPORT_TTL_MINUTES: int = Field(
         default=30,
         ge=5,
@@ -455,6 +653,19 @@ class Settings(BaseSettings):
         ge=1,
         le=120,
         description="Maximum session age accepted as re-authentication for account deletion",
+    )
+    # Counsel-only case exports. Unlike GDPR exports this key NEVER falls back
+    # to another secret: an unset key makes legal exports unavailable (503).
+    LEGAL_EXPORT_SIGNING_KEY: str = Field(
+        default="",
+        repr=False,
+        description="Dedicated HMAC key for legal case export tokens and bundles (no fallback)",
+    )
+    LEGAL_EXPORT_TTL_MINUTES: int = Field(
+        default=30,
+        ge=5,
+        le=120,
+        description="Lifetime of a single-use legal case export token",
     )
     # Admin report exports use short-lived, actor-bound HMAC download tokens.
     # The key should be rotated independently of auth credentials in production.
@@ -801,7 +1012,9 @@ class Settings(BaseSettings):
             "interval": "week",
             "billing_period": "weekly",
             "plan_family": "pro",
-            "purchase_type": "subscription",
+            # One-time 7-day Pro pass. Never a recurring Dodo subscription.
+            "purchase_type": "one_time",
+            "access_days": 7,
             "configuration_required": True,
             "features": {
                 "compilations": "unlimited",
@@ -846,6 +1059,37 @@ class Settings(BaseSettings):
     DROPBOX_REDIRECT_URI: str = Field(
         default="http://localhost:8030/dropbox/callback",
         description="Dropbox OAuth callback URI",
+    )
+
+    # DigiLocker India identity verification pilot (#1343). Server-only and
+    # disabled by default. Live credentials/onboarding are operator-managed;
+    # enabling requires every value below and pins the issuer to the official
+    # host. No credential is ever exposed to the browser or logs.
+    DIGILOCKER_ENABLED: bool = Field(
+        default=False,
+        description="Enable the DigiLocker India identity verification pilot",
+    )
+    DIGILOCKER_CLIENT_ID: str = Field(
+        default="",
+        description="DigiLocker OIDC client id (server only)",
+    )
+    DIGILOCKER_CLIENT_SECRET: str = Field(
+        default="",
+        repr=False,
+        description="DigiLocker OIDC client secret (server only)",
+    )
+    DIGILOCKER_REDIRECT_URI: str = Field(
+        default="",
+        description="DigiLocker OIDC callback URI registered with DigiLocker",
+    )
+    DIGILOCKER_ISSUER: str = Field(
+        default=DIGILOCKER_OFFICIAL_ISSUER,
+        description="Pinned official DigiLocker OIDC issuer",
+    )
+    DIGILOCKER_IDENTITY_SUBJECT_HMAC_KEY: str = Field(
+        default="",
+        repr=False,
+        description="Server-only HMAC-SHA256 key used to pseudonymize the DigiLocker subject",
     )
 
     @property
@@ -926,6 +1170,79 @@ class Settings(BaseSettings):
             }
         return status
 
+    def google_search_console_configuration(self) -> dict[str, Any]:
+        """Return safe configuration state for the Search Console integration.
+
+        The service-account value is never included in this status payload.
+        Blank credentials and property report ``disabled``; partial, malformed
+        or unsafe values report ``invalid`` and must fail closed.
+        """
+        raw_credentials = (self.GOOGLE_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON_B64 or "").strip()
+        raw_property = (self.GOOGLE_SEARCH_CONSOLE_PROPERTY or "").strip()
+        status: dict[str, Any] = {
+            "status": "disabled",
+            "configured": False,
+            "service_account_configured": bool(raw_credentials),
+            "property_configured": bool(raw_property),
+            "property": None,
+            "missing": [],
+            "reason": None,
+        }
+        if not raw_credentials and not raw_property:
+            return status
+
+        missing: list[str] = []
+        if not raw_credentials:
+            missing.append("GOOGLE_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON_B64")
+        if not raw_property:
+            missing.append("GOOGLE_SEARCH_CONSOLE_PROPERTY")
+        if missing:
+            status.update(
+                status="invalid",
+                missing=missing,
+                reason="partial_configuration",
+            )
+            return status
+
+        try:
+            parse_google_search_console_service_account(raw_credentials)
+        except ValueError as exc:
+            status.update(status="invalid", reason=str(exc) or "invalid_service_account")
+            return status
+        try:
+            property_value = validate_google_search_console_property(raw_property)
+        except ValueError as exc:
+            status.update(status="invalid", reason=str(exc) or "invalid_property")
+            return status
+
+        status.update(
+            status="configured",
+            configured=True,
+            property=property_value,
+        )
+        return status
+
+    def google_search_console_configuration_errors(self) -> list[str]:
+        """Return production-blocking Search Console configuration errors."""
+        if not self.is_production_like():
+            return []
+        state = self.google_search_console_configuration()
+        if state["status"] != "invalid":
+            return []
+        reason = state.get("reason") or "invalid_configuration"
+        if reason == "partial_configuration":
+            missing = ", ".join(state.get("missing") or [])
+            return [f"google_search_console: partial configuration (missing {missing})"]
+        return [f"google_search_console: invalid configuration ({reason})"]
+
+    def validate_google_search_console_configuration(self) -> None:
+        """Fail production boot when a configured Search Console key is invalid."""
+        errors = self.google_search_console_configuration_errors()
+        if errors:
+            raise ValueError(
+                "Search Console configuration is invalid: " + "; ".join(errors)
+            )
+
     def provider_oauth_configuration_errors(self) -> list[str]:
         """Return production-blocking provider OAuth configuration errors."""
         if not self.is_production_like():
@@ -958,6 +1275,11 @@ class Settings(BaseSettings):
                 )
             elif frontend_host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}:
                 errors.append("FRONTEND_URL must not point at localhost when integrations are configured")
+        if self.is_production_like():
+            errors.extend(
+                f"digilocker: {error}"
+                for error in self.digilocker_configuration_errors()
+            )
         return errors
 
     def validate_provider_oauth_configuration(self) -> None:
@@ -967,6 +1289,91 @@ class Settings(BaseSettings):
             raise ValueError(
                 "Provider OAuth configuration is incomplete: " + "; ".join(sorted(errors))
             )
+
+    def digilocker_configuration_errors(self) -> list[str]:
+        """Return fail-closed configuration errors for the DigiLocker pilot.
+
+        Disabled (the default) never blocks boot, even if stale partial values
+        remain in the environment. Once enabled, every credential, the HMAC
+        key, a safe callback/frontend URL and the pinned official issuer are
+        required. Values are never echoed in error messages.
+        """
+        if not self.DIGILOCKER_ENABLED:
+            return []
+
+        errors: list[str] = []
+        client_id = (self.DIGILOCKER_CLIENT_ID or "").strip()
+        client_secret = (self.DIGILOCKER_CLIENT_SECRET or "").strip()
+        hmac_key = (self.DIGILOCKER_IDENTITY_SUBJECT_HMAC_KEY or "").strip()
+        issuer = (self.DIGILOCKER_ISSUER or "").strip()
+        redirect_uri = (self.DIGILOCKER_REDIRECT_URI or "").strip()
+
+        if not client_id:
+            errors.append("DIGILOCKER_CLIENT_ID is required")
+        if not client_secret:
+            errors.append("DIGILOCKER_CLIENT_SECRET is required")
+        elif any(marker in client_secret.lower() for marker in _DIGILOCKER_PLACEHOLDER_MARKERS):
+            errors.append("DIGILOCKER_CLIENT_SECRET must not be a placeholder value")
+        if not hmac_key:
+            errors.append("DIGILOCKER_IDENTITY_SUBJECT_HMAC_KEY is required")
+        else:
+            if len(hmac_key) < 32:
+                errors.append("DIGILOCKER_IDENTITY_SUBJECT_HMAC_KEY must be at least 32 characters")
+            if any(marker in hmac_key.lower() for marker in _DIGILOCKER_PLACEHOLDER_MARKERS):
+                errors.append("DIGILOCKER_IDENTITY_SUBJECT_HMAC_KEY must not be a placeholder value")
+
+        if issuer.rstrip("/") != DIGILOCKER_OFFICIAL_ISSUER:
+            errors.append(
+                f"DIGILOCKER_ISSUER must be pinned to {DIGILOCKER_OFFICIAL_ISSUER}"
+            )
+
+        production = self.is_production_like()
+        if not redirect_uri:
+            errors.append("DIGILOCKER_REDIRECT_URI is required")
+        else:
+            parsed = urlsplit(redirect_uri)
+            host = (parsed.hostname or "").lower()
+            redirect_valid = bool(
+                parsed.scheme in {"http", "https"}
+                and host
+                and parsed.username is None
+                and parsed.password is None
+            )
+            if not redirect_valid:
+                errors.append("DIGILOCKER_REDIRECT_URI must be an absolute http(s) URL")
+            elif production and (
+                parsed.scheme != "https"
+                or host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
+            ):
+                errors.append(
+                    "DIGILOCKER_REDIRECT_URI must be an absolute https non-localhost URL in production"
+                )
+
+        frontend = urlsplit(self.FRONTEND_URL or "")
+        frontend_host = (frontend.hostname or "").lower()
+        frontend_valid = bool(
+            frontend.scheme in {"http", "https"}
+            and frontend_host
+            and frontend.username is None
+            and frontend.password is None
+        )
+        if not frontend_valid:
+            errors.append("FRONTEND_URL must be an absolute http(s) URL when DigiLocker verification is enabled")
+        elif production and frontend_host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}:
+            errors.append("FRONTEND_URL must not point at localhost when DigiLocker verification is enabled")
+        return errors
+
+    def validate_digilocker_configuration(self) -> None:
+        """Fail closed when DigiLocker is enabled with incomplete/insecure config."""
+        errors = self.digilocker_configuration_errors()
+        if errors:
+            raise ValueError(
+                "DigiLocker configuration is incomplete or insecure: " + "; ".join(sorted(errors))
+            )
+
+    def digilocker_is_configured(self) -> bool:
+        """Return whether the pilot is enabled with a valid complete configuration."""
+        return bool(self.DIGILOCKER_ENABLED and not self.digilocker_configuration_errors())
 
     def is_production_like(self) -> bool:
         """Return whether the app is running in a production-like environment."""
@@ -1088,6 +1495,11 @@ class Settings(BaseSettings):
                 "UPSTASH_REDIS_DATABASE_ID must be configured together."
             )
 
+        # The DigiLocker pilot is disabled by default; when explicitly enabled,
+        # incomplete or insecure configuration fails closed at construction
+        # time even when unrelated deployment env validation is skipped.
+        self.validate_digilocker_configuration()
+
         if os.environ.get("SKIP_ENV_VALIDATION") == "true":
             return
         missing = []
@@ -1184,6 +1596,7 @@ class Settings(BaseSettings):
         # unset would fail only after a user clicked Connect (503/localhost
         # redirect), so reject that state at boot instead.
         self.validate_provider_oauth_configuration()
+        self.validate_google_search_console_configuration()
 
     def admin_email_set(self) -> set[str]:
         """Return the union of ADMIN_EMAIL + ADMIN_EMAILS, lowercased and stripped.
@@ -1230,6 +1643,43 @@ def resolve_plan_family(plan_id: str | None) -> str:
     return PLAN_FAMILY_ALIASES.get(normalized, "free")
 
 
+_ONE_TIME_PLAN_IDS = frozenset({"weekly", "lifetime"})
+_FIXED_TERM_ACCESS_DAYS = {"weekly": 7}
+
+
+def is_one_time_plan(plan_id: str | None) -> bool:
+    """Whether a SKU is a one-time purchase, never a recurring subscription.
+
+    Weekly and Lifetime are canonical one-time SKUs. Binding them by ID here
+    (instead of only reading catalog copy) keeps an environment override from
+    turning Weekly back into a recurring subscription.
+    """
+    normalized = (plan_id or "").strip().lower()
+    if normalized in _ONE_TIME_PLAN_IDS:
+        return True
+    if normalized in {"", "free"}:
+        return False
+    return str(get_plan_config(normalized).get("purchase_type") or "").lower() == "one_time"
+
+
+def get_plan_access_days(plan_id: str | None) -> int | None:
+    """Return the fixed access length in days, or ``None`` for indefinite plans."""
+    normalized = (plan_id or "").strip().lower()
+    if normalized in _FIXED_TERM_ACCESS_DAYS:
+        return _FIXED_TERM_ACCESS_DAYS[normalized]
+    if normalized in _ONE_TIME_PLAN_IDS or not is_one_time_plan(normalized):
+        return None
+    raw = get_plan_config(normalized).get("access_days")
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
+        return None
+    return raw
+
+
+def is_fixed_term_plan(plan_id: str | None) -> bool:
+    """Whether a one-time purchase grants access for a finite fixed term."""
+    return get_plan_access_days(plan_id) is not None
+
+
 def get_plan_config(plan_id: str | None) -> Dict[str, Any]:
     """Return a defensive copy of plan configuration for the given plan ID."""
     normalized = (plan_id or "free").strip().lower()
@@ -1239,9 +1689,19 @@ def get_plan_config(plan_id: str | None) -> Dict[str, Any]:
         if normalized == "weekly":
             result["price"] = settings.WEEKLY_AMOUNT_MINOR
             result["currency"] = settings.BILLING_CURRENCY.upper()
+            # The approved Weekly offer is always a one-time 7-day Pro pass.
+            result["purchase_type"] = "one_time"
+            result["access_days"] = _FIXED_TERM_ACCESS_DAYS["weekly"]
+            result["interval"] = "week"
+            result["billing_period"] = "weekly"
+            result["plan_family"] = "pro"
         elif normalized == "lifetime":
             result["price"] = settings.LIFETIME_AMOUNT_MINOR
             result["currency"] = settings.BILLING_CURRENCY.upper()
+            result["purchase_type"] = "one_time"
+            result["interval"] = "lifetime"
+            result["billing_period"] = "lifetime"
+            result["plan_family"] = "pro"
         return result
 
     family = resolve_plan_family(normalized)

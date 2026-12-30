@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from sqlalchemy import (
     ARRAY,
+    CHAR,
     BigInteger,
     Boolean,
     CheckConstraint,
@@ -139,7 +140,7 @@ class User(Base):
     subscription_plan: Mapped[str] = mapped_column(String(50), default="free")
     subscription_status: Mapped[str] = mapped_column(String(50), default="inactive")
     subscription_id: Mapped[Optional[str]] = mapped_column(String(255))
-    # RBAC role (Admin Control Plane) — values: user | support | admin
+    # RBAC role (Admin Control Plane) — values: user | support | admin | legal
     role: Mapped[str] = mapped_column(String(20), default="user", nullable=False, server_default="user")
     # Better Auth two-factor plugin state (migration 0047).
     two_factor_enabled: Mapped[bool] = mapped_column(
@@ -1296,6 +1297,158 @@ Index(
 )
 
 
+class PosthogPropagationJob(Base):
+    """Durable outbox for privacy propagation to PostHog (#2172).
+
+    Stores only an action, a one-way subject digest (unique per action), an
+    optional opaque UUID, status/attempt metadata and timestamps. No email,
+    name, document content, provider payload, API key or destination
+    configuration is stored here.
+    """
+
+    __tablename__ = "posthog_propagation_jobs"
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('deletion', 'opt_out')",
+            name="ck_posthog_propagation_jobs_action",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'processing', 'completed', 'failed')",
+            name="ck_posthog_propagation_jobs_status",
+        ),
+        CheckConstraint(
+            "attempts >= 0",
+            name="ck_posthog_propagation_jobs_attempts",
+        ),
+        UniqueConstraint(
+            "action",
+            "subject_digest",
+            name="uq_posthog_propagation_jobs_action_subject_digest",
+        ),
+        Index(
+            "idx_posthog_propagation_jobs_status_next_attempt",
+            "status",
+            "next_attempt_at",
+        ),
+        Index(
+            "idx_posthog_propagation_jobs_created_at",
+            "created_at",
+        ),
+        Index(
+            "idx_posthog_propagation_jobs_action_status",
+            "action",
+            "status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4())
+    )
+    action: Mapped[str] = mapped_column(String(16), nullable=False)
+    subject_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    subject_id: Mapped[Optional[str]] = mapped_column(
+        UUID(as_uuid=False), nullable=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="pending", server_default="pending"
+    )
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    last_error_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    requested_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+    completed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class SurfaceUsageDaily(Base):
+    """Aggregate daily usage for public API, extension and TUI surfaces (#2083).
+
+    Rows contain only a UTC day, surface, canonical route template, status
+    class, account FK and aggregate counters. No API key, key hash/prefix,
+    request body, IP address, user agent, device id or raw identifier is
+    stored here.
+    """
+
+    __tablename__ = "surface_usage_daily"
+    __table_args__ = (
+        CheckConstraint(
+            "surface IN ('public_api', 'browser_extension', 'tui')",
+            name="ck_surface_usage_daily_surface",
+        ),
+        CheckConstraint(
+            "status_class IN ('2xx', '3xx', '4xx', '5xx')",
+            name="ck_surface_usage_daily_status_class",
+        ),
+        CheckConstraint(
+            "length(btrim(route)) BETWEEN 1 AND 128",
+            name="ck_surface_usage_daily_route",
+        ),
+        CheckConstraint(
+            "requests > 0",
+            name="ck_surface_usage_daily_requests_positive",
+        ),
+        CheckConstraint(
+            "quota_units >= 0",
+            name="ck_surface_usage_daily_quota_units_nonnegative",
+        ),
+        CheckConstraint(
+            "metered_requests >= 0",
+            name="ck_surface_usage_daily_metered_requests_nonnegative",
+        ),
+        UniqueConstraint(
+            "day",
+            "surface",
+            "route",
+            "status_class",
+            "user_id",
+            name="uq_surface_usage_daily_dimension",
+        ),
+        Index("idx_surface_usage_daily_surface_day", "surface", "day"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        primary_key=True,
+        default=lambda: str(uuid4()),
+        server_default=text("gen_random_uuid()"),
+    )
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    surface: Mapped[str] = mapped_column(String(32), nullable=False)
+    route: Mapped[str] = mapped_column(String(128), nullable=False)
+    status_class: Mapped[str] = mapped_column(String(3), nullable=False)
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    requests: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=1, server_default="1"
+    )
+    quota_units: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    metered_requests: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    last_request_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class Subscription(Base):
     """Subscription management."""
 
@@ -2097,8 +2250,153 @@ class GdprRequestEvent(Base):
     )
 
 
+class LegalCase(Base):
+    """Immutable metadata for one counsel-owned legal matter."""
+
+    __tablename__ = "legal_cases"
+    __table_args__ = (
+        CheckConstraint(
+            "char_length(btrim(case_number)) BETWEEN 1 AND 64",
+            name="ck_legal_cases_case_number",
+        ),
+        CheckConstraint(
+            "char_length(btrim(title)) BETWEEN 1 AND 200",
+            name="ck_legal_cases_title",
+        ),
+        CheckConstraint(
+            "description IS NULL OR char_length(description) <= 4000",
+            name="ck_legal_cases_description",
+        ),
+        CheckConstraint(
+            "created_by_email IS NULL OR char_length(created_by_email) <= 255",
+            name="ck_legal_cases_created_by_email",
+        ),
+        UniqueConstraint("case_number", name="uq_legal_cases_case_number"),
+        Index("idx_legal_cases_created_at", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4())
+    )
+    case_number: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class LegalCaseExport(Base):
+    """Single-use, short-lived export record; never stores token or bundle bytes."""
+
+    __tablename__ = "legal_case_exports"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('ready', 'downloaded', 'expired', 'revoked', 'failed')",
+            name="ck_legal_case_exports_status",
+        ),
+        CheckConstraint(
+            "char_length(btrim(reason)) BETWEEN 5 AND 2000",
+            name="ck_legal_case_exports_reason",
+        ),
+        CheckConstraint("expires_at > created_at", name="ck_legal_case_exports_expiry"),
+        CheckConstraint(
+            "size_bytes IS NULL OR size_bytes >= 0",
+            name="ck_legal_case_exports_size",
+        ),
+        CheckConstraint(
+            "(status = 'revoked') = (revoked_at IS NOT NULL)",
+            name="ck_legal_case_exports_revoked_status",
+        ),
+        CheckConstraint(
+            "revoked_at IS NULL OR (revoked_by IS NOT NULL AND revoke_reason IS NOT NULL)",
+            name="ck_legal_case_exports_revoked_fields",
+        ),
+        CheckConstraint(
+            "(status = 'downloaded') = (downloaded_at IS NOT NULL)",
+            name="ck_legal_case_exports_downloaded_status",
+        ),
+        CheckConstraint(
+            "downloaded_at IS NULL OR downloaded_by IS NOT NULL",
+            name="ck_legal_case_exports_downloaded_by",
+        ),
+        CheckConstraint(
+            "token_hash IS NULL OR token_hash ~ '^[0-9a-f]{64}$'",
+            name="ck_legal_case_exports_token_hash",
+        ),
+        CheckConstraint(
+            "payload_sha256 IS NULL OR payload_sha256 ~ '^[0-9a-f]{64}$'",
+            name="ck_legal_case_exports_payload_sha256",
+        ),
+        CheckConstraint(
+            "bundle_sha256 IS NULL OR bundle_sha256 ~ '^[0-9a-f]{64}$'",
+            name="ck_legal_case_exports_bundle_sha256",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(scope_snapshot) = 'array' AND jsonb_array_length(scope_snapshot) <= 25",
+            name="ck_legal_case_exports_scope_snapshot",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(row_counts) = 'object'",
+            name="ck_legal_case_exports_row_counts",
+        ),
+        Index("idx_legal_case_exports_case_created", "case_id", "created_at"),
+        Index("idx_legal_case_exports_case_status", "case_id", "status"),
+        Index("idx_legal_case_exports_expiry", "expires_at"),
+        Index(
+            "uq_legal_case_exports_token_hash",
+            "token_hash",
+            unique=True,
+            postgresql_where=text("token_hash IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4())
+    )
+    case_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("legal_cases.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="ready", server_default="ready"
+    )
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    downloaded_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    downloaded_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    downloaded_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    revoked_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    revoked_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    revoke_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    token_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    payload_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    bundle_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    size_bytes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    scope_snapshot: Mapped[List[Dict]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    row_counts: Mapped[Dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    failure_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+
 class GdprLegalHold(Base):
-    """Active legal hold that blocks an account erasure job until released."""
+    """Scoped legal hold owned by a case that blocks deletions until released."""
 
     __tablename__ = "gdpr_legal_holds"
     __table_args__ = (
@@ -2106,10 +2404,18 @@ class GdprLegalHold(Base):
             "active OR released_at IS NOT NULL",
             name="ck_gdpr_legal_holds_released",
         ),
+        CheckConstraint(
+            "scope_type IN ('user', 'resume', 'payment')",
+            name="ck_gdpr_legal_holds_scope_type",
+        ),
         Index("idx_gdpr_legal_holds_user_active", "user_id", "active"),
+        Index("idx_gdpr_legal_holds_case_active", "case_id", "active"),
+        Index("idx_gdpr_legal_holds_scope_active", "scope_type", "scope_id", "active"),
         Index(
-            "uq_gdpr_legal_holds_active_user",
-            "user_id",
+            "uq_gdpr_legal_holds_active_scope",
+            "case_id",
+            "scope_type",
+            "scope_id",
             unique=True,
             postgresql_where=text("active"),
         ),
@@ -2118,11 +2424,18 @@ class GdprLegalHold(Base):
     id: Mapped[str] = mapped_column(
         UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4())
     )
-    user_id: Mapped[str] = mapped_column(
+    case_id: Mapped[str] = mapped_column(
         UUID(as_uuid=False),
-        ForeignKey("users.id", ondelete="CASCADE"),
+        ForeignKey("legal_cases.id", ondelete="RESTRICT"),
         nullable=False,
     )
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    scope_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    scope_id: Mapped[str] = mapped_column(UUID(as_uuid=False), nullable=False)
     active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )
@@ -3060,10 +3373,148 @@ class TrackerContact(Base):
     )
 
 
+class EmployerIntegration(Base):
+    """Connected employer/ATS outcome integration; stores only a key hash."""
+
+    __tablename__ = "employer_integrations"
+    __table_args__ = (
+        CheckConstraint("provider IN ('greenhouse', 'lever')", name="ck_employer_integrations_provider"),
+        CheckConstraint(
+            "company_token ~ '^[a-z0-9][a-z0-9._-]{0,63}$'",
+            name="ck_employer_integrations_company_token",
+        ),
+        CheckConstraint("length(trim(name)) BETWEEN 1 AND 120", name="ck_employer_integrations_name"),
+        CheckConstraint(
+            "key_prefix LIKE 'lx_emp_%' AND length(key_prefix) BETWEEN 7 AND 24",
+            name="ck_employer_integrations_key_prefix",
+        ),
+        CheckConstraint("key_hash ~ '^[0-9a-f]{64}$'", name="ck_employer_integrations_key_hash"),
+        CheckConstraint("request_count >= 0", name="ck_employer_integrations_request_count"),
+        UniqueConstraint("key_hash", name="uq_employer_integrations_key_hash"),
+        Index("idx_employer_integrations_active_provider", "is_active", "provider"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4()), server_default=text("gen_random_uuid()")
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    company_token: Mapped[str] = mapped_column(String(64), nullable=False)
+    key_prefix: Mapped[str] = mapped_column(String(24), nullable=False)
+    key_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
+    created_by: Mapped[Optional[str]] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    request_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ApplicationOutcomeEvent(Base):
+    """Append-only candidate- or employer-sourced application outcome event."""
+
+    __tablename__ = "application_outcome_events"
+    __table_args__ = (
+        CheckConstraint("source IN ('candidate', 'employer')", name="ck_application_outcome_events_source"),
+        CheckConstraint(
+            "event IN ('interview', 'offer', 'rejected', 'withdrawn', "
+            "'no_response', 'viewed', 'downloaded', 'responded')",
+            name="ck_application_outcome_events_event",
+        ),
+        CheckConstraint(
+            "reason_code IS NULL OR (event = 'rejected' AND reason_code IN "
+            "('qualifications', 'experience', 'timing', 'role_closed', 'other'))",
+            name="ck_application_outcome_events_reason_code",
+        ),
+        CheckConstraint(
+            "note IS NULL OR (source = 'candidate' AND length(note) <= 500)",
+            name="ck_application_outcome_events_note",
+        ),
+        CheckConstraint(
+            "(source = 'candidate' AND employer_integration_id IS NULL AND external_event_id IS NULL) OR "
+            "(source = 'employer' AND employer_integration_id IS NOT NULL AND external_event_id IS NOT NULL "
+            "AND length(external_event_id) BETWEEN 1 AND 128)",
+            name="ck_application_outcome_events_source_fields",
+        ),
+        UniqueConstraint(
+            "employer_integration_id",
+            "external_event_id",
+            name="uq_application_outcome_events_integration_external",
+        ),
+        Index("idx_application_outcome_events_app_occurred", "application_id", "occurred_at"),
+        Index("idx_application_outcome_events_user_source", "user_id", "source", "received_at"),
+        Index("idx_application_outcome_events_integration", "employer_integration_id", "received_at"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4()), server_default=text("gen_random_uuid()")
+    )
+    application_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("job_applications.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    event: Mapped[str] = mapped_column(String(32), nullable=False)
+    reason_code: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    note: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    employer_integration_id: Mapped[Optional[str]] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("employer_integrations.id", ondelete="CASCADE"), nullable=True
+    )
+    external_event_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+
+
+class ApplicationCandidateSignal(Base):
+    """Owner-controlled self-reported priority signal and optional share token."""
+
+    __tablename__ = "application_candidate_signals"
+    __table_args__ = (
+        CheckConstraint(
+            "visible_to_employer = false OR priority = true",
+            name="ck_application_candidate_signals_visible_requires_priority",
+        ),
+        CheckConstraint(
+            "(share_token IS NULL AND share_token_created_at IS NULL) OR "
+            "(visible_to_employer = true AND share_token IS NOT NULL AND share_token_created_at IS NOT NULL)",
+            name="ck_application_candidate_signals_token_requires_visible",
+        ),
+        UniqueConstraint("share_token", name="uq_application_candidate_signals_share_token"),
+        Index("idx_application_candidate_signals_user", "user_id"),
+    )
+
+    application_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("job_applications.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    priority: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    visible_to_employer: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    share_token: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    share_token_created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
 class ApplicationSubmission(Base):
     """One-click job application submission record (Feature 87)."""
 
     __tablename__ = "application_submissions"
+    __table_args__ = (
+        Index("idx_application_submissions_external_application_id", "external_application_id"),
+        Index("idx_application_submissions_applicant_email_hash", "applicant_email_hash"),
+    )
 
     id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4()))
     user_id: Mapped[str] = mapped_column(
@@ -3083,6 +3534,8 @@ class ApplicationSubmission(Base):
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending", default="pending")
     submitted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    external_application_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    applicant_email_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     # Relationships
@@ -5050,6 +5503,68 @@ class FeatureRequestVote(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class IdentityVerification(Base):
+    """Private DigiLocker India identity verification metadata (#1343).
+
+    Only the keyed HMAC-SHA256 digest of the provider subject is stored — never
+    the raw subject, ID token, OAuth tokens, documents or other PII. One row
+    per user; the subject digest is unique per provider/issuer across accounts.
+    """
+
+    __tablename__ = "identity_verifications"
+    __table_args__ = (
+        CheckConstraint(
+            "length(subject_hash) = 64",
+            name="ck_identity_verifications_subject_hash",
+        ),
+        CheckConstraint(
+            "length(trim(provider)) BETWEEN 1 AND 32",
+            name="ck_identity_verifications_provider",
+        ),
+        CheckConstraint(
+            "length(trim(issuer)) BETWEEN 1 AND 255",
+            name="ck_identity_verifications_issuer",
+        ),
+        CheckConstraint(
+            "length(trim(assurance_level)) BETWEEN 1 AND 32",
+            name="ck_identity_verifications_assurance_level",
+        ),
+        UniqueConstraint(
+            "provider",
+            "issuer",
+            "subject_hash",
+            name="uq_identity_verifications_subject",
+        ),
+    )
+
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    issuer: Mapped[str] = mapped_column(String(255), nullable=False)
+    subject_hash: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+    assurance_level: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="digilocker_oidc",
+        server_default="digilocker_oidc",
+    )
+    verified_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
     )
 
 
