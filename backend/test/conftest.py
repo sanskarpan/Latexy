@@ -452,60 +452,55 @@ async def client(db_session: AsyncSession, test_application) -> AsyncGenerator[A
 
             from app.api import job_routes
 
-            try:
-                await asyncio.wait_for(
-                    job_routes.drain_background_dispatches(), timeout=15
-                )
-            except asyncio.TimeoutError:
+            _drain_task = asyncio.create_task(
+                job_routes.drain_background_dispatches()
+            )
+            _done, _pending = await asyncio.wait({_drain_task}, timeout=20)
+            if _pending:
                 from app.core import modal_dispatch as _modal_dispatch
 
-                print("DRAIN_TIMEOUT path=", request.url.path, flush=True)
-                print(
-                    "DRAIN_TIMEOUT tracked=",
-                    len(job_routes._background_dispatch_tasks),
-                    flush=True,
-                )
-                for _limit_loop, _limit in list(_modal_dispatch._submission_limits.items()):
-                    print(
-                        "DRAIN_TIMEOUT semaphore=",
-                        repr(_limit),
-                        flush=True,
+                _lines = [
+                    f"DRAIN_TIMEOUT path={request.url.path} "
+                    f"tracked={len(job_routes._background_dispatch_tasks)}"
+                ]
+                for _limit_loop, _limit in list(
+                    _modal_dispatch._submission_limits.items()
+                ):
+                    _lines.append(
+                        f"DRAIN_TIMEOUT semaphore={_limit!r} "
+                        f"loop={id(_limit_loop)}"
                     )
                 for _task in asyncio.all_tasks():
                     if _task is asyncio.current_task():
                         continue
-                    print(
-                        "DRAIN_TIMEOUT task=",
-                        repr(_task),
-                        "waiter=",
-                        repr(getattr(_task, "_fut_waiter", None)),
-                        "coro=",
-                        getattr(_task.get_coro(), "__qualname__", None),
-                        flush=True,
+                    _lines.append(
+                        f"DRAIN_TIMEOUT task={_task!r} "
+                        f"waiter={getattr(_task, '_fut_waiter', None)!r} "
+                        f"coro={getattr(_task.get_coro(), '__qualname__', None)}"
                     )
                     for _frame in (_task.get_stack() or ()):
-                        print(
-                            "DRAIN_TIMEOUT frame=",
-                            _frame.f_code.co_filename,
-                            _frame.f_lineno,
-                            _frame.f_code.co_name,
-                            "locals=",
-                            {
-                                key: repr(value)[:200]
-                                for key, value in _frame.f_locals.items()
-                                if key
-                                in {
-                                    "tracked_job_id",
-                                    "mark_accepted",
-                                    "submission",
-                                    "job_id",
-                                    "limit",
-                                    "runner",
+                        _lines.append(
+                            f"DRAIN_TIMEOUT frame="
+                            f"{_frame.f_code.co_filename}:{_frame.f_lineno} "
+                            f"{_frame.f_code.co_name} locals="
+                            + repr(
+                                {
+                                    key: repr(value)[:160]
+                                    for key, value in _frame.f_locals.items()
+                                    if key
+                                    in {
+                                        "tracked_job_id",
+                                        "mark_accepted",
+                                        "submission",
+                                        "job_id",
+                                        "limit",
+                                        "runner",
+                                    }
                                 }
-                            },
-                            flush=True,
+                            )
                         )
-                raise
+                raise AssertionError("\n".join(_lines))
+            _drain_task.result()
             return response
 
     async with _DrainingAsyncClient(
