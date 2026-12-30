@@ -1151,6 +1151,7 @@ export default function CoverLetterPage() {
                 <PDFPreview
                   pdfUrl={pdfUrl}
                   isLoading={isProcessing && stream.percent > 40}
+                  accessibleText={stream.extractedPdfText}
                 />
               </div>
             </section>

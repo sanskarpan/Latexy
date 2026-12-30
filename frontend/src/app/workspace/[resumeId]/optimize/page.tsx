@@ -1111,7 +1111,7 @@ export default function OptimizationSuitePage() {
                 </div>
               </div>
               <div className="min-h-0 flex-1 bg-bg">
-                <PDFPreview pdfUrl={pdfUrl} isLoading={isProcessing && stream.percent > 40} />
+                <PDFPreview pdfUrl={pdfUrl} isLoading={isProcessing && stream.percent > 40} accessibleText={stream.extractedPdfText} />
               </div>
             </section>
           </div>

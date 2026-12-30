@@ -22,8 +22,8 @@ describe('public portfolio contact form', () => {
     expect(contactForm).not.toContain("Direct messaging isn&apos;t available yet")
   })
 
-  it('passes the route username into the client form', () => {
-    expect(portfolioPage).toContain('<ContactForm username={username} />')
+  it('passes the route username and theme into the client form', () => {
+    expect(portfolioPage).toContain('<ContactForm username={username} theme={theme} />')
   })
 
   it('uses an encoded username in the API request path', () => {

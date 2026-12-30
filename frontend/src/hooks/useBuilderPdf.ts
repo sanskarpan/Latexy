@@ -18,11 +18,12 @@ export function useBuilderPdf({ resumeId, prepareResume, isCurrent }: Options) {
   canCompileRef.current = can('c05')
   const [isGenerating, setIsGenerating] = useState(false)
   const [pdfUrl, setPdfUrl] = useState<string | null>(null)
+  const [extractedText, setExtractedText] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const controllerRef = useRef<AbortController | null>(null)
   const urlRef = useRef<string | null>(null)
   const mountedRef = useRef(true)
-  const cachedRef = useRef<{ version: number | null | undefined; latex: string; settingsKey: string; blob: Blob } | null>(null)
+  const cachedRef = useRef<{ version: number | null | undefined; latex: string; settingsKey: string; blob: Blob; extractedText: string | null } | null>(null)
 
   const clearPreview = useCallback(() => {
     controllerRef.current?.abort()
@@ -30,6 +31,7 @@ export function useBuilderPdf({ resumeId, prepareResume, isCurrent }: Options) {
     urlRef.current = null
     cachedRef.current = null
     setPdfUrl(null)
+    setExtractedText(null)
   }, [])
 
   useEffect(() => {
@@ -67,6 +69,7 @@ export function useBuilderPdf({ resumeId, prepareResume, isCurrent }: Options) {
         'bibtex', 'halt_on_error', 'draft_mode',
       ].map(key => saved.resume.metadata?.[key] ?? null)])
       if (cachedRef.current && cachedRef.current.settingsKey === settingsKey && cachedRef.current.version === saved.resume.structured_version && cachedRef.current.latex === saved.resume.latex_content) {
+        setExtractedText(cachedRef.current.extractedText)
         if (download) downloadBlob(cachedRef.current.blob, `${saved.resume.title || 'resume'}.pdf`)
         return
       }
@@ -99,10 +102,12 @@ export function useBuilderPdf({ resumeId, prepareResume, isCurrent }: Options) {
           }
           const blob = await apiClient.downloadPdf(submission.job_id, controller.signal)
           assertCurrent()
+          const nextExtractedText = typeof result.extracted_text === 'string' ? result.extracted_text : null
           if (urlRef.current) URL.revokeObjectURL(urlRef.current)
           urlRef.current = URL.createObjectURL(blob)
           setPdfUrl(urlRef.current)
-          cachedRef.current = { version: saved.resume.structured_version, latex: saved.resume.latex_content, settingsKey, blob }
+          setExtractedText(nextExtractedText)
+          cachedRef.current = { version: saved.resume.structured_version, latex: saved.resume.latex_content, settingsKey, blob, extractedText: nextExtractedText }
           if (download) downloadBlob(blob, `${saved.resume.title || 'resume'}.pdf`)
           return
         }
@@ -126,5 +131,5 @@ export function useBuilderPdf({ resumeId, prepareResume, isCurrent }: Options) {
     }
   }
 
-  return { previewPdf: () => generate(false), downloadPdf: () => generate(true), pdfUrl, isGenerating, error, clearPreview }
+  return { previewPdf: () => generate(false), downloadPdf: () => generate(true), pdfUrl, extractedText, isGenerating, error, clearPreview }
 }

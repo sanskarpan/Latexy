@@ -51,7 +51,16 @@ export default async function PortfolioPage({ params }: PageProps) {
   const headerClass =
     theme === 'dark'
       ? 'border-gray-800 bg-gray-950/90 backdrop-blur'
-      : 'border-gray-200 bg-white/90 backdrop-blur'
+      : theme === 'professional'
+        ? 'border-slate-200 bg-slate-50/90 backdrop-blur'
+        : 'border-gray-200 bg-white/90 backdrop-blur'
+
+  const mutedClass =
+    theme === 'dark'
+      ? 'text-gray-300'
+      : theme === 'professional'
+        ? 'text-slate-600'
+        : 'text-gray-600'
 
   return (
     <div className={`ph-no-capture min-h-screen ${themeClass}`} data-ph-no-capture>
@@ -60,7 +69,7 @@ export default async function PortfolioPage({ params }: PageProps) {
       <header className={`sticky top-0 z-50 border-b ${headerClass}`}>
         <div className="mx-auto max-w-5xl px-6 h-14 flex items-center justify-between">
           <span className="font-bold text-lg">{name || username}</span>
-          <nav className="flex gap-6 text-sm">
+          <nav aria-label="Portfolio sections" className="flex gap-6 text-sm">
             <a href="#resumes" className={`${accentClass} hover:underline`}>Resumes</a>
             <a href="#contact" className={`${accentClass} hover:underline`}>Contact</a>
           </nav>
@@ -68,70 +77,81 @@ export default async function PortfolioPage({ params }: PageProps) {
       </header>
 
       {/* Hero */}
-      <section className="mx-auto max-w-5xl px-6 py-16">
-        <h1 className="text-4xl font-extrabold tracking-tight sm:text-5xl">
+      <section className="mx-auto max-w-5xl px-6 py-16" aria-labelledby="portfolio-name-heading">
+        <h1 id="portfolio-name-heading" className="text-4xl font-extrabold tracking-tight sm:text-5xl">
           {name || username}
         </h1>
         {tagline && (
-          <p className="mt-4 text-xl text-gray-500 max-w-xl">{tagline}</p>
+          <p className={`mt-4 text-xl max-w-xl ${mutedClass}`}>{tagline}</p>
         )}
       </section>
 
       {/* Resumes */}
-      <section className="mx-auto max-w-5xl px-6 pb-12" id="resumes">
-        <h2 className="text-2xl font-bold mb-6 pb-2 border-b border-current/20">
+      <section className="mx-auto max-w-5xl px-6 pb-12" id="resumes" aria-labelledby="resumes-heading">
+        <h2 id="resumes-heading" className="text-2xl font-bold mb-6 pb-2 border-b border-current/20">
           Resumes
         </h2>
         {resumes.length === 0 ? (
-          <p className="text-gray-500">No public resumes yet.</p>
+          <p className={mutedClass}>No public resumes yet.</p>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {resumes.map((r) => (
-              <div
-                key={r.id}
-                className={`rounded-xl border p-5 transition hover:border-blue-500 ${cardClass}`}
-              >
-                <p className="font-semibold">{r.title}</p>
-                <p className="text-sm text-gray-500 mt-1">
-                  Updated{' '}
-                  {new Date(r.updated_at).toLocaleDateString('en-US', {
-                    month: 'short',
-                    year: 'numeric',
-                  })}
-                </p>
-                <details className="mt-4 text-sm">
-                  <summary className={`cursor-pointer font-medium ${accentClass}`}>
-                    Read accessible resume text
-                  </summary>
-                  <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words font-sans text-sm leading-6">
-                    {r.accessible_text || 'No readable text is available for this resume.'}
-                  </pre>
-                </details>
-              </div>
+              <li key={r.id}>
+                <article
+                  aria-labelledby={`resume-${r.id}-title`}
+                  className={`h-full rounded-xl border p-5 transition hover:border-blue-500 ${cardClass}`}
+                >
+                  <h3 id={`resume-${r.id}-title`} className="font-semibold">
+                    {r.title}
+                  </h3>
+                  <p className={`text-sm mt-1 ${mutedClass}`}>
+                    Updated{' '}
+                    {new Date(r.updated_at).toLocaleDateString('en-US', {
+                      month: 'short',
+                      year: 'numeric',
+                    })}
+                  </p>
+                  <details className="mt-4 text-sm">
+                    <summary className={`cursor-pointer font-medium ${accentClass}`}>
+                      Read accessible resume text
+                    </summary>
+                    <pre
+                      tabIndex={0}
+                      role="region"
+                      aria-label={`${r.title} accessible resume text`}
+                      className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius-md)] font-sans text-sm leading-6"
+                    >
+                      {r.accessible_text || 'No readable text is available for this resume.'}
+                    </pre>
+                  </details>
+                </article>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
       </section>
 
       {/* Contact */}
-      <section className="mx-auto max-w-5xl px-6 pb-16" id="contact">
-        <h2 className="text-2xl font-bold mb-6 pb-2 border-b border-current/20">
+      <section className="mx-auto max-w-5xl px-6 pb-16" id="contact" aria-labelledby="contact-heading">
+        <h2 id="contact-heading" className="text-2xl font-bold mb-6 pb-2 border-b border-current/20">
           Contact
         </h2>
-        <ContactForm username={username} />
+        <ContactForm username={username} theme={theme} />
       </section>
 
       {/* Footer */}
-      <footer className="text-center py-8 text-sm text-gray-500">
-        Powered by{' '}
-        <a
-          href="https://latexy.xyz"
-          target="_blank"
-          rel="noopener noreferrer"
-          className={accentClass}
-        >
-          Latexy
-        </a>
+      <footer className={`text-center py-8 text-sm ${mutedClass}`}>
+        <p className="inline">
+          Powered by{' '}
+          <a
+            href="https://latexy.xyz"
+            target="_blank"
+            rel="noopener noreferrer"
+            className={accentClass}
+          >
+            Latexy
+          </a>
+        </p>
       </footer>
     </div>
   )
