@@ -19,6 +19,7 @@ def test_sanitizer_drops_identifiers_and_document_content():
             "prompt": "rewrite",
             "job_description": "job text",
             "access_token": "token",
+            "tokens_used": 1234,
             "feature_key": "f01",
             "plan_key": "pro",
             "duration_ms": 123,
