@@ -9,10 +9,11 @@ compliance claim. Every successful compile path stores a bounded report in
 - **Structural inspection:** `pdfminer.six` (pinned in
   `backend/requirements.txt`) parses the latest PDF revision, including xref
   streams, compressed object streams and incremental updates, in a short-lived
-  child process (`multiprocessing` spawn) with a hard wall-clock deadline,
-  bounded input/output pipe messages and, on POSIX, CPU/address-space
-  `setrlimit` caps. The child is killed and reaped (including its process
-  group) on timeout, crash or output overflow, and returns `unknown` for
+  child process (`python -I` standalone subprocess, no shell) with a hard
+  wall-clock deadline, bounded stdin/stdout pipe messages, a minimal sanitized
+  environment and, on POSIX, CPU/address-space `setrlimit` caps. The child is
+  killed and reaped (including its process group) on timeout, crash or output
+  overflow, and returns `unknown` for
   unparseable, damaged, encrypted or resource-limited PDFs. Damaged-xref
   fallback scanning is bounded inside the same child, rejects compressed object
   streams without a trustworthy xref, and uses the latest trailer so an

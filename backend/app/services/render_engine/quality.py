@@ -8,19 +8,21 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import multiprocessing
 import os
 import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
+import threading
 import time
 import unicodedata
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+from celery.exceptions import SoftTimeLimitExceeded
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
 from ...utils.bounded_io import MAX_COMPILED_PDF_BYTES
@@ -334,6 +336,9 @@ _PDF_PARSE_SECONDS = 3.0
 _PDF_STRUCTURE_STARTUP_GRACE_SECONDS = 0.5
 _PDF_STRUCTURE_OUTPUT_LIMIT_BYTES = 16 * 1024
 _PDF_STRUCTURE_MEMORY_LIMIT_BYTES = 512 * 1024 * 1024
+_PDF_STRUCTURE_TIMEOUT_ENV = "LATEXY_PDF_STRUCTURE_TIMEOUT"
+_PDF_STRUCTURE_MEMORY_ENV = "LATEXY_PDF_STRUCTURE_MEMORY_BYTES"
+_PDF_STRUCTURE_MAX_INPUT_ENV = "LATEXY_PDF_STRUCTURE_MAX_INPUT_BYTES"
 _VERAPDF_TIMEOUT_SECONDS = 20.0
 _VERAPDF_VERSION_BUDGET_SECONDS = 3.0
 _VERAPDF_VERSION_PATTERN = re.compile(
@@ -344,159 +349,207 @@ _VERAPDF_BARE_VERSION_PATTERN = re.compile(
 )
 
 
-def _kill_pdf_structure_worker(process: multiprocessing.process.BaseProcess) -> None:
-    """Kill and unblock a spawned structure parser, including POSIX helpers."""
+def _pdf_structure_environment(timeout: float) -> dict[str, str]:
+    """Build a minimal child environment without worker secrets or loader hooks."""
+
+    environment: dict[str, str] = {}
+    for key in ("PATH", "SYSTEMROOT", "SystemRoot", "WINDIR", "windir"):
+        value = os.environ.get(key)
+        if isinstance(value, str) and value:
+            environment[key] = value
+    if os.name == "posix":
+        for key in ("LANG", "LC_ALL", "LC_CTYPE"):
+            value = os.environ.get(key)
+            if isinstance(value, str) and value:
+                environment[key] = value
+        environment.setdefault("PATH", "/usr/bin:/bin")
+    environment[_PDF_STRUCTURE_TIMEOUT_ENV] = f"{timeout:.6f}"
+    environment[_PDF_STRUCTURE_MEMORY_ENV] = str(_PDF_STRUCTURE_MEMORY_LIMIT_BYTES)
+    environment[_PDF_STRUCTURE_MAX_INPUT_ENV] = str(MAX_COMPILED_PDF_BYTES)
+    return environment
+
+
+def _kill_pdf_structure_worker(process: subprocess.Popen[Any]) -> None:
+    """Kill the parser and its POSIX process group; fall back to kill()."""
 
     pid = getattr(process, "pid", None)
-    alive = False
-    try:
-        alive = process.is_alive()
-    except (AssertionError, AttributeError, ValueError):
-        return
-    if os.name == "posix" and isinstance(pid, int) and alive:
+    if os.name == "posix" and isinstance(pid, int):
         try:
             os.killpg(pid, signal.SIGKILL)
         except (OSError, ProcessLookupError, PermissionError):
             pass
     try:
-        if alive:
+        if process.poll() is None:
             process.kill()
     except (OSError, ProcessLookupError, AttributeError, ValueError):
         pass
 
 
-def _spawn_pdf_structure_worker(
-    pdf: bytes, timeout: float
-) -> tuple[multiprocessing.process.BaseProcess, Any, Any] | None:
-    """Start one bounded spawn-context child and return its parent pipes."""
+def _reap_pdf_structure_worker(process: subprocess.Popen[Any]) -> None:
+    """Reap a parser child with bounded waits so no zombie survives."""
 
-    context = multiprocessing.get_context("spawn")
-    child_input, parent_input = context.Pipe(duplex=False)
-    parent_output, child_output = context.Pipe(duplex=False)
-    process = context.Process(
-        target=pdf_structure_worker.run_structure_child,
-        args=(
-            child_input,
-            child_output,
-            timeout,
-            _PDF_STRUCTURE_MEMORY_LIMIT_BYTES,
-            MAX_COMPILED_PDF_BYTES,
-        ),
-        name="latexy-pdf-structure",
-        daemon=True,
-    )
     try:
-        process.start()
-    except (OSError, RuntimeError, ValueError):
-        for connection in (parent_input, child_input, child_output, parent_output):
+        process.wait(timeout=2.0)
+        return
+    except subprocess.TimeoutExpired:
+        _kill_pdf_structure_worker(process)
+    except (OSError, ValueError, AttributeError, AssertionError):
+        return
+    try:
+        process.wait(timeout=1.0)
+    except (subprocess.TimeoutExpired, OSError, ValueError, AttributeError):
+        pass
+
+
+def _spawn_pdf_structure_worker(timeout: float) -> subprocess.Popen[Any] | None:
+    """Start the standalone parser script directly with no shell or temp file."""
+
+    script = getattr(pdf_structure_worker, "__file__", None)
+    if not isinstance(script, str) or not script:
+        return None
+    options: dict[str, Any] = {
+        "stdin": subprocess.PIPE,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "shell": False,
+        "env": _pdf_structure_environment(timeout),
+        "close_fds": True,
+    }
+    if os.name == "posix":
+        options["start_new_session"] = True
+    else:
+        options["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    try:
+        return subprocess.Popen([sys.executable, "-I", script], **options)
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:
+        return None
+
+
+def _drain_pdf_structure_stderr(stream: Any) -> None:
+    try:
+        while True:
+            chunk = stream.read(65536)
+            if not isinstance(chunk, (bytes, bytearray)) or not chunk:
+                break
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
+def _close_pdf_structure_streams(process: subprocess.Popen[Any]) -> None:
+    for attribute in ("stdin", "stdout", "stderr"):
+        stream = getattr(process, attribute, None)
+        if stream is not None:
             try:
-                connection.close()
+                stream.close()
             except (OSError, ValueError):
                 pass
-        try:
-            process.close()
-        except (OSError, ValueError, AttributeError):
-            pass
-        return None
-    for connection in (child_input, child_output):
-        try:
-            connection.close()
-        except (OSError, ValueError):
-            pass
-    return process, parent_input, parent_output
 
 
 def _run_pdf_structure_worker(pdf: bytes, timeout: float) -> bytes | None:
-    """Run pdfminer in a short-lived spawned child with a hard wall deadline.
+    """Run pdfminer in a short-lived isolated subprocess with a hard deadline.
 
-    The child uses multiprocessing spawn with explicit bounded pipe messages; no
-    shell is involved. Input flows through one pipe, output is capped, and the
-    child process group is killed and reaped on timeout, output overflow, crash
-    or watchdog failure. POSIX children apply CPU and address-space limits
-    before parsing untrusted bytes.
+    The child is ``python -I`` executing the standalone worker module directly;
+    no shell, process-context spawn or inherited worker environment is used.
+    The PDF travels over stdin, stdout JSON is capped, stderr is drained without
+    retention, and the child process group is killed and reaped on timeout,
+    output overflow, crash or watchdog failure.
     """
 
     if not isinstance(pdf, (bytes, bytearray)) or len(pdf) > MAX_COMPILED_PDF_BYTES:
         return None
     deadline = time.monotonic() + timeout + _PDF_STRUCTURE_STARTUP_GRACE_SECONDS
+    try:
+        process = _spawn_pdf_structure_worker(timeout)
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:
+        return None
+    if process is None:
+        return None
     remaining = deadline - time.monotonic()
     if remaining <= 0:
+        _kill_pdf_structure_worker(process)
+        _reap_pdf_structure_worker(process)
+        _close_pdf_structure_streams(process)
         return None
-    spawned = _spawn_pdf_structure_worker(bytes(pdf), timeout)
-    if spawned is None:
-        return None
-    process, input_conn, output_conn = spawned
-    poll_interval = min(0.25, max(0.01, remaining / 2))
-    watchdog = ProcessWatchdog(
-        process,
-        timeout=remaining,
-        is_cancelled=lambda: False,
-        poll_interval=poll_interval,
-        terminate=_kill_pdf_structure_worker,
-    )
+    watchdog: ProcessWatchdog | None = None
     monitoring = False
     clean_exit = False
+    stderr_thread: threading.Thread | None = None
     try:
+        poll_interval = min(0.25, max(0.01, remaining / 2))
+        watchdog = ProcessWatchdog(
+            process,
+            timeout=remaining,
+            is_cancelled=lambda: False,
+            poll_interval=poll_interval,
+            terminate=_kill_pdf_structure_worker,
+        )
         watchdog.start()
         monitoring = True
-        try:
-            input_conn.send_bytes(bytes(pdf))
-        except (OSError, ValueError, EOFError, BrokenPipeError):
-            pass
-        finally:
+        stdin = getattr(process, "stdin", None)
+        stdout = getattr(process, "stdout", None)
+        stderr = getattr(process, "stderr", None)
+        if stderr is not None:
+            stderr_thread = threading.Thread(
+                target=_drain_pdf_structure_stderr,
+                args=(stderr,),
+                name="latexy-pdf-structure-stderr",
+                daemon=True,
+            )
+            stderr_thread.start()
+        if stdin is not None:
             try:
-                input_conn.close()
-            except (OSError, ValueError):
+                stdin.write(bytes(pdf))
+                stdin.flush()
+            except (OSError, ValueError, BrokenPipeError):
                 pass
+            finally:
+                try:
+                    stdin.close()
+                except (OSError, ValueError):
+                    pass
         raw: bytes | None = None
-        if watchdog.reason is None:
+        if watchdog.reason is None and stdout is not None:
             try:
-                raw = output_conn.recv_bytes(_PDF_STRUCTURE_OUTPUT_LIMIT_BYTES)
-            except (EOFError, OSError, ValueError):
+                raw = stdout.read(_PDF_STRUCTURE_OUTPUT_LIMIT_BYTES + 1)
+            except (OSError, ValueError, AttributeError):
                 raw = None
-        try:
-            process.join()
-        except (AssertionError, ValueError):
-            pass
         if watchdog.reason is not None:
             return None
-        if process.exitcode != 0:
+        if not raw or len(raw) > _PDF_STRUCTURE_OUTPUT_LIMIT_BYTES:
             return None
-        if raw is not None and len(raw) > _PDF_STRUCTURE_OUTPUT_LIMIT_BYTES:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        try:
+            exitcode = process.wait(timeout=remaining)
+        except (subprocess.TimeoutExpired, OSError, ValueError, AttributeError):
+            return None
+        if watchdog.reason is not None or exitcode != 0:
             return None
         clean_exit = True
         return raw
-    except (OSError, ValueError, RuntimeError):
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:
         return None
     finally:
-        if monitoring:
+        if watchdog is not None and monitoring:
             watchdog.stop()
         try:
-            if process.is_alive():
-                _kill_pdf_structure_worker(process)
-                process.join(timeout=2)
-                if process.is_alive():
-                    try:
-                        process.kill()
-                    except (OSError, ProcessLookupError, ValueError):
-                        pass
-                    process.join(timeout=2)
-            else:
-                process.join(timeout=0.2)
-        except (AssertionError, OSError, ValueError):
-            pass
-        else:
-            if not clean_exit:
-                _kill_pdf_structure_worker(process)
-        for connection in (input_conn, output_conn):
-            try:
-                connection.close()
-            except (OSError, ValueError):
-                pass
-        try:
-            process.close()
-        except (OSError, ValueError, AttributeError):
-            pass
+            alive = process.poll() is None
+        except (AttributeError, OSError, ValueError):
+            alive = True
+        if alive or not clean_exit:
+            # Also clean up descendants even if the group leader exited first.
+            _kill_pdf_structure_worker(process)
+        _reap_pdf_structure_worker(process)
+        if stderr_thread is not None:
+            stderr_thread.join(timeout=0.5)
+        _close_pdf_structure_streams(process)
 
 
 def inspect_pdf_structure(pdf: bytes, *, timeout: float | None = None) -> dict:
@@ -523,32 +576,35 @@ def inspect_pdf_structure(pdf: bytes, *, timeout: float | None = None) -> dict:
         return result
     if not math.isfinite(seconds) or seconds <= 0:
         return result
-    raw = _run_pdf_structure_worker(bytes(pdf), min(seconds, 10.0))
-    if not raw:
-        return result
     try:
+        raw = _run_pdf_structure_worker(bytes(pdf), min(seconds, 10.0))
+        if not raw:
+            return result
         payload = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+        if not isinstance(payload, dict) or payload.get("parsed") is not True:
+            return result
+        tagged = payload.get("tagged")
+        structure_tree = payload.get("structure_tree")
+        language = payload.get("language")
+        if tagged not in ("yes", "no", "unknown") or structure_tree not in (
+            "present",
+            "missing",
+            "unknown",
+        ):
+            return result
+        if language is not None and not isinstance(language, str):
+            language = None
+        return {
+            "parsed": True,
+            "tagged": tagged,
+            "structure_tree": structure_tree,
+            "language": normalize_language_tag(language),
+        }
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:
+        # Any parser/spawn/watchdog failure degrades conservatively to unknown.
         return result
-    if not isinstance(payload, dict) or payload.get("parsed") is not True:
-        return result
-    tagged = payload.get("tagged")
-    structure_tree = payload.get("structure_tree")
-    language = payload.get("language")
-    if tagged not in ("yes", "no", "unknown") or structure_tree not in (
-        "present",
-        "missing",
-        "unknown",
-    ):
-        return result
-    if language is not None and not isinstance(language, str):
-        language = None
-    return {
-        "parsed": True,
-        "tagged": tagged,
-        "structure_tree": structure_tree,
-        "language": normalize_language_tag(language),
-    }
 
 
 def _normalize_compiler(value: Any) -> str:
@@ -672,6 +728,8 @@ def _verapdf_version(executable: str, deadline: float) -> str | None:
         returncode, output = _run_bounded_command(
             [executable, "--version"], probe_deadline, 64 * 1024
         )
+    except SoftTimeLimitExceeded:
+        raise
     except Exception:
         return None
     if returncode != 0:
@@ -767,7 +825,17 @@ def inspect_pdf_accessibility(
             failure_reason="pdf_unreadable",
         )
         return PDFAccessibilityReport.model_validate(report).model_dump()
-    structure = inspect_pdf_structure(pdf)
+    try:
+        structure = inspect_pdf_structure(pdf)
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:
+        structure = {
+            "parsed": False,
+            "tagged": "unknown",
+            "structure_tree": "unknown",
+            "language": None,
+        }
     if not structure["parsed"]:
         report.update(
             tagged="unknown",
@@ -827,12 +895,27 @@ def review_pdf(
     }
 
     def unavailable_report() -> dict:
-        accessibility = inspect_pdf_accessibility(
-            pdf,
-            **accessibility_identity,
-            check_validator=False,
-            unavailable_reason="inspection_unavailable",
-        )
+        try:
+            accessibility = inspect_pdf_accessibility(
+                pdf,
+                **accessibility_identity,
+                check_validator=False,
+                unavailable_reason="inspection_unavailable",
+            )
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception:
+            try:
+                accessibility = PDFAccessibilityReport(
+                    compiler=_normalize_compiler(compiler),
+                    compiler_version=_bounded_identity_text(compiler_version, 200),
+                    engine_fingerprint=_bounded_identity_text(engine_fingerprint, 500),
+                    failure_reason="inspection_unavailable",
+                ).model_dump()
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception:
+                accessibility = PDFAccessibilityReport().model_dump()
         return PDFQualityReport(
             status="unavailable",
             **identity,
@@ -896,5 +979,8 @@ def review_pdf(
                 accessibility=accessibility,
                 **report,
             ).model_dump()
-    except (OSError, ValueError, ET.ParseError, TimeoutError, RuntimeError, subprocess.TimeoutExpired):
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:
+        # Diagnostics must never turn a successful compile into a failed one.
         return unavailable_report()

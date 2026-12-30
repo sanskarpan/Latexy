@@ -10,12 +10,19 @@ unknown rather than inferred as untagged.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
+import sys
 import time
 import zlib
 from typing import Any
 
+_ENV_TIMEOUT = "LATEXY_PDF_STRUCTURE_TIMEOUT"
+_ENV_MEMORY_BYTES = "LATEXY_PDF_STRUCTURE_MEMORY_BYTES"
+_ENV_MAX_INPUT_BYTES = "LATEXY_PDF_STRUCTURE_MAX_INPUT_BYTES"
+_DEFAULT_TIMEOUT_SECONDS = 3.0
+_DEFAULT_MEMORY_BYTES = 512 * 1024 * 1024
 _MAX_INPUT_BYTES = 20 * 1024 * 1024
 _MAX_DECOMPRESSED_STREAM_BYTES = 4 * 1024 * 1024
 _MAX_TOTAL_DECOMPRESSED_BYTES = 16 * 1024 * 1024
@@ -740,22 +747,63 @@ def _apply_resource_limits(timeout: float, memory_bytes: int) -> None:
         pass
 
 
-def run_structure_child(
-    input_conn: Any,
-    output_conn: Any,
-    timeout: float,
-    memory_bytes: int,
-    max_input: int,
-) -> None:
-    """Spawn target: apply limits, read one bounded PDF message, emit JSON."""
+def _env_float(name: str, default: float, *, maximum: float) -> float:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(value) or value <= 0:
+        return default
+    return min(value, maximum)
+
+
+def _env_int(name: str, default: int, *, maximum: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    if value <= 0:
+        return default
+    return min(value, maximum)
+
+
+def _read_bounded_stdin(max_input: int) -> bytes | None:
+    """Read at most ``max_input`` bytes from stdin without buffering excess."""
+
+    stream = sys.stdin.buffer
+    chunks: list[bytes] = []
+    total = 0
+    while total <= max_input:
+        chunk = stream.read(min(65536, max_input + 1 - total))
+        if not chunk:
+            return b"".join(chunks)
+        chunks.append(chunk)
+        total += len(chunk)
+    return None
+
+
+def main() -> int:
+    """Standalone entry point: read one bounded PDF on stdin, emit JSON."""
 
     if os.name == "posix":
-        # Put the child in its own process group so the parent can kill any
-        # descendants with killpg even if the child is still initializing.
+        # The parent normally creates a new session/process group for us.
+        # Fall back to creating one when invoked directly by an operator/test.
         try:
-            os.setsid()
-        except OSError:  # pragma: no cover - race with immediate parent kill
+            if os.getpgrp() != os.getpid():
+                os.setsid()
+        except (AttributeError, OSError):  # pragma: no cover
             pass
+    timeout = _env_float(_ENV_TIMEOUT, _DEFAULT_TIMEOUT_SECONDS, maximum=10.0)
+    memory_bytes = _env_int(
+        _ENV_MEMORY_BYTES, _DEFAULT_MEMORY_BYTES, maximum=4 * 1024 * 1024 * 1024
+    )
+    max_input = _env_int(_ENV_MAX_INPUT_BYTES, _MAX_INPUT_BYTES, maximum=_MAX_INPUT_BYTES)
     _apply_resource_limits(timeout, memory_bytes)
     result: dict[str, Any] = {
         "parsed": False,
@@ -764,10 +812,7 @@ def run_structure_child(
         "language": None,
     }
     try:
-        try:
-            pdf = input_conn.recv_bytes(max_input + 1)
-        except (EOFError, OSError, ValueError):
-            pdf = b""
+        pdf = _read_bounded_stdin(max_input)
         if isinstance(pdf, (bytes, bytearray)) and len(pdf) <= max_input:
             result = analyze_pdf_structure(bytes(pdf), timeout)
     except Exception:
@@ -777,18 +822,14 @@ def run_structure_child(
             "structure_tree": "unknown",
             "language": None,
         }
-    finally:
-        try:
-            input_conn.close()
-        except (OSError, ValueError):
-            pass
     try:
         payload = json.dumps(result, ensure_ascii=True, separators=(",", ":")).encode("ascii")
-        output_conn.send_bytes(payload)
+        sys.stdout.buffer.write(payload)
+        sys.stdout.buffer.flush()
     except (OSError, ValueError):
         pass
-    finally:
-        try:
-            output_conn.close()
-        except (OSError, ValueError):
-            pass
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover - exercised via child process
+    raise SystemExit(main())

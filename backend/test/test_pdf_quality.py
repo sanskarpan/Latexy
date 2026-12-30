@@ -83,6 +83,7 @@ def test_observed_overlapping_lines_remain_a_partial_spacing_diagnostic():
 def test_missing_inspector_or_source_mismatch_is_explicit_and_spawns_nothing(monkeypatch):
     process = Mock()
     monkeypatch.setattr(quality.subprocess, "Popen", process)
+    monkeypatch.setattr(quality, "_spawn_pdf_structure_worker", lambda _timeout: None)
     monkeypatch.setattr(quality.shutil, "which", lambda _: None)
     report = quality.review_pdf(b"%PDF-test", {"source_sha256": sha256(b"source").hexdigest()}, "source")
     assert report["status"] == "unavailable" and report["warnings"]
@@ -115,6 +116,7 @@ def test_actual_inspection_children_are_killed_reaped_and_closed(monkeypatch, be
 
     monkeypatch.setattr(quality.shutil, "which", lambda tool: tool)
     monkeypatch.setattr(quality.subprocess, "Popen", child)
+    monkeypatch.setattr(quality, "_PDF_PARSE_SECONDS", 0.15)
     if behavior == "watchdog_start_failure":
         def fail(_self):
             raise RuntimeError("monitor unavailable")
@@ -122,7 +124,10 @@ def test_actual_inspection_children_are_killed_reaped_and_closed(monkeypatch, be
     started = time.monotonic()
     report = quality.review_pdf(b"%PDF-test", {"source_sha256": sha256(b"source").hexdigest()}, "source", timeout=.2)
     assert report["status"] == "unavailable"
-    assert len(children) == 1 and children[0].poll() is not None and children[0].stdout.closed
+    # One timed-out Poppler check plus one bounded structure parser child.
+    assert len(children) == 2
+    assert all(child.poll() is not None for child in children)
+    assert all(child.stdout.closed for child in children)
     assert time.monotonic() - started < 6  # actual thirty-second child cannot survive the bounded inspection
 
 
@@ -446,11 +451,10 @@ def _record_spawned_structure_workers(monkeypatch):
     real_spawn = quality._spawn_pdf_structure_worker
     records = []
 
-    def recording_spawn(pdf, timeout):
-        spawned = real_spawn(pdf, timeout)
+    def recording_spawn(timeout):
+        spawned = real_spawn(timeout)
         if spawned is not None:
-            _process, input_conn, output_conn = spawned
-            records.append((input_conn, output_conn))
+            records.append(spawned)
         return spawned
 
     monkeypatch.setattr(quality, "_spawn_pdf_structure_worker", recording_spawn)
@@ -492,10 +496,114 @@ def _fallback_objstm_attack_pdf() -> bytes:
 
 def _assert_single_worker_reaped(records):
     assert len(records) == 1
-    input_conn, output_conn = records[0]
-    assert input_conn.closed
-    assert output_conn.closed
+    process = records[0]
+    assert process.poll() is not None
+    assert process.stdin is not None and process.stdin.closed
+    assert process.stdout is not None and process.stdout.closed
+    assert process.stderr is not None and process.stderr.closed
     assert multiprocessing.active_children() == []
+    if os.name == "posix":
+        with pytest.raises(ProcessLookupError):
+            os.kill(process.pid, 0)
+
+
+@pytest.mark.parametrize("pathological", [False, True])
+def test_inspect_pdf_structure_works_from_daemonic_worker(monkeypatch, pathological):
+    monkeypatch.setattr(quality.shutil, "which", lambda _: None)
+    if pathological:
+        monkeypatch.setattr(quality, "_PDF_PARSE_SECONDS", 0.15)
+    records = _record_spawned_structure_workers(monkeypatch)
+    multiprocessing_current = multiprocessing.current_process()
+    multiprocessing_daemon = multiprocessing_current.daemon
+    billiard_current = None
+    billiard_daemon = None
+    multiprocessing_current.daemon = True
+    try:
+        billiard = pytest.importorskip("billiard")
+        billiard_current = billiard.current_process()
+        billiard_daemon = billiard_current.daemon
+        billiard_current.daemon = True
+        started = time.monotonic()
+        if pathological:
+            report = quality.inspect_pdf_structure(_fallback_objstm_attack_pdf())
+        else:
+            report = quality.inspect_pdf_structure(TAGGED_PDF)
+        elapsed = time.monotonic() - started
+    finally:
+        multiprocessing_current.daemon = multiprocessing_daemon
+        if billiard_current is not None and billiard_daemon is not None:
+            billiard_current.daemon = billiard_daemon
+    assert elapsed < 4
+    if pathological:
+        assert report == {
+            "parsed": False,
+            "tagged": "unknown",
+            "structure_tree": "unknown",
+            "language": None,
+        }
+    else:
+        assert report == {
+            "parsed": True,
+            "tagged": "yes",
+            "structure_tree": "present",
+            "language": "en-US",
+        }
+    _assert_single_worker_reaped(records)
+
+
+@pytest.mark.parametrize("failure_mode", ["spawn_assertion", "popen_assertion"])
+def test_parser_spawn_failure_degrades_unknown_without_breaking_review(monkeypatch, failure_mode):
+    if failure_mode == "spawn_assertion":
+        def broken_spawn(_timeout):
+            raise AssertionError("daemonic processes are not allowed to have children")
+
+        monkeypatch.setattr(quality, "_spawn_pdf_structure_worker", broken_spawn)
+    else:
+        def broken_popen(_arguments, **_kwargs):
+            raise AssertionError("daemonic processes are not allowed to have children")
+
+        monkeypatch.setattr(quality.subprocess, "Popen", broken_popen)
+    monkeypatch.setattr(quality.shutil, "which", lambda _: None)
+    structure = quality.inspect_pdf_structure(TAGGED_PDF)
+    assert structure == {
+        "parsed": False,
+        "tagged": "unknown",
+        "structure_tree": "unknown",
+        "language": None,
+    }
+
+
+def test_review_pdf_stays_safe_when_structure_parser_spawn_fails(monkeypatch):
+    def broken_spawn(_timeout):
+        raise AssertionError("daemonic processes are not allowed to have children")
+
+    monkeypatch.setattr(quality, "_spawn_pdf_structure_worker", broken_spawn)
+    monkeypatch.setattr(
+        quality.shutil,
+        "which",
+        lambda tool: "/usr/bin/" + tool if tool in ("pdftotext", "pdffonts", "pdfinfo") else None,
+    )
+
+    def fake_run(arguments, deadline, limit):
+        executable = str(arguments[0]).rsplit("/", 1)[-1]
+        if executable == "pdftotext":
+            return 0, xml()
+        if executable == "pdffonts":
+            return 0, b"font Type1 yes yes yes 0 0\n"
+        if executable == "pdfinfo":
+            return 0, b"Title: fixture\n"
+        raise AssertionError(arguments)
+
+    monkeypatch.setattr(quality, "_run_bounded_command", fake_run)
+    report = quality.review_pdf(
+        TAGGED_PDF,
+        {"source_sha256": sha256(b"source").hexdigest()},
+        "source",
+    )
+    assert report["status"] == "checked"
+    assert report["accessibility"]["tagged"] == "unknown"
+    assert report["accessibility"]["structure_tree"] == "unknown"
+    assert report["accessibility"]["failure_reason"] == "structure_unparseable"
 
 
 def test_escape_heavy_catalog_string_is_bounded_unknown_and_reaped(monkeypatch):
