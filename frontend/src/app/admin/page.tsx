@@ -106,7 +106,20 @@ function asSavedViewScope(tab: TabId): AdminSavedViewScope | null {
   return SAVED_VIEW_SCOPES.has(tab as AdminSavedViewScope) ? (tab as AdminSavedViewScope) : null
 }
 
-const OPERATIONAL_FLAGS = new Set(['trial_limits', 'deep_analysis_trial', 'compile_timeouts', 'task_priority', 'billing', 'upgrade_ctas'])
+// Admin Feature Flags tab shows runtime flags: the six operational controls
+// plus the three admin-only application-outcome gates (default off). Public
+// /config/feature-flags and experiment/exposure keys remain the six only.
+const RUNTIME_FLAG_KEYS = new Set([
+  'trial_limits',
+  'deep_analysis_trial',
+  'compile_timeouts',
+  'task_priority',
+  'billing',
+  'upgrade_ctas',
+  'tracker_candidate_outcomes',
+  'tracker_candidate_signal',
+  'tracker_employer_outcomes',
+])
 
 const ADMIN_TABS: Array<{ id: TabId; label: string }> = [
   { id: 'analytics', label: 'Analytics' },
@@ -202,7 +215,7 @@ function FeatureFlagsTab() {
   useEffect(() => {
     apiClient
       .getAdminFeatureFlags()
-      .then((data) => setFlags(data.filter((flag) => OPERATIONAL_FLAGS.has(flag.key))))
+      .then((data) => setFlags(data.filter((flag) => RUNTIME_FLAG_KEYS.has(flag.key))))
       .catch((err: unknown) => {
         const msg = err instanceof Error ? err.message : String(err)
         setError(msg || 'Failed to load feature flags')

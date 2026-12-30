@@ -444,6 +444,15 @@ class Settings(BaseSettings):
         default="",
         description="HMAC key for signed, time-limited GDPR export bundles (falls back to auth secret derivation)",
     )
+    APPLICATION_OUTCOME_MATCH_KEY: str = Field(
+        default="",
+        repr=False,
+        description=(
+            "Dedicated HMAC-SHA256 key for hashing applicant emails used only to correlate "
+            "employer outcome events. Leave blank to derive a domain-separated key from "
+            "BETTER_AUTH_SECRET (then JWT_SECRET_KEY). Raw email is never stored or logged."
+        ),
+    )
     GDPR_EXPORT_TTL_MINUTES: int = Field(
         default=30,
         ge=5,

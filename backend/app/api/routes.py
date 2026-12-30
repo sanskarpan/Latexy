@@ -407,11 +407,17 @@ router.include_router(account_gdpr_router)
 from .email_status_routes import router as email_status_router
 from .outreach_routes import router as outreach_router
 from .referral_routes import router as referral_router
+from .application_signal_routes import router as application_signal_router
+from .employer_outcome_routes import router as employer_outcome_router
+from .tracker_outcome_routes import router as tracker_outcome_router
 from .tracker_routes import router as tracker_router
 from .tracker_workflow_routes import router as tracker_workflow_router
 
 router.include_router(tracker_router)
 router.include_router(tracker_workflow_router)
+router.include_router(tracker_outcome_router)
+router.include_router(application_signal_router)
+router.include_router(employer_outcome_router)
 router.include_router(email_status_router)
 router.include_router(outreach_router)
 router.include_router(referral_router)

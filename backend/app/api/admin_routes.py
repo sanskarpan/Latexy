@@ -37,7 +37,7 @@ from ..services.admin_audit_service import AdminActor, record_admin_audit
 from ..services.admin_user_service import mask_email, mask_name
 from ..services.cohort_sync_service import cohort_sync_service
 from ..services.entitlement_service import entitlement_service
-from ..services.feature_flag_service import OPERATIONAL_FLAGS, feature_flag_service
+from ..services.feature_flag_service import RUNTIME_FLAGS, feature_flag_service
 from ..services.posthog_service import posthog_service
 
 router = APIRouter()
@@ -107,7 +107,7 @@ async def get_admin_feature_flags(
     db: AsyncSession = Depends(get_db),
     _: str = Depends(require_admin),
 ):
-    """Return operational flag objects only. Product capabilities use entitlements. Admin only."""
+    """Return runtime flag objects (operational + application-outcome gates). Product capabilities use entitlements. Admin only."""
     flags = await feature_flag_service.get_all_flags(db)
     return [
         FlagDetail(
@@ -118,7 +118,7 @@ async def get_admin_feature_flags(
             updated_at=f.updated_at,
         )
         for f in flags
-        if f.key in OPERATIONAL_FLAGS
+        if f.key in RUNTIME_FLAGS
     ]
 
 
@@ -130,8 +130,8 @@ async def update_feature_flag(
     db: AsyncSession = Depends(get_db),
     actor: AdminActor = Depends(require_admin_actor),
 ):
-    """Toggle an operational flag. Product capabilities use the entitlements API."""
-    if key not in OPERATIONAL_FLAGS:
+    """Toggle a runtime flag (operational or application-outcome). Product capabilities use the entitlements API."""
+    if key not in RUNTIME_FLAGS:
         raise HTTPException(
             status_code=400,
             detail=error_body(

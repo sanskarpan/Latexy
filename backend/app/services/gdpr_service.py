@@ -335,6 +335,20 @@ DELETION_STEPS: tuple[DeletionStep, ...] = (
         "Interview preparation",
     ),
     DeletionStep(
+        "application_outcome_events",
+        "application_outcome_events",
+        "delete",
+        "DELETE FROM application_outcome_events WHERE user_id = CAST(:uid AS uuid)",
+        "Candidate and employer application outcome events",
+    ),
+    DeletionStep(
+        "application_candidate_signals",
+        "application_candidate_signals",
+        "delete",
+        "DELETE FROM application_candidate_signals WHERE user_id = CAST(:uid AS uuid)",
+        "Candidate priority signals and public share tokens",
+    ),
+    DeletionStep(
         "job_applications",
         "job_applications",
         "delete",
@@ -812,6 +826,7 @@ def public_policy() -> Dict[str, Any]:
                 "resume_metadata_and_latex_source",
                 "cover_letters",
                 "job_applications",
+                "application_outcome_signals",
                 "payments_and_subscription_summary",
                 "product_feedback",
                 "usage_summary",
@@ -824,6 +839,7 @@ def public_policy() -> Dict[str, Any]:
                 "BYOK encrypted keys and developer key hashes",
                 "other users' data",
                 "binary PDF import content (metadata and checksum only)",
+                "application outcome public share tokens",
             ],
         },
     }
@@ -1363,6 +1379,32 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         """,
         {"uid": uid, "limit": _MAX_EXPORT_ROWS},
     )
+    application_outcome_events = await _fetch_rows(
+        db,
+        """
+        SELECT id, application_id, source, event, reason_code, note,
+               occurred_at, received_at
+        FROM application_outcome_events
+        WHERE user_id = CAST(:uid AS uuid)
+        ORDER BY occurred_at, id
+        LIMIT :limit
+        """,
+        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+    )
+    application_candidate_signals = await _fetch_rows(
+        db,
+        """
+        SELECT application_id, priority, visible_to_employer,
+               (share_token IS NOT NULL) AS share_link_active,
+               share_token_created_at, created_at, updated_at
+        FROM application_candidate_signals
+        WHERE user_id = CAST(:uid AS uuid)
+        ORDER BY created_at
+        LIMIT :limit
+        """,
+        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+    )
+
     feature_request_votes = await _fetch_rows(
         db,
         """
@@ -1395,6 +1437,8 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         "resume_files": resume_files,
         "cover_letters": cover_letters,
         "job_applications": applications,
+        "application_outcome_events": application_outcome_events,
+        "application_candidate_signals": application_candidate_signals,
         "payments": payments,
         "subscriptions": subscriptions,
         "product_feedback": product_feedback,

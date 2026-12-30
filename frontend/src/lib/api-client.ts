@@ -16003,6 +16003,59 @@ class ApiClient {
     return this.request<JobApplication>(`/tracker/applications/${encodeURIComponent(id)}`)
   }
 
+  async getTrackerOutcomeCapabilities(): Promise<TrackerOutcomeCapabilities> {
+    return this.request<TrackerOutcomeCapabilities>('/tracker/outcomes/capabilities')
+  }
+
+  async getApplicationOutcomes(id: string): Promise<ApplicationOutcomesResponse> {
+    return this.request<ApplicationOutcomesResponse>(
+      `/tracker/applications/${encodeURIComponent(id)}/outcomes`,
+    )
+  }
+
+  async recordCandidateOutcome(
+    id: string,
+    body: CandidateOutcomeRecordRequest,
+  ): Promise<CandidateOutcomeRecordResponse> {
+    return this.request<CandidateOutcomeRecordResponse>(
+      `/tracker/applications/${encodeURIComponent(id)}/outcomes`,
+      { method: 'POST', body: JSON.stringify(body) },
+    )
+  }
+
+  async deleteCandidateOutcome(id: string, eventId: string): Promise<void> {
+    return this.request<void>(
+      `/tracker/applications/${encodeURIComponent(id)}/outcomes/${encodeURIComponent(eventId)}`,
+      { method: 'DELETE' },
+    )
+  }
+
+  async updateCandidateSignal(
+    id: string,
+    body: CandidateSignalUpdateRequest,
+  ): Promise<ApplicationCandidateSignal> {
+    return this.request<ApplicationCandidateSignal>(
+      `/tracker/applications/${encodeURIComponent(id)}/candidate-signal`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    )
+  }
+
+  /**
+   * Public signal page fetch. Intentionally unauthenticated, no-store, and
+   * free of business analytics/capture or credential headers.
+   */
+  async getPublicApplicationSignal(token: string): Promise<PublicApplicationSignalResponse> {
+    const res = await fetch(
+      `${API_BASE}/application-signal/${encodeURIComponent(token)}`,
+      { method: 'GET', cache: 'no-store' },
+    )
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '')
+      throw new Error(`HTTP ${res.status}: ${parseApiErrorMessage(bodyText, res.statusText)}`)
+    }
+    return res.json() as Promise<PublicApplicationSignalResponse>
+  }
+
   async updateApplication(id: string, body: Partial<CreateApplicationRequest>): Promise<JobApplication> {
     return this.request<JobApplication>(`/tracker/applications/${encodeURIComponent(id)}`, {
       method: 'PUT',
@@ -17820,6 +17873,84 @@ export interface NotificationPrefs {
 //  Job Application Tracker types                                     //
 // ------------------------------------------------------------------ //
 
+export type CandidateOutcomeEventType = 'interview' | 'offer' | 'rejected' | 'withdrawn' | 'no_response'
+export type EmployerOutcomeEventType = 'viewed' | 'downloaded' | 'responded' | 'rejected' | 'offer' | 'interview'
+export type OutcomeEventSource = 'candidate' | 'employer'
+export type OutcomeRejectionReason = 'qualifications' | 'experience' | 'timing' | 'role_closed' | 'other'
+
+export interface ApplicationOutcomeEvent {
+  id: string
+  application_id: string
+  source: OutcomeEventSource
+  event: string
+  reason_code: string | null
+  note: string | null
+  occurred_at: string
+  received_at: string
+}
+
+export interface LatestEmployerOutcomeEvent {
+  event: string
+  occurred_at: string
+  reason_code: string | null
+}
+
+export interface ApplicationOutcomeSummary {
+  employer_viewed_at: string | null
+  employer_downloaded_at: string | null
+  first_employer_response_at: string | null
+  days_to_first_employer_response: number | null
+  latest_employer_event: LatestEmployerOutcomeEvent | null
+  candidate_no_response_reported: boolean
+  priority: boolean
+  visible_to_employer: boolean
+}
+
+export interface ApplicationCandidateSignal {
+  application_id?: string
+  priority: boolean
+  visible_to_employer: boolean
+  share_url: string | null
+  share_token_created_at: string | null
+}
+
+export interface ApplicationOutcomesResponse {
+  application_id: string
+  summary: ApplicationOutcomeSummary
+  events: ApplicationOutcomeEvent[]
+  candidate_signal: ApplicationCandidateSignal
+}
+
+export interface TrackerOutcomeCapabilities {
+  candidate_outcomes: boolean
+  candidate_signal: boolean
+  employer_outcomes: boolean
+}
+
+export interface CandidateOutcomeRecordRequest {
+  event: CandidateOutcomeEventType
+  reason_code?: OutcomeRejectionReason | null
+  note?: string | null
+  occurred_at?: string | null
+  update_tracker_status?: boolean
+}
+
+export interface CandidateOutcomeRecordResponse {
+  event: ApplicationOutcomeEvent
+  application: JobApplication
+}
+
+export interface CandidateSignalUpdateRequest {
+  priority?: boolean
+  visible_to_employer?: boolean
+}
+
+export interface PublicApplicationSignalResponse {
+  priority: boolean
+  label: string
+  disclosure: string
+}
+
 export interface JobApplication {
   id: string
   user_id: string
@@ -17835,6 +17966,7 @@ export interface JobApplication {
   applied_at: string
   updated_at: string
   created_at: string
+  outcome_summary?: ApplicationOutcomeSummary
 }
 
 export interface TrackerListResponse {

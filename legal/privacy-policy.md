@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last reviewed: November 21, 2026**
+**Last reviewed: December 30, 2026**
 
 This policy explains what Latexy collects, why it is used, where it may be sent,
 and the choices available to you. It describes the service as it operates today;
@@ -30,6 +30,17 @@ PDFs or exports.
 
 Résumé and job-description text is sensitive personal content. Do not include
 information you do not want processed for the feature you select.
+
+For the optional application-outcome features, we process outcomes and
+rejection reasons you choose to report, private notes you add (up to 500
+characters), a self-reported priority flag, and timestamps. For connected
+employer/ATS integrations we process allowlisted employer events (such as
+viewed, downloaded, responded, rejected, interview or offer), event identifiers
+and timestamps, plus an HMAC-SHA256 hash derived from the applicant email and a
+keyed correlation to the matching submission; we do not store the raw applicant
+email for this purpose. Integration credentials are stored only as a bounded
+prefix and SHA-256 hash. These features are off by default and gated by
+admin-only runtime flags.
 
 ### Integrations and AI providers
 
@@ -111,6 +122,13 @@ pending, but automated redaction may not identify every sensitive detail. Review
 content before sharing and revoke links or disable portfolio visibility when they
 are no longer needed.
 
+An opt-in application-signal link exposes only a "Priority candidate" label and
+a disclosure that the signal is self-reported and not verified or endorsed by
+Latexy or an employer. It does not show the company, role, application outcomes,
+notes, email, contact details, event analytics, or the link token in page
+content, and the page is excluded from analytics capture. Turning sharing off
+permanently clears that token; sharing again creates a new link.
+
 ## 4. Service providers and disclosures
 
 Latexy uses service providers to operate the product. Current infrastructure
@@ -175,13 +193,14 @@ incident. Report a suspected security or privacy issue to privacy@latexy.xyz.
 
 ## 8. Your choices and rights
 
-You can edit or delete individual résumés and other supported records, revoke
-public share links, disable portfolio visibility, disconnect integrations,
-remove BYOK credentials, control available notification preferences, and change
-your analytics choice through “Privacy choices” in the footer. Withdrawing
-browser analytics consent disables future browser analytics and session replay
-for that browser; limited server-side service and billing analytics described in
-section 1 may continue as part of operating the service.
+You can edit or delete individual records, revoke public share links, disable
+portfolio visibility, disconnect integrations, remove self-reported application
+outcomes, turn off or revoke your priority signal link, remove BYOK credentials,
+control available notification preferences, and change your analytics choice
+through "Privacy choices" in the footer. Withdrawing browser analytics consent
+disables future browser analytics and session replay for that browser; limited
+server-side service and billing analytics described in section 1 may continue as
+part of operating the service.
 
 Depending on where you live, applicable law may give you rights to access,
 correct, delete, restrict, object to, or receive a portable copy of personal
