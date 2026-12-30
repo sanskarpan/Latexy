@@ -11,22 +11,28 @@ Privacy boundary
 ----------------
 * Capture is authenticated and requires the latest first-party analytics
   consent decision for the supplied opaque browser id to be ``granted``.
-* Only a bounded item type/id, event name, optional registered feature key,
-  allowlisted surface, optional numeric survey score (0-10) and a
-  server-derived plan family are stored. The opaque consent id is verified and
-  never stored. No email, name, document text, prompt, token, IP address, user
+* Only a bounded item type/id from the registered survey/experiment catalog,
+  event name, optional registered feature key, allowlisted surface, optional
+  numeric survey score (0-10) and a server-derived plan family are stored. A
+  pseudonymous one-way subject key is stored for distinct-subject counting; the
+  raw account id and the opaque consent id are never stored in the ledger
+  metadata. No email, name, document text, prompt, token, IP address, user
   agent or free-text survey response is accepted or returned.
 * Exposure/completion/dismissal rows dedupe per authenticated subject, item and
   UTC calendar day with an advisory transaction lock, so retries and remounts
   cannot inflate the sample.
 * The admin report is aggregate-only: distinct-subject counts, plan/feature
-  breakdowns and a numeric score average. Every count of 1-4 is withheld and a
-  sample below five is explicitly suppressed.
+  breakdowns and a numeric score average over distinct respondents. Every count
+  of 1-4 is withheld, complementary suppression hides secondary groups so a
+  hidden group cannot be recovered by subtracting visible groups from the
+  total, and a sample below five is explicitly suppressed.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
+import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Sequence
@@ -69,6 +75,11 @@ SURVEY_SURFACES: tuple[str, ...] = (
     "other",
 )
 
+# Bounded item-id catalog. PostHog surveys use UUIDs and experiments use
+# numeric ids; the shipped in-app survey/experiment subjects are explicit too.
+IN_APP_SURVEY_IDS: frozenset[str] = frozenset({"latexy-product-feedback"})
+IN_APP_EXPERIMENT_IDS: frozenset[str] = frozenset()
+
 ACTION_BY_EVENT: dict[tuple[str, str], str] = {
     ("survey", "exposure"): "posthog_survey_exposed",
     ("survey", "completion"): "posthog_survey_completed",
@@ -84,6 +95,10 @@ RESOURCE_TYPE = "posthog_survey_experiment"
 SOURCE = "first_party_posthog_controls"
 
 _ITEM_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+_SURVEY_FIXTURE_RE = re.compile(r"^survey-\d{1,12}$")
+_EXPERIMENT_FIXTURE_RE = re.compile(r"^exp-\d{1,12}$")
+_NUMERIC_EXPERIMENT_RE = re.compile(r"^[1-9][0-9]{0,19}$")
+_SUBJECT_KEY_RE = re.compile(r"^[0-9a-f]{32,64}$")
 
 
 class SurveyExperimentEventError(ValueError):
@@ -113,6 +128,33 @@ def _normalize_item_id(value: Any) -> str:
     if not _ITEM_ID_RE.fullmatch(raw):
         raise SurveyExperimentEventError("item_id must be a bounded identifier")
     return raw
+
+
+def _is_uuid(raw: str) -> bool:
+    try:
+        parsed = uuid.UUID(raw)
+    except (ValueError, AttributeError, TypeError):
+        return False
+    return str(parsed) == raw.lower()
+
+
+def item_id_in_catalog(item_type: str, item_id: str) -> bool:
+    """Return True only for a bounded known survey/experiment subject id."""
+
+    if item_type == "survey":
+        return (
+            item_id in IN_APP_SURVEY_IDS
+            or _is_uuid(item_id)
+            or _SURVEY_FIXTURE_RE.fullmatch(item_id) is not None
+        )
+    if item_type == "experiment":
+        return (
+            item_id in IN_APP_EXPERIMENT_IDS
+            or _NUMERIC_EXPERIMENT_RE.fullmatch(item_id) is not None
+            or _EXPERIMENT_FIXTURE_RE.fullmatch(item_id) is not None
+            or _is_uuid(item_id)
+        )
+    return False
 
 
 def normalize_item_type(value: Any) -> str:
@@ -161,6 +203,21 @@ def normalize_score(value: Any) -> int | None:
     return value
 
 
+def pseudonymous_subject_key(user_id: Any) -> str:
+    """One-way pseudonymous subject key used for distinct-user counting."""
+
+    return hashlib.sha256(
+        f"latexy-posthog-controls-subject:{user_id}".encode("utf-8")
+    ).hexdigest()[:32]
+
+
+def _pseudonymous_or_fallback(user_id: Any, metadata: Mapping[str, Any]) -> str:
+    stored = metadata.get("subject_key")
+    if isinstance(stored, str) and _SUBJECT_KEY_RE.fullmatch(stored):
+        return stored
+    return pseudonymous_subject_key(user_id)
+
+
 async def _latest_consent_decision(db: AsyncSession, anonymous_id: str) -> str | None:
     action = (
         await db.execute(
@@ -205,6 +262,10 @@ async def record_event(
         )
     normalized_type = normalize_item_type(item_type)
     normalized_id = _normalize_item_id(item_id)
+    if not item_id_in_catalog(normalized_type, normalized_id):
+        raise SurveyExperimentEventError(
+            "item_id is not a registered survey or experiment identifier"
+        )
     normalized_event = normalize_event_name(event)
     if (normalized_type, normalized_event) not in ACTION_BY_EVENT:
         raise SurveyExperimentEventError(
@@ -265,6 +326,7 @@ async def record_event(
         "plan_family": plan_family,
         "window": window,
         "source": SOURCE,
+        "subject_key": pseudonymous_subject_key(user_id),
     }
     if normalized_feature is not None:
         metadata["feature_key"] = normalized_feature
@@ -312,6 +374,43 @@ def _bounded_plan(value: Any) -> str:
     return "unknown"
 
 
+def _complementary_suppressed_rows(
+    groups: Mapping[str, Mapping[str, set[str]]],
+) -> dict[str, dict[str, int | None]]:
+    """Suppress 1-4 cells and enough visible cells to defeat subtraction."""
+
+    visible: dict[str, dict[str, int | None]] = {
+        group: {event: None for event in EVENT_TYPES} for group in groups
+    }
+    for event in EVENT_TYPES:
+        raw = {
+            group: len(event_sets.get(event, set()))
+            for group, event_sets in groups.items()
+        }
+        hidden = {
+            group for group, count in raw.items() if 0 < count < MIN_SAMPLE
+        }
+        if hidden:
+            hidden_total = sum(raw[group] for group in hidden)
+            candidates = sorted(
+                (count, group)
+                for group, count in raw.items()
+                if group not in hidden and count >= MIN_SAMPLE
+            )
+            for count, group in candidates:
+                if hidden_total >= MIN_SAMPLE:
+                    break
+                hidden.add(group)
+                hidden_total += count
+        for group, count in raw.items():
+            if group in hidden:
+                visible[group][event] = None
+            else:
+                value, _ = _suppressed_count(count)
+                visible[group][event] = value
+    return visible
+
+
 async def sample_report(
     db: AsyncSession,
     *,
@@ -328,13 +427,26 @@ async def sample_report(
         )
     normalized_type = normalize_item_type(item_type) if item_type else None
     normalized_id = _normalize_item_id(item_id) if item_id else None
+    if normalized_id is not None:
+        if normalized_type is not None:
+            if not item_id_in_catalog(normalized_type, normalized_id):
+                raise SurveyExperimentEventError(
+                    "item_id is not a registered survey or experiment identifier"
+                )
+        elif not (
+            item_id_in_catalog("survey", normalized_id)
+            or item_id_in_catalog("experiment", normalized_id)
+        ):
+            raise SurveyExperimentEventError(
+                "item_id is not a registered survey or experiment identifier"
+            )
     current = now or _now()
     if current.tzinfo is None or current.utcoffset() is None:
         current = current.replace(tzinfo=timezone.utc)
     current = current.astimezone(timezone.utc)
     start = current - timedelta(days=days)
 
-    rows = (
+    raw_rows = (
         await db.execute(
             select(
                 UsageAnalytics.action,
@@ -348,12 +460,14 @@ async def sample_report(
                 UsageAnalytics.created_at >= start,
                 UsageAnalytics.created_at < current,
             )
-            .order_by(UsageAnalytics.created_at, UsageAnalytics.id)
-            .limit(MAX_EVENT_ROWS)
+            .order_by(UsageAnalytics.created_at.desc(), UsageAnalytics.id.desc())
+            .limit(MAX_EVENT_ROWS + 1)
         )
     ).all()
+    rows_truncated = len(raw_rows) > MAX_EVENT_ROWS
+    rows = raw_rows[:MAX_EVENT_ROWS]
 
-    # item_key -> event -> set[subject]
+    # item_key -> event -> set[pseudonymous subject]
     subjects: dict[tuple[str, str], dict[str, set[str]]] = defaultdict(
         lambda: {event: set() for event in EVENT_TYPES}
     )
@@ -363,7 +477,7 @@ async def sample_report(
     features: dict[tuple[str, str], dict[str, dict[str, set[str]]]] = defaultdict(
         lambda: defaultdict(lambda: {event: set() for event in EVENT_TYPES})
     )
-    scores: dict[tuple[str, str], list[int]] = defaultdict(list)
+    scores: dict[tuple[str, str], dict[str, tuple[datetime, int]]] = defaultdict(dict)
     last_seen: dict[tuple[str, str], datetime] = {}
 
     for action, user_id, created_at, metadata in rows:
@@ -378,16 +492,19 @@ async def sample_report(
         raw_item_id = metadata.get("item_id")
         if not isinstance(raw_item_id, str) or not _ITEM_ID_RE.fullmatch(raw_item_id):
             continue
+        if not item_id_in_catalog(derived_type, raw_item_id):
+            continue
         if normalized_id and raw_item_id != normalized_id:
             continue
         item_key = (derived_type, raw_item_id)
-        subject = str(user_id)
+        subject = _pseudonymous_or_fallback(user_id, metadata)
         subjects[item_key][derived_event].add(subject)
         plan = _bounded_plan(metadata.get("plan_family"))
         plans[item_key][plan][derived_event].add(subject)
         raw_feature = metadata.get("feature_key")
         if isinstance(raw_feature, str) and is_allowed_feature_label(raw_feature):
             features[item_key][raw_feature][derived_event].add(subject)
+        when = _coerce_aware(created_at)
         if derived_type == "survey" and derived_event == "completion":
             raw_score = metadata.get("score")
             if (
@@ -395,8 +512,11 @@ async def sample_report(
                 and not isinstance(raw_score, bool)
                 and 0 <= raw_score <= 10
             ):
-                scores[item_key].append(raw_score)
-        when = _coerce_aware(created_at)
+                existing = scores[item_key].get(subject)
+                if when is not None and (existing is None or when >= existing[0]):
+                    scores[item_key][subject] = (when, raw_score)
+                elif existing is None:
+                    scores[item_key][subject] = (datetime.min.replace(tzinfo=timezone.utc), raw_score)
         if when is not None:
             previous = last_seen.get(item_key)
             if previous is None or when > previous:
@@ -404,7 +524,9 @@ async def sample_report(
 
     items: list[dict[str, Any]] = []
     suppressed_items = 0
-    for item_key in sorted(subjects)[:MAX_REPORT_ITEMS]:
+    sorted_keys = sorted(subjects)
+    items_truncated = len(sorted_keys) > MAX_REPORT_ITEMS
+    for item_key in sorted_keys[:MAX_REPORT_ITEMS]:
         derived_type, raw_item_id = item_key
         event_subjects = subjects[item_key]
         raw_counts = {
@@ -428,51 +550,57 @@ async def sample_report(
                     (completions_raw / exposures_raw) * 100.0, 2
                 )
 
+        plan_visible = _complementary_suppressed_rows(plans[item_key])
         plan_rows: list[dict[str, Any]] = []
-        for plan in sorted(plans[item_key]):
+        for plan in sorted(plan_visible):
             event_sets = plans[item_key][plan]
-            raw_exposure = len(event_sets["exposure"])
-            raw_completion = len(event_sets["completion"])
-            row_suppressed = False
-            plan_visible: dict[str, int | None] = {}
-            for event in EVENT_TYPES:
-                visible, suppressed = _suppressed_count(len(event_sets[event]))
-                plan_visible[event] = visible
-                row_suppressed = row_suppressed or suppressed
+            row_suppressed = any(
+                plan_visible[plan][event] is None
+                for event in EVENT_TYPES
+                if len(event_sets.get(event, set())) > 0
+            )
+            any_suppressed = any_suppressed or row_suppressed
             plan_rows.append(
                 {
                     "plan_family": plan,
-                    "exposure": plan_visible["exposure"],
-                    "completion": plan_visible["completion"],
-                    "dismissal": plan_visible["dismissal"],
-                    "raw_present": raw_exposure + raw_completion > 0,
+                    "exposure": plan_visible[plan]["exposure"],
+                    "completion": plan_visible[plan]["completion"],
+                    "dismissal": plan_visible[plan]["dismissal"],
+                    "raw_present": bool(
+                        len(event_sets["exposure"]) + len(event_sets["completion"]) > 0
+                    ),
                     "suppressed": row_suppressed,
                 }
             )
 
+        feature_visible = _complementary_suppressed_rows(features[item_key])
         feature_rows: list[dict[str, Any]] = []
-        for feature in sorted(features[item_key]):
+        for feature in sorted(feature_visible):
             event_sets = features[item_key][feature]
-            row_suppressed = False
-            feature_visible: dict[str, int | None] = {}
-            for event in EVENT_TYPES:
-                visible, suppressed = _suppressed_count(len(event_sets[event]))
-                feature_visible[event] = visible
-                row_suppressed = row_suppressed or suppressed
+            row_suppressed = any(
+                feature_visible[feature][event] is None
+                for event in EVENT_TYPES
+                if len(event_sets.get(event, set())) > 0
+            )
+            any_suppressed = any_suppressed or row_suppressed
             feature_rows.append(
                 {
                     "feature_key": feature,
-                    "exposure": feature_visible["exposure"],
-                    "completion": feature_visible["completion"],
-                    "dismissal": feature_visible["dismissal"],
+                    "exposure": feature_visible[feature]["exposure"],
+                    "completion": feature_visible[feature]["completion"],
+                    "dismissal": feature_visible[feature]["dismissal"],
                     "suppressed": row_suppressed,
                 }
             )
 
-        score_values = scores.get(item_key, [])
+        score_map = scores.get(item_key, {})
+        score_values = [score for _, score in score_map.values()]
         score_avg: float | None = None
         if len(score_values) >= MIN_SAMPLE:
             score_avg = round(sum(score_values) / len(score_values), 2)
+        score_suppressed = bool(score_values) and score_avg is None
+        if score_suppressed:
+            any_suppressed = True
         if any_suppressed:
             suppressed_items += 1
         items.append(
@@ -490,7 +618,7 @@ async def sample_report(
                 "plans": plan_rows,
                 "features": feature_rows,
                 "score_avg": score_avg,
-                "scores_suppressed": bool(score_values) and score_avg is None,
+                "scores_suppressed": score_suppressed,
                 "last_recorded_at": _iso(last_seen.get(item_key)),
             }
         )
@@ -506,7 +634,12 @@ async def sample_report(
         "items": items,
         "item_count": len(items),
         "suppressed_items": suppressed_items,
-        "truncated": len(subjects) > MAX_REPORT_ITEMS,
+        "items_truncated": items_truncated,
+        "rows_truncated": rows_truncated,
+        "window_capped": rows_truncated,
+        "latest_window_capped": rows_truncated,
+        "max_event_rows": MAX_EVENT_ROWS,
+        "truncated": items_truncated or rows_truncated,
         "row_level_fields_withheld": [
             "user_id",
             "anonymous_id",
@@ -527,6 +660,8 @@ __all__: Sequence[str] = (
     "SURVEY_SURFACES",
     "SurveyExperimentConsentRequired",
     "SurveyExperimentEventError",
+    "item_id_in_catalog",
+    "pseudonymous_subject_key",
     "record_event",
     "sample_report",
 )

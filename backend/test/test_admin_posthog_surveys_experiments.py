@@ -315,32 +315,21 @@ async def test_list_experiments_projects_variants_metrics_and_guardrails(configu
 
 
 @pytest.mark.asyncio
-async def test_survey_responses_are_aggregate_only_and_suppress_small_counts(configured):
+async def test_small_survey_response_page_is_fully_suppressed_and_not_pageable(configured):
     _FakeClient.responses = [
         _FakeResponse(
             200,
             {
-                "has_more": False,
+                "has_more": True,
                 "results": [
                     {
                         "uuid": "resp-1",
                         "distinct_id": "person-1",
                         "session_id": "sess-1",
-                        "submitted_at": "2026-01-01T00:00:00Z",
                         "answers": [
-                            {
-                                "question_id": "q1",
-                                "question_type": "open",
-                                "question_text": "Tell us more",
-                                "answer": "my private free text person@example.com",
-                            },
-                            {
-                                "question_id": "q2",
-                                "question_type": "rating",
-                                "answer": 9,
-                            },
+                            {"question_id": "q1", "question_type": "open", "answer": "private"},
+                            {"question_id": "q2", "question_type": "rating", "answer": 9},
                         ],
-                        "extra": {"current_url": "https://latexy.xyz/r/secret"},
                     },
                     {
                         "uuid": "resp-2",
@@ -355,51 +344,174 @@ async def test_survey_responses_are_aggregate_only_and_suppress_small_counts(con
     ]
     result = await posthog.survey_responses_summary("survey-1", limit=50, offset=0)
     assert result["mode"] == "aggregate_only"
-    assert result["text_answers_withheld"] == 1
+    assert result["page_suppressed"] is True
     assert result["respondents"] is None
     assert result["respondents_suppressed"] is True
-    questions = {item["question_id"]: item for item in result["questions"]}
-    assert questions["q1"]["answered"] is None
-    assert questions["q1"]["text_answers_withheld"] == 1
-    assert questions["q2"]["answered"] is None
-    assert questions["q2"]["answered_suppressed"] is True
-    assert questions["q2"]["numeric_answers"] is None
-    assert questions["q2"]["score_counts"] == {"9": None}
-    assert questions["q2"]["score_counts_suppressed"] is True
+    assert result["returned"] is None
+    assert result["returned_suppressed"] is True
+    assert result["questions"] == []
+    assert result["text_answers_withheld"] is None
+    assert result["text_answers_withheld_suppressed"] is True
+    assert result["suppressed_questions"] is None
     serialized = json.dumps(result)
     assert "person-1" not in serialized
-    assert "sess-1" not in serialized
-    assert "private free text" not in serialized
-    assert "latexy.xyz" not in serialized
+    assert "private" not in serialized
     assert "resp-1" not in serialized
+    assert "score_counts" not in serialized or '"score_counts": {}' in serialized
     _, url, kwargs = _FakeClient.calls[0]
     assert url == "https://us.posthog.com/api/projects/756020/surveys/survey-1/responses/"
     assert kwargs["params"] == {"limit": 50, "offset": 0, "exclude_archived": "true"}
 
+    with pytest.raises(posthog.PostHogValidationError):
+        await posthog.survey_responses_summary("survey-1", limit=1, offset=7)
+    with pytest.raises(posthog.PostHogValidationError):
+        await posthog.survey_responses_summary("survey-1", limit=10, offset=0)
+    with pytest.raises(posthog.PostHogValidationError):
+        await posthog.survey_responses_summary("survey-1", limit=50, offset=7)
+
 
 @pytest.mark.asyncio
-async def test_mutations_require_confirmation_and_use_fixed_paths(configured):
+async def test_survey_responses_withhold_small_buckets_questions_and_non_rating_strings(configured):
+    results = []
+    for index in range(6):
+        answers = [
+            {
+                "question_id": "q_open",
+                "question_type": "open",
+                "answer": "9 private free text person@example.com",
+            },
+            {
+                "question_id": "q_rating",
+                "question_type": "rating",
+                "answer": "9",
+            },
+            {
+                "question_id": "q_mixed",
+                "question_type": "rating",
+                "answer": ["9", "9", "8", "8", "7", "not numeric"][index],
+            },
+            {
+                "question_id": "q_bool",
+                "question_type": "single_choice",
+                "answer": True if index < 2 else "other",
+            },
+        ]
+        if index < 2:
+            answers.append(
+                {"question_id": "q_small", "question_type": "rating", "answer": 8}
+            )
+        results.append(
+            {
+                "uuid": f"resp-{index}",
+                "distinct_id": f"person-{index}",
+                "answers": answers,
+            }
+        )
+    _FakeClient.responses = [_FakeResponse(200, {"has_more": False, "results": results})]
+    result = await posthog.survey_responses_summary("survey-1", limit=50, offset=0)
+    assert result["page_suppressed"] is False
+    assert result["respondents"] == 6
+    assert result["returned"] == 6
+    questions = {item["question_id"]: item for item in result["questions"]}
+    assert "q_small" not in questions
+    assert result["suppressed_questions"] is None
+    assert result["suppressed_questions_suppressed"] is True
+    q_open = questions["q_open"]
+    assert q_open["score_counts"] == {}
+    assert q_open["text_answers_withheld"] == 6
+    assert q_open["boolean_answers"] == 0
+    q_rating = questions["q_rating"]
+    assert q_rating["score_counts"] == {"9": 6}
+    assert q_rating["score_counts_suppressed"] is False
+    assert q_rating["numeric_answers"] == 6
+    q_mixed = questions["q_mixed"]
+    assert q_mixed["score_counts"] == {}
+    assert q_mixed["score_counts_suppressed"] is True
+    assert "9" not in q_mixed["score_counts"]
+    assert "8" not in q_mixed["score_counts"]
+    assert q_mixed["numeric_answers"] == 5
+    assert q_mixed["text_answers_withheld"] is None
+    assert q_mixed["text_answers_withheld_suppressed"] is True
+    q_bool = questions["q_bool"]
+    assert q_bool["boolean_answers"] is None
+    assert q_bool["boolean_answers_suppressed"] is True
+    serialized = json.dumps(result)
+    assert "private free text" not in serialized
+    assert "person@example.com" not in serialized
+    assert "person-0" not in serialized
+    assert "resp-0" not in serialized
+
+@pytest.mark.asyncio
+async def test_mutations_require_confirmation_and_use_lifecycle_endpoints(configured):
+    running_survey = {"id": "survey-1", "name": "Survey", "start_date": "2026-01-01T00:00:00Z"}
+    stopped_survey = {**running_survey, "end_date": "2026-01-02T00:00:00Z"}
+    running_exp = {
+        "id": 42,
+        "name": "Exp",
+        "status": "running",
+        "feature_flag": {"key": "exp-42", "active": True},
+    }
+    paused_exp = {
+        "id": 42,
+        "name": "Exp",
+        "status": "paused",
+        "feature_flag": {"key": "exp-42", "active": False},
+    }
+    stopped_exp = {**paused_exp, "status": "stopped"}
     _FakeClient.responses = [
-        _FakeResponse(200, {"id": "survey-1", "name": "Survey", "end_date": "2026-01-01T00:00:00Z"}),
-        _FakeResponse(200, {"id": 42, "name": "Exp", "status": "stopped"}),
+        _FakeResponse(200, running_survey),
+        _FakeResponse(200, stopped_survey),
+        _FakeResponse(200, running_exp),
+        _FakeResponse(200, paused_exp),
+        _FakeResponse(200, running_exp),
+        _FakeResponse(200, stopped_exp),
+        _FakeResponse(200, running_survey),
+        _FakeResponse(200, stopped_survey),
     ]
     paused = await posthog.pause_survey(
         "survey-1", reason="Pause during incident", confirm=True
     )
     assert paused["action"] == "paused"
-    paused_exp = await posthog.stop_experiment(
-        42, reason="Stop experiment", confirm=True
+    paused_exp_result = await posthog.pause_experiment(
+        42, reason="Pause experiment", confirm=True
     )
-    assert paused_exp["action"] == "stopped"
-    assert _FakeClient.calls[0][0] == "PATCH"
-    assert _FakeClient.calls[0][1].endswith(
-        "/api/projects/756020/surveys/survey-1/"
+    assert paused_exp_result["action"] == "paused"
+    assert paused_exp_result["item"]["status"] == "paused"
+    stopped = await posthog.stop_experiment(42, reason="Stop experiment", confirm=True)
+    assert stopped["action"] == "stopped"
+    stopped_survey_result = await posthog.stop_survey(
+        "survey-1", reason="Stop survey", confirm=True
     )
-    assert "end_date" in _FakeClient.calls[0][2]["json"]
-    assert _FakeClient.calls[1][0] == "POST"
-    assert _FakeClient.calls[1][1].endswith(
-        "/api/projects/756020/experiments/42/end/"
+    assert stopped_survey_result["action"] == "stopped"
+
+    methods_urls = [(call[0], call[1]) for call in _FakeClient.calls]
+    assert methods_urls[0] == (
+        "GET",
+        "https://us.posthog.com/api/projects/756020/surveys/survey-1/",
     )
+    assert methods_urls[1] == (
+        "POST",
+        "https://us.posthog.com/api/projects/756020/surveys/survey-1/stop/",
+    )
+    assert methods_urls[2] == (
+        "GET",
+        "https://us.posthog.com/api/projects/756020/experiments/42/",
+    )
+    assert methods_urls[3] == (
+        "POST",
+        "https://us.posthog.com/api/projects/756020/experiments/42/pause/",
+    )
+    assert methods_urls[5] == (
+        "POST",
+        "https://us.posthog.com/api/projects/756020/experiments/42/end/",
+    )
+    assert methods_urls[7] == (
+        "POST",
+        "https://us.posthog.com/api/projects/756020/surveys/survey-1/stop/",
+    )
+    for method, _url, kwargs in _FakeClient.calls:
+        assert method != "PATCH"
+        assert "end_date" not in (kwargs.get("json") or {})
 
     with pytest.raises(posthog.PostHogValidationError):
         await posthog.pause_survey("survey-1", reason="A valid reason", confirm=False)
@@ -408,6 +520,72 @@ async def test_mutations_require_confirmation_and_use_fixed_paths(configured):
     with pytest.raises(posthog.PostHogValidationError):
         await posthog.get_survey("../other")
 
+
+@pytest.mark.asyncio
+async def test_mutation_state_validation_rejects_disallowed_experiment_and_survey_states(
+    configured,
+):
+    for status in ("draft", "paused", "stopped", "archived"):
+        _FakeClient.calls = []
+        _FakeClient.responses = [
+            _FakeResponse(
+                200,
+                {
+                    "id": 42,
+                    "name": "Exp",
+                    "status": status,
+                    "feature_flag": {"key": "exp-42", "active": status != "paused"},
+                },
+            )
+        ]
+        with pytest.raises(posthog.PostHogInvalidState):
+            await posthog.pause_experiment(42, reason="Pause experiment", confirm=True)
+        assert len(_FakeClient.calls) == 1
+
+    # A running experiment whose flag is inactive is a paused experiment.
+    _FakeClient.responses = [
+        _FakeResponse(
+            200,
+            {
+                "id": 42,
+                "name": "Exp",
+                "status": "running",
+                "feature_flag": {"key": "exp-42", "active": False},
+            },
+        )
+    ]
+    with pytest.raises(posthog.PostHogInvalidState):
+        await posthog.pause_experiment(42, reason="Pause experiment", confirm=True)
+
+    # Ending an experiment is allowed while paused, but not when draft/stopped.
+    _FakeClient.responses = [
+        _FakeResponse(
+            200,
+            {
+                "id": 42,
+                "name": "Exp",
+                "status": "stopped",
+                "feature_flag": {"key": "exp-42", "active": False},
+            },
+        )
+    ]
+    with pytest.raises(posthog.PostHogInvalidState):
+        await posthog.stop_experiment(42, reason="Stop experiment", confirm=True)
+
+    _FakeClient.responses = [
+        _FakeResponse(
+            200,
+            {"id": "survey-1", "name": "Survey", "start_date": "2026-01-01T00:00:00Z", "end_date": "2026-01-02T00:00:00Z"},
+        )
+    ]
+    with pytest.raises(posthog.PostHogInvalidState):
+        await posthog.pause_survey("survey-1", reason="Pause survey", confirm=True)
+
+    _FakeClient.responses = [
+        _FakeResponse(200, {"id": "survey-1", "name": "Survey", "archived": True})
+    ]
+    with pytest.raises(posthog.PostHogInvalidState):
+        await posthog.stop_survey("survey-1", reason="Stop survey", confirm=True)
 
 @pytest.mark.asyncio
 async def test_upstream_errors_do_not_echo_body_or_key(configured):
@@ -571,12 +749,44 @@ async def test_record_event_requires_consent_and_stores_no_raw_identifier(monkey
         "plan_family": "pro",
         "window": result["window"],
         "source": samples.SOURCE,
+        "subject_key": samples.pseudonymous_subject_key("user-1"),
         "feature_key": "compile",
         "surface": "dashboard",
         "score": 9,
     }
     assert "anon-1" not in json.dumps(stored.event_metadata)
     assert "user-1" not in json.dumps(stored.event_metadata)
+    assert stored.event_metadata["subject_key"] != "user-1"
+    assert len(stored.event_metadata["subject_key"]) == 32
+
+
+@pytest.mark.asyncio
+async def test_record_event_rejects_item_ids_outside_the_catalog(monkeypatch):
+    db = _FakeDb([])
+
+    async def granted(_db, _anonymous_id):
+        return "granted"
+
+    monkeypatch.setattr(samples, "_latest_consent_decision", granted)
+    for item_type, item_id in (
+        ("survey", "arbitrary-junk"),
+        ("survey", "not-a-survey"),
+        ("experiment", "not-an-experiment"),
+        ("experiment", "0"),
+    ):
+        with pytest.raises(samples.SurveyExperimentEventError):
+            await samples.record_event(
+                db,
+                user_id="user-1",
+                anonymous_id="anon-1",
+                item_type=item_type,
+                item_id=item_id,
+                event="exposure",
+            )
+    assert db.added == []
+    assert samples.item_id_in_catalog("survey", "550e8400-e29b-41d4-a716-446655440000")
+    assert samples.item_id_in_catalog("experiment", "42")
+    assert samples.item_id_in_catalog("survey", next(iter(samples.IN_APP_SURVEY_IDS)))
 
 
 @pytest.mark.asyncio
@@ -654,6 +864,170 @@ async def test_sample_report_suppresses_small_groups_and_has_no_per_user_rows():
     assert "user-99" not in serialized
     assert '"anonymous_id":' not in serialized
     assert '"user_id":' not in serialized
+
+
+@pytest.mark.asyncio
+async def test_score_average_requires_distinct_respondents_not_repeated_rows():
+    now = datetime(2026, 2, 10, 12, 0, tzinfo=timezone.utc)
+    rows = []
+    # One person completing on six different days must not satisfy the
+    # five-respondent threshold.
+    for day in range(6):
+        rows.append(
+            (
+                "posthog_survey_completed",
+                "one-user",
+                now - timedelta(days=day + 1),
+                {
+                    "item_type": "survey",
+                    "item_id": "survey-1",
+                    "event": "completion",
+                    "plan_family": "pro",
+                    "score": 10,
+                    "window": f"2026-02-0{day + 1}",
+                },
+            )
+        )
+    report = await samples.sample_report(_FakeDb(rows), days=30, now=now)
+    item = report["items"][0]
+    assert item["completions"] is None
+    assert item["score_avg"] is None
+    assert item["scores_suppressed"] is True
+    assert item["suppressed"] is True
+
+    rows = []
+    for index in range(5):
+        rows.append(
+            (
+                "posthog_survey_completed",
+                f"user-{index}",
+                now - timedelta(hours=1),
+                {
+                    "item_type": "survey",
+                    "item_id": "survey-1",
+                    "event": "completion",
+                    "plan_family": "pro",
+                    "score": index + 5,
+                    "window": "2026-02-10",
+                },
+            )
+        )
+    report = await samples.sample_report(_FakeDb(rows), days=30, now=now)
+    item = report["items"][0]
+    assert item["completions"] == 5
+    assert item["score_avg"] == 7.0
+    assert item["scores_suppressed"] is False
+
+
+@pytest.mark.asyncio
+async def test_plan_and_feature_rows_use_complementary_suppression():
+    now = datetime(2026, 2, 10, 12, 0, tzinfo=timezone.utc)
+    rows = []
+
+    def add(user_id: str, plan: str, feature: str | None = None):
+        metadata = {
+            "item_type": "survey",
+            "item_id": "survey-1",
+            "event": "exposure",
+            "plan_family": plan,
+            "window": "2026-02-10",
+        }
+        if feature:
+            metadata["feature_key"] = feature
+        rows.append(
+            ("posthog_survey_exposed", user_id, now - timedelta(minutes=5), metadata)
+        )
+
+    # Total 15 exposures: pro 7, team 5, free 3. The hidden free count cannot
+    # be recovered by subtracting the visible pro count from the total, so team
+    # is complementarily suppressed too.
+    for index in range(7):
+        add(f"pro-{index}", "pro", "compile")
+    for index in range(5):
+        add(f"team-{index}", "team", "optimize")
+    for index in range(3):
+        add(f"free-{index}", "free", "cover_letter_generation")
+
+    report = await samples.sample_report(_FakeDb(rows), days=30, now=now)
+    item = report["items"][0]
+    assert item["sample_size"] == 15
+    plans = {row["plan_family"]: row for row in item["plans"]}
+    assert plans["pro"]["exposure"] == 7
+    assert plans["team"]["exposure"] is None
+    assert plans["team"]["suppressed"] is True
+    assert plans["free"]["exposure"] is None
+    assert plans["free"]["suppressed"] is True
+    features = {row["feature_key"]: row for row in item["features"]}
+    assert features["compile"]["exposure"] == 7
+    assert features["optimize"]["exposure"] is None
+    assert features["cover_letter_generation"]["exposure"] is None
+    # Visible plan cells alone cannot subtract the hidden total (7 visible of 15).
+    assert sum(row["exposure"] or 0 for row in item["plans"]) == 7
+
+
+@pytest.mark.asyncio
+async def test_sample_report_marks_latest_window_row_cap(monkeypatch):
+    now = datetime(2026, 2, 10, 12, 0, tzinfo=timezone.utc)
+    rows = [
+        (
+            "posthog_survey_exposed",
+            f"user-{index}",
+            now - timedelta(minutes=index),
+            {
+                "item_type": "survey",
+                "item_id": "survey-1",
+                "event": "exposure",
+                "plan_family": "pro",
+                "window": "2026-02-10",
+            },
+        )
+        for index in range(4)
+    ]
+    # Oldest item is beyond the latest-row cap.
+    rows.insert(
+        3,
+        (
+            "posthog_survey_exposed",
+            "old-user",
+            now - timedelta(days=2),
+            {
+                "item_type": "survey",
+                "item_id": "survey-old",
+                "event": "exposure",
+                "plan_family": "pro",
+                "window": "2026-02-08",
+            },
+        ),
+    )
+    monkeypatch.setattr(samples, "MAX_EVENT_ROWS", 3)
+    report = await samples.sample_report(_FakeDb(rows), days=30, now=now)
+    assert report["rows_truncated"] is True
+    assert report["window_capped"] is True
+    assert report["latest_window_capped"] is True
+    assert report["truncated"] is True
+    assert report["max_event_rows"] == 3
+    assert len(report["items"]) == 1
+    assert report["items"][0]["item_id"] == "survey-1"
+
+
+@pytest.mark.asyncio
+async def test_experiment_types_are_bounded_to_web_and_product(configured):
+    _FakeClient.responses = [
+        _FakeResponse(
+            200,
+            {
+                "count": 2,
+                "next": None,
+                "results": [
+                    {"id": 1, "name": "Web", "type": "web", "status": "running"},
+                    {"id": 2, "name": "Product", "type": "product", "status": "running"},
+                ],
+            },
+        )
+    ]
+    result = await posthog.list_experiments()
+    assert [item["type"] for item in result["experiments"]] == ["web", "product"]
+    assert posthog.EXPERIMENT_TYPES == ("web", "product")
 
 
 def test_admin_routes_are_admin_gated_and_mutations_have_audit_evidence():
@@ -779,3 +1153,66 @@ async def test_admin_routes_fail_closed_with_503_and_status_reports_missing(monk
             },
         )
         assert bad_event.status_code == 422
+
+        small_page = await client.get(
+            "/admin/posthog/surveys/survey-1/responses",
+            params={"limit": 1, "offset": 7},
+        )
+        assert small_page.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_audit_failure_is_not_swallowed(monkeypatch):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from app.database.connection import get_db
+    from app.middleware.auth_middleware import require_admin_actor
+    from app.services.admin_audit_service import AdminActor
+
+    monkeypatch.setattr(settings, "POSTHOG_PERSONAL_API_KEY", "")
+    monkeypatch.setattr(settings, "POSTHOG_PROJECT_ID", "756020")
+    monkeypatch.setattr(settings, "POSTHOG_API_HOST", "")
+    monkeypatch.setattr(settings, "POSTHOG_HOST", "https://us.i.posthog.com")
+
+    async def failing_audit(*args, **kwargs):
+        raise RuntimeError("audit database unavailable")
+
+    monkeypatch.setattr(routes, "record_admin_audit", failing_audit)
+    app = FastAPI()
+    app.include_router(routes.admin_router)
+    app.include_router(routes.router)
+    fake_db = _AuditDb()
+    actor = AdminActor(user_id="admin-1", email="admin@example.com", role="admin")
+
+    async def override_admin():
+        return actor
+
+    async def override_db():
+        yield fake_db
+
+    app.dependency_overrides[require_admin_actor] = override_admin
+    app.dependency_overrides[get_db] = override_db
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        mutation = await client.post(
+            "/admin/posthog/surveys/survey-1/pause",
+            json={"reason": "Pause during incident", "confirm": True},
+        )
+        assert mutation.status_code == 503
+        assert mutation.json()["detail"]["code"] == "audit_failed"
+
+        async def fake_summary(*args, **kwargs):
+            return {
+                "mode": "aggregate_only",
+                "survey_id": "survey-1",
+                "returned": None,
+                "respondents_suppressed": True,
+                "page_suppressed": True,
+                "text_answers_withheld": None,
+            }
+
+        monkeypatch.setattr(posthog, "survey_responses_summary", fake_summary)
+        read = await client.get("/admin/posthog/surveys/survey-1/responses")
+        assert read.status_code == 503
+        assert read.json()["detail"]["code"] == "audit_failed"

@@ -10,6 +10,7 @@ import {
     buildSurveyExperimentEventPayload,
     isBlockedSurveySurface,
 } from '@/lib/analytics/surveys-experiments'
+import { sanitizeAnalyticsEvent } from '@/lib/analytics/posthog'
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 const repoRead = (path: string) =>
@@ -111,12 +112,14 @@ describe('survey/experiment event payload boundary', () => {
         expect(isBlockedSurveySurface('/billing')).toBe(false)
     })
 
-    it('is consent-gated and sends no cookies beyond credentials include and bounded fields', () => {
+    it('is consent-gated and sends through the authenticated API client boundary', () => {
         const transport = read('../lib/analytics/surveys-experiments.ts')
+        const apiClient = read('../lib/api-client.ts')
         expect(transport).toContain("readAnalyticsConsent() !== 'granted'")
         expect(transport).toContain('isBlockedSurveySurface')
-        expect(transport).toContain("credentials: 'include'")
-        expect(transport).toContain('keepalive: true')
+        expect(transport).toContain('apiClient')
+        expect(transport).toContain('recordPostHogSurveyExperimentEvent')
+        expect(transport).not.toContain('fetch(')
         expect(transport.toLowerCase()).not.toContain('localstorage')
         expect(transport).not.toContain('email:')
         expect(transport).not.toContain('user_agent:')
@@ -124,6 +127,41 @@ describe('survey/experiment event payload boundary', () => {
         expect(transport).not.toContain('document_text')
         expect(transport).not.toContain('free_text:')
         expect(transport).not.toContain('prompt:')
+        // Shared API client attaches the Better Auth Bearer token and auth gate.
+        expect(apiClient).toContain("h['Authorization'] = `Bearer ${this.authToken}`")
+        expect(apiClient).toContain("return this.request('/analytics/posthog/events'")
+    })
+
+    it('sets PostHog guardrails for native surveys and strips response events', () => {
+        const source = read('../lib/analytics/posthog.ts')
+        expect(source).toContain('disable_surveys: true')
+        expect(source).toContain("startsWith('$survey_')")
+        expect(source).toContain("lowerKey.startsWith('$survey_response')")
+        const responseOnDocument = sanitizeAnalyticsEvent({
+            event: '$survey_response',
+            properties: {
+                $current_url: 'https://latexy.xyz/workspace/abc/edit',
+                $survey_response_private: 'my private answer',
+            },
+        })
+        expect(responseOnDocument).toBeNull()
+        expect(
+            sanitizeAnalyticsEvent({
+                event: '$survey_response_q1',
+                properties: { $pathname: '/try' },
+            })
+        ).toBeNull()
+        const stripped = sanitizeAnalyticsEvent({
+            event: '$pageview',
+            properties: {
+                $current_url: 'https://latexy.xyz/dashboard',
+                $survey_response_q1: 'private answer',
+                $survey_response: 'private answer',
+            },
+        })
+        expect(stripped).not.toBeNull()
+        expect(stripped?.properties?.$survey_response_q1).toBeUndefined()
+        expect(stripped?.properties?.$survey_response).toBeUndefined()
     })
 })
 
@@ -216,5 +254,68 @@ describe('admin PostHog surveys and experiments surface', () => {
         expect(docs).toContain('Admin PostHog surveys and experiments')
         expect(docs).toContain('POSTHOG_PERSONAL_API_KEY')
         expect(docs).toContain('503')
+    })
+
+    it('wires the survey prompt UI into the app layout with exposure/dismiss/completion callers', () => {
+        const layout = read('../app/layout.tsx')
+        const surveyPrompt = read('../components/analytics/SurveyPrompt.tsx')
+        expect(layout).toContain("import PostHogSurveyPrompt from '@/components/analytics/SurveyPrompt'")
+        expect(layout).toContain('<PostHogSurveyPrompt />')
+        expect(surveyPrompt).toContain('recordSurveyExperimentEvent')
+        expect(surveyPrompt).toContain("event: 'exposure'")
+        expect(surveyPrompt).toContain("event: 'dismissal'")
+        expect(surveyPrompt).toContain("event: 'completion'")
+        expect(surveyPrompt).toContain('Submit feedback')
+        expect(surveyPrompt).toContain('Dismiss survey')
+        expect(surveyPrompt).toContain('resolveSurveySurface')
+        const transport = read('../lib/analytics/surveys-experiments.ts')
+        expect(transport).toContain('PRODUCT_FEEDBACK_SURVEY')
+        expect(transport).toContain('recordSurveyExposure')
+        expect(transport).toContain('recordSurveyDismissal')
+        expect(transport).toContain('recordSurveyCompletion')
+    })
+
+    it('requires a per-item confirmation dialog and never hardcodes confirm true in the API client', () => {
+        expect(component).toContain('role="dialog"')
+        expect(component).toContain('aria-modal="true"')
+        expect(component).toContain('pendingAction.itemName')
+        expect(component).toContain('pendingAction.action')
+        expect(component).toContain('Confirm {pendingAction.action} {pendingAction.itemType}')
+        expect(component).toContain('requestMutation')
+        expect(component).toContain('confirmMutation')
+        expect(component).not.toContain('onClick={() => void mutate(')
+        for (const method of [
+            'pauseAdminPostHogSurvey',
+            'stopAdminPostHogSurvey',
+            'pauseAdminPostHogExperiment',
+            'stopAdminPostHogExperiment',
+        ]) {
+            const start = apiClient.indexOf(`async ${method}(`)
+            expect(start).toBeGreaterThan(-1)
+            const next = apiClient.indexOf('\n  async ', start + 1)
+            const body = apiClient.slice(start, next === -1 ? undefined : next)
+            expect(body).toContain('confirm: boolean')
+            expect(body).toContain("confirm !== true")
+            expect(body).not.toContain('confirm: true')
+            expect(body).toContain('JSON.stringify({ reason, confirm })')
+        }
+    })
+
+    it('adds server-side pagination controls and renders suppressed/truncated states', () => {
+        expect(component).toContain('offset: listOffset')
+        expect(component).toContain('Previous page')
+        expect(component).toContain('Next page')
+        expect(component).toContain('next_offset')
+        expect(component).toContain('window_capped')
+        expect(component).toContain('page_suppressed')
+        expect(component).toContain('Score buckets suppressed')
+    })
+
+    it('documents lifecycle endpoint and suppression semantics', () => {
+        expect(docs).toContain('/experiments/{id}/pause/')
+        expect(docs).toContain('complementary suppression')
+        expect(docs).toContain('disable_surveys')
+        expect(backendService).toContain('/pause/')
+        expect(backendService).not.toContain('json_body={"end_date"')
     })
 })

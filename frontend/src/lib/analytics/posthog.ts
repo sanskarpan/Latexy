@@ -393,11 +393,22 @@ export function sanitizeAnalyticsEvent<T extends AnalyticsEventLike>(event: T): 
   const isDocumentSurface =
     (currentUrl ? isBlockedAnalyticsPath(currentUrl) : false) ||
     (pathname ? isBlockedAnalyticsPath(pathname) : false)
+  const lowerEventName =
+    typeof event.event === 'string' ? event.event.toLowerCase() : ''
+  const isSurveyEvent =
+    lowerEventName.startsWith('$survey_') ||
+    lowerEventName.startsWith('survey_') ||
+    lowerEventName.startsWith('survey ')
   // Document surfaces never emit content-bearing events. Autocapture is
   // included here: even masked replay leaves the generic `$autocapture`
   // property payload able to carry clicked text from outside a
-  // `.ph-no-capture` subtree (audit AS-14).
-  if (isDocumentSurface && (isContentEvent || event.event === '$autocapture')) {
+  // `.ph-no-capture` subtree (audit AS-14). Native PostHog survey events are
+  // disabled in init, but this boundary also drops any `$survey_response*`
+  // event that could leak free text on a document page.
+  if (
+    isDocumentSurface &&
+    (isContentEvent || isSurveyEvent || event.event === '$autocapture')
+  ) {
     return null
   }
 
@@ -421,7 +432,14 @@ export function sanitizeAnalyticsEvent<T extends AnalyticsEventLike>(event: T): 
   }
 
   for (const key of Object.keys(properties)) {
-    if (key.startsWith('$input') || key === '$selected_content' || key === '$exception_steps') {
+    const lowerKey = key.toLowerCase()
+    if (
+      key.startsWith('$input') ||
+      key === '$selected_content' ||
+      key === '$exception_steps' ||
+      lowerKey.startsWith('$survey_response') ||
+      lowerKey.startsWith('survey_response')
+    ) {
       delete properties[key]
     }
   }
@@ -530,6 +548,10 @@ async function loadClient(): Promise<PostHogClient | null> {
         // a share token on public document routes.
         capture_pageview: false,
         capture_pageleave: false,
+        // Native PostHog surveys bypass the first-party consent/surface
+        // guardrails and capture $survey_response* events directly. The app
+        // renders its own consent-gated SurveyPrompt instead.
+        disable_surveys: true,
         person_profiles: 'identified_only',
         // Exception autocapture is consent-gated like every other event: this
         // init path only runs after a grant. `before_send` drops errors raised

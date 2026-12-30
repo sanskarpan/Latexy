@@ -139,7 +139,7 @@ async def _record_admin_audit(
     metadata: dict[str, Any] | None = None,
     request: Request | None = None,
 ) -> None:
-    """Best-effort append-only audit write for sensitive proxy reads/mutations."""
+    """Append-only audit write; failures surface as an explicit 503."""
 
     try:
         await record_admin_audit(
@@ -155,12 +155,19 @@ async def _record_admin_audit(
             request=request,
             commit=True,
         )
-    except Exception as exc:  # pragma: no cover - defensive boundary
-        logger.warning("Admin PostHog audit write failed (%s)", type(exc).__name__)
+    except Exception as exc:
+        logger.error("Admin PostHog audit write failed (%s)", type(exc).__name__)
         try:
             await db.rollback()
         except Exception:
             pass
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "audit_failed",
+                "message": "Admin audit write failed; action could not be confirmed.",
+            },
+        ) from exc
 
 
 @router.post("/posthog/events", status_code=status.HTTP_202_ACCEPTED)
@@ -280,12 +287,16 @@ async def get_admin_posthog_survey(
 async def get_admin_posthog_survey_responses(
     survey_id: str,
     request: Request,
-    limit: int = Query(default=50, ge=1, le=100),
-    offset: int = Query(default=0, ge=0, le=posthog.MAX_OFFSET),
+    limit: int = Query(
+        default=50,
+        ge=posthog.MIN_RESPONSE_PAGE_SIZE,
+        le=posthog.MAX_RESPONSE_PAGE_SIZE,
+    ),
+    offset: int = Query(default=0, ge=0, le=0),
     db: AsyncSession = Depends(get_db),
     actor: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
-    """Return an audited, aggregate-only projection of survey responses."""
+    """Return an audited, aggregate-only first page of survey responses."""
 
     await _release_db(db)
     try:
@@ -314,9 +325,10 @@ async def get_admin_posthog_survey_responses(
         metadata={
             "outcome": "ok",
             "mode": result["mode"],
-            "returned": result["returned"],
-            "respondents_suppressed": result["respondents_suppressed"],
-            "text_answers_withheld": result["text_answers_withheld"],
+            "returned": result.get("returned"),
+            "respondents_suppressed": result.get("respondents_suppressed"),
+            "page_suppressed": result.get("page_suppressed"),
+            "text_answers_withheld": result.get("text_answers_withheld"),
         },
         request=request,
     )
@@ -380,7 +392,7 @@ async def pause_admin_posthog_survey(
     db: AsyncSession = Depends(get_db),
     actor: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
-    """Pause a survey by setting its end_date upstream; audited."""
+    """Pause a survey through PostHog's idempotent stop lifecycle endpoint."""
 
     return await _record_admin_audit_mutation(
         db=db,
@@ -472,7 +484,7 @@ async def pause_admin_posthog_experiment(
     db: AsyncSession = Depends(get_db),
     actor: AdminActor = Depends(require_admin_actor),
 ) -> dict[str, Any]:
-    """Pause an experiment by setting its end_date upstream; audited."""
+    """Pause an experiment through PostHog's pause endpoint; audited."""
 
     return await _record_admin_audit_mutation(
         db=db,

@@ -93,6 +93,14 @@ export default function AdminPostHogSurveysExperiments() {
     const [statusFilter, setStatusFilter] = useState('')
     const [search, setSearch] = useState('')
     const [actionReason, setActionReason] = useState('')
+    const [listOffset, setListOffset] = useState(0)
+    const [pendingAction, setPendingAction] = useState<{
+        itemType: 'survey' | 'experiment'
+        itemId: string
+        itemName: string
+        action: 'pause' | 'stop'
+    } | null>(null)
+    const [confirmReason, setConfirmReason] = useState('')
     const [selectedSurveyId, setSelectedSurveyId] = useState<string | null>(null)
     const [surveyResponses, setSurveyResponses] =
         useState<AdminPostHogSurveyResponsesSummary | null>(null)
@@ -130,6 +138,7 @@ export default function AdminPostHogSurveysExperiments() {
         setPosthogError(null)
         const filters = {
             limit: 50,
+            offset: listOffset,
             plan: planFilter || undefined,
             feature: featureFilter.trim() || undefined,
             search: search.trim() || undefined,
@@ -177,7 +186,7 @@ export default function AdminPostHogSurveysExperiments() {
                 )
             )
         }
-    }, [featureFilter, planFilter, search, statusFilter])
+    }, [featureFilter, listOffset, planFilter, search, statusFilter])
 
     const load = useCallback(async () => {
         setLoading(true)
@@ -208,14 +217,25 @@ export default function AdminPostHogSurveysExperiments() {
         void load()
     }, [load])
 
-    const mutate = async (
+    const requestMutation = (
         itemType: 'survey' | 'experiment',
         itemId: string | null,
+        itemName: string,
         action: 'pause' | 'stop'
     ) => {
         if (!itemId) return
-        if (actionReason.trim().length < 3) {
-            setError('Enter a reason of at least 3 characters before pausing or stopping.')
+        setError(null)
+        setNotice(null)
+        setConfirmReason(actionReason)
+        setPendingAction({ itemType, itemId, itemName, action })
+    }
+
+    const confirmMutation = async () => {
+        if (!pendingAction) return
+        const { itemType, itemId, action } = pendingAction
+        const reason = confirmReason.trim()
+        if (reason.length < 3) {
+            setError('Enter a reason of at least 3 characters before confirming.')
             return
         }
         setBusy(`${itemType}:${action}:${itemId}`)
@@ -224,18 +244,19 @@ export default function AdminPostHogSurveysExperiments() {
         try {
             if (itemType === 'survey') {
                 if (action === 'pause') {
-                    await apiClient.pauseAdminPostHogSurvey(itemId, actionReason.trim())
+                    await apiClient.pauseAdminPostHogSurvey(itemId, reason, true)
                 } else {
-                    await apiClient.stopAdminPostHogSurvey(itemId, actionReason.trim())
+                    await apiClient.stopAdminPostHogSurvey(itemId, reason, true)
                 }
             } else if (action === 'pause') {
-                await apiClient.pauseAdminPostHogExperiment(itemId, actionReason.trim())
+                await apiClient.pauseAdminPostHogExperiment(itemId, reason, true)
             } else {
-                await apiClient.stopAdminPostHogExperiment(itemId, actionReason.trim())
+                await apiClient.stopAdminPostHogExperiment(itemId, reason, true)
             }
             setNotice(
                 `${action === 'pause' ? 'Paused' : 'Stopped'} ${itemType} ${itemId}. The change was audited.`
             )
+            setPendingAction(null)
             await Promise.all([loadPostHog(), loadSamples()])
         } catch (err) {
             setError(
@@ -527,7 +548,9 @@ export default function AdminPostHogSurveysExperiments() {
                                         </button>
                                         <button
                                             type="button"
-                                            onClick={() => void mutate('survey', survey.id, 'pause')}
+                                            onClick={() =>
+                                                requestMutation('survey', survey.id, survey.name, 'pause')
+                                            }
                                             disabled={busy !== null || !survey.id}
                                             className="rounded border border-warn/40 px-2.5 py-1.5 text-xs text-warn disabled:opacity-50"
                                         >
@@ -535,7 +558,9 @@ export default function AdminPostHogSurveysExperiments() {
                                         </button>
                                         <button
                                             type="button"
-                                            onClick={() => void mutate('survey', survey.id, 'stop')}
+                                            onClick={() =>
+                                                requestMutation('survey', survey.id, survey.name, 'stop')
+                                            }
                                             disabled={busy !== null || !survey.id}
                                             className="rounded border border-err/40 px-2.5 py-1.5 text-xs text-err disabled:opacity-50"
                                         >
@@ -547,6 +572,30 @@ export default function AdminPostHogSurveysExperiments() {
                         )
                     })}
                 </div>
+                {configured && surveyData && (
+                    <div className="mt-3 flex items-center justify-end gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setListOffset(Math.max(0, listOffset - 50))}
+                            disabled={busy !== null || listOffset === 0}
+                            className="rounded border border-line px-2.5 py-1.5 text-xs text-fg-2 disabled:opacity-50"
+                        >
+                            Previous page
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                if (surveyData.next_offset != null) {
+                                    setListOffset(surveyData.next_offset)
+                                }
+                            }}
+                            disabled={busy !== null || !surveyData.has_more}
+                            className="rounded border border-line px-2.5 py-1.5 text-xs text-fg-2 disabled:opacity-50"
+                        >
+                            Next page
+                        </button>
+                    </div>
+                )}
             </section>
 
             {selectedSurveyId && surveyResponses && (
@@ -557,14 +606,17 @@ export default function AdminPostHogSurveysExperiments() {
                         </h3>
                         <span className="text-[10px] text-fg-3">
                             mode: {surveyResponses.mode} · free-text withheld ·{' '}
-                            {surveyResponses.returned} sampled response(s)
+                            {surveyResponses.page_suppressed
+                                ? 'page suppressed (<5 respondents)'
+                                : `${formatCount(surveyResponses.returned)} sampled response(s)`}
                             {surveyResponses.has_more ? ' · more available' : ''}
                         </span>
                     </div>
                     <p className="mt-1 text-[10px] text-fg-3">
                         Row-level fields withheld:{' '}
-                        {surveyResponses.row_level_fields_withheld.join(', ')}. Counts of 1–4
-                        are suppressed; numeric score buckets only.
+                        {surveyResponses.row_level_fields_withheld.join(', ')}. Pages and
+                        questions below five respondents are suppressed; small score buckets are
+                        dropped entirely.
                     </p>
                     <div className="mt-3 space-y-2">
                         {surveyResponses.questions.length === 0 && (
@@ -593,17 +645,26 @@ export default function AdminPostHogSurveysExperiments() {
                                     {question.numeric_answers_suppressed
                                         ? 'suppressed (<5)'
                                         : formatCount(question.numeric_answers)}{' '}
-                                    · text answers withheld: {question.text_answers_withheld}
+                                    · boolean answers:{' '}
+                                    {question.boolean_answers_suppressed
+                                        ? 'suppressed (<5)'
+                                        : formatCount(question.boolean_answers)}{' '}
+                                    · text answers withheld:{' '}
+                                    {question.text_answers_withheld_suppressed
+                                        ? 'suppressed (<5)'
+                                        : formatCount(question.text_answers_withheld)}
                                 </p>
                                 {Object.keys(question.score_counts).length > 0 && (
                                     <p className="mt-1 font-mono text-[10px] text-fg-3">
                                         {Object.entries(question.score_counts)
-                                            .map(([score, count]) =>
-                                                count == null
-                                                    ? `${score}: suppressed`
-                                                    : `${score}: ${count}`
-                                            )
+                                            .map(([score, count]) => `${score}: ${count}`)
                                             .join(' · ')}
+                                    </p>
+                                )}
+                                {question.score_counts_suppressed && (
+                                    <p className="mt-1 text-[10px] text-fg-3">
+                                        Score buckets suppressed because a bucket had fewer than
+                                        five respondents.
                                     </p>
                                 )}
                             </div>
@@ -709,7 +770,12 @@ export default function AdminPostHogSurveysExperiments() {
                                         <button
                                             type="button"
                                             onClick={() =>
-                                                void mutate('experiment', experiment.id, 'pause')
+                                                requestMutation(
+                                                    'experiment',
+                                                    experiment.id,
+                                                    experiment.name,
+                                                    'pause'
+                                                )
                                             }
                                             disabled={busy !== null || !experiment.id}
                                             className="rounded border border-warn/40 px-2.5 py-1.5 text-xs text-warn disabled:opacity-50"
@@ -719,7 +785,12 @@ export default function AdminPostHogSurveysExperiments() {
                                         <button
                                             type="button"
                                             onClick={() =>
-                                                void mutate('experiment', experiment.id, 'stop')
+                                                requestMutation(
+                                                    'experiment',
+                                                    experiment.id,
+                                                    experiment.name,
+                                                    'stop'
+                                                )
                                             }
                                             disabled={busy !== null || !experiment.id}
                                             className="rounded border border-err/40 px-2.5 py-1.5 text-xs text-err disabled:opacity-50"
@@ -732,6 +803,30 @@ export default function AdminPostHogSurveysExperiments() {
                         )
                     })}
                 </div>
+                {configured && experimentData && (
+                    <div className="mt-3 flex items-center justify-end gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setListOffset(Math.max(0, listOffset - 50))}
+                            disabled={busy !== null || listOffset === 0}
+                            className="rounded border border-line px-2.5 py-1.5 text-xs text-fg-2 disabled:opacity-50"
+                        >
+                            Previous page
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                if (experimentData.next_offset != null) {
+                                    setListOffset(experimentData.next_offset)
+                                }
+                            }}
+                            disabled={busy !== null || !experimentData.has_more}
+                            className="rounded border border-line px-2.5 py-1.5 text-xs text-fg-2 disabled:opacity-50"
+                        >
+                            Next page
+                        </button>
+                    </div>
+                )}
             </section>
 
             <section className="rounded-[var(--radius-lg)] border border-line bg-surface p-5">
@@ -831,10 +926,16 @@ export default function AdminPostHogSurveysExperiments() {
                         recorded in the last 30 days.
                     </p>
                 )}
+                {samples?.window_capped && (
+                    <p className="mt-2 text-[10px] text-amber-600" role="status">
+                        Latest-window cap applied: only the most recent {samples.max_event_rows}{' '}
+                        events were counted.
+                    </p>
+                )}
                 {experimentSamples.length > 0 && (
                     <p className="mt-2 text-[10px] text-fg-3">
-                        Plan and feature breakdowns suppress any bucket with 1–4 subjects; no
-                        per-user row is returned.
+                        Plan and feature breakdowns use complementary suppression so totals cannot
+                        reveal a hidden 1–4 group; no per-user row is returned.
                     </p>
                 )}
             </section>
@@ -880,6 +981,61 @@ export default function AdminPostHogSurveysExperiments() {
                     </div>
                 )}
             </section>
+
+            {pendingAction && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="posthog-confirm-title"
+                        className="w-full max-w-md rounded-[var(--radius-lg)] border border-line bg-surface p-5 shadow-xl"
+                    >
+                        <h3 id="posthog-confirm-title" className="text-sm font-semibold text-fg">
+                            {pendingAction.action === 'pause' ? 'Pause' : 'Stop'}{' '}
+                            {pendingAction.itemType} “{pendingAction.itemName}”?
+                        </h3>
+                        <p className="mt-2 text-xs leading-relaxed text-fg-2">
+                            Confirm {pendingAction.action} for {pendingAction.itemType}{' '}
+                            <span className="font-medium text-fg">{pendingAction.itemName}</span>{' '}
+                            <span className="font-mono text-[10px] text-fg-3">
+                                ({pendingAction.itemId})
+                            </span>
+                            . This changes the live PostHog configuration and writes an audit row.
+                        </p>
+                        <label className="mt-3 block text-[11px] text-fg-2">
+                            Reason (required)
+                            <textarea
+                                value={confirmReason}
+                                onChange={event => setConfirmReason(event.target.value)}
+                                maxLength={1000}
+                                rows={3}
+                                placeholder="Ticket, incident or planning reference"
+                                className="mt-1 w-full rounded border border-line bg-bg px-3 py-2 text-xs text-fg"
+                            />
+                        </label>
+                        <div className="mt-4 flex flex-wrap justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setPendingAction(null)}
+                                disabled={busy !== null}
+                                className="rounded border border-line px-3 py-1.5 text-xs text-fg-2 disabled:opacity-50"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => void confirmMutation()}
+                                disabled={busy !== null || confirmReason.trim().length < 3}
+                                className={`rounded px-3 py-1.5 text-xs font-medium text-bg disabled:opacity-50 ${
+                                    pendingAction.action === 'pause' ? 'bg-warn' : 'bg-err'
+                                }`}
+                            >
+                                Confirm {pendingAction.action} {pendingAction.itemType}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     )
 }

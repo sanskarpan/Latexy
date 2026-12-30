@@ -13,6 +13,7 @@
  * event/UTC-day.
  */
 
+import { apiClient } from '@/lib/api-client'
 import { consentAnonymousId, normalizeConsentIdentifier } from './consent'
 import { readAnalyticsConsent } from './posthog'
 
@@ -69,10 +70,6 @@ export interface SurveyExperimentEventPayload {
   surface?: SurveyExperimentSurface
   score?: number
 }
-
-const API_BASE =
-  (typeof process === 'undefined' ? '' : process.env.NEXT_PUBLIC_API_URL) ||
-  'http://localhost:8030'
 
 const BLOCKED_SURVEY_SURFACE = /^\/(?:workspace|workspaces|try|r|u|share|portfolio)(?:\/|$)/i
 const ITEM_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
@@ -160,15 +157,99 @@ export function recordSurveyExperimentEvent(input: SurveyExperimentEventInput): 
   if (!payload) return false
 
   try {
-    void fetch(`${API_BASE}${POSTHOG_SURVEY_EXPERIMENT_EVENT_PATH}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      credentials: 'include',
-      keepalive: true,
-    }).catch(() => undefined)
+    // Use the shared authenticated API client so the same Bearer session token,
+    // auth-ready gate and base URL path are used as every other API request.
+    void apiClient
+      .recordPostHogSurveyExperimentEvent(payload)
+      .catch(() => undefined)
     return true
   } catch {
     return false
   }
+}
+
+export interface InAppSurveyDefinition {
+  itemId: string
+  name: string
+  description: string
+  headline: string
+  ratingQuestionId: string
+  ratingQuestion: string
+}
+
+/** Shipped in-app survey rendered by SurveyPrompt (registered in backend catalog). */
+export const PRODUCT_FEEDBACK_SURVEY: InAppSurveyDefinition = {
+  itemId: 'latexy-product-feedback',
+  name: 'Product feedback',
+  description: 'One quick question about your experience.',
+  headline: 'How likely are you to recommend Latexy to a friend or colleague?',
+  ratingQuestionId: 'recommend_score',
+  ratingQuestion: 'Rate from 0 (not likely) to 10 (extremely likely)',
+}
+
+/** Map the current route to an allowlisted capture surface, or null if blocked. */
+export function resolveSurveySurface(pathname: string | null | undefined): SurveyExperimentSurface | null {
+  if (typeof pathname !== 'string') return null
+  if (isBlockedSurveySurface(pathname)) return null
+  const normalized = pathname.trim().toLowerCase()
+  if (normalized === '/dashboard' || normalized.startsWith('/dashboard/')) return 'dashboard'
+  if (normalized === '/tracker' || normalized.startsWith('/tracker/')) return 'tracker'
+  if (normalized === '/templates' || normalized.startsWith('/templates/')) return 'templates'
+  if (normalized === '/settings' || normalized.startsWith('/settings/')) return 'settings'
+  if (normalized === '/billing' || normalized.startsWith('/billing/')) return 'billing'
+  if (normalized === '/pricing' || normalized.startsWith('/pricing/')) return 'pricing'
+  if (normalized === '/byok' || normalized.startsWith('/byok/')) return 'byok'
+  if (normalized === '/account' || normalized.startsWith('/account/')) return 'account'
+  if (normalized === '/admin' || normalized.startsWith('/admin/')) return 'admin'
+  return 'other'
+}
+
+export function recordSurveyExposure(
+  definition: Pick<InAppSurveyDefinition, 'itemId'>,
+  pathname: string | null | undefined
+): boolean {
+  const surface = resolveSurveySurface(pathname)
+  if (!surface) return false
+  return recordSurveyExperimentEvent({
+    itemType: 'survey',
+    itemId: definition.itemId,
+    event: 'exposure',
+    surface,
+  })
+}
+
+export function recordSurveyDismissal(
+  definition: Pick<InAppSurveyDefinition, 'itemId'>,
+  pathname: string | null | undefined
+): boolean {
+  const surface = resolveSurveySurface(pathname)
+  if (!surface) return false
+  return recordSurveyExperimentEvent({
+    itemType: 'survey',
+    itemId: definition.itemId,
+    event: 'dismissal',
+    surface,
+  })
+}
+
+export function recordSurveyCompletion(
+  definition: Pick<InAppSurveyDefinition, 'itemId'>,
+  pathname: string | null | undefined,
+  score: number | null | undefined
+): boolean {
+  const surface = resolveSurveySurface(pathname)
+  if (!surface) return false
+  return recordSurveyExperimentEvent({
+    itemType: 'survey',
+    itemId: definition.itemId,
+    event: 'completion',
+    surface,
+    score:
+      typeof score === 'number' &&
+      Number.isInteger(score) &&
+      score >= 0 &&
+      score <= 10
+        ? score
+        : null,
+  })
 }

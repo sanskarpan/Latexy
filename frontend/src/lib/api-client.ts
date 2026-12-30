@@ -6951,9 +6951,11 @@ export interface AdminPostHogSurveyResponseQuestion {
   answered_suppressed: boolean
   numeric_answers: number | null
   numeric_answers_suppressed: boolean
-  boolean_answers: number
-  text_answers_withheld: number
-  score_counts: Record<string, number | null>
+  boolean_answers: number | null
+  boolean_answers_suppressed: boolean
+  text_answers_withheld: number | null
+  text_answers_withheld_suppressed: boolean
+  score_counts: Record<string, number>
   score_counts_suppressed: boolean
 }
 
@@ -6962,12 +6964,17 @@ export interface AdminPostHogSurveyResponsesSummary {
   survey_id: string
   limit: number
   offset: number
-  returned: number
+  returned: number | null
+  returned_suppressed: boolean
   respondents: number | null
   respondents_suppressed: boolean
+  page_suppressed: boolean
   has_more: boolean
   questions: AdminPostHogSurveyResponseQuestion[]
-  text_answers_withheld: number
+  suppressed_questions: number | null
+  suppressed_questions_suppressed: boolean
+  text_answers_withheld: number | null
+  text_answers_withheld_suppressed: boolean
   free_text_withheld: boolean
   row_level_fields_withheld: string[]
   generated_at: string
@@ -7073,6 +7080,11 @@ export interface AdminPostHogSamplesResponse {
   items: AdminPostHogSampleItem[]
   item_count: number
   suppressed_items: number
+  items_truncated: boolean
+  rows_truncated: boolean
+  window_capped: boolean
+  latest_window_capped: boolean
+  max_event_rows: number
   truncated: boolean
   row_level_fields_withheld: string[]
   generated_at: string
@@ -12882,23 +12894,43 @@ class ApiClient {
     )
   }
 
+  async recordPostHogSurveyExperimentEvent(payload: {
+    anonymous_id: string
+    item_type: 'survey' | 'experiment'
+    item_id: string
+    event: 'exposure' | 'completion' | 'dismissal'
+    feature_key?: string
+    surface?: string
+    score?: number
+  }): Promise<{ accepted: number; duplicate: number; window: string }> {
+    return this.request('/analytics/posthog/events', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      keepalive: true,
+    })
+  }
+
   async pauseAdminPostHogSurvey(
     surveyId: string,
     reason: string,
+    confirm: boolean,
   ): Promise<AdminPostHogMutationResult> {
+    if (confirm !== true) throw new Error('Explicit confirmation is required')
     return this.request<AdminPostHogMutationResult>(
       `/admin/posthog/surveys/${encodeURIComponent(surveyId)}/pause`,
-      { method: 'POST', body: JSON.stringify({ reason, confirm: true }) },
+      { method: 'POST', body: JSON.stringify({ reason, confirm }) },
     )
   }
 
   async stopAdminPostHogSurvey(
     surveyId: string,
     reason: string,
+    confirm: boolean,
   ): Promise<AdminPostHogMutationResult> {
+    if (confirm !== true) throw new Error('Explicit confirmation is required')
     return this.request<AdminPostHogMutationResult>(
       `/admin/posthog/surveys/${encodeURIComponent(surveyId)}/stop`,
-      { method: 'POST', body: JSON.stringify({ reason, confirm: true }) },
+      { method: 'POST', body: JSON.stringify({ reason, confirm }) },
     )
   }
 
@@ -12932,20 +12964,24 @@ class ApiClient {
   async pauseAdminPostHogExperiment(
     experimentId: string,
     reason: string,
+    confirm: boolean,
   ): Promise<AdminPostHogMutationResult> {
+    if (confirm !== true) throw new Error('Explicit confirmation is required')
     return this.request<AdminPostHogMutationResult>(
       `/admin/posthog/experiments/${encodeURIComponent(experimentId)}/pause`,
-      { method: 'POST', body: JSON.stringify({ reason, confirm: true }) },
+      { method: 'POST', body: JSON.stringify({ reason, confirm }) },
     )
   }
 
   async stopAdminPostHogExperiment(
     experimentId: string,
     reason: string,
+    confirm: boolean,
   ): Promise<AdminPostHogMutationResult> {
+    if (confirm !== true) throw new Error('Explicit confirmation is required')
     return this.request<AdminPostHogMutationResult>(
       `/admin/posthog/experiments/${encodeURIComponent(experimentId)}/stop`,
-      { method: 'POST', body: JSON.stringify({ reason, confirm: true }) },
+      { method: 'POST', body: JSON.stringify({ reason, confirm }) },
     )
   }
 

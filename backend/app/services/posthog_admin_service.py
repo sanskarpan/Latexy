@@ -50,6 +50,11 @@ MIN_GROUP_SIZE = 5
 DEFAULT_LIST_LIMIT = 25
 MAX_LIST_LIMIT = 100
 MAX_OFFSET = 10_000
+# Survey response aggregation is never addressable at small page sizes or
+# arbitrary offsets: a page must contain at least five respondents and offsets
+# are fixed at zero so an admin cannot drill into an individual response.
+MIN_RESPONSE_PAGE_SIZE = 50
+MAX_RESPONSE_PAGE_SIZE = 100
 MAX_SEARCH_LENGTH = 100
 DEFAULT_TIMEOUT_SECONDS = 10.0
 DEFAULT_MAX_RESPONSE_BYTES = 256 * 1024
@@ -94,7 +99,7 @@ EXPERIMENT_STATUSES: tuple[str, ...] = (
     "exposure_frozen",
     "archived",
 )
-EXPERIMENT_TYPES: tuple[str, ...] = ("web", "llm", "unknown")
+EXPERIMENT_TYPES: tuple[str, ...] = ("web", "product")
 EXPERIMENT_CONCLUSIONS: tuple[str, ...] = ("won", "lost", "inconclusive")
 METRIC_TYPES: tuple[str, ...] = (
     "funnel",
@@ -116,6 +121,11 @@ QUESTION_TYPES: tuple[str, ...] = (
     "link",
     "unknown",
 )
+RATING_QUESTION_TYPES = frozenset({"rating", "scale", "nps", "csat"})
+EXPERIMENT_PAUSE_ALLOWED_STATES = frozenset({"running"})
+EXPERIMENT_END_ALLOWED_STATES = frozenset({"running", "paused"})
+SURVEY_PAUSE_ALLOWED_STATES = frozenset({"running"})
+SURVEY_STOP_ALLOWED_STATES = frozenset({"running", "complete"})
 GUARDRAIL_POLICY: tuple[dict[str, str], ...] = (
     {
         "key": "compile_error_rate",
@@ -160,6 +170,12 @@ class PostHogNotFound(PostHogAdminError):
     code = "not_found"
     status_code = 404
     default_message = "PostHog item not found."
+
+
+class PostHogInvalidState(PostHogAdminError):
+    code = "invalid_state"
+    status_code = 409
+    default_message = "PostHog item is not in an allowed state for this action."
 
 
 class PostHogUpstreamError(PostHogAdminError):
@@ -796,6 +812,13 @@ def _normalize_experiment(
 ) -> dict[str, Any]:
     experiment_id = _safe_id(raw.get("id"))
     status_raw = str(raw.get("status") or "").strip().lower()
+    if status_raw == "complete":
+        status_raw = "stopped"
+    feature_flag = raw.get("feature_flag") if isinstance(raw.get("feature_flag"), Mapping) else {}
+    # PostHog exposes "paused" as a virtual state: the stored status stays
+    # ``running`` while the linked feature flag is inactive.
+    if status_raw == "running" and feature_flag.get("active") is False:
+        status_raw = "paused"
     if status_raw not in EXPERIMENT_STATUSES:
         status_raw = "unknown"
     raw_type = str(raw.get("type") or "unknown").strip().lower()
@@ -807,7 +830,6 @@ def _normalize_experiment(
         and conclusion_raw.strip().lower() in EXPERIMENT_CONCLUSIONS
         else None
     )
-    feature_flag = raw.get("feature_flag") if isinstance(raw.get("feature_flag"), Mapping) else {}
     filters = feature_flag.get("filters") if isinstance(feature_flag, Mapping) else None
     if filters is None and isinstance(raw.get("filters"), Mapping):
         filters = raw.get("filters")
@@ -1015,27 +1037,80 @@ def _suppressed_count(value: int) -> tuple[int | None, bool]:
     return value, False
 
 
+_RATING_STRING_RE = re.compile(r"^(?:10(?:\.0{1,2})?|[0-9](?:\.[0-9]{1,2})?)$")
+
+
+def _validated_response_page(limit: Any, offset: Any) -> tuple[int, int]:
+    """Only fixed-size first pages are allowed for response aggregation."""
+
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        raise PostHogValidationError("limit must be an integer")
+    if isinstance(offset, bool) or not isinstance(offset, int):
+        raise PostHogValidationError("offset must be an integer")
+    if limit < MIN_RESPONSE_PAGE_SIZE or limit > MAX_RESPONSE_PAGE_SIZE:
+        raise PostHogValidationError(
+            f"limit must be between {MIN_RESPONSE_PAGE_SIZE} and {MAX_RESPONSE_PAGE_SIZE}"
+        )
+    if offset != 0:
+        raise PostHogValidationError(
+            "offset must be 0; aggregate responses cannot be individually paged"
+        )
+    return limit, offset
+
+
+def _format_rating_bucket(value: float) -> str:
+    return f"{value:.2f}".rstrip("0").rstrip(".")
+
+
+def _parse_rating_value(value: Any) -> str | None:
+    """Parse a bounded 0-10 numeric value or numeric string for rating types."""
+
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+    elif isinstance(value, str):
+        text = value.strip()
+        if not text or len(text) > 5 or not _RATING_STRING_RE.fullmatch(text):
+            return None
+        try:
+            number = float(text)
+        except ValueError:
+            return None
+    else:
+        return None
+    if not math.isfinite(number) or number < 0 or number > 10:
+        return None
+    return _format_rating_bucket(number)
+
+
+def _respondent_key(row: Mapping[str, Any], index: int) -> str:
+    for field in ("uuid", "distinct_id", "session_id"):
+        value = row.get(field)
+        if isinstance(value, str) and value.strip():
+            return f"{field}:{value.strip()[:200]}"
+    return f"row:{index}"
+
+
 async def survey_responses_summary(
     survey_id: Any,
     *,
     limit: Any = 50,
     offset: Any = 0,
 ) -> dict[str, Any]:
-    """Aggregate survey answers without returning any row-level fields."""
+    """Aggregate survey answers without returning row-level or small cohorts."""
 
     safe_id = _safe_id(survey_id)
     if not safe_id:
         raise PostHogValidationError("Invalid survey id.")
-    limit_value, offset_value = _validated_limit_offset(limit, offset)
-    if limit_value > 100:
-        raise PostHogValidationError("limit must be at most 100")
+    limit_value, offset_value = _validated_response_page(limit, offset)
     cfg = _require_config()
     upstream = await _posthog_request(
         "GET",
         f"/api/projects/{cfg.project_id}/surveys/{safe_id}/responses/",
         params={
             "limit": limit_value,
-            "offset": offset_value,
+            "offset": 0,
             "exclude_archived": "true",
         },
     )
@@ -1043,13 +1118,14 @@ async def survey_responses_summary(
     if not isinstance(results, list):
         results = []
     results = results[:limit_value]
-    respondents = 0
-    text_answers_withheld = 0
+
+    respondent_keys: set[str] = set()
     questions: dict[str, dict[str, Any]] = {}
-    for row in results:
+    for index, row in enumerate(results):
         if not isinstance(row, Mapping):
             continue
-        respondents += 1
+        respondent = _respondent_key(row, index)
+        respondent_keys.add(respondent)
         answers = row.get("answers")
         if not isinstance(answers, list):
             continue
@@ -1064,68 +1140,126 @@ async def survey_responses_summary(
             entry = questions.setdefault(
                 question_id,
                 {
-                    "question_id": question_id,
                     "question_type": question_type,
-                    "answered": 0,
-                    "numeric_answers": 0,
-                    "boolean_answers": 0,
-                    "text_answers_withheld": 0,
-                    "score_counts": Counter(),
+                    "answered": set(),
+                    "numeric": set(),
+                    "boolean": set(),
+                    "text": set(),
+                    "score_buckets": {},
                 },
             )
-            entry["answered"] += 1
+            if entry["question_type"] in {"unknown", "open_ended"} and question_type not in {
+                "unknown",
+                "open_ended",
+            }:
+                entry["question_type"] = question_type
+            entry["answered"].add(respondent)
             answer = raw_answer.get("answer")
             values = answer if isinstance(answer, list) else [answer]
+            is_rating = entry["question_type"] in RATING_QUESTION_TYPES
             for value in values[:20]:
                 if isinstance(value, bool):
-                    entry["boolean_answers"] += 1
-                elif isinstance(value, (int, float)) and not isinstance(value, bool):
-                    if math.isfinite(float(value)) and len(entry["score_counts"]) < 40:
-                        key = f"{float(value):.2f}".rstrip("0").rstrip(".")
-                        entry["score_counts"][key] += 1
-                        entry["numeric_answers"] += 1
+                    entry["boolean"].add(respondent)
+                    continue
+                if is_rating:
+                    bucket = _parse_rating_value(value)
+                    if bucket is not None:
+                        entry["numeric"].add(respondent)
+                        entry["score_buckets"].setdefault(bucket, set()).add(respondent)
                     else:
-                        entry["text_answers_withheld"] += 1
-                        text_answers_withheld += 1
+                        entry["text"].add(respondent)
+                elif isinstance(value, (int, float)) and not isinstance(value, bool):
+                    if math.isfinite(float(value)):
+                        entry["numeric"].add(respondent)
+                    else:
+                        entry["text"].add(respondent)
                 elif isinstance(value, str):
-                    entry["text_answers_withheld"] += 1
-                    text_answers_withheld += 1
-    normalized_questions: list[dict[str, Any]] = []
-    for entry in sorted(questions.values(), key=lambda item: item["question_id"]):
-        answered, answered_suppressed = _suppressed_count(entry["answered"])
-        numeric_answers, numeric_suppressed = _suppressed_count(entry["numeric_answers"])
-        score_counts: dict[str, int | None] = {}
-        any_score_suppressed = False
-        for key, count in sorted(entry["score_counts"].items()):
-            visible, suppressed = _suppressed_count(int(count))
-            score_counts[key] = visible
-            any_score_suppressed = any_score_suppressed or suppressed
-        normalized_questions.append(
-            {
-                "question_id": entry["question_id"],
-                "question_type": entry["question_type"],
-                "answered": answered,
-                "answered_suppressed": answered_suppressed,
-                "numeric_answers": numeric_answers,
-                "numeric_answers_suppressed": numeric_suppressed,
-                "boolean_answers": entry["boolean_answers"],
-                "text_answers_withheld": entry["text_answers_withheld"],
-                "score_counts": score_counts,
-                "score_counts_suppressed": any_score_suppressed,
-            }
-        )
+                    entry["text"].add(respondent)
+                elif value is not None:
+                    entry["text"].add(respondent)
+
+    respondents = len(respondent_keys)
     respondents_visible, respondents_suppressed = _suppressed_count(respondents)
+    returned_visible, returned_suppressed = _suppressed_count(len(results))
+    page_suppressed = respondents_suppressed
+
+    total_text_respondents = sum(len(entry["text"]) for entry in questions.values())
+    text_total_visible, text_total_suppressed = _suppressed_count(total_text_respondents)
+
+    normalized_questions: list[dict[str, Any]] = []
+    suppressed_questions = 0
+    if not page_suppressed:
+        for qid, entry in sorted(questions.items()):
+            answered_count = len(entry["answered"])
+            if 0 < answered_count < MIN_SAMPLE:
+                suppressed_questions += 1
+                continue
+            if answered_count == 0:
+                continue
+            numeric_visible, numeric_suppressed = _suppressed_count(len(entry["numeric"]))
+            boolean_visible, boolean_suppressed = _suppressed_count(len(entry["boolean"]))
+            text_visible, text_suppressed = _suppressed_count(len(entry["text"]))
+
+            raw_buckets = {
+                key: len(subjects)
+                for key, subjects in entry["score_buckets"].items()
+            }
+            any_bucket_suppressed = any(
+                0 < count < MIN_SAMPLE for count in raw_buckets.values()
+            )
+            if any_bucket_suppressed:
+                # Drop every bucket key when any bucket is small enough to risk
+                # identifying respondents; exact key names must not survive.
+                score_counts: dict[str, int] = {}
+                score_counts_suppressed = True
+            else:
+                score_counts = {
+                    key: count
+                    for key, count in sorted(raw_buckets.items())
+                    if count >= MIN_SAMPLE
+                }
+                score_counts_suppressed = False
+
+            normalized_questions.append(
+                {
+                    "question_id": qid,
+                    "question_type": entry["question_type"],
+                    "answered": answered_count,
+                    "answered_suppressed": False,
+                    "numeric_answers": numeric_visible,
+                    "numeric_answers_suppressed": numeric_suppressed,
+                    "boolean_answers": boolean_visible,
+                    "boolean_answers_suppressed": boolean_suppressed,
+                    "text_answers_withheld": text_visible,
+                    "text_answers_withheld_suppressed": text_suppressed,
+                    "score_counts": score_counts,
+                    "score_counts_suppressed": score_counts_suppressed,
+                }
+            )
+
+    suppressed_questions_visible, suppressed_questions_suppressed = _suppressed_count(
+        suppressed_questions
+    )
     return {
         "mode": "aggregate_only",
         "survey_id": safe_id,
         "limit": limit_value,
         "offset": offset_value,
-        "returned": len(results),
+        "returned": returned_visible,
+        "returned_suppressed": returned_suppressed,
         "respondents": respondents_visible,
         "respondents_suppressed": respondents_suppressed,
+        "page_suppressed": page_suppressed,
         "has_more": bool(upstream.get("has_more") or upstream.get("next")),
         "questions": normalized_questions,
-        "text_answers_withheld": text_answers_withheld,
+        "suppressed_questions": (
+            suppressed_questions_visible if not page_suppressed else None
+        ),
+        "suppressed_questions_suppressed": (
+            suppressed_questions_suppressed if not page_suppressed else False
+        ),
+        "text_answers_withheld": text_total_visible,
+        "text_answers_withheld_suppressed": text_total_suppressed,
         "free_text_withheld": True,
         "row_level_fields_withheld": [
             "distinct_id",
@@ -1136,7 +1270,6 @@ async def survey_responses_summary(
         ],
         "generated_at": _now_iso(),
     }
-
 
 async def list_experiments(
     *,
@@ -1226,6 +1359,47 @@ async def _mutation_result(
     return {"item_type": kind, "action": action, "item": item}
 
 
+def _require_allowed_state(
+    kind: str, item: Mapping[str, Any], allowed: frozenset[str], action: str
+) -> None:
+    status = str(item.get("status") or "unknown")
+    if status not in allowed:
+        allowed_text = ", ".join(sorted(allowed))
+        raise PostHogInvalidState(
+            f"Cannot {action} {kind} while status is {status}; allowed: {allowed_text}."
+        )
+
+
+async def _get_survey_raw(safe_id: str, cfg: PostHogAdminConfig) -> Mapping[str, Any]:
+    return await _posthog_request(
+        "GET", f"/api/projects/{cfg.project_id}/surveys/{safe_id}/"
+    )
+
+
+async def _get_experiment_raw(safe_id: str, cfg: PostHogAdminConfig) -> Mapping[str, Any]:
+    return await _posthog_request(
+        "GET", f"/api/projects/{cfg.project_id}/experiments/{safe_id}/"
+    )
+
+
+async def _mutation_response(
+    *,
+    kind: str,
+    action: str,
+    safe_id: str,
+    cfg: PostHogAdminConfig,
+    upstream: Mapping[str, Any],
+    refetch: Any,
+) -> dict[str, Any]:
+    result = await _mutation_result(kind=kind, action=action, raw=upstream, cfg=cfg)
+    if not result["item"].get("id"):
+        fresh = await refetch()
+        result = await _mutation_result(kind=kind, action=action, raw=fresh, cfg=cfg)
+    if not result["item"].get("id"):
+        result["item"]["id"] = safe_id
+    return result
+
+
 async def pause_survey(
     survey_id: Any, *, reason: Any, confirm: Any
 ) -> dict[str, Any]:
@@ -1235,14 +1409,25 @@ async def pause_survey(
     _require_confirm(confirm)
     _validate_reason(reason)
     cfg = _require_config()
-    now_iso = _now_iso()
-    upstream = await _posthog_request(
-        "PATCH",
-        f"/api/projects/{cfg.project_id}/surveys/{safe_id}/",
-        json_body={"end_date": now_iso},
+    before = _normalize_survey(await _get_survey_raw(safe_id, cfg), cfg)
+    _require_allowed_state(
+        "survey", before, SURVEY_PAUSE_ALLOWED_STATES, "pause"
     )
-    return await _mutation_result(
-        kind="survey", action="paused", raw=upstream, cfg=cfg
+    # PostHog surveys have no separate pause endpoint. The lifecycle ``stop/``
+    # endpoint sets end_date safely (preserving an existing end_date instead of
+    # overwriting history like a raw PATCH would).
+    upstream = await _posthog_request(
+        "POST",
+        f"/api/projects/{cfg.project_id}/surveys/{safe_id}/stop/",
+        json_body=None,
+    )
+    return await _mutation_response(
+        kind="survey",
+        action="paused",
+        safe_id=safe_id,
+        cfg=cfg,
+        upstream=upstream,
+        refetch=lambda: _get_survey_raw(safe_id, cfg),
     )
 
 
@@ -1255,13 +1440,22 @@ async def stop_survey(
     _require_confirm(confirm)
     _validate_reason(reason)
     cfg = _require_config()
+    before = _normalize_survey(await _get_survey_raw(safe_id, cfg), cfg)
+    _require_allowed_state(
+        "survey", before, SURVEY_STOP_ALLOWED_STATES, "stop"
+    )
     upstream = await _posthog_request(
         "POST",
         f"/api/projects/{cfg.project_id}/surveys/{safe_id}/stop/",
-        json_body={},
+        json_body=None,
     )
-    return await _mutation_result(
-        kind="survey", action="stopped", raw=upstream, cfg=cfg
+    return await _mutation_response(
+        kind="survey",
+        action="stopped",
+        safe_id=safe_id,
+        cfg=cfg,
+        upstream=upstream,
+        refetch=lambda: _get_survey_raw(safe_id, cfg),
     )
 
 
@@ -1274,14 +1468,24 @@ async def pause_experiment(
     _require_confirm(confirm)
     _validate_reason(reason)
     cfg = _require_config()
-    now_iso = _now_iso()
-    upstream = await _posthog_request(
-        "PATCH",
-        f"/api/projects/{cfg.project_id}/experiments/{safe_id}/",
-        json_body={"end_date": now_iso},
+    before = _normalize_experiment(await _get_experiment_raw(safe_id, cfg), cfg)
+    _require_allowed_state(
+        "experiment", before, EXPERIMENT_PAUSE_ALLOWED_STATES, "pause"
     )
-    return await _mutation_result(
-        kind="experiment", action="paused", raw=upstream, cfg=cfg
+    # Deactivates the linked feature flag through PostHog's pause endpoint;
+    # PATCHing end_date would leave the flag live and destroy date history.
+    upstream = await _posthog_request(
+        "POST",
+        f"/api/projects/{cfg.project_id}/experiments/{safe_id}/pause/",
+        json_body=None,
+    )
+    return await _mutation_response(
+        kind="experiment",
+        action="paused",
+        safe_id=safe_id,
+        cfg=cfg,
+        upstream=upstream,
+        refetch=lambda: _get_experiment_raw(safe_id, cfg),
     )
 
 
@@ -1294,11 +1498,20 @@ async def stop_experiment(
     _require_confirm(confirm)
     _validate_reason(reason)
     cfg = _require_config()
+    before = _normalize_experiment(await _get_experiment_raw(safe_id, cfg), cfg)
+    _require_allowed_state(
+        "experiment", before, EXPERIMENT_END_ALLOWED_STATES, "stop"
+    )
     upstream = await _posthog_request(
         "POST",
         f"/api/projects/{cfg.project_id}/experiments/{safe_id}/end/",
-        json_body={},
+        json_body=None,
     )
-    return await _mutation_result(
-        kind="experiment", action="stopped", raw=upstream, cfg=cfg
+    return await _mutation_response(
+        kind="experiment",
+        action="stopped",
+        safe_id=safe_id,
+        cfg=cfg,
+        upstream=upstream,
+        refetch=lambda: _get_experiment_raw(safe_id, cfg),
     )
