@@ -745,8 +745,15 @@ function OrcidSection({
 
   const handleInsertAll = () => {
     if (!allowedRef.current) return
-    const allBibtex = entries.filter(e => e.bibtex).map(e => e.bibtex!).join('\n\n')
-    if (allBibtex) onInsertBibTeX('\n' + allBibtex)
+    const insertable = entries.filter(e => e.bibtex)
+    const allBibtex = insertable.map(e => e.bibtex!).join('\n\n')
+    if (allBibtex) {
+      onInsertBibTeX('\n' + allBibtex)
+      void apiClient.trackEvent('publication_inserted', {
+        surface: 'references',
+        publication_count: insertable.length,
+      })
+    }
   }
 
   return (
@@ -800,7 +807,15 @@ function OrcidSection({
                   <EntryCard
                     key={i}
                     entry={entry}
-                    onInsertBibTeX={bib => { if (allowedRef.current) onInsertBibTeX('\n' + bib) }}
+                    onInsertBibTeX={bib => {
+                      if (allowedRef.current) {
+                        onInsertBibTeX('\n' + bib)
+                        void apiClient.trackEvent('publication_inserted', {
+                          surface: 'references',
+                          publication_count: 1,
+                        })
+                      }
+                    }}
                     onInsertCiteKey={key => { if (allowedRef.current) onInsertCiteKey(key) }}
                     canInsert={allowed}
                   />

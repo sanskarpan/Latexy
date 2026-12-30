@@ -236,6 +236,7 @@ router.include_router(reference_router)
 
 # Include Admin routes (feature flags + public config)
 from .admin_abuse_routes import router as admin_abuse_router
+from .admin_academic_funnel_routes import router as admin_academic_funnel_router
 from .admin_access_review_routes import router as admin_access_review_router
 from .admin_activity_routes import router as admin_activity_router
 from .admin_ai_credential_mix_routes import router as admin_ai_credential_mix_router
@@ -313,6 +314,7 @@ router.include_router(admin_ai_credential_mix_router)
 router.include_router(admin_feature_adoption_router)
 router.include_router(admin_billing_reconciliation_router)
 router.include_router(admin_billing_revenue_breakdown_router)
+router.include_router(admin_academic_funnel_router)
 router.include_router(admin_career_adoption_router)
 router.include_router(admin_changelog_router)
 router.include_router(admin_checkout_funnel_router)

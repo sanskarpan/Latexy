@@ -29,6 +29,7 @@ CLIENT_EVENT_ACTIONS: Final[frozenset[str]] = frozenset(
         "ats_score",
         "cover_letter",
         "interview_prep",
+        "publication_inserted",
         "error",
     }
 )
