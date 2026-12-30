@@ -75,7 +75,7 @@ async def _cleanup_changelog_test_accounts(db_session: AsyncSession):
         await db_session.execute(
             text(
                 "DELETE FROM session WHERE \"userId\" IN "
-                "(SELECT id FROM users WHERE email LIKE 'test_changelog_%')"
+                "(SELECT id::text FROM users WHERE email LIKE 'test_changelog_%')"
             )
         )
         await db_session.execute(
