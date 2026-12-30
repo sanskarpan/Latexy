@@ -25,7 +25,7 @@ from ..services.admin_audit_service import AdminActor
 
 router = APIRouter()
 
-ReviewRole = Literal["admin", "support"]
+ReviewRole = Literal["admin", "legal", "support"]
 AttestationDecision = Literal["attested", "follow_up_required"]
 AttestationNote = Annotated[
     str,

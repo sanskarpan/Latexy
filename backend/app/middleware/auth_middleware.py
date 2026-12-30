@@ -30,6 +30,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Account roles assignable on the platform. ``legal`` is a staff-only role
+# deliberately excluded from CAPABILITY_ROLES (product capabilities).
+ACCOUNT_ROLES: tuple[str, ...] = ("user", "support", "admin", "legal")
+
 # Security scheme for Bearer token extraction
 security = HTTPBearer(auto_error=False)
 
@@ -321,8 +325,14 @@ async def require_admin(
         # RBAC role path — the role column is the primary admin grant.
         if role == "admin":
             return user_id
-        # Email-match path — requires a verified email.
-        if email and email.lower() in _admin_emails(settings) and email_verified:
+        # Email-match path — requires a verified email. Legal staff are never
+        # promoted into admin by the ADMIN_EMAIL fallback.
+        if (
+            role != "legal"
+            and email
+            and email.lower() in _admin_emails(settings)
+            and email_verified
+        ):
             return user_id
 
     raise HTTPException(
@@ -353,7 +363,12 @@ async def require_admin_actor(
         ).fetchone()
         email = row[0] if row else None
         role = (row[1] if row else None) or "admin"
-    if role != "admin" and email and email.lower() in _admin_emails(settings):
+    if (
+        role != "admin"
+        and role != "legal"
+        and email
+        and email.lower() in _admin_emails(settings)
+    ):
         role = "admin"
     return AdminActor(user_id=user_id, email=email, role=role)
 
@@ -394,11 +409,91 @@ async def require_support_actor(
         email, role, verified = row[0], row[1], bool(row[2])
         if role in {"support", "admin"}:
             return AdminActor(user_id=user_id, email=email, role=role)
-        if email and email.lower() in _admin_emails(settings) and verified:
+        if (
+            role != "legal"
+            and email
+            and email.lower() in _admin_emails(settings)
+            and verified
+        ):
             return AdminActor(user_id=user_id, email=email, role="admin")
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
         detail="Support or admin privileges required",
+    )
+
+
+async def require_legal_actor(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+    db: AsyncSession = Depends(get_db),
+) -> "AdminActor":
+    """Cryptographically separate counsel role gate.
+
+    Requires a Better Auth session (never the legacy JWT fallback), a verified
+    email and stored role exactly ``legal``. Unlike admin/support there is no
+    ADMIN_EMAIL allowlist fallback: a configured admin email can never read or
+    issue case exports. Database failures are authorization outages, not 403s.
+    """
+    from ..services.admin_audit_service import AdminActor
+
+    token = _extract_token(request, credentials)
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    try:
+        session_result = await db.execute(
+            text(
+                'SELECT "userId" FROM session '
+                'WHERE token = :token AND "expiresAt" > :now'
+            ),
+            {"token": token, "now": datetime.now(timezone.utc)},
+        )
+        session_row = session_result.fetchone()
+    except Exception as exc:
+        logger.error(
+            "require_legal_actor session lookup failed",
+            extra={"error_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Legal authorization check temporarily unavailable",
+        ) from exc
+    if not session_row or not session_row[0]:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    user_id = str(session_row[0])
+    try:
+        result = await db.execute(
+            text("SELECT email, role, email_verified FROM users WHERE id = :uid"),
+            {"uid": user_id},
+        )
+        row = result.fetchone()
+    except Exception as exc:
+        logger.error(
+            "require_legal_actor user lookup failed",
+            extra={"error_type": type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Legal authorization check temporarily unavailable",
+        ) from exc
+    if not row:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Legal privileges required",
+        )
+    email, role, verified = row[0], row[1], bool(row[2])
+    if role == "legal" and verified and email:
+        return AdminActor(user_id=user_id, email=email, role="legal")
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Legal privileges required",
     )
 
 

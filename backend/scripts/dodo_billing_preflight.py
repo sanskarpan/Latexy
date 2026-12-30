@@ -21,7 +21,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_HEAD = "0124_campaign_cost_reporting"
+EXPECTED_HEAD = "0126_legal_cases_and_exports"
 # Oldest first. Column checks use the current-head snapshot, so a revision that
 # predates a later billing-column addition must subtract that addition below.
 DODO_MAINLINE_REVISIONS_ORDERED = (
@@ -45,6 +45,7 @@ DODO_MAINLINE_REVISIONS_ORDERED = (
     "0118_in_app_surveys", "0119_product_feedback", "0120_feature_voting",
     "0121_ai_routing_prompt_telemetry", "0122_synthetic_checks",
     "0123_tenant_benchmark_opt_in", "0124_campaign_cost_reporting",
+    "0126_legal_cases_and_exports",
 )
 DODO_MAINLINE_REVISIONS = set(DODO_MAINLINE_REVISIONS_ORDERED)
 BILLING_COLUMNS_ADDED_BY_REVISION = {
@@ -122,7 +123,8 @@ TABLES = ("users", "subscriptions", "team_seats", "alembic_version", "resume_opt
           "plan_quota_overrides", "plan_quota_revisions", "role_features",
           "redis_authority_control", "quota_ledger_accounts", "quota_ledger_reservations",
           "admin_audit_log", "admin_refund_requests", "admin_alerts", "subscription_history",
-          "gdpr_requests", "gdpr_request_events", "gdpr_legal_holds", "trial_attributions",
+          "gdpr_requests", "gdpr_request_events", "gdpr_legal_holds", "legal_cases",
+          "legal_case_exports", "trial_attributions",
           "email_delivery_events", "email_recipient_suppressions", "admin_incidents",
           "llm_call_attempts", "subscription_status_history", "admin_saved_views",
           "admin_segments", "template_health_checks", "retention_policies",
@@ -544,6 +546,20 @@ CAPABILITY_SCHEMA_COLUMNS = {
             "spend_minor", "currency", "notes", "created_by", "updated_by",
             "created_at", "updated_at",
         },
+    },
+    "0126_legal_cases_and_exports": {
+        "legal_cases": {
+            "id", "case_number", "title", "description", "created_by",
+            "created_by_email", "created_at",
+        },
+        "legal_case_exports": {
+            "id", "case_id", "status", "reason", "created_by", "created_by_email",
+            "created_at", "expires_at", "downloaded_at", "downloaded_by",
+            "downloaded_email", "revoked_at", "revoked_by", "revoked_email",
+            "revoke_reason", "token_hash", "payload_sha256", "bundle_sha256",
+            "size_bytes", "scope_snapshot", "row_counts", "failure_code",
+        },
+        "gdpr_legal_holds": {"case_id", "scope_type", "scope_id"},
     },
 }
 

@@ -44,7 +44,7 @@ router = APIRouter()
 logger = get_logger(__name__)
 
 # RBAC roles assignable via the admin API.
-_ASSIGNABLE_ROLES = frozenset({"user", "support", "admin"})
+_ASSIGNABLE_ROLES = frozenset({"user", "support", "admin", "legal"})
 
 # Every flag/entitlement mutation records why it happened. Keep the bound in
 # one place so flag, kill-switch, plan-cell and role-cell writes agree.
@@ -775,16 +775,44 @@ async def update_user_role(
 
     previous_role = user.role
 
-    # Maker-checker: promoting a non-admin to admin executes through an approved
-    # request bound to (target, previous role, new role). The approval is locked
-    # and consumed in this transaction, so replay or a stale role fails safely.
-    if new_role == "admin" and previous_role != "admin":
+    # Demoting the last legal account while any legal hold is active would leave
+    # no counsel actor able to release holds. Serialized by the advisory lock.
+    if previous_role == "legal" and new_role in {"user", "support"}:
+        legal_count = (
+            await db.execute(select(func.count()).select_from(User).where(User.role == "legal"))
+        ).scalar_one()
+        if int(legal_count) <= 1:
+            active_holds = (
+                await db.execute(
+                    text("SELECT EXISTS (SELECT 1 FROM gdpr_legal_holds WHERE active)")
+                )
+            ).scalar_one()
+            if active_holds:
+                raise HTTPException(
+                    status_code=409,
+                    detail=error_body(
+                        "last_legal",
+                        "Cannot remove the last legal account while active legal holds exist.",
+                        None,
+                    ),
+                )
+
+    # Maker-checker: any grant of admin or legal — including admin<->legal
+    # moves — executes through an approved request bound to (target, previous
+    # role, new role). Demotions to user/support remain direct and audited.
+    requires_approval = new_role in {"admin", "legal"} and previous_role != new_role
+    if requires_approval:
         if not body.approval_id:
+            message = (
+                "Promoting a user to admin requires a second admin's approval."
+                if new_role == "admin"
+                else "Granting the legal role requires a second admin's approval."
+            )
             raise HTTPException(
                 status_code=409,
                 detail=error_body(
                     "approval_required",
-                    "Promoting a user to admin requires a second admin's approval.",
+                    message,
                     None,
                     {"request_type": "role_escalation", "target_user_id": user_id},
                 ),
@@ -812,7 +840,7 @@ async def update_user_role(
                 status_code=422,
                 detail=error_body(
                     "approval_not_applicable",
-                    "approval_id is only used when promoting a user to admin.",
+                    "approval_id is only used for admin or legal role grants or moves.",
                     None,
                 ),
             )

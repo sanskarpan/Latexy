@@ -49,6 +49,9 @@ from ..core.plan_capability_matrix import (
 from ..database.models import FeatureFlag, PlanFeature, RoleFeature, Subscription, TeamSeat, User
 
 logger = get_logger(__name__)
+# Staff roles that administer the control plane. ``legal`` is deliberately not
+# listed: legal accounts are staff-only and denied product capabilities because
+# ``legal`` is absent from CAPABILITY_ROLES.
 _ADMIN_ROLES = frozenset({"admin", "support"})
 
 REDIS_BLOB_KEY = "latexy:entitlements"

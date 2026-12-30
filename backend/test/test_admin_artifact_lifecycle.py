@@ -15,6 +15,7 @@ from app.database.models import (
     Compilation,
     GdprLegalHold,
     JobFinalization,
+    LegalCase,
     RenderArtifactManifest,
     UsageAnalytics,
 )
@@ -100,10 +101,21 @@ async def _seed_compilation(
 
 
 async def _seed_hold(db: AsyncSession, user_id: str) -> None:
+    case = LegalCase(
+        id=str(uuid.uuid4()),
+        case_number=f"TEST-LIFECYCLE-{uuid.uuid4().hex[:12]}",
+        title="Lifecycle test",
+        created_by="test-admin",
+    )
+    db.add(case)
+    await db.flush()
     db.add(
         GdprLegalHold(
             id=str(uuid.uuid4()),
+            case_id=case.id,
             user_id=user_id,
+            scope_type="user",
+            scope_id=user_id,
             reason="Litigation hold for lifecycle test",
             placed_by="test-admin",
             placed_email="admin@example.com",

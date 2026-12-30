@@ -456,6 +456,19 @@ class Settings(BaseSettings):
         le=120,
         description="Maximum session age accepted as re-authentication for account deletion",
     )
+    # Counsel-only case exports. Unlike GDPR exports this key NEVER falls back
+    # to another secret: an unset key makes legal exports unavailable (503).
+    LEGAL_EXPORT_SIGNING_KEY: str = Field(
+        default="",
+        repr=False,
+        description="Dedicated HMAC key for legal case export tokens and bundles (no fallback)",
+    )
+    LEGAL_EXPORT_TTL_MINUTES: int = Field(
+        default=30,
+        ge=5,
+        le=120,
+        description="Lifetime of a single-use legal case export token",
+    )
     # Admin report exports use short-lived, actor-bound HMAC download tokens.
     # The key should be rotated independently of auth credentials in production.
     ADMIN_EXPORT_SIGNING_KEY: str = Field(

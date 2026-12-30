@@ -299,8 +299,48 @@ async def sweep_artifacts(*, cursor: str | None = None, limit: int = 512, factor
             async with factory() as session:
                 await session.execute(text("SET LOCAL lock_timeout = '5s'"))
                 await _lock(session, key)
+                from .. import legal_service
+
+                held_users = {
+                    str(value)
+                    for value in (
+                        await session.scalars(
+                            select(legal_service.GdprLegalHold.user_id).where(
+                                legal_service.GdprLegalHold.active.is_(True)
+                            )
+                        )
+                    ).all()
+                }
+                held_manifest_refs: set[str] = set()
+                if held_users:
+                    held_rows = await session.execute(
+                        select(
+                            RenderArtifactManifest.manifest_key,
+                            RenderArtifactManifest.pdf_key,
+                            RenderArtifactManifest.synctex_key,
+                            RenderArtifactManifest.geometry_key,
+                        )
+                        .join(
+                            JobFinalization,
+                            JobFinalization.job_id == RenderArtifactManifest.job_id,
+                        )
+                        .where(
+                            JobFinalization.user_id.in_(held_users),
+                            or_(
+                                RenderArtifactManifest.manifest_key == key,
+                                RenderArtifactManifest.pdf_key == key,
+                                RenderArtifactManifest.synctex_key == key,
+                                RenderArtifactManifest.geometry_key == key,
+                            ),
+                        )
+                    )
+                    for row in held_rows.all():
+                        for column in row:
+                            if column:
+                                held_manifest_refs.add(str(column))
                 references = await session.execute(select(RenderArtifactManifest.owner_token_sha256,
-                    JobFinalization.owner_token, JobFinalization.state, JobFinalization.lease_expires_at).join(
+                    JobFinalization.owner_token, JobFinalization.state, JobFinalization.lease_expires_at,
+                    JobFinalization.user_id).join(
                     JobFinalization, JobFinalization.job_id == RenderArtifactManifest.job_id).where(
                     or_(RenderArtifactManifest.manifest_key == key, RenderArtifactManifest.pdf_key == key,
                         RenderArtifactManifest.synctex_key == key, RenderArtifactManifest.geometry_key == key),
@@ -311,9 +351,12 @@ async def sweep_artifacts(*, cursor: str | None = None, limit: int = 512, factor
                     RenderArtifactManifest.owner_epoch == JobFinalization.owner_epoch,
                     JobFinalization.state.in_(["pending", "committing", "completed"])).limit(513))
                 candidates = references.all()
-                live = len(candidates) >= 513 or any(token_hash == sha256(owner or "")
-                    and (state == "completed" or (lease and lease > now))
-                    for token_hash, owner, state, lease in candidates)
+                live = len(candidates) >= 513 or any(
+                    (user_id is not None and str(user_id) in held_users)
+                    or (token_hash == sha256(owner or "")
+                        and (state == "completed" or (lease and lease > now)))
+                    for token_hash, owner, state, lease, user_id in candidates
+                )
                 # Saved resume/history/share pointers outlive job TTL. Keep
                 # authenticated completed outputs, but never promote an
                 # unaccepted semantic candidate or orphaned deleted account.
@@ -322,7 +365,19 @@ async def sweep_artifacts(*, cursor: str | None = None, limit: int = 512, factor
                     Compilation.artifact_accepted.is_(True),
                     or_(Compilation.user_id.is_not(None), Compilation.resume_id.is_not(None)),
                 ).limit(1))
-                live = live or canonical is not None
+                live = live or canonical is not None or key in held_manifest_refs
+                if not live and held_users:
+                    # A held compilation pointer is evidence too, even when not
+                    # yet accepted, and must not be swept as an orphan.
+                    held_pointer = await session.scalar(
+                        select(Compilation.id)
+                        .where(
+                            Compilation.pdf_path == key,
+                            Compilation.user_id.in_(held_users),
+                        )
+                        .limit(1)
+                    )
+                    live = held_pointer is not None
                 if live:
                     protected += 1
                 else:
@@ -340,7 +395,19 @@ async def sweep_artifacts(*, cursor: str | None = None, limit: int = 512, factor
                             failed_keys.append(key)
                 await session.commit()
         async with factory() as session:
-            expired = select(RenderArtifactManifest.artifact_id).where(RenderArtifactManifest.expires_at <= now).limit(512)
+            from .. import legal_service
+
+            held_finalization_jobs = select(JobFinalization.job_id).where(
+                JobFinalization.user_id.in_(legal_service.active_held_users_subquery())
+            )
+            expired = (
+                select(RenderArtifactManifest.artifact_id)
+                .where(
+                    RenderArtifactManifest.expires_at <= now,
+                    RenderArtifactManifest.job_id.not_in(held_finalization_jobs),
+                )
+                .limit(512)
+            )
             await session.execute(delete(RenderArtifactManifest).where(RenderArtifactManifest.artifact_id.in_(expired)))
             await session.commit()
         result = {"scanned": scanned, "deleted": deleted, "protected": protected,

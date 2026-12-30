@@ -137,6 +137,8 @@ _SENSITIVE_KEY_PARTS = (
     "encrypted",
     "private_key",
     "refresh",
+    "webhook",
+    "signing",
 )
 
 _MAX_EXPORT_ROWS = 1000
@@ -190,6 +192,14 @@ class GdprLegalHoldBlocked(GdprError):
     def __init__(self, request_payload: Mapping[str, Any]):
         super().__init__("An active legal hold blocks this deletion")
         self.request_payload = dict(request_payload)
+
+
+class ExportRowCapExceeded(Exception):
+    """Strict export callers fail closed instead of silently truncating rows."""
+
+    def __init__(self, collection: str):
+        super().__init__(f"Row cap exceeded while exporting {collection}")
+        self.collection = collection
 
 
 @dataclass(frozen=True)
@@ -1174,7 +1184,30 @@ async def _active_holds_for(db: AsyncSession, user_ids: Iterable[str]) -> set[st
 
 
 async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRequest) -> Dict[str, Any]:
+    return await build_subject_export_data(
+        db,
+        user,
+        reference_id=str(request_row.id),
+    )
+
+
+async def build_subject_export_data(
+    db: AsyncSession,
+    user: User,
+    *,
+    reference_id: str,
+    strict_caps: bool = False,
+) -> Dict[str, Any]:
+    """Build one subject's scrubbed GDPR export payload.
+
+    Shared by the data-subject export and counsel case exports so both apply
+    the same secret exclusions (passwords/hashes, sessions, OAuth tokens,
+    BYOK ciphertext, developer key hashes, webhook secrets, binary PDFs).
+    With ``strict_caps`` any collection exceeding its bound fails closed.
+    """
     uid = str(user.id)
+    limit_value = _MAX_EXPORT_ROWS + 1 if strict_caps else _MAX_EXPORT_ROWS
+    recent_limit = _MAX_RECENT_USAGE_ROWS + 1 if strict_caps else _MAX_RECENT_USAGE_ROWS
     profile = {
         "id": str(user.id),
         "email": user.email,
@@ -1213,7 +1246,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
     for resume in resumes:
         for key in ("metadata", "structured_content"):
@@ -1229,7 +1262,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
     for item in resume_files:
         item["content_included"] = False
@@ -1248,7 +1281,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
 
     applications = await _fetch_rows(
@@ -1262,7 +1295,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
 
     payments = await _fetch_rows(
@@ -1275,7 +1308,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
 
     subscriptions = await _fetch_rows(
@@ -1288,7 +1321,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
 
     usage_summary = await _fetch_rows(
@@ -1311,7 +1344,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY created_at DESC
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_RECENT_USAGE_ROWS},
+        {"uid": uid, "limit": recent_limit},
     )
 
     byok_keys = await _fetch_rows(
@@ -1347,7 +1380,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
 
     feature_requests = await _fetch_rows(
@@ -1361,7 +1394,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
     feature_request_votes = await _fetch_rows(
         db,
@@ -1382,12 +1415,33 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         ORDER BY v.created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
+
+    if strict_caps:
+        collections = (
+            ("resumes", resumes),
+            ("resume_files", resume_files),
+            ("cover_letters", cover_letters),
+            ("job_applications", applications),
+            ("payments", payments),
+            ("subscriptions", subscriptions),
+            ("usage_summary", usage_summary),
+            ("recent_usage", recent_usage),
+            ("byok_keys", byok_keys),
+            ("developer_keys", developer_keys),
+            ("product_feedback", product_feedback),
+            ("feature_requests", feature_requests),
+            ("feature_request_votes", feature_request_votes),
+        )
+        for name, rows in collections:
+            cap = _MAX_RECENT_USAGE_ROWS if name == "recent_usage" else _MAX_EXPORT_ROWS
+            if len(rows) > cap:
+                raise ExportRowCapExceeded(name)
 
     return {
         "schema_version": 1,
-        "request_id": str(request_row.id),
+        "request_id": str(reference_id),
         "generated_at": _now(),
         "subject_user_id": uid,
         "profile": profile,
@@ -1792,9 +1846,13 @@ async def preview_deletion(
             .limit(1)
         )
     ).scalar_one_or_none()
+    from . import legal_service
+
+    legal_hold_active = await legal_service.is_user_held(db, user_id)
 
     return {
         "dry_run": True,
+        "legal_hold_active": legal_hold_active,
         "generated_at": _iso(now),
         "confirmation": DELETION_CONFIRMATION,
         "reauth_max_age_minutes": int(settings.GDPR_REAUTH_MAX_AGE_MINUTES),
@@ -2377,129 +2435,6 @@ async def execute_deletion(
     return _admin_request_payload(row, user_email=None, legal_hold_active=False)
 
 
-async def place_legal_hold(
-    db: AsyncSession,
-    *,
-    user_id: str,
-    reason: str,
-    actor: AdminActor,
-    request: Request | None = None,
-) -> Dict[str, Any]:
-    user = await db.get(User, str(user_id))
-    if user is None:
-        raise GdprNotFound("Account not found")
-    if user.email.endswith("@privacy.invalid"):
-        raise GdprConflict("Account is already anonymized", code="already_anonymized")
-    existing = (
-        await db.execute(
-            select(GdprLegalHold).where(
-                GdprLegalHold.user_id == str(user_id),
-                GdprLegalHold.active.is_(True),
-            )
-        )
-    ).scalar_one_or_none()
-    if existing is not None:
-        raise GdprConflict("An active legal hold already exists", code="hold_exists")
-    row = GdprLegalHold(
-        id=str(uuid.uuid4()),
-        user_id=str(user_id),
-        active=True,
-        reason=(reason or "").strip()[:2000],
-        placed_by=str(actor.user_id)[:36],
-        placed_email=actor.email,
-    )
-    db.add(row)
-    await record_admin_audit(
-        db,
-        actor=actor,
-        action="gdpr.legal_hold.placed",
-        target_type="gdpr_legal_hold",
-        target_id=str(row.id),
-        reason=row.reason,
-        after={"active": True, "user_id": str(user_id)},
-        metadata={
-            "gdpr_legal_hold_id": str(row.id),
-            "target_user_id": str(user_id),
-        },
-        request=request,
-    )
-    await db.commit()
-    await db.refresh(row)
-    logger.warning(
-        "GDPR legal hold placed hold_id=%s target_user_id=%s actor=%s",
-        str(row.id),
-        str(user_id),
-        str(actor.user_id)[:36],
-    )
-    return _legal_hold_payload(row, user_email=user.email)
-
-
-async def release_legal_hold(
-    db: AsyncSession,
-    *,
-    hold_id: str,
-    reason: str,
-    actor: AdminActor,
-    request: Request | None = None,
-) -> Dict[str, Any]:
-    row = (
-        await db.execute(
-            select(GdprLegalHold)
-            .where(GdprLegalHold.id == str(hold_id), GdprLegalHold.active.is_(True))
-            .with_for_update()
-        )
-    ).scalar_one_or_none()
-    if row is None:
-        raise GdprNotFound("Active legal hold not found")
-    row.active = False
-    row.released_by = str(actor.user_id)[:36]
-    row.released_email = actor.email
-    row.released_at = _now()
-    row.release_reason = (reason or "").strip()[:2000]
-    await record_admin_audit(
-        db,
-        actor=actor,
-        action="gdpr.legal_hold.released",
-        target_type="gdpr_legal_hold",
-        target_id=str(row.id),
-        reason=row.release_reason,
-        before={"active": True},
-        after={"active": False},
-        metadata={
-            "gdpr_legal_hold_id": str(row.id),
-            "target_user_id": str(row.user_id),
-        },
-        request=request,
-    )
-    await db.commit()
-    await db.refresh(row)
-    user = await db.get(User, str(row.user_id))
-    logger.info(
-        "GDPR legal hold released hold_id=%s target_user_id=%s",
-        str(row.id),
-        str(row.user_id),
-    )
-    return _legal_hold_payload(row, user_email=user.email if user else None)
-
-
-def _legal_hold_payload(row: GdprLegalHold, *, user_email: str | None) -> Dict[str, Any]:
-    return {
-        "id": str(row.id),
-        "user_id": str(row.user_id),
-        "user_email_masked": mask_email(user_email),
-        "active": bool(row.active),
-        "reason": row.reason,
-        "placed_by": row.placed_by,
-        "placed_at": _iso(row.placed_at),
-        "released_by": row.released_by,
-        "released_at": _iso(row.released_at),
-        "release_reason": row.release_reason,
-    }
-
-
-async def list_legal_holds(db: AsyncSession, *, active_only: bool = True, limit: int = 100) -> List[Dict[str, Any]]:
-    stmt = select(GdprLegalHold, User.email).outerjoin(User, GdprLegalHold.user_id == User.id)
-    if active_only:
-        stmt = stmt.where(GdprLegalHold.active.is_(True))
-    rows = (await db.execute(stmt.order_by(GdprLegalHold.placed_at.desc()).limit(max(1, min(limit, 200))))).all()
-    return [_legal_hold_payload(row, user_email=email) for row, email in rows]
+# Legal holds, cases and exports live in legal_service / legal_routes. The
+# former admin GDPR legal-hold endpoints were removed so admin operators cannot
+# read or mutate counsel holds; those paths now return 404.

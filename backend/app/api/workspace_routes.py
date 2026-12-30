@@ -343,6 +343,9 @@ async def delete_workspace(
     db: AsyncSession = Depends(get_db),
 ):
     """Delete workspace and all its members/resumes (owner only)."""
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     ws = await _get_workspace_or_404(workspace_id, db)
     await _require_owner(ws, user_id)
     await db.delete(ws)
@@ -430,6 +433,9 @@ async def remove_member(
     db: AsyncSession = Depends(get_db),
 ):
     """Remove a member (owner only; cannot remove the owner)."""
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     ensure_uuid(target_user_id, "Member not found")
     ws = await _get_workspace_or_404(workspace_id, db)
     await _require_owner(ws, user_id)
@@ -563,6 +569,9 @@ async def remove_resume_from_workspace(
     db: AsyncSession = Depends(get_db),
 ):
     """Remove a submitted resume (workspace owner or resume owner)."""
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     ensure_uuid(resume_id, "Resume not found in workspace")
     ws = await _get_workspace_or_404(workspace_id, db)
     await _require_member(ws, user_id, db)
@@ -889,6 +898,9 @@ async def delete_recruiter_note(
     db: AsyncSession = Depends(get_db),
 ):
     """Delete a recruiter note (author or workspace owner)."""
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     ensure_uuid(resume_id, "Resume not found in workspace")
     ensure_uuid(note_id, "Note not found")
     ws = await _get_workspace_or_404(workspace_id, db)

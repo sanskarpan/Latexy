@@ -1,4 +1,4 @@
-﻿"""GDPR export and deletion workflow (#2130).
+"""GDPR export and deletion workflow (#2130).
 
 Covers signed/expired exports, identity verification, least-privilege ownership,
 re-authentication, legal review, legal-hold blocking, partial per-table failure,
@@ -684,17 +684,37 @@ async def test_legal_hold_blocks_deletion_until_released(client: AsyncClient, db
     resume_id = await _seed_owned_data(db_session, user_id)
     headers = await _session_headers(db_session, user_id)
     admin_headers, _ = await _admin_headers(db_session)
+    legal_id, _ = await _create_user(db_session, role="legal", name="GDPR Counsel")
+    legal_headers = await _session_headers(db_session, legal_id)
 
     request_id = (await _request_deletion(client, headers))["request"]["id"]
     await _approve(client, admin_headers, request_id)
 
+    case = await client.post(
+        "/legal/cases",
+        json={
+            "case_number": f"GDPR-{uuid.uuid4().hex[:10]}",
+            "title": "Deletion hold review",
+        },
+        headers=legal_headers,
+    )
+    assert case.status_code == 201, case.text
+    case_id = case.json()["id"]
     hold = await client.post(
-        "/admin/gdpr/legal-holds",
-        json={"user_id": user_id, "reason": "Litigation hold from counsel"},
-        headers=admin_headers,
+        f"/legal/cases/{case_id}/holds",
+        json={
+            "scope_type": "user",
+            "scope_id": user_id,
+            "reason": "Litigation hold from counsel",
+        },
+        headers=legal_headers,
     )
     assert hold.status_code == 201, hold.text
     hold_id = hold.json()["id"]
+
+    preview = await client.post("/account/gdpr/deletion/preview", headers=headers)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["legal_hold_active"] is True
 
     blocked = await _execute(client, admin_headers, request_id)
     assert blocked.status_code == 409, blocked.text
@@ -708,9 +728,9 @@ async def test_legal_hold_blocks_deletion_until_released(client: AsyncClient, db
     assert current_email == email
 
     released = await client.post(
-        f"/admin/gdpr/legal-holds/{hold_id}/release",
+        f"/legal/holds/{hold_id}/release",
         json={"reason": "Counsel released the hold"},
-        headers=admin_headers,
+        headers=legal_headers,
     )
     assert released.status_code == 200, released.text
     assert released.json()["active"] is False

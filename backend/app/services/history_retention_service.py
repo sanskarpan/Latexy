@@ -56,11 +56,22 @@ async def purge_user_history(
     now: datetime | None = None,
     batch_limit: int = 500,
 ) -> int:
-    """Delete one user's expired optimization history in one bounded batch."""
+    """Delete one user's expired optimization history in one bounded batch.
+
+    Active legal holds take precedence over retention: held owners are skipped.
+    """
+    from . import legal_service
+
+    if await legal_service.is_user_held(db, user_id):
+        return 0
     cutoff = history_retention_cutoff(plan_id, now=now)
     ids = (
         select(Optimization.id)
-        .where(Optimization.user_id == user_id, Optimization.created_at < cutoff)
+        .where(
+            Optimization.user_id == user_id,
+            Optimization.created_at < cutoff,
+            Optimization.user_id.not_in(legal_service.active_held_users_subquery()),
+        )
         .order_by(Optimization.created_at)
         .limit(max(1, min(int(batch_limit), 1000)))
     )
@@ -84,6 +95,7 @@ async def purge_expired_history(
     trial-expired account is purged at Free retention even when its stored SKU
     still says Pro.
     """
+    from . import legal_service
     from .entitlement_service import entitlement_service
 
     current = _now(now)
@@ -93,6 +105,7 @@ async def purge_expired_history(
     candidates = select(Optimization.user_id).where(
         Optimization.user_id.is_not(None),
         Optimization.created_at < current - timedelta(days=shortest_window),
+        Optimization.user_id.not_in(legal_service.active_held_users_subquery()),
     )
     if only_user_ids is not None:
         candidates = candidates.where(Optimization.user_id.in_(tuple(only_user_ids)))

@@ -20,10 +20,23 @@ described below.
 | --- | --- | --- |
 | `gdpr_requests` | Queue row for one export or deletion request | Status is mutable; `DELETE` is rejected by a trigger |
 | `gdpr_request_events` | Every status transition, actor and reason | Append-only (`UPDATE`/`DELETE` rejected by trigger) |
-| `gdpr_legal_holds` | Counsel/ops hold that blocks a deletion job | Released through an audited admin endpoint |
+| `gdpr_legal_holds` | Case-scoped counsel hold (`user`/`resume`/`payment`) that freezes the owner | Immutable after placement except active→released + release fields; no DELETE |
+| `legal_cases` | Immutable counsel case metadata | Trigger rejects UPDATE/DELETE |
+| `legal_case_exports` | Single-use case export metadata, hashes and status | No DELETE; token hash cleared on download/revoke/expiry |
 
-Migration: `backend/alembic/versions/0083_gdpr_requests.py`
-(down_revision `0082_signup_funnel_providers`).
+Migrations: `backend/alembic/versions/0085_gdpr_requests.py`
+(down_revision `0084_subscription_history`) and
+`backend/alembic/versions/0126_legal_cases_and_exports.py`
+(down_revision `0124_campaign_cost_reporting`, branch-local; integration
+re-chains if numbering changes). Existing holds backfill into the legacy case
+`LEGACY-GDPR-LEGAL-HOLDS` with `scope_type=user`, `scope_id=user_id`.
+
+Legal holds and case exports are counsel-only (`require_legal_actor`: verified
+Better Auth session with stored role `legal`; no `ADMIN_EMAIL` fallback and no
+legacy JWT). The old `/admin/gdpr/legal-holds*` routes were removed, so admin
+callers receive 404 there and 403 on `/legal/*`. See
+[legal-hold-and-case-export.md](legal-hold-and-case-export.md) for the case,
+hold, export, freeze-precedence, secret-exclusion and custody runbook.
 
 ## Export
 
@@ -67,7 +80,14 @@ addresses, user agents, emails, secrets or document content.
    and records an append-only admin audit row with actor, target user and
    request id.
 5. `POST /admin/gdpr/requests/{id}/execute` runs the per-table job. It refuses
-   to run while an active `gdpr_legal_holds` row exists (`blocked`).
+   to run while any active `gdpr_legal_holds` row exists for the subject owner
+   (`blocked`, `409 legal_hold`). `POST /account/gdpr/deletion/preview` reports
+   `legal_hold_active` so the user sees the freeze before requesting. Counsel
+   places/releases holds through `/legal/cases/{id}/holds` and
+   `/legal/holds/{id}/release`; a case can hold up to 25 scopes for export and
+   the same scope may be held by multiple cases. Active holds take precedence
+   over retention/cleanup purges and self-service deletes as documented in the
+   legal runbook.
 6. Each table step runs in its own savepoint. A failed step is reported with a
    SQLSTATE/error class (never row data or document content), successful steps
    stay committed, the request becomes `failed`, and retrying clears only the
@@ -113,6 +133,8 @@ An active legal hold blocks the entire job, not just the held table.
 | `GDPR_EXPORT_SIGNING_KEY` | derived from `BETTER_AUTH_SECRET` | Dedicated HMAC key; rotate independently in production |
 | `GDPR_EXPORT_TTL_MINUTES` | 30 | Signed download lifetime |
 | `GDPR_REAUTH_MAX_AGE_MINUTES` | 15 | Maximum session age accepted for deletion |
+| `LEGAL_EXPORT_SIGNING_KEY` | empty (required for legal exports) | Dedicated HMAC key for counsel case export tokens/bundles; no fallback; missing returns `503 legal_export_signing_unavailable` |
+| `LEGAL_EXPORT_TTL_MINUTES` | 30 | Legal case export token lifetime, bounded 5–120 minutes |
 
 ## Tests
 

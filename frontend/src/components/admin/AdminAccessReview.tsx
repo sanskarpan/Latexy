@@ -9,11 +9,12 @@ import {
 } from '@/lib/api-client'
 import { formatDateTime, formatNumber, shortId } from '@/components/admin/admin-format'
 
-type AccountFilter = 'all' | 'admin' | 'support' | 'flagged' | 'no_2fa' | 'stale' | 'never_used'
+type AccountFilter = 'all' | 'admin' | 'legal' | 'support' | 'flagged' | 'no_2fa' | 'stale' | 'never_used'
 
 const FILTERS: Array<{ value: AccountFilter; label: string }> = [
     { value: 'all', label: 'All privileged accounts' },
     { value: 'admin', label: 'Admins' },
+    { value: 'legal', label: 'Legal' },
     { value: 'support', label: 'Support' },
     { value: 'flagged', label: 'Flagged only' },
     { value: 'no_2fa', label: 'No two-factor' },
@@ -30,7 +31,7 @@ const FLAG_LABELS: Record<string, string> = {
 
 function accountMatches(account: AdminAccessReviewAccount, filter: AccountFilter): boolean {
     if (filter === 'all') return true
-    if (filter === 'admin' || filter === 'support') return account.role === filter
+    if (filter === 'admin' || filter === 'legal' || filter === 'support') return account.role === filter
     if (filter === 'flagged') return account.flags.length > 0
     if (filter === 'no_2fa') return account.missing_two_factor
     if (filter === 'stale') return account.stale
@@ -222,7 +223,7 @@ export default function AdminAccessReview() {
                 <div>
                     <h3 className="text-sm font-semibold text-fg">Quarterly admin access review</h3>
                     <p className="mt-1 max-w-3xl text-xs leading-relaxed text-fg-3">
-                        Every admin and support account with its current role, two-factor and passkey
+                        Every admin, legal and support account with its current role, two-factor and passkey
                         state, last login, account age and stale/never-used flags. Last login comes from
                         Better Auth session creation time; session tokens, IP addresses, user agents,
                         TOTP secrets and passkey material are never read. The review is read-only and
@@ -272,12 +273,14 @@ export default function AdminAccessReview() {
                         <SummaryCard
                             label="Admins"
                             value={formatNumber(data.summary.admins)}
-                            detail={`${formatNumber(data.summary.support)} support accounts`}
+                            detail={`${formatNumber(data.summary.legal)} legal, ${formatNumber(data.summary.support)} support`}
                         />
                         <SummaryCard
                             label="Without 2FA"
                             value={formatNumber(data.summary.without_two_factor)}
                             detail={`${formatNumber(data.summary.admins_without_2fa)} admins, ${formatNumber(
+                                data.summary.legal_without_2fa
+                            )} legal, ${formatNumber(
                                 data.summary.support_without_2fa
                             )} support`}
                             tone={data.summary.without_two_factor > 0 ? 'text-warn' : 'text-ok'}
@@ -285,13 +288,13 @@ export default function AdminAccessReview() {
                         <SummaryCard
                             label={`Stale > ${data.stale_after_days}d`}
                             value={formatNumber(data.summary.stale)}
-                            detail={`${formatNumber(data.summary.stale_admins)} admin accounts`}
+                            detail={`${formatNumber(data.summary.stale_admins)} admin, ${formatNumber(data.summary.stale_legal)} legal`}
                             tone={data.summary.stale > 0 ? 'text-warn' : 'text-ok'}
                         />
                         <SummaryCard
                             label="Never used"
                             value={formatNumber(data.summary.never_used)}
-                            detail={`${formatNumber(data.summary.never_used_admins)} admin accounts`}
+                            detail={`${formatNumber(data.summary.never_used_admins)} admin, ${formatNumber(data.summary.never_used_legal)} legal`}
                             tone={data.summary.never_used > 0 ? 'text-err' : 'text-ok'}
                         />
                         <SummaryCard

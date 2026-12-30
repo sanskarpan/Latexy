@@ -368,6 +368,9 @@ async def delete_saved_job(
     user_id: str = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ):
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     ensure_uuid(item_id, "Saved job not found")
     item = (
         await db.execute(select(SavedJob).where(SavedJob.id == item_id, SavedJob.user_id == user_id).with_for_update())
@@ -384,6 +387,9 @@ async def bulk_delete_saved_jobs(
     user_id: str = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ):
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     for item_id in ids:
         ensure_uuid(item_id, "Saved job not found")
     await db.execute(delete(SavedJob).where(SavedJob.user_id == user_id, SavedJob.id.in_(ids)))
@@ -515,6 +521,9 @@ async def delete_alert(
     user_id: str = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ):
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     item = await _owned(db, JobAlert, item_id, user_id, "Alert")
     await db.delete(item)
     await db.commit()
@@ -599,6 +608,9 @@ async def delete_reminder(
     user_id: str = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ):
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     await _owned_application(db, app_id, user_id)
     item = await _owned(db, ApplicationReminder, item_id, user_id, "Reminder")
     if str(item.application_id) != app_id:
@@ -680,6 +692,9 @@ async def delete_interview(
     user_id: str = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ):
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     await _owned_application(db, app_id, user_id)
     item = await _owned(db, ApplicationInterview, item_id, user_id, "Interview")
     if str(item.application_id) != app_id:
@@ -811,6 +826,9 @@ async def delete_company(
     user_id: str = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ):
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     item = await _owned(db, TrackerCompany, item_id, user_id, "Company")
     await db.delete(item)
     await db.commit()
@@ -863,6 +881,9 @@ async def delete_contact(
     user_id: str = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ):
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     item = await _owned(db, TrackerContact, item_id, user_id, "Contact")
     await db.delete(item)
     await db.commit()

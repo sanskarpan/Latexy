@@ -1250,6 +1250,20 @@ class AuditFixtureFactory:
                 "updated_at": now,
             },
         )
+        legal_case_id = str(uuid.uuid4())
+        self.ids["legal_case_id"] = legal_case_id
+        await self._insert(
+            session,
+            "legal_cases",
+            {
+                "id": legal_case_id,
+                "case_number": f"AUDIT2359-{self.run_id[:24]}",
+                "title": "Audit2359 local fixture legal case",
+                "created_by": self.ids["user_admin"],
+                "created_by_email": self.emails["admin"],
+                "created_at": now,
+            },
+        )
         hold_id = str(uuid.uuid4())
         self.ids["legal_hold_id"] = hold_id
         await self._insert(
@@ -1257,7 +1271,10 @@ class AuditFixtureFactory:
             "gdpr_legal_holds",
             {
                 "id": hold_id,
+                "case_id": legal_case_id,
                 "user_id": self.ids["user_outsider"],
+                "scope_type": "user",
+                "scope_id": self.ids["user_outsider"],
                 "active": True,
                 "reason": "Audit2359 local fixture legal hold",
                 "placed_by": self.ids["user_admin"],

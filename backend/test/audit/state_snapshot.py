@@ -34,6 +34,8 @@ GLOBAL_TABLES: tuple[str, ...] = (
     "admin_refund_requests",
     "gdpr_requests",
     "gdpr_legal_holds",
+    "legal_cases",
+    "legal_case_exports",
     "abuse_review_items",
     "feature_cohorts",
     "feature_cohort_members",

@@ -368,12 +368,26 @@ class TestNoteCrud:
                 headers=admin_headers,
             )
         ).json()
+        case_id = str(uuid.uuid4())
         await db_session.execute(
             text(
-                "INSERT INTO gdpr_legal_holds (id, user_id, active, reason, placed_by) "
-                "VALUES (:id, :uid, true, 'Pending litigation', :placed_by)"
+                "INSERT INTO legal_cases (id, case_number, title, created_by) "
+                "VALUES (:id, :number, 'Notes hold test', 'test-system')"
             ),
-            {"id": str(uuid.uuid4()), "uid": target_id, "placed_by": str(uuid.uuid4())},
+            {"id": case_id, "number": f"TEST-NOTES-{case_id[:12]}"},
+        )
+        await db_session.execute(
+            text(
+                "INSERT INTO gdpr_legal_holds "
+                "(id, case_id, user_id, scope_type, scope_id, active, reason, placed_by) "
+                "VALUES (:id, :case_id, :uid, 'user', :uid, true, 'Pending litigation', :placed_by)"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "case_id": case_id,
+                "uid": target_id,
+                "placed_by": str(uuid.uuid4()),
+            },
         )
         await db_session.commit()
 

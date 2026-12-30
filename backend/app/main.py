@@ -92,7 +92,7 @@ async def lifespan(app: FastAPI):
                         "UPDATE users SET role = 'admin' "
                         "WHERE lower(email) = ANY(:emails) "
                         "AND email_verified IS TRUE "
-                        "AND role != 'admin' "
+                        "AND role NOT IN ('admin', 'legal') "
                         "AND NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')"
                     ),
                     {"emails": list(admin_emails)},
