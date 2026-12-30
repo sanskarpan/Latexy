@@ -300,6 +300,7 @@ async def test_intake_sanitizes_and_resolves_tenant_server_side(
     assert clean_route("/u/john.doe") is None
     assert clean_route("/workspace/abc/edit") is None
     assert clean_route("/share/token") is None
+    assert clean_route("/application-signal/secret-token") is None
     assert clean_route("/portfolio/alice") is None
     assert clean_route("/templates/catalog?token=hidden") == "/templates/catalog"
 

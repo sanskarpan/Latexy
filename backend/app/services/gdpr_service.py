@@ -1414,7 +1414,7 @@ async def build_subject_export_data(
                metered_requests, last_request_at
         FROM surface_usage_daily
         WHERE user_id = CAST(:uid AS uuid)
-        ORDER BY day, surface, route, status_class
+        ORDER BY day DESC, surface, route, status_class
         LIMIT :limit
         """,
         {"uid": uid, "limit": limit_value},

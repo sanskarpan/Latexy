@@ -32,7 +32,7 @@ export const FEEDBACK_MESSAGE_MAX = 4000
 export const FEEDBACK_ROUTE_MAX = 128
 
 const BLOCKED_FEEDBACK_SURFACE =
-  /^\/(?:workspace|workspaces|try|r|u|share|portfolio)(?:\/|$)/i
+  /^\/(?:workspace|workspaces|try|r|u|share|portfolio|application-signal)(?:\/|$)/i
 
 const SAFE_FEEDBACK_ROUTE = /^\/[A-Za-z0-9/_.:-]{0,127}$/
 
