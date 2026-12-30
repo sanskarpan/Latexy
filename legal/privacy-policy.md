@@ -236,25 +236,15 @@ incident. Report a suspected security or privacy issue to privacy@latexy.xyz.
 
 ## 8. Your choices and rights
 
-<<<<<<< HEAD
 You can edit or delete individual résumés and other supported records, revoke
 public share links, disable portfolio visibility, disconnect integrations,
-unlink any DigiLocker identity verification in Settings, remove BYOK
-credentials, control available notification preferences, and change
-your analytics choice through “Privacy choices” in the footer. Withdrawing
-browser analytics consent disables future browser analytics and session replay
-for that browser; limited server-side service and billing analytics described in
-section 1 may continue as part of operating the service.
-=======
-You can edit or delete individual records, revoke public share links, disable
-portfolio visibility, disconnect integrations, remove self-reported application
-outcomes, turn off or revoke your priority signal link, remove BYOK credentials,
-control available notification preferences, and change your analytics choice
-through "Privacy choices" in the footer. Withdrawing browser analytics consent
-disables future browser analytics and session replay for that browser; limited
-server-side service and billing analytics described in section 1 may continue as
-part of operating the service.
->>>>>>> t3/application-outcome-signals
+unlink any DigiLocker identity verification in Settings, remove self-reported
+application outcomes, turn off or revoke your priority signal link, remove BYOK
+credentials, control available notification preferences, and change your
+analytics choice through "Privacy choices" in the footer. Withdrawing browser
+analytics consent disables future browser analytics and session replay for that
+browser; limited server-side service and billing analytics described in section
+1 may continue as part of operating the service.
 
 Depending on where you live, applicable law may give you rights to access,
 correct, delete, restrict, object to, or receive a portable copy of personal
