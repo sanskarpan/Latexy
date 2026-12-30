@@ -1,0 +1,14 @@
+{
+  "document_id": "9460b5f5-0dd7-3359-879e-9a330090f87f",
+  "import_status": 200,
+  "entries_count": 1,
+  "bibtex": "@article{Document,\n    title = {{document}}\n}",
+  "source": {
+    "provider": "mendeley",
+    "scope": "library",
+    "scope_id": null,
+    "filename": "references.bib",
+    "read_only": true,
+    "synced_at": "2026-12-07T21:09:55.646927+00:00"
+  }
+}

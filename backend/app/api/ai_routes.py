@@ -39,6 +39,7 @@ from ..services.entitlement_service import entitlement_service
 from ..services.error_explainer_service import error_explainer_service
 from ..services.latex_service import latex_service
 from ..services.latex_text_extractor import extract_prose, offset_to_latex_position
+from ..services.llm_model_params import completion_parameter_kwargs
 from ..services.optimization_personas import PERSONAS
 from ..services.proofreader_service import ProofreadResponse, proofread_latex
 from ..services.publications_service import OrcidNotFoundError, publications_service
@@ -514,8 +515,7 @@ async def generate_bullets(
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            max_tokens=800,
-            temperature=0.8,
+            **completion_parameter_kwargs(settings.OPENAI_MODEL, max_tokens=800, temperature=0.8),
             response_format={"type": "json_object"},
         )
         elapsed = time.monotonic() - start
@@ -644,8 +644,7 @@ async def generate_phrase_library(
                     "content": json.dumps(request.model_dump(exclude={"count"})),
                 },
             ],
-            max_tokens=1800,
-            temperature=0.7,
+            **completion_parameter_kwargs(settings.OPENAI_MODEL, max_tokens=1800, temperature=0.7),
             response_format={"type": "json_object"},
         )
         payload = json.loads(response.choices[0].message.content or "{}")
@@ -746,8 +745,7 @@ async def generate_summary(
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            max_tokens=1000,
-            temperature=0.75,
+            **completion_parameter_kwargs(settings.OPENAI_MODEL, max_tokens=1000, temperature=0.75),
             response_format={"type": "json_object"},
         )
         elapsed = time.monotonic() - start
@@ -975,8 +973,7 @@ async def generate_bullet_variants(
                 {"role": "system", "content": _BULLET_VARIANTS_SYSTEM_PROMPT},
                 {"role": "user", "content": "\n\n".join(prompt_parts)},
             ],
-            max_tokens=1600,
-            temperature=0.85,
+            **completion_parameter_kwargs(settings.OPENAI_MODEL, max_tokens=1600, temperature=0.85),
             response_format={"type": "json_object"},
         )
         parsed = json.loads(response.choices[0].message.content or "{}")
@@ -1313,8 +1310,7 @@ async def generate_latex(
                 },
                 {"role": "user", "content": "\n\n".join(user_parts)},
             ],
-            max_tokens=2000,
-            temperature=0.2,
+            **completion_parameter_kwargs(settings.OPENAI_MODEL, max_tokens=2000, temperature=0.2),
         )
         latex = _validated_generated_latex(response.choices[0].message.content)
         try:
@@ -1557,8 +1553,7 @@ async def generate_table_from_image(
                     ],
                 },
             ],
-            max_tokens=4000,
-            temperature=0,
+            **completion_parameter_kwargs(settings.OPENAI_MODEL, max_tokens=4000, temperature=0),
             response_format={"type": "json_object"},
         )
         parsed = json.loads(response.choices[0].message.content or "{}")
@@ -1661,8 +1656,7 @@ async def _generate_math_body(
             },
             {"role": "user", "content": user_content},
         ],
-        max_tokens=2000,
-        temperature=0,
+        **completion_parameter_kwargs(settings.OPENAI_MODEL, max_tokens=2000, temperature=0),
         response_format={"type": "json_object"},
     )
     parsed = json.loads(response.choices[0].message.content or "{}")
@@ -1852,8 +1846,7 @@ async def rewrite_text(
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            max_tokens=1000,
-            temperature=0.7,
+            **completion_parameter_kwargs(settings.OPENAI_MODEL, max_tokens=1000, temperature=0.7),
         )
 
         rewritten = _validated_generated_latex(response.choices[0].message.content)
@@ -1981,8 +1974,7 @@ async def document_assistant(
                 {"role": "system", "content": _DOCUMENT_ASSISTANT_SYSTEM_PROMPT},
                 {"role": "user", "content": "\n\n".join(user_parts)},
             ],
-            max_tokens=2200,
-            temperature=0.2,
+            **completion_parameter_kwargs(settings.OPENAI_MODEL, max_tokens=2200, temperature=0.2),
             response_format={"type": "json_object"},
         )
         return _validated_document_assistant_response(
@@ -2047,8 +2039,7 @@ async def suggest_synonyms(
                 },
                 {"role": "user", "content": user_prompt},
             ],
-            max_tokens=300,
-            temperature=0.4,
+            **completion_parameter_kwargs(settings.OPENAI_MODEL, max_tokens=300, temperature=0.4),
             response_format={"type": "json_object"},
         )
         parsed = json.loads(response.choices[0].message.content or "{}")
@@ -3020,8 +3011,7 @@ async def translate_resume(
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": resume.latex_content},
                 ],
-                max_tokens=8000,
-                temperature=0.3,
+                **completion_parameter_kwargs(settings.OPENAI_MODEL, max_tokens=8000, temperature=0.3),
             )
             translated_latex = (response.choices[0].message.content or "").strip()
         except Exception as exc:

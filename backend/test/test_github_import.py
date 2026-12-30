@@ -188,6 +188,20 @@ class TestSummarizeProject:
             "tech": ["Python"],
         }
 
+    def test_gpt6_uses_max_completion_tokens_without_temperature(self, monkeypatch):
+        monkeypatch.setattr(gh.settings, "OPENAI_API_KEY", "sk-platform")
+        monkeypatch.setattr(gh.settings, "OPENAI_MODEL", "gpt-6-luna")
+        client = _summary_client()
+        with patch("openai.OpenAI", return_value=client):
+            gh.summarize_project(
+                _repo("acme"), "# Acme\nA useful project", {"Python": 100}, None
+            )
+
+        kwargs = client.chat.completions.create.call_args.kwargs
+        assert kwargs["max_completion_tokens"] == 600
+        assert "max_tokens" not in kwargs
+        assert "temperature" not in kwargs
+
 
 # ── build_project_evidence (pure) ────────────────────────────────────────────
 

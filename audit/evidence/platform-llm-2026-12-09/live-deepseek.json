@@ -1,0 +1,45 @@
+{
+  "bullet_variants": {
+    "status": 200,
+    "body": "{\"id\":\"53a3dd7e-f933-45eb-825e-df1b629127ba\",\"resume_id\":\"7185b283-2a6b-4a60-ae6f-57ea8c04f332\",\"source_text\":\"Led a platform migration for 20 teams and cut latency 35 percent.\",\"target_label\":\"General\",\"options\":[\"Led a platform migration across 20 teams, reducing latency by 35 percent.\",\"Directed a 20-team platform migration that cut latency 35 percent.\",\"Spearheaded a platform migration for 20 teams, achieving a 35 percent latency reduction.\"],\"created_at\":\"2026-12-09T10:53:35.012934Z\",\"updated_at\":\"2026-12-09T10:53:35.012934Z\"}"
+  },
+  "document_assistant": {
+    "status": 200,
+    "body": "{\"message\":\"The document currently contains only the text \\\"Hello\\\" between \\\\begin{document} and \\\\end{document} \u2014 there is no summary section to improve. I can't draft one without facts about the subject, since inventing content would be unsafe. If you paste the summary text (or the material it should summarize), I can propose a focused revision.\",\"proposed_edit\":null}"
+  },
+  "upload": {
+    "status": 200,
+    "body": "{\"success\":true,\"job_id\":\"2bfdbbdd-b4cb-4ddb-b73e-de4078fc4a97\",\"format\":\"text\",\"filename\":\"audit-resume.txt\",\"is_direct\":false,\"latex_content\":null}"
+  },
+  "txt": {
+    "job_id": "2bfdbbdd-b4cb-4ddb-b73e-de4078fc4a97",
+    "final": {
+      "status": "completed",
+      "stage": "",
+      "percent": 0,
+      "last_updated": 1796813649.673298,
+      "artifact": null,
+      "pdf_url": null,
+      "pdf_url_expires_at": null,
+      "timing": {
+        "timestamps": {
+          "submitted_at": 1796813622.800452,
+          "accepted_at": 1796813626.595421,
+          "spawned_at": 1796813625.1156018,
+          "booted_at": 1796813635.46502,
+          "claimed_at": 1796813638.043243,
+          "started_at": 1796813638.043243
+        },
+        "durations": {
+          "queue_wait_seconds": 3.795,
+          "dispatch_to_spawn_seconds": 0.0,
+          "spawn_to_boot_seconds": 10.349,
+          "boot_to_claim_seconds": 2.578,
+          "claim_to_start_seconds": 0.0,
+          "submitted_to_claim_seconds": 15.243
+        }
+      }
+    },
+    "result": "{\"success\":true,\"job_id\":\"2bfdbbdd-b4cb-4ddb-b73e-de4078fc4a97\",\"result\":{\"job_id\":\"2bfdbbdd-b4cb-4ddb-b73e-de4078fc4a97\",\"success\":true,\"recovery_complete\":true,\"pdf_job_id\":null,\"tokens_used\":938,\"page_count\":null,\"slide_count\":null,\"pdf_size\":null,\"compilation_time\":null,\"optimization_time\":null,\"ats_score\":null,\"is_beamer\":null,\"cancelled\":null,\"latex_content\":\"\\\\documentclass[11pt,letterpaper]{article}\\n\\\\usepackage[T1]{fontenc}\\n\\\\usepackage[utf8]{inputenc}\\n\\\\usepackage{geometry}\\n\\\\geometry{left=0.75in, right=0.75in, top=0.75in, bottom=0.75in}\\n\\\\usepackage{enumitem}\\n\\\\usepackage{titl"
+  }
+}

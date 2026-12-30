@@ -1,0 +1,50 @@
+{
+  "github": {
+    "status": 200,
+    "body": {
+      "connected": true,
+      "username": "sanskarpan",
+      "public_import": true,
+      "private_sync": true
+    }
+  },
+  "google_drive": {
+    "status": 200,
+    "body": {
+      "connected": true,
+      "scope": "drive.file"
+    }
+  },
+  "dropbox": {
+    "status": 200,
+    "body": {
+      "connected": true,
+      "display_name": "Sanskar Pandey",
+      "account_id": "dbid:AAB70tByBtkLkcMGxW4Jf9hm9seBy-x-p-M"
+    }
+  },
+  "zotero": {
+    "status": 200,
+    "body": {
+      "connected": false,
+      "username": null,
+      "user_id": null
+    }
+  },
+  "mendeley": {
+    "status": 200,
+    "body": {
+      "connected": true,
+      "name": null
+    }
+  },
+  "github_import": {
+    "start_status": 200,
+    "job_id": "06d42574-dcc8-4eac-831e-ec32821f0d11",
+    "result": {
+      "status": "failed",
+      "projects": [],
+      "error": "GitHub import failed"
+    }
+  }
+}

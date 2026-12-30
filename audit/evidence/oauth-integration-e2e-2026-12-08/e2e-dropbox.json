@@ -1,0 +1,39 @@
+{
+  "status_before": [
+    200,
+    "{\"connected\":true,\"display_name\":\"Sanskar Pandey\",\"account_id\":\"dbid:AAB70tByBtkLkcMGxW4Jf9hm9seBy-x-p-M\"}"
+  ],
+  "enable": [
+    200,
+    "{\"dropbox_sync_enabled\":true,\"dropbox_folder_path\":\"/Latexy/67ec31a7-180a-46f7-b439-90fdb0d21b90.tex\",\"dropbox_last_sync_at\":\"2026-12-07T20:30:05.419551+00:00\"}"
+  ],
+  "resume_status": [
+    200,
+    "{\"dropbox_sync_enabled\":true,\"dropbox_folder_path\":\"/Latexy/67ec31a7-180a-46f7-b439-90fdb0d21b90.tex\",\"dropbox_last_sync_at\":\"2026-12-07T20:30:05.419551+00:00\"}"
+  ],
+  "resume_update": [
+    200,
+    "{\"title\":\"Latexy Integration E2E 2026-12-08\",\"latex_content\":\"\\\\documentclass{article}\\n\\\\begin{document}\\n\\\\section*{Latexy Integration E2E}\\n% dropbox push 2\\nDisposable resume compiled to exercise GitHub, Dropbox, and Google Drive integration paths.\\n\\\\end{document}\\n\",\"is_template\":false,\"tags\":[\"e2e\"],\"document_type\":\"resume\",\"id\":\"67ec31a7-180a-46f7-b439-90fdb0d21b90\",\"user_id\":\"5da16105-708b-497e-b26a-5808d3f135f9\",\"parent_resume_id\":null,\"variant_visibility\":null,\"variant_count\":0,\"selected_template_id\":null,\"content_source\":\"manual_latex\",\"builder_status\":\"detached\",\"structured_content\":null,\"structured_version\":1,\"content_revision\":4,\"metadata\":{\"compiler\":\"lualatex\",\"github_sync_sha\":\"f8a2257f77eadec776bd44942c8bcd185aa36077\"},\"share_token\":null,\"share_url\":null,\"share_anonymous\":false,\"share_review_comments\":false,\"github_sync_enabled\":true,\"github_repo_name\":\"latexy-e2e-sync-20261208\",\"github_last_sync_at\":\"2026-12-07T20:29:28.350125Z\",\"dropbox_sync_enabled\":true,\"dropbox_folder_path\":\"/Latexy/67ec31a7-180a-46f7-b439-90fdb0d21b90.tex\",\"dropbox_last_sync_at\":\"2026-12-07T20:30:05.419551Z\",\"portfolio_visible\":false,\"created_at\":\"2026-12-07T20:28:16.990300Z\",\"updated_at\":\""
+  ],
+  "push2": [
+    200,
+    "{\"success\":true,\"message\":\"Pushed to /Latexy/67ec31a7-180a-46f7-b439-90fdb0d21b90.tex\",\"file_path\":\"/Latexy/67ec31a7-180a-46f7-b439-90fdb0d21b90.tex\"}"
+  ],
+  "resume_diverge": [
+    200,
+    "{\"title\":\"Latexy Integration E2E 2026-12-08\",\"latex_content\":\"\\\\documentclass{article}\\n\\\\begin{document}\\n\\\\section*{Latexy Integration E2E}\\n% local-only divergence\\nDisposable resume compiled to exercise GitHub, Dropbox, and Google Drive integration paths.\\n\\\\end{document}\\n\",\"is_template\":false,\"tags\":[\"e2e\"],\"document_type\":\"resume\",\"id\":\"67ec31a7-180a-46f7-b439-90fdb0d21b90\",\"user_id\":\"5da16105-708b-497e-b26a-5808d3f135f9\",\"parent_resume_id\":null,\"variant_visibility\":null,\"variant_count\":0,\"selected_template_id\":null,\"content_source\":\"manual_latex\",\"builder_status\":\"detached\",\"structured_content\":null,\"structured_version\":1,\"content_revision\":5,\"metadata\":{\"compiler\":\"lualatex\",\"github_sync_sha\":\"f8a2257f77eadec776bd44942c8bcd185aa36077\"},\"share_token\":null,\"share_url\":null,\"share_anonymous\":false,\"share_review_comments\":false,\"github_sync_enabled\":true,\"github_repo_name\":\"latexy-e2e-sync-20261208\",\"github_last_sync_at\":\"2026-12-07T20:29:28.350125Z\",\"dropbox_sync_enabled\":true,\"dropbox_folder_path\":\"/Latexy/67ec31a7-180a-46f7-b439-90fdb0d21b90.tex\",\"dropbox_last_sync_at\":\"2026-12-07T20:30:09.674253Z\",\"portfolio_visible\":false,\"created_at\":\"2026-12-07T20:28:16.990300Z\",\"update"
+  ],
+  "pull": [
+    200,
+    "{\"success\":true,\"latex_content\":\"\\\\documentclass{article}\\n\\\\begin{document}\\n\\\\section*{Latexy Integration E2E}\\n% dropbox push 2\\nDisposable resume compiled to exercise GitHub, Dropbox, and Google Drive integration paths.\\n\\\\end{document}\\n\"}"
+  ],
+  "pull_matches_pushed": true,
+  "disable": [
+    200,
+    "{\"dropbox_sync_enabled\":false,\"dropbox_folder_path\":\"/Latexy/67ec31a7-180a-46f7-b439-90fdb0d21b90.tex\",\"dropbox_last_sync_at\":\"2026-12-07T20:30:09.674253+00:00\"}"
+  ],
+  "resume_status_after": [
+    200,
+    "{\"dropbox_sync_enabled\":false,\"dropbox_folder_path\":\"/Latexy/67ec31a7-180a-46f7-b439-90fdb0d21b90.tex\",\"dropbox_last_sync_at\":\"2026-12-07T20:30:09.674253+00:00\"}"
+  ]
+}

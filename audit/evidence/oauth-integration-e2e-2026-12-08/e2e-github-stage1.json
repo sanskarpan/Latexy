@@ -1,0 +1,14 @@
+{
+  "enable": [
+    200,
+    "{\"github_sync_enabled\":true,\"github_repo_name\":\"latexy-e2e-sync-20261208\",\"github_last_sync_at\":null}"
+  ],
+  "push1": [
+    200,
+    "{\"success\":true,\"message\":\"Pushed 67ec31a7-180a-46f7-b439-90fdb0d21b90.tex to latexy-e2e-sync-20261208\",\"commit_url\":\"https://github.com/sanskarpan/latexy-e2e-sync-20261208/commit/20a5e9921563f8cded25584be7902276d6328d08\"}"
+  ],
+  "status": [
+    200,
+    "{\"github_sync_enabled\":true,\"github_repo_name\":\"latexy-e2e-sync-20261208\",\"github_last_sync_at\":\"2026-12-07T20:28:54.922090+00:00\"}"
+  ]
+}

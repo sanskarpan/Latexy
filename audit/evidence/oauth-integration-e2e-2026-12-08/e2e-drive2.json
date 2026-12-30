@@ -1,0 +1,55 @@
+{
+  "compile": {
+    "status": "completed",
+    "stage": "",
+    "percent": 100,
+    "last_updated": 1796675502.010197,
+    "artifact": {
+      "artifact_id": "862774c853848d72eede358084b902bf30f3facf0293e6b24dcffda69833d802",
+      "job_id": "c7afd73a-92b3-4bed-924c-81c190820a48",
+      "source_sha256": "611e44d81cbc33f68b6e90f1a777cbebeef2a6be86dbce066745d34530673bb0",
+      "render_source_sha256": "611e44d81cbc33f68b6e90f1a777cbebeef2a6be86dbce066745d34530673bb0",
+      "content_revision": 5,
+      "document_id": "67ec31a7-180a-46f7-b439-90fdb0d21b90",
+      "branch": "draft",
+      "owner_epoch": 1,
+      "run_id": null,
+      "compiler": "pdflatex",
+      "settings_sha256": "ba4cef19c8d1e97821525f14cb8661b750da3704ede08fae20a2189a0a1e47d7",
+      "pdf_sha256": "b774c94336396207fb2269ad26154ae719ffb11152423cb4ab1f46e5c118a664",
+      "pdf_size": 26699,
+      "page_count": 1,
+      "preview_url": "/download/c7afd73a-92b3-4bed-924c-81c190820a48/preview/862774c853848d72eede358084b902bf30f3facf0293e6b24dcffda69833d802",
+      "geometry_url": "/download/c7afd73a-92b3-4bed-924c-81c190820a48/preview/862774c853848d72eede358084b902bf30f3facf0293e6b24dcffda69833d802/geometry"
+    },
+    "pdf_url": "https://2ca2c91ccfc580f701601bba9934a568.r2.cloudflarestorage.com/latexy/render-artifacts/v1/88e0e880db2d9dcf964cbf71a38405a61f7b62844d6d1d1401cfbe0ddbda33df/pdf/b774c94336396207fb2269ad26154ae719ffb11152423cb4ab1f46e5c118a664.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=2351d8f380e4c59f35d046c753608a58%2F20261207%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261207T203140Z&X-Amz-Expires=300&X-Amz-SignedHeaders=host&X-Amz-Signature=3d22ddc6fecb5111cbc51ae381a7c815ad4c5129fdd731dae2f718f76ea834f4",
+    "pdf_url_expires_at": 1796675800,
+    "timing": {
+      "timestamps": {
+        "submitted_at": 1796675490.26262,
+        "accepted_at": 1796675492.198933,
+        "spawned_at": 1796675491.8580625,
+        "booted_at": 1796675492.409271,
+        "claimed_at": 1796675493.131029,
+        "started_at": 1796675493.131029
+      },
+      "durations": {
+        "queue_wait_seconds": 1.936,
+        "dispatch_to_spawn_seconds": 0.0,
+        "spawn_to_boot_seconds": 0.551,
+        "boot_to_claim_seconds": 0.722,
+        "claim_to_start_seconds": 0.0,
+        "submitted_to_claim_seconds": 2.868
+      }
+    }
+  },
+  "export1": [
+    200,
+    "{\"success\":true,\"provider\":\"google_drive\",\"action\":\"created\",\"retry_behavior\":\"same_file_for_resume\"}"
+  ],
+  "export2": [
+    200,
+    "{\"success\":true,\"provider\":\"google_drive\",\"action\":\"updated\",\"retry_behavior\":\"same_file_for_resume\"}"
+  ],
+  "job_id": "c7afd73a-92b3-4bed-924c-81c190820a48"
+}

@@ -24,6 +24,7 @@ from ..core.tracing import traced
 from ..services.ats_scoring_service import ats_scoring_service
 from ..services.deep_ats_response import DeepATSResponse
 from ..services.industry_ats_profiles import detect_industry
+from ..services.llm_model_params import completion_parameter_kwargs
 from ..workers.event_publisher import (
     get_worker_redis,
     is_cancelled,
@@ -800,8 +801,9 @@ async def _async_deep_analyze(
                 {"role": "system", "content": "You are an expert resume analyst. Return only valid JSON."},
                 {"role": "user", "content": prompt},
             ],
-            max_tokens=2000,
-            temperature=0.3,
+            **completion_parameter_kwargs(
+                settings.OPENAI_MODEL, max_tokens=2000, temperature=0.3
+            ),
         )
 
     publish_event(

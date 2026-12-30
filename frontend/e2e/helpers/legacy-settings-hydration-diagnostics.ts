@@ -7,11 +7,11 @@ import { createHash } from 'node:crypto'
 export const LEGACY_SETTINGS_REACT_CHUNK = '/_next/static/chunks/630253d5-0ac8e4a42daf72ba.js'
 export const LEGACY_SETTINGS_REACT_SHA256 = '30a7c6602658fd76f41b975311e1e5a04c2cfafa17950130029f2184e13c3f8d'
 export const LEGACY_SETTINGS_REACT_BYTES = 173132
-export type HydrationDiagnosticBundleVariant = 'canonical' | 'react-cf9dbc7d' | 'react-3ea14a6d' | 'react-6b61a8d1' | 'react-cc389d03' | 'react-b9318ce4'
+export type HydrationDiagnosticBundleVariant = 'canonical' | 'react-cf9dbc7d' | 'react-3ea14a6d' | 'react-6b61a8d1' | 'react-cc389d03' | 'react-b9318ce4' | 'react-f84f1455'
 export function parseHydrationDiagnosticBundleVariant(value: unknown): HydrationDiagnosticBundleVariant {
   if (value === 'canonical' || value === 'react-cf9dbc7d' || value === 'react-3ea14a6d'
     || value === 'react-6b61a8d1' || value === 'react-cc389d03'
-    || value === 'react-b9318ce4') return value
+    || value === 'react-b9318ce4' || value === 'react-f84f1455') return value
   throw new Error('Unsupported hydration diagnostic bundle variant')
 }
 const BUNDLES = Object.freeze({
@@ -63,6 +63,16 @@ const BUNDLES = Object.freeze({
     chunk: '/_next/static/chunks/b9318ce4-03f24091dddfbc61.js',
     sha256: 'cf17da796f455b999b0858455b8ae12926eccdc240687cfd2c85094d8e10037d',
     bytes: 173134, claimColumn: 35055, lastColumn: 35061,
+  }),
+  // PR #2501 dependency audit refresh, CI run 52610960848,
+  // hydration-bundle-review artifact 18183052936: sha256 776c111e… (173133
+  // bytes, claim/last columns 35054/35060). Complete implementation suffix
+  // (172991 bytes, SHA-256 e6604c56…) is byte-identical to canonical; only the
+  // webpack header IDs changed.
+  'react-f84f1455': Object.freeze({
+    chunk: '/_next/static/chunks/f84f1455-6cd94a895bcae2a7.js',
+    sha256: '776c111ebea4e4bfb1a3004cde2d112de02750fbb7bd8ba1c5e3ed64f4b2cd56',
+    bytes: 173133, claimColumn: 35054, lastColumn: 35060,
   }),
 })
 const COMMAND_TIMEOUT_MS = 250

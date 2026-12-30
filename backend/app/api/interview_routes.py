@@ -25,6 +25,7 @@ from ..services.career_feature_events import (
     record_generation_event,
 )
 from ..services.entitlement_service import entitlement_service
+from ..services.llm_model_params import completion_parameter_kwargs
 from ..utils.uuid_guard import ensure_uuid
 from ..workers.interview_prep_worker import submit_interview_prep_generation
 from .ai_routes import _charge_ai_assist, _meter_identity, _resolve_ai_api_key
@@ -317,8 +318,9 @@ async def evaluate_interview_simulation(
                     ),
                 },
             ],
-            max_tokens=5000,
-            temperature=0.2,
+            **completion_parameter_kwargs(
+                settings.OPENAI_MODEL, max_tokens=5000, temperature=0.2
+            ),
             response_format={"type": "json_object"},
         )
         parsed = json.loads(response.choices[0].message.content or "{}")

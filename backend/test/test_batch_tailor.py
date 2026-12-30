@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
@@ -60,12 +61,18 @@ async def _create_resume(client: AsyncClient, auth_headers: dict, title: str = "
     return resp.json()
 
 
+@contextmanager
 def _patch_infra():
     """Patch Redis writes and Celery submission so no real infra is required."""
-    return (
+    with (
         patch("app.api.job_routes._write_initial_redis_state", new_callable=AsyncMock),
-        patch("app.api.job_routes.submit_optimize_and_compile", return_value="mock-job-id"),
-    )
+        # The background dispatcher acknowledges acceptance through Redis.
+        # Keep that acknowledgement local to the test: a real client bound to
+        # the session-scoped event loop can deadlock the drain in CI.
+        patch("app.api.job_routes._mark_dispatch_accepted", new_callable=AsyncMock),
+        patch("app.api.job_routes.submit_optimize_and_compile", return_value="mock-job-id") as submit,
+    ):
+        yield submit
 
 
 # ---------------------------------------------------------------------------
@@ -114,8 +121,7 @@ class TestBatchTailorEndpoint:
             _make_job("Initech", "Platform Engineer"),
         ]
 
-        redis_patch, submit_patch = _patch_infra()
-        with redis_patch, submit_patch as mock_submit:
+        with _patch_infra() as mock_submit:
             resp = await client.post(
                 "/jobs/batch",
                 headers=auth_headers,
@@ -157,7 +163,7 @@ class TestBatchTailorEndpoint:
 
     async def test_non_owned_resume_returns_404(self, client: AsyncClient, auth_headers: dict):
         """A resume the user does not own is indistinguishable from a missing one."""
-        with _patch_infra()[0], _patch_infra()[1]:
+        with _patch_infra():
             resp = await client.post(
                 "/jobs/batch",
                 headers=auth_headers,
@@ -219,8 +225,7 @@ class TestBatchTailorQuotaRefund:
         resume = await _create_resume(client, pro_auth_headers, "Refund Resume")
         user_id = resume["user_id"]
 
-        redis_patch, submit_patch = _patch_infra()
-        with redis_patch, submit_patch as mock_submit:
+        with _patch_infra() as mock_submit:
             mock_submit.side_effect = RuntimeError("broker down")
             resp = await client.post(
                 "/jobs/batch",
@@ -248,8 +253,7 @@ class TestBatchTailorQuotaRefund:
         resume = await _create_resume(client, pro_auth_headers, "Partial Resume")
         user_id = resume["user_id"]
 
-        redis_patch, submit_patch = _patch_infra()
-        with redis_patch, submit_patch as mock_submit:
+        with _patch_infra() as mock_submit:
             mock_submit.side_effect = ["accepted", RuntimeError("broker down")]
             response = await client.post(
                 "/jobs/batch",

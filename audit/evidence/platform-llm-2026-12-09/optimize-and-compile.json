@@ -1,0 +1,190 @@
+{
+  "status": 200,
+  "body": {
+    "optimization": {
+      "success": true,
+      "optimized_latex": "\\documentclass[11pt]{article}\n\\usepackage[margin=1in]{geometry}\n\n\\begin{document}\n\n\\begin{center}\n    {\\Large \\textbf{Alex Rivera}} \\\\\n    Senior Backend Engineer\n\\end{center}\n\n\\section*{Experience}\n\\textbf{Senior Backend Engineer}, Northstar Labs (2021--Present)\n\\begin{itemize}\n    \\item Led migration of legacy billing monolith to 12 event-driven microservices, cutting p95 latency by 35\\% and enhancing system scalability.\n    \\item Engineered a robust PostgreSQL-based ledger system utilizing idempotent Stripe webhooks to process \\$2.4M/month in transactions.\n    \\item Architected cloud-native backend systems on AWS, leveraging Kubernetes for orchestration and ensuring 99.9\\% uptime.\n    \\item Dedicated time to mentoring junior backend engineers, fostering technical excellence and best practices in Python development.\n\\end{itemize}\n\n\\section*{Skills}\n\\textbf{Languages:} Python (7+ years) \\\\\n\\textbf{Infrastructure:} AWS, Kubernetes, Docker, PostgreSQL, Redis \\\\\n\\textbf{Expertise:} Event-driven architecture, Stripe webhooks, Ledger systems, Mentoring\n\\end{document}",
+      "original_latex": "\\documentclass[11pt]{article}\n\\begin{document}\n\\begin{center}{\\Large Alex Rivera}\\end{center}\n\\section*{Experience}\n\\textbf{Senior Backend Engineer}, Northstar Labs (2021--Present)\n\\begin{itemize}\n\\item Led migration of billing monolith to 12 event-driven services, cutting p95 latency 35\\%.\n\\item Built a PostgreSQL ledger with idempotent Stripe webhooks processing \\$2.4M/month.\n\\end{itemize}\n\\section*{Skills}\nPython, FastAPI, PostgreSQL, Redis, Docker, Kubernetes, AWS\n\\end{document}\n",
+      "job_description": "Senior Backend Engineer at Acme Fintech. 7+ years Python, PostgreSQL, Kubernetes, AWS. Event-driven architecture, Stripe webhooks, ledger systems, mentoring.",
+      "keywords_found": [
+        {
+          "keyword": "senior backend engineer",
+          "relevance_score": 0.8,
+          "found_in_resume": true,
+          "suggested_context": null
+        },
+        {
+          "keyword": "python",
+          "relevance_score": 0.8,
+          "found_in_resume": true,
+          "suggested_context": null
+        },
+        {
+          "keyword": "kubernetes",
+          "relevance_score": 0.8,
+          "found_in_resume": true,
+          "suggested_context": null
+        },
+        {
+          "keyword": "event",
+          "relevance_score": 0.8,
+          "found_in_resume": true,
+          "suggested_context": null
+        },
+        {
+          "keyword": "stripe",
+          "relevance_score": 0.8,
+          "found_in_resume": true,
+          "suggested_context": null
+        },
+        {
+          "keyword": "senior",
+          "relevance_score": 0.8,
+          "found_in_resume": true,
+          "suggested_context": null
+        },
+        {
+          "keyword": "backend",
+          "relevance_score": 0.8,
+          "found_in_resume": true,
+          "suggested_context": null
+        },
+        {
+          "keyword": "engineer",
+          "relevance_score": 0.8,
+          "found_in_resume": true,
+          "suggested_context": null
+        },
+        {
+          "keyword": "years",
+          "relevance_score": 0.8,
+          "found_in_resume": true,
+          "suggested_context": null
+        },
+        {
+          "keyword": "postgresql",
+          "relevance_score": 0.8,
+          "found_in_resume": true,
+          "suggested_context": null
+        },
+        {
+          "keyword": "aws",
+          "relevance_score": 0.8,
+          "found_in_resume": true,
+          "suggested_context": null
+        },
+        {
+          "keyword": "driven",
+          "relevance_score": 0.8,
+          "found_in_resume": true,
+          "suggested_context": null
+        },
+        {
+          "keyword": "architecture",
+          "relevance_score": 0.8,
+          "found_in_resume": true,
+          "suggested_context": null
+        },
+        {
+          "keyword": "webhooks",
+          "relevance_score": 0.8,
+          "found_in_resume": true,
+          "suggested_context": null
+        },
+        {
+          "keyword": "ledger",
+          "relevance_score": 0.8,
+          "found_in_resume": true,
+          "suggested_context": null
+        },
+        {
+          "keyword": "systems",
+          "relevance_score": 0.8,
+          "found_in_resume": true,
+          "suggested_context": null
+        },
+        {
+          "keyword": "mentoring",
+          "relevance_score": 0.8,
+          "found_in_resume": true,
+          "suggested_context": null
+        },
+        {
+          "keyword": "acme fintech",
+          "relevance_score": 0.2,
+          "found_in_resume": false,
+          "suggested_context": "Consider adding 'acme fintech' to relevant sections"
+        },
+        {
+          "keyword": "acme",
+          "relevance_score": 0.2,
+          "found_in_resume": false,
+          "suggested_context": "Consider adding 'acme' to relevant sections"
+        },
+        {
+          "keyword": "fintech",
+          "relevance_score": 0.2,
+          "found_in_resume": false,
+          "suggested_context": "Consider adding 'fintech' to relevant sections"
+        }
+      ],
+      "changes_made": [
+        {
+          "section": "Header",
+          "change_type": "modified",
+          "original_text": null,
+          "new_text": null,
+          "reason": "Added job title to align with Senior Backend Engineer role."
+        },
+        {
+          "section": "Experience",
+          "change_type": "modified",
+          "original_text": null,
+          "new_text": null,
+          "reason": "Enhanced bullet points to explicitly include 'event-driven', 'ledger systems', and 'Stripe webhooks' for ATS matching."
+        },
+        {
+          "section": "Experience",
+          "change_type": "added",
+          "original_text": null,
+          "new_text": null,
+          "reason": "Added a bullet point regarding AWS/Kubernetes and mentoring to meet specific job requirements."
+        },
+        {
+          "section": "Skills",
+          "change_type": "modified",
+          "original_text": null,
+          "new_text": null,
+          "reason": "Restructured to highlight 7+ years of Python experience and specific domain expertise required by Acme Fintech."
+        }
+      ],
+      "ats_score": {
+        "overall_score": 64.0,
+        "keyword_score": 85.0,
+        "format_score": 25.0,
+        "content_score": 75.0,
+        "recommendations": [
+          "Improve document structure with clear sections and formatting"
+        ]
+      },
+      "optimization_time": 2.499427556991577,
+      "tokens_used": 872,
+      "model_used": "google/gemini-3.1-flash-lite",
+      "error_message": null,
+      "error_code": null,
+      "error_class": null,
+      "retryable": null,
+      "warnings": []
+    },
+    "compilation": {
+      "success": true,
+      "job_id": "a6fd7fc7-5753-4633-93ff-6a5beaace4fb",
+      "message": "LaTeX compiled successfully",
+      "compilation_time": 0.22239279747009277,
+      "pdf_size": 56726,
+      "log_output": null
+    },
+    "success": true
+  },
+  "elapsed": 4.8
+}

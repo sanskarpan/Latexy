@@ -1,0 +1,355 @@
+{
+  "audit": "Dodo test-mode billing run",
+  "date": "2026-12-07",
+  "environment": {
+    "backend": "local http://127.0.0.1:8030",
+    "database": "local Postgres latexy",
+    "dodo_mode": "test",
+    "dodo_api_base": "https://test.dodopayments.com",
+    "relay": "scripts/dodo-sandbox-relay.py",
+    "live_charge": false
+  },
+  "synthetic_identity": {
+    "user_id": "90c66eba-f8b0-4fea-b549-087002b6ea31",
+    "email": "qa-dodo-2026-12-07-1796640182@example.test",
+    "name": "Quincy Adair Sandbox"
+  },
+  "checkout": {
+    "session_id": "cks_0NtYxKAXsgOP9n0Pt3YTY",
+    "plan_id": "byok",
+    "billing_period": "monthly",
+    "quoted_amount": 19900,
+    "currency": "INR"
+  },
+  "provider": {
+    "payment": {
+      "http_status": 200,
+      "payment_id": "pay_0NtYxdf7GPx5d2wdi6fmK",
+      "status": "succeeded",
+      "subscription_id": "sub_0NtYxdfZBlXv3Q3mkZTqz",
+      "total_amount": 19900,
+      "currency": "INR",
+      "card_last_four": "1450",
+      "refund_status": "full",
+      "created_at": "2026-12-07T10:44:42.734721Z"
+    },
+    "subscription": {
+      "http_status": 200,
+      "subscription_id": "sub_0NtYxdfZBlXv3Q3mkZTqz",
+      "status": "active",
+      "product_id": "pdt_0NpAkrfxTwPrmX0FbnRhM",
+      "cancel_at_next_billing_date": true,
+      "created_at": "2026-12-07T10:44:42.734429Z"
+    },
+    "refund": {
+      "http_status": 200,
+      "refund_id": "ref_0NtYyYEVkNvfjmtZKGjtZ",
+      "payment_id": "pay_0NtYxdf7GPx5d2wdi6fmK",
+      "status": "succeeded",
+      "amount": 19900,
+      "currency": "INR",
+      "created_at": "2026-12-07T10:49:30.630040Z"
+    }
+  },
+  "local": {
+    "user": {
+      "id": "90c66eba-f8b0-4fea-b549-087002b6ea31",
+      "email": "qa-dodo-2026-12-07-1796640182@example.test",
+      "name": "Quincy Adair Sandbox",
+      "subscription_plan": "byok",
+      "subscription_status": "cancel_scheduled",
+      "role": "user"
+    },
+    "subscription": {
+      "id": "eb455630-1b34-4797-80df-edbd0de9d4a0",
+      "plan_id": "byok",
+      "status": "cancel_scheduled",
+      "provider": "dodo",
+      "provider_subscription_id": "sub_0NtYxdfZBlXv3Q3mkZTqz",
+      "provider_checkout_session_id": "cks_0NtYxKAXsgOP9n0Pt3YTY",
+      "quoted_amount": 19900,
+      "current_period_start": "2026-12-07 10:46:54.857393+00:00",
+      "current_period_end": "2027-01-07 10:45:28.660436+00:00"
+    },
+    "payment": {
+      "id": "dae5b17e-f7b7-4ef7-ba15-bb852f82d018",
+      "provider": "dodo",
+      "provider_payment_id": "pay_0NtYxdf7GPx5d2wdi6fmK",
+      "amount": 19900,
+      "currency": "INR",
+      "status": "refunded"
+    },
+    "refund_requests": [
+      {
+        "id": "75389336-7d17-41f5-b643-b401f4bb0a23",
+        "status": "rejected",
+        "amount": null,
+        "currency": "INR",
+        "request_kind": "refund",
+        "provider_refund_id": null,
+        "requested_email": "qa-dodo-requester-1796640567@example.test",
+        "approved_email": "qa-dodo-approver-1796640567@example.test",
+        "executed_by": null,
+        "last_error": null,
+        "requested_at": "2026-12-07 10:49:29.511308+00:00",
+        "decided_at": "2026-12-07 10:49:29.613451+00:00",
+        "executed_at": null
+      },
+      {
+        "id": "abe66504-f667-4ec6-8921-6cf422d0a957",
+        "status": "executed",
+        "amount": null,
+        "currency": "INR",
+        "request_kind": "refund",
+        "provider_refund_id": "ref_0NtYyYEVkNvfjmtZKGjtZ",
+        "requested_email": "qa-dodo-requester-1796640567@example.test",
+        "approved_email": "qa-dodo-approver-1796640567@example.test",
+        "executed_by": "72967b2b-9a06-4ff9-9c80-74bccd20b420",
+        "last_error": null,
+        "requested_at": "2026-12-07 10:49:29.656251+00:00",
+        "decided_at": "2026-12-07 10:49:29.694019+00:00",
+        "executed_at": "2026-12-07 10:49:54.496295+00:00"
+      }
+    ]
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "path": "/subscription/create",
+      "status": 200,
+      "note": "created hosted checkout cks_0NtYxKAXsgOP9n0Pt3YTY"
+    },
+    {
+      "method": "POST",
+      "path": "/subscription/reconcile",
+      "status": 200,
+      "request_id": "0fe7ff1b-d5a2-40c2-86ea-bac3e226a604"
+    },
+    {
+      "method": "POST",
+      "path": "/billing/dodo/subscription/reconcile",
+      "status": 200,
+      "request_id": "363c5429-54ca-4b98-81cc-1552d1cf60a4"
+    },
+    {
+      "method": "POST",
+      "path": "/billing/dodo/subscription/cancel",
+      "status": 200,
+      "request_id": "63870028-25b8-498c-b204-b0f007834c6d"
+    },
+    {
+      "method": "POST",
+      "path": "/billing/dodo/subscription/create",
+      "status": 200,
+      "request_id": "6f6a7d81-5a70-46df-b4ff-e4ce9c4f8d2a",
+      "note": "unpaid alias checkout cks_0NtYzEQXHP3HjokV43hbP"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/billing/refunds/{request_id}/approve",
+      "status": 200,
+      "request_id": "15410be3-11b0-4326-805e-3165bb2a452a"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/billing/refunds/{request_id}/reject",
+      "status": 200,
+      "request_id": "76eebc5a-ccc2-46d7-a949-c6b419b18d54"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/billing/refunds/{request_id}/execute",
+      "status": 200,
+      "request_id": "97b31a97-697d-4bd7-9f0d-d1af61fd5432"
+    },
+    {
+      "method": "POST",
+      "path": "/admin/billing/refunds/{request_id}/reconcile",
+      "status": 200,
+      "request_id": "c8986dfa-3440-4d63-931e-365262b93b8c"
+    },
+    {
+      "method": "POST",
+      "path": "/billing/webhook",
+      "status": 200,
+      "request_id": "msg_synthetic_bfabff58a1414b869141780b851bccb6",
+      "note": "synthetic signed event plus real signed relay events"
+    },
+    {
+      "method": "POST",
+      "path": "/billing/dodo/webhook",
+      "status": 200,
+      "request_id": "msg_synthetic_bfabff58a1414b869141780b851bccb6",
+      "note": "duplicate-ok on the alias"
+    }
+  ],
+  "admin_audit_requests": [
+    {
+      "action": "admin.approval.requested",
+      "target_type": "admin_approval",
+      "target_id": "5fdced87-4e4e-48ce-91de-38f730c488ee",
+      "actor_email": "qa-dodo-requester-1796640567@example.test",
+      "request_id": "257a25ee-a7dc-4219-9001-fe8340d06606",
+      "created_at": "2026-12-07 10:49:29.511308+00:00"
+    },
+    {
+      "action": "billing.refund.requested",
+      "target_type": "refund_request",
+      "target_id": "75389336-7d17-41f5-b643-b401f4bb0a23",
+      "actor_email": "qa-dodo-requester-1796640567@example.test",
+      "request_id": "257a25ee-a7dc-4219-9001-fe8340d06606",
+      "created_at": "2026-12-07 10:49:29.511308+00:00"
+    },
+    {
+      "action": "admin.approval.rejected",
+      "target_type": "admin_approval",
+      "target_id": "5fdced87-4e4e-48ce-91de-38f730c488ee",
+      "actor_email": "qa-dodo-approver-1796640567@example.test",
+      "request_id": "76eebc5a-ccc2-46d7-a949-c6b419b18d54",
+      "created_at": "2026-12-07 10:49:29.595001+00:00"
+    },
+    {
+      "action": "billing.refund.rejected",
+      "target_type": "refund_request",
+      "target_id": "75389336-7d17-41f5-b643-b401f4bb0a23",
+      "actor_email": "qa-dodo-approver-1796640567@example.test",
+      "request_id": "76eebc5a-ccc2-46d7-a949-c6b419b18d54",
+      "created_at": "2026-12-07 10:49:29.595001+00:00"
+    },
+    {
+      "action": "admin.approval.requested",
+      "target_type": "admin_approval",
+      "target_id": "054d2242-fcb1-4076-9ffe-fd453eb7c412",
+      "actor_email": "qa-dodo-requester-1796640567@example.test",
+      "request_id": "a195c46d-e8cd-4c45-aa7c-b95a5bbf1ae3",
+      "created_at": "2026-12-07 10:49:29.656251+00:00"
+    },
+    {
+      "action": "billing.refund.requested",
+      "target_type": "refund_request",
+      "target_id": "abe66504-f667-4ec6-8921-6cf422d0a957",
+      "actor_email": "qa-dodo-requester-1796640567@example.test",
+      "request_id": "a195c46d-e8cd-4c45-aa7c-b95a5bbf1ae3",
+      "created_at": "2026-12-07 10:49:29.656251+00:00"
+    },
+    {
+      "action": "admin.approval.approved",
+      "target_type": "admin_approval",
+      "target_id": "054d2242-fcb1-4076-9ffe-fd453eb7c412",
+      "actor_email": "qa-dodo-approver-1796640567@example.test",
+      "request_id": "15410be3-11b0-4326-805e-3165bb2a452a",
+      "created_at": "2026-12-07 10:49:29.684750+00:00"
+    },
+    {
+      "action": "billing.refund.approved",
+      "target_type": "refund_request",
+      "target_id": "abe66504-f667-4ec6-8921-6cf422d0a957",
+      "actor_email": "qa-dodo-approver-1796640567@example.test",
+      "request_id": "15410be3-11b0-4326-805e-3165bb2a452a",
+      "created_at": "2026-12-07 10:49:29.684750+00:00"
+    },
+    {
+      "action": "admin.approval.execution_started",
+      "target_type": "admin_approval",
+      "target_id": "054d2242-fcb1-4076-9ffe-fd453eb7c412",
+      "actor_email": "qa-dodo-approver-1796640567@example.test",
+      "request_id": "97b31a97-697d-4bd7-9f0d-d1af61fd5432",
+      "created_at": "2026-12-07 10:49:29.716855+00:00"
+    },
+    {
+      "action": "billing.refund.execution_started",
+      "target_type": "refund_request",
+      "target_id": "abe66504-f667-4ec6-8921-6cf422d0a957",
+      "actor_email": "qa-dodo-approver-1796640567@example.test",
+      "request_id": "97b31a97-697d-4bd7-9f0d-d1af61fd5432",
+      "created_at": "2026-12-07 10:49:29.716855+00:00"
+    },
+    {
+      "action": "billing.refund.execution_pending",
+      "target_type": "refund_request",
+      "target_id": "abe66504-f667-4ec6-8921-6cf422d0a957",
+      "actor_email": "qa-dodo-approver-1796640567@example.test",
+      "request_id": "97b31a97-697d-4bd7-9f0d-d1af61fd5432",
+      "created_at": "2026-12-07 10:49:30.834680+00:00"
+    },
+    {
+      "action": "billing.refund.reconciled",
+      "target_type": "refund_request",
+      "target_id": "abe66504-f667-4ec6-8921-6cf422d0a957",
+      "actor_email": "qa-dodo-approver-1796640567@example.test",
+      "request_id": "c8986dfa-3440-4d63-931e-365262b93b8c",
+      "created_at": "2026-12-07 10:49:31.647363+00:00"
+    }
+  ],
+  "webhook_events": [
+    {
+      "event_id": "msg_synthetic_bfabff58a1414b869141780b851bccb6",
+      "event_type": "payment.succeeded",
+      "status": "processed",
+      "attempts": 1,
+      "event_resource_id": "pay_0NtYxdf7GPx5d2wdi6fmK",
+      "received_at": "2026-12-07 10:48:27.982758+00:00",
+      "processed_at": "2026-12-07 10:48:28.491617+00:00"
+    },
+    {
+      "event_id": "msg_3N8tYWPKrtapMmyy4pzfmVQ4wwu",
+      "event_type": "subscription.updated",
+      "status": "processed",
+      "attempts": 1,
+      "event_resource_id": "sub_0NtYxdfZBlXv3Q3mkZTqz",
+      "received_at": "2026-12-07 10:49:29.596734+00:00",
+      "processed_at": "2026-12-07 10:49:29.645841+00:00"
+    },
+    {
+      "event_id": "msg_3N8tbeZiL6cbiEAZMjrYQyZowZ6",
+      "event_type": "refund.succeeded",
+      "status": "processed",
+      "attempts": 1,
+      "event_resource_id": "ref_0NtYyYEVkNvfjmtZKGjtZ",
+      "received_at": "2026-12-07 10:49:54.468883+00:00",
+      "processed_at": "2026-12-07 10:49:54.530421+00:00"
+    },
+    {
+      "event_id": "msg_3N8t4FzY2rhZEdIHeT3YdVQwIGP",
+      "event_type": "subscription.active",
+      "status": "processed",
+      "attempts": 1,
+      "event_resource_id": "sub_0NtYxdfZBlXv3Q3mkZTqz",
+      "received_at": "2026-12-07 10:50:06.942519+00:00",
+      "processed_at": "2026-12-07 10:50:06.985829+00:00"
+    },
+    {
+      "event_id": "msg_3N8t4GGpQIgm1DxNZEWa1YvYEeX",
+      "event_type": "subscription.updated",
+      "status": "processed",
+      "attempts": 1,
+      "event_resource_id": "sub_0NtYxdfZBlXv3Q3mkZTqz",
+      "received_at": "2026-12-07 10:51:04.331024+00:00",
+      "processed_at": "2026-12-07 10:51:04.367636+00:00"
+    },
+    {
+      "event_id": "msg_3N8t4GivJKpG2sjvHdeJ0SEfHMl",
+      "event_type": "subscription.renewed",
+      "status": "processed",
+      "attempts": 1,
+      "event_resource_id": "sub_0NtYxdfZBlXv3Q3mkZTqz",
+      "received_at": "2026-12-07 10:51:14.087815+00:00",
+      "processed_at": "2026-12-07 10:51:14.110475+00:00"
+    },
+    {
+      "event_id": "msg_3N8t4HabeovV7kzCZoHXMis5CYR",
+      "event_type": "payment.succeeded",
+      "status": "processed",
+      "attempts": 1,
+      "event_resource_id": "pay_0NtYxdf7GPx5d2wdi6fmK",
+      "received_at": "2026-12-07 10:51:14.138323+00:00",
+      "processed_at": "2026-12-07 10:51:14.699948+00:00"
+    }
+  ],
+  "caveats": [
+    "Dodo test mode only; no live key or live charge.",
+    "The unpaid alias checkout cks_0NtYzEQXHP3HjokV43hbP was not paid.",
+    "Admin webhook acknowledge/reconcile/replay and coupon validation remain blocked.",
+    "This is local test evidence, not production provider proof."
+  ]
+}

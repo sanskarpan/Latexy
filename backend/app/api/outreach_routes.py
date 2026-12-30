@@ -22,6 +22,7 @@ from ..database.models import JobApplication, TrackerContact
 from ..middleware.auth_middleware import get_current_user_required
 from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..middleware.entitlements import require_feature
+from ..services.llm_model_params import completion_parameter_kwargs
 from ..services.outreach_service import (
     OutreachDraftContent,
     build_outreach_messages,
@@ -165,8 +166,9 @@ async def generate_outreach_draft(
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            max_tokens=1_200,
-            temperature=0.4,
+            **completion_parameter_kwargs(
+                settings.OPENAI_MODEL, max_tokens=1_200, temperature=0.4
+            ),
             response_format={"type": "json_object"},
         )
         raw_content = response.choices[0].message.content or ""

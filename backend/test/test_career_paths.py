@@ -21,6 +21,21 @@ from app.services.career_path_service import CareerPathService
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 
+class _NestedTransaction:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        return False
+
+
+def _mock_db() -> AsyncMock:
+    """AsyncSession mock with the savepoint used by match_career_role."""
+    db = AsyncMock()
+    db.begin_nested = MagicMock(return_value=_NestedTransaction())
+    return db
+
+
 def make_role(
     title: str,
     level: str = "mid",
@@ -101,7 +116,7 @@ class TestMatchCareerRole:
         svc = CareerPathService()
         swe_mid = make_role("Software Engineer II", level="mid")
 
-        mock_db = AsyncMock()
+        mock_db = _mock_db()
         # Simulate pg_trgm failing (extension not installed)
         mock_db.execute = AsyncMock(
             side_effect=[
@@ -116,7 +131,7 @@ class TestMatchCareerRole:
     @pytest.mark.asyncio
     async def test_no_match_returns_none(self):
         svc = CareerPathService()
-        mock_db = AsyncMock()
+        mock_db = _mock_db()
         mock_db.execute = AsyncMock(
             side_effect=[
                 Exception("pg_trgm not available"),
@@ -140,7 +155,7 @@ class TestMatchCareerRole:
         trig_row.sim = 0.75
         trig_row.id = role_id
 
-        mock_db = AsyncMock()
+        mock_db = _mock_db()
         mock_db.execute = AsyncMock(
             side_effect=[
                 _make_fetchone_result(trig_row),  # trigram returns a row
@@ -499,7 +514,7 @@ class TestLikeEscaping:
     async def test_match_role_escapes_like_metachars(self):
         """A title of only wildcards must not match everything via ILIKE."""
         svc = CareerPathService()
-        mock_db = AsyncMock()
+        mock_db = _mock_db()
         # trigram raises → ILIKE fallback; capture the bound pattern.
         mock_db.execute = AsyncMock(
             side_effect=[

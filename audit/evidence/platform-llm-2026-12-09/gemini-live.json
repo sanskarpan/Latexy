@@ -1,0 +1,63 @@
+{
+  "bullet_variants": {
+    "status": 200,
+    "body": "{\"id\":\"53a3dd7e-f933-45eb-825e-df1b629127ba\",\"resume_id\":\"7185b283-2a6b-4a60-ae6f-57ea8c04f332\",\"source_text\":\"Led a platform migration for 20 teams and cut latency 35 percent.\",\"target_label\":\"General\",\"options\":[\"Spearheaded a platform migration across 20 teams, leveraging Python and PostgreSQL to achieve a 35 percent reduction in latency.\",\"Engineered a platform migration for 20 teams that optimized Python and PostgreSQL workflows, resulting in a 35 percent decrease in latency.\",\"Directed a platform migration for 20 teams, utilizing Python and PostgreSQL to successfully cut system latency b"
+  },
+  "document_assistant": {
+    "status": 200,
+    "body": "{\"message\":\"The document is currently empty. Please provide content to summarize.\",\"proposed_edit\":null}"
+  },
+  "upload": {
+    "status": 200,
+    "body": "{\"success\":true,\"job_id\":\"01d6ad1c-9120-452b-a0f6-520bab14c9fd\",\"format\":\"text\",\"filename\":\"audit-resume.txt\",\"is_direct\":false,\"latex_content\":null}"
+  },
+  "txt": {
+    "job_id": "01d6ad1c-9120-452b-a0f6-520bab14c9fd",
+    "final": {
+      "status": "completed",
+      "stage": "recovered",
+      "percent": 100,
+      "last_updated": 1796814633.1178126,
+      "artifact": null,
+      "pdf_url": null,
+      "pdf_url_expires_at": null,
+      "timing": null
+    },
+    "result": "{\"success\":true,\"job_id\":\"01d6ad1c-9120-452b-a0f6-520bab14c9fd\",\"result\":{\"job_id\":\"01d6ad1c-9120-452b-a0f6-520bab14c9fd\",\"success\":true,\"recovery_complete\":true,\"pdf_job_id\":null,\"tokens_used\":611,\"page_count\":null,\"slide_count\":null,\"pdf_size\":null,\"compilation_time\":null,\"optimization_time\":null,\"ats_score\":null,\"is_beamer\":null,\"cancelled\":null,\"latex_content\":\"\\\\documentclass[11pt,letterpaper]{article}\\n\\\\usepackage[left=0.75in, right=0.75in, top=0.75in, bottom=0.75in]{geometry}\\n\\\\usepacka"
+  },
+  "deep_ats_submit": {
+    "status": 200,
+    "body": "{\"success\":true,\"job_id\":\"c1adfd2e-1ed5-461c-a7bc-bf6922b597fa\",\"uses_remaining\":null,\"message\":\"Deep analysis job submitted. Subscribe to WebSocket for live results.\"}"
+  },
+  "deep_ats": {
+    "job_id": "c1adfd2e-1ed5-461c-a7bc-bf6922b597fa",
+    "final": {
+      "status": "completed",
+      "stage": "",
+      "percent": 100,
+      "last_updated": 1796814663.048685,
+      "artifact": null,
+      "pdf_url": null,
+      "pdf_url_expires_at": null,
+      "timing": {
+        "timestamps": {
+          "submitted_at": 1796814635.6829717,
+          "accepted_at": 1796814637.88225,
+          "spawned_at": 1796814637.547223,
+          "booted_at": 1796814649.980688,
+          "claimed_at": 1796814653.457532,
+          "started_at": 1796814653.457532
+        },
+        "durations": {
+          "queue_wait_seconds": 2.199,
+          "dispatch_to_spawn_seconds": 0.0,
+          "spawn_to_boot_seconds": 12.433,
+          "boot_to_claim_seconds": 3.477,
+          "claim_to_start_seconds": 0.0,
+          "submitted_to_claim_seconds": 17.775
+        }
+      }
+    },
+    "result": "{\"success\":true,\"job_id\":\"c1adfd2e-1ed5-461c-a7bc-bf6922b597fa\",\"result\":{\"job_id\":\"c1adfd2e-1ed5-461c-a7bc-bf6922b597fa\",\"success\":true,\"recovery_complete\":true,\"pdf_job_id\":null,\"tokens_used\":674,\"page_count\":null,\"slide_count\":null,\"pdf_size\":null,\"compilation_time\":null,\"optimization_time\":null,\"ats_score\":null,\"is_beamer\":null,\"cancelled\":null,\"analysis_time\":3.407123565673828,\"deep_analysis\":{\"overall_score\":45.0,\"overall_feedback\":\"The candidate has foundational experience in Python and PostgreSQL but lacks the seniority and cloud-native infrastructure skills required for this role. The resume is currently too brief to demonstrate the depth of experience expected for a Senior Backend Engineer position.\",\"sections\":[{\"name\":\"Experience\",\"score\":30.0,\"strengths\":[\"Relevant core langua"
+  }
+}

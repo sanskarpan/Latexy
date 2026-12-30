@@ -91,12 +91,15 @@ class CareerPathService:
         Returns the best match above a 0.25 similarity threshold, or None.
         """
         try:
-            # Try pg_trgm similarity first
-            result = await db.execute(
-                text("SELECT id, similarity(title, :title) AS sim FROM career_roles ORDER BY sim DESC LIMIT 1"),
-                {"title": title},
-            )
-            row = result.fetchone()
+            # Try pg_trgm similarity first. A missing extension raises a real
+            # database error; without a savepoint the failed transaction would
+            # poison the ILIKE fallback below (InFailedSQLTransaction).
+            async with db.begin_nested():
+                result = await db.execute(
+                    text("SELECT id, similarity(title, :title) AS sim FROM career_roles ORDER BY sim DESC LIMIT 1"),
+                    {"title": title},
+                )
+                row = result.fetchone()
             if row and row.sim and row.sim >= 0.25:
                 role_result = await db.execute(select(CareerRole).where(CareerRole.id == row.id))
                 return role_result.scalar_one_or_none()

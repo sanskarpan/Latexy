@@ -17,6 +17,7 @@ const INTEGRATION_CHUNK = '/_next/static/chunks/bb3797b0-cb37aa562aab9c82.js'
 const INTEGRATION_SHA256 = '3ea14a6d5ba4985d418ae811b25f38c0a2a7e2a64f935bc032adc4f35602a08b'
 const alternateSource = ' '.repeat(173133)
 const next1529Source = ' '.repeat(173134)
+const dependencyAuditSource = ' '.repeat(173133)
 // Independently reviewed BUG-08 candidates. Both implementation suffixes are
 // byte-identical to the reviewed main bundle (react-3ea14a6d), whose suffix is
 // itself identical to canonical; only the webpack header IDs differ.
@@ -38,6 +39,12 @@ const REVIEWED_CANDIDATES = [
     chunk: '/_next/static/chunks/b9318ce4-03f24091dddfbc61.js',
     sha256: 'cf17da796f455b999b0858455b8ae12926eccdc240687cfd2c85094d8e10037d',
     bytes: 173134, source: next1529Source, claimColumn: 35055, lastColumn: 35061,
+  },
+  {
+    variant: 'react-f84f1455',
+    chunk: '/_next/static/chunks/f84f1455-6cd94a895bcae2a7.js',
+    sha256: '776c111ebea4e4bfb1a3004cde2d112de02750fbb7bd8ba1c5e3ed64f4b2cd56',
+    bytes: 173133, source: dependencyAuditSource, claimColumn: 35054, lastColumn: 35060,
   },
 ] as const
 const validCapture = () => ({

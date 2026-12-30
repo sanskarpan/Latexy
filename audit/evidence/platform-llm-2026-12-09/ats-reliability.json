@@ -1,0 +1,298 @@
+{
+  "openai/gpt-oss-20b": [
+    {
+      "ok": true,
+      "elapsed": 2.2,
+      "chars": 1845,
+      "tokens": 684,
+      "sections": 4
+    },
+    {
+      "ok": true,
+      "elapsed": 4.07,
+      "chars": 2150,
+      "tokens": 758,
+      "sections": 4
+    },
+    {
+      "ok": true,
+      "elapsed": 5.17,
+      "chars": 2138,
+      "tokens": 1042,
+      "sections": 4
+    },
+    {
+      "ok": true,
+      "elapsed": 5.63,
+      "chars": 2230,
+      "tokens": 1211,
+      "sections": 4
+    },
+    {
+      "ok": true,
+      "elapsed": 5.78,
+      "chars": 3110,
+      "tokens": 1206,
+      "sections": 4
+    }
+  ],
+  "openai/gpt-oss-120b": [
+    {
+      "ok": true,
+      "elapsed": 3.9,
+      "chars": 2028,
+      "tokens": 589,
+      "sections": 4
+    },
+    {
+      "ok": true,
+      "elapsed": 4.29,
+      "chars": 2154,
+      "tokens": 674,
+      "sections": 4
+    },
+    {
+      "ok": true,
+      "elapsed": 4.75,
+      "chars": 2471,
+      "tokens": 775,
+      "sections": 4
+    },
+    {
+      "ok": true,
+      "elapsed": 4.83,
+      "chars": 2201,
+      "tokens": 684,
+      "sections": 4
+    },
+    {
+      "ok": false,
+      "elapsed": 6.02,
+      "chars": 2145,
+      "tokens": 1017,
+      "error": "1 validation error for DeepATSResponse\noverall_score\n  Field required [type=missing, input_value={'final{': 92, 'overall"
+    }
+  ],
+  "inclusionai/ling-3.0-flash": [
+    {
+      "ok": true,
+      "elapsed": 4.74,
+      "chars": 3063,
+      "tokens": 1166,
+      "sections": 4
+    },
+    {
+      "ok": true,
+      "elapsed": 4.62,
+      "chars": 3015,
+      "tokens": 1116,
+      "sections": 4
+    },
+    {
+      "ok": true,
+      "elapsed": 4.73,
+      "chars": 3012,
+      "tokens": 1178,
+      "sections": 4
+    },
+    {
+      "ok": true,
+      "elapsed": 4.85,
+      "chars": 2924,
+      "tokens": 1135,
+      "sections": 4
+    },
+    {
+      "ok": true,
+      "elapsed": 5.63,
+      "chars": 3005,
+      "tokens": 1264,
+      "sections": 4
+    }
+  ],
+  "google/gemma-4-26b-a4b-it": [
+    {
+      "ok": true,
+      "elapsed": 2.63,
+      "chars": 1721,
+      "tokens": 392,
+      "sections": 4
+    },
+    {
+      "ok": true,
+      "elapsed": 7.11,
+      "chars": 1703,
+      "tokens": 404,
+      "sections": 4
+    },
+    {
+      "ok": true,
+      "elapsed": 7.79,
+      "chars": 1982,
+      "tokens": 468,
+      "sections": 4
+    },
+    {
+      "ok": true,
+      "elapsed": 9.14,
+      "chars": 2103,
+      "tokens": 563,
+      "sections": 3
+    },
+    {
+      "ok": true,
+      "elapsed": 11.71,
+      "chars": 2373,
+      "tokens": 595,
+      "sections": 3
+    }
+  ],
+  "anthropic/claude-haiku-5.5": [
+    {
+      "ok": false,
+      "elapsed": 9.67,
+      "chars": 3122,
+      "tokens": 2000,
+      "error": "1 validation error for DeepATSResponse\nats_compatibility\n  Field required [type=missing, input_value={'overall_score': 8"
+    },
+    {
+      "ok": false,
+      "elapsed": 9.93,
+      "chars": 2583,
+      "tokens": 2000,
+      "error": "2 validation errors for DeepATSResponse\nsections.2.improvements\n  Field required [type=missing, input_value={'name': 'Sk"
+    },
+    {
+      "ok": false,
+      "elapsed": 9.61,
+      "chars": 3421,
+      "tokens": 2000,
+      "error": "3 validation errors for DeepATSResponse\nats_compatibility.score\n  Field required [type=missing, input_value={'': None}, "
+    },
+    {
+      "ok": false,
+      "elapsed": 10.3,
+      "chars": 3022,
+      "tokens": 2000,
+      "error": "1 validation error for DeepATSResponse\nats_compatibility\n  Field required [type=missing, input_value={'overall_score': 8"
+    },
+    {
+      "ok": false,
+      "elapsed": 10.46,
+      "chars": 3214,
+      "tokens": 2000,
+      "error": "4 validation errors for DeepATSResponse\nsections.3.score\n  Field required [type=missing, input_value={'name': 'Skills'},"
+    }
+  ],
+  "openai/gpt-6-luna": [
+    {
+      "ok": true,
+      "elapsed": 5.42,
+      "chars": 3563,
+      "tokens": 816,
+      "sections": 4
+    },
+    {
+      "ok": true,
+      "elapsed": 5.88,
+      "chars": 3266,
+      "tokens": 886,
+      "sections": 4
+    },
+    {
+      "ok": true,
+      "elapsed": 5.84,
+      "chars": 3169,
+      "tokens": 835,
+      "sections": 4
+    },
+    {
+      "ok": true,
+      "elapsed": 6.13,
+      "chars": 3267,
+      "tokens": 847,
+      "sections": 4
+    },
+    {
+      "ok": true,
+      "elapsed": 6.22,
+      "chars": 3339,
+      "tokens": 880,
+      "sections": 4
+    }
+  ],
+  "google/gemini-3.1-flash-lite": [
+    {
+      "ok": true,
+      "elapsed": 2.65,
+      "chars": 1931,
+      "tokens": 470,
+      "sections": 2
+    },
+    {
+      "ok": true,
+      "elapsed": 2.93,
+      "chars": 1794,
+      "tokens": 455,
+      "sections": 2
+    },
+    {
+      "ok": true,
+      "elapsed": 3.05,
+      "chars": 1818,
+      "tokens": 452,
+      "sections": 2
+    },
+    {
+      "ok": true,
+      "elapsed": 5.04,
+      "chars": 1907,
+      "tokens": 457,
+      "sections": 2
+    },
+    {
+      "ok": true,
+      "elapsed": 5.34,
+      "chars": 1882,
+      "tokens": 457,
+      "sections": 2
+    }
+  ],
+  "mistralai/mistral-small-3.2-24b-instruct": [
+    {
+      "ok": true,
+      "elapsed": 17.87,
+      "chars": 1932,
+      "tokens": 474,
+      "sections": 3
+    },
+    {
+      "ok": true,
+      "elapsed": 17.04,
+      "chars": 1881,
+      "tokens": 451,
+      "sections": 3
+    },
+    {
+      "ok": true,
+      "elapsed": 17.23,
+      "chars": 1920,
+      "tokens": 472,
+      "sections": 3
+    },
+    {
+      "ok": true,
+      "elapsed": 20.46,
+      "chars": 1969,
+      "tokens": 468,
+      "sections": 3
+    },
+    {
+      "ok": true,
+      "elapsed": 20.45,
+      "chars": 2417,
+      "tokens": 568,
+      "sections": 4
+    }
+  ]
+}

@@ -348,6 +348,26 @@ describe('Settings provider owner races (component-executed)', () => {
     expect(harness.stateUpdates.slice(updatesBefore)).toEqual([])
   })
 
+  it('dispatches an explicit provider disconnect during a retained-session refresh error', async () => {
+    const harness = await loadHarness()
+    harness.render()
+    harness.runEffects()
+    await settle()
+    harness.render()
+    const disconnect = findButton(harness.getRoot(), 'Disconnect')
+    harness.setAuthState(false, new Error('synthetic auth refresh failure'))
+    harness.render()
+    harness.runEffects()
+    const callsBefore = harness.apiCalls.length
+    const click = disconnect.props.onClick()
+    await settle()
+    const call = harness.apiCalls.slice(callsBefore).find((entry) => entry.method === 'disconnectGitHub')
+    expect(call).toBeDefined()
+    expect(call?.owner).toBe('owner-a')
+    harness.resolveDisconnectGithub({ success: true, message: 'ok' })
+    await click
+  })
+
   it('does not admit a saved Drive retry handler after unmount', async () => {
     const harness = await loadHarness()
     harness.setGoogleStatusMode('error')

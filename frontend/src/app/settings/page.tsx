@@ -70,6 +70,17 @@ function SettingsContent() {
   const providerActionAuthToken = sessionData?.session?.token ?? ''
   const providerActionAuthReady = Boolean(sessionData && !sessionLoading && !sessionError)
   providerActionAuthReadyRef.current = providerActionAuthReady
+  // OAuth callback exchanges must fail closed during a transient session
+  // refetch error: a ticket is bound to the account that started consent.
+  // Explicit user actions (connect/disconnect) may proceed with the retained,
+  // token-bearing session that useRequireAuth deliberately keeps across a
+  // non-authoritative refresh error. A confirmed 401 clears `sessionData`, so
+  // this still fails closed after a real sign-out.
+  const providerUserActionReady = Boolean(
+    sessionData?.user?.id && sessionData?.session?.token && !sessionLoading
+  )
+  const providerUserActionReadyRef = useRef(false)
+  providerUserActionReadyRef.current = providerUserActionReady
   const legacyAuthReadyRef = useRef(providerActionAuthReady)
   const legacyAuthReadyGenerationRef = useRef(0)
   if (legacyAuthReadyRef.current !== providerActionAuthReady) {
@@ -204,10 +215,13 @@ function SettingsContent() {
     }
   }
 
-  function beginProviderAction(key: ProviderActionKey) {
+  function beginProviderAction(key: ProviderActionKey, allowRetainedSession = false) {
+    const authReady = allowRetainedSession
+      ? providerUserActionReadyRef.current
+      : providerActionAuthReadyRef.current
     if (
       !providerActionMountedRef.current
-      || !providerActionAuthReadyRef.current
+      || !authReady
       || !providerActionIdentity.ownerId
       || !providerActionIdentity.authToken
       || providerActionActiveRef.current[key]
@@ -1180,7 +1194,7 @@ function SettingsContent() {
 
   async function handleDisconnectGitHub() {
     if (!confirm('Disconnect GitHub? Latexy will revoke its GitHub authorization and disable sync on all your resumes. Imported resume text will remain.')) return
-    const action = beginProviderAction('github_disconnect')
+    const action = beginProviderAction('github_disconnect', true)
     if (!action) return
     setGhDisconnecting(true)
     setGhError(null)
@@ -1250,7 +1264,7 @@ function SettingsContent() {
 
   async function handleDisconnectZotero() {
     if (!confirm('Disconnect Zotero? You will need to reconnect to import references.')) return
-    const action = beginProviderAction('zotero_disconnect')
+    const action = beginProviderAction('zotero_disconnect', true)
     if (!action) return
     setZotDisconnecting(true)
     setZotError(null)
@@ -1296,7 +1310,7 @@ function SettingsContent() {
 
   async function handleDisconnectDropbox() {
     if (!confirm('Disconnect Dropbox? Sync will be disabled on all your resumes. Files already in Dropbox are not deleted.')) return
-    const action = beginProviderAction('dropbox_disconnect')
+    const action = beginProviderAction('dropbox_disconnect', true)
     if (!action) return
     setDbxDisconnecting(true)
     setDbxError(null)
@@ -1369,7 +1383,7 @@ function SettingsContent() {
   async function handleDisconnectGoogleDrive() {
     if (gdriveLoading || gdriveConnecting || gdriveDisconnecting) return
     if (!confirm('Disconnect Google Drive? Files already exported there will not be deleted.')) return
-    const action = beginProviderAction('google_drive')
+    const action = beginProviderAction('google_drive', true)
     if (!action) return
     setGdriveDisconnecting(true)
     setGdriveError(null)
@@ -1414,7 +1428,7 @@ function SettingsContent() {
 
   async function handleDisconnectMendeley() {
     if (!confirm('Disconnect Mendeley? You will need to reconnect to import references.')) return
-    const action = beginProviderAction('mendeley_disconnect')
+    const action = beginProviderAction('mendeley_disconnect', true)
     if (!action) return
     setMenDisconnecting(true)
     setMenError(null)

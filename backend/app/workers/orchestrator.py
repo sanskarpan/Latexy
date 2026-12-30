@@ -64,6 +64,7 @@ from ..services.latex_service import (
     native_engine_command,
     publish_verified_engine_log,
 )
+from ..services.llm_model_params import completion_parameter_kwargs
 from ..services.llm_service import llm_service
 from ..services.optimization_personas import PERSONAS
 from ..services.render_engine.cancellation import CancellationPoll
@@ -960,8 +961,11 @@ def _run_llm_stage(
             {"role": "system", "content": system_content},
             {"role": "user", "content": prompt},
         ],
-        max_tokens=settings.OPENAI_MAX_TOKENS,
-        temperature=settings.OPENAI_TEMPERATURE,
+        **completion_parameter_kwargs(
+            effective_model,
+            max_tokens=settings.OPENAI_MAX_TOKENS,
+            temperature=settings.OPENAI_TEMPERATURE,
+        ),
         stream=True,
         stream_options={"include_usage": True},
     )
