@@ -67,6 +67,33 @@ async def clean_changelog_events(db_session: AsyncSession):
     await _clear_changelog_events(db_session)
 
 
+@pytest.fixture(autouse=True)
+async def _cleanup_changelog_test_accounts(db_session: AsyncSession):
+    """Remove test accounts/sessions so module tests cannot skew cohort counts."""
+
+    async def clean() -> None:
+        await db_session.execute(
+            text(
+                "DELETE FROM session WHERE \"userId\" IN "
+                "(SELECT id FROM users WHERE email LIKE 'test_changelog_%')"
+            )
+        )
+        await db_session.execute(
+            text(
+                "DELETE FROM usage_analytics WHERE user_id IN "
+                "(SELECT id FROM users WHERE email LIKE 'test_changelog_%')"
+            )
+        )
+        await db_session.execute(
+            text("DELETE FROM users WHERE email LIKE 'test_changelog_%'")
+        )
+        await db_session.commit()
+
+    await clean()
+    yield
+    await clean()
+
+
 async def _create_user(
     db: AsyncSession,
     *,
