@@ -448,9 +448,64 @@ async def client(db_session: AsyncSession, test_application) -> AsyncGenerator[A
     class _DrainingAsyncClient(AsyncClient):
         async def send(self, request, **kwargs):
             response = await super().send(request, **kwargs)
+            import asyncio
+
             from app.api import job_routes
 
-            await job_routes.drain_background_dispatches()
+            try:
+                await asyncio.wait_for(
+                    job_routes.drain_background_dispatches(), timeout=15
+                )
+            except asyncio.TimeoutError:
+                from app.core import modal_dispatch as _modal_dispatch
+
+                print("DRAIN_TIMEOUT path=", request.url.path, flush=True)
+                print(
+                    "DRAIN_TIMEOUT tracked=",
+                    len(job_routes._background_dispatch_tasks),
+                    flush=True,
+                )
+                for _limit_loop, _limit in list(_modal_dispatch._submission_limits.items()):
+                    print(
+                        "DRAIN_TIMEOUT semaphore=",
+                        repr(_limit),
+                        flush=True,
+                    )
+                for _task in asyncio.all_tasks():
+                    if _task is asyncio.current_task():
+                        continue
+                    print(
+                        "DRAIN_TIMEOUT task=",
+                        repr(_task),
+                        "waiter=",
+                        repr(getattr(_task, "_fut_waiter", None)),
+                        "coro=",
+                        getattr(_task.get_coro(), "__qualname__", None),
+                        flush=True,
+                    )
+                    for _frame in (_task.get_stack() or ()):
+                        print(
+                            "DRAIN_TIMEOUT frame=",
+                            _frame.f_code.co_filename,
+                            _frame.f_lineno,
+                            _frame.f_code.co_name,
+                            "locals=",
+                            {
+                                key: repr(value)[:200]
+                                for key, value in _frame.f_locals.items()
+                                if key
+                                in {
+                                    "tracked_job_id",
+                                    "mark_accepted",
+                                    "submission",
+                                    "job_id",
+                                    "limit",
+                                    "runner",
+                                }
+                            },
+                            flush=True,
+                        )
+                raise
             return response
 
     async with _DrainingAsyncClient(
