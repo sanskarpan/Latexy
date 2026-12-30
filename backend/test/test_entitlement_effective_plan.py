@@ -276,6 +276,94 @@ async def test_scheduled_cancellation_after_the_paid_term_reports_access_ended(
 
 
 @pytest.mark.asyncio
+async def test_active_weekly_pass_grants_pro_until_verified_period_end(
+    client, db_session, auth_headers,
+):
+    user_id = await _user_id(db_session, auth_headers)
+    period_end = datetime.now(timezone.utc) + timedelta(days=7)
+    await _set_billing(
+        db_session, user_id, plan="weekly", status="active", period_end=period_end,
+    )
+
+    current = await client.get("/subscription/current", headers=auth_headers)
+    assert current.status_code == 200, current.text
+    body = current.json()
+    assert body["planId"] == "weekly"
+    assert body["effectivePlanId"] == "weekly"
+    assert body["storedPlanId"] == "weekly"
+    assert body["subscriptionId"] is None
+    assert body["currentPeriodEnd"] is not None
+    assert body["dunning"]["visible"] is False
+    assert await _quota_limit(client, auth_headers) == get_plan_quota("pro", "compilations")
+
+
+@pytest.mark.asyncio
+async def test_expired_weekly_pass_fails_closed_to_free_with_reason(
+    client, db_session, auth_headers,
+):
+    user_id = await _user_id(db_session, auth_headers)
+    past = datetime.now(timezone.utc) - timedelta(seconds=1)
+    await _set_billing(
+        db_session, user_id, plan="weekly", status="active", period_end=past,
+    )
+
+    current = await client.get("/subscription/current", headers=auth_headers)
+    assert current.status_code == 200, current.text
+    body = current.json()
+    assert body["planId"] == "free"
+    assert body["effectivePlanId"] == "free"
+    assert body["storedPlanId"] == "weekly"
+    assert body["dunning"]["visible"] is True
+    assert body["dunning"]["reason"] == "fixed_term_expired"
+    assert await _quota_limit(client, auth_headers) == get_plan_quota("free", "compilations")
+
+
+@pytest.mark.asyncio
+async def test_weekly_pass_missing_period_fails_closed_to_free_with_reason(
+    client, db_session, auth_headers,
+):
+    user_id = await _user_id(db_session, auth_headers)
+    await _set_billing(
+        db_session, user_id, plan="weekly", status="active", period_end=None,
+    )
+
+    current = await client.get("/subscription/current", headers=auth_headers)
+    assert current.status_code == 200, current.text
+    body = current.json()
+    assert body["planId"] == "free"
+    assert body["effectivePlanId"] == "free"
+    assert body["storedPlanId"] == "weekly"
+    assert body["dunning"]["visible"] is True
+    assert body["dunning"]["reason"] == "fixed_term_period_missing"
+    assert await _quota_limit(client, auth_headers) == get_plan_quota("free", "compilations")
+
+
+@pytest.mark.asyncio
+async def test_unverified_weekly_plan_without_linked_period_fails_closed(
+    client, db_session, auth_headers,
+):
+    user_id = await _user_id(db_session, auth_headers)
+    await db_session.execute(
+        text(
+            "UPDATE users SET subscription_plan = 'weekly', subscription_status = 'active', "
+            "subscription_id = NULL, trial_used = true WHERE id = :user_id"
+        ),
+        {"user_id": user_id},
+    )
+    await db_session.commit()
+
+    current = await client.get("/subscription/current", headers=auth_headers)
+    assert current.status_code == 200, current.text
+    body = current.json()
+    assert body["planId"] == "free"
+    assert body["effectivePlanId"] == "free"
+    assert body["storedPlanId"] == "weekly"
+    assert body["dunning"]["visible"] is True
+    assert body["dunning"]["reason"] == "fixed_term_unverified"
+    assert await _quota_limit(client, auth_headers) == get_plan_quota("free", "compilations")
+
+
+@pytest.mark.asyncio
 async def test_team_seat_lapse_display_matches_team_then_free_metering(
     client, db_session, auth_headers,
 ):

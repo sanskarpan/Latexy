@@ -9,6 +9,7 @@ export interface CatalogPlan {
   interval: string
   plan_family?: string
   purchase_type?: 'one_time' | 'subscription'
+  access_days?: number
   billing_period?: string
   discount_percent?: number
   monthly_equivalent_price?: number

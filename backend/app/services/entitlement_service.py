@@ -26,6 +26,7 @@ from ..core.config import (
     QUOTA_DIMENSIONS,
     get_plan_quota,
     get_plan_quota_window,
+    is_fixed_term_plan,
     resolve_plan_family,
 )
 from ..core.errors import error_body
@@ -652,6 +653,11 @@ class EntitlementService:
                             stored_plan=stored_plan, effective_plan="free",
                             status=unverified_status, reason="unverified_suspended",
                         )
+                    if is_fixed_term_plan(stored_plan):
+                        return _effective_state(
+                            stored_plan=stored_plan, effective_plan="free",
+                            status=unverified_status or "inactive", reason="fixed_term_unverified",
+                        )
                     return _effective_state(
                         stored_plan=stored_plan, effective_plan=stored_plan,
                         status=unverified_status or "inactive", reason="unverified_plan",
@@ -691,7 +697,7 @@ class EntitlementService:
                     values.update(overrides)
                     return _effective_state(**values)
 
-                if provider_status == "trialing":
+                if provider_status == "trialing" and not is_fixed_term_plan(provider_plan or stored_plan):
                     trial_end = period_end or trial_ends_at
                     if trial_end is not None and trial_end > now:
                         return state(
@@ -708,10 +714,25 @@ class EntitlementService:
                         not stored_plan
                         or resolve_plan_family(stored_plan) == "free"
                         or resolve_plan_family(stored_plan) != resolve_plan_family(provider_plan)
+                        or (
+                            (is_fixed_term_plan(stored_plan) or is_fixed_term_plan(provider_plan))
+                            and stored_plan != provider_plan
+                        )
                     ):
                         return state("free", "plan_mismatch")
                     if provider_status in suspended_statuses:
                         return state("free", f"provider_{provider_status}")
+                    if is_fixed_term_plan(provider_plan):
+                        # A fixed-term pass is active only inside its verified
+                        # paid window. Missing, unverified or lapsed periods
+                        # fail closed to Free on every request.
+                        if provider_status != "active":
+                            return state("free", f"provider_{provider_status or 'unknown'}")
+                        if period_end is None:
+                            return state("free", "fixed_term_period_missing")
+                        if period_end <= now:
+                            return state("free", "fixed_term_expired")
+                        return state(stored_plan, "active")
                     if provider_status in {"past_due", "cancel_scheduled"}:
                         # Scheduled cancellation ends access at the paid term
                         # even when its final provider webhook is delayed.
@@ -727,6 +748,11 @@ class EntitlementService:
                     if provider_status != "active":
                         return state("free", f"provider_{provider_status or 'unknown'}")
                     return state(stored_plan, "active")
+
+                if is_fixed_term_plan(stored_plan):
+                    if status in suspended_statuses | {"past_due", "cancel_scheduled"}:
+                        return state("free", f"status_{status}")
+                    return state("free", "fixed_term_unverified")
 
                 if status == "trialing":
                     if trial_ends_at is not None and trial_ends_at > now:

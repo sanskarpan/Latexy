@@ -329,6 +329,8 @@ export default function SubscriptionManager({ authToken, billingStatus, checkout
 
   const trialActive = Boolean(subscription.trial?.active)
   const cancellationScheduled = subscription.status === 'cancel_scheduled'
+  const oneTimeAccess = subscription.planId === 'weekly' || subscription.planId === 'lifetime'
+  const renewalLabel = cancellationScheduled || ['past_due', 'on_hold'].includes(subscription.status) ? 'Access until' : 'Renews on'
   // Trials use their own end timestamp; currentPeriodEnd can describe the
   // first paid term after conversion or be absent on a server-granted trial.
   const trialEndsAt = subscription.trial?.endsAt ?? subscription.currentPeriodEnd
@@ -342,7 +344,7 @@ export default function SubscriptionManager({ authToken, billingStatus, checkout
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-lg font-semibold text-fg">{subscription.planName}</h3>
         <span className={`rounded-full border px-2 py-1 text-xs uppercase tracking-wider ${statusClass}`}>
-          {trialActive ? 'Trial' : cancellationScheduled ? 'Cancellation scheduled' : subscription.status}
+          {trialActive ? 'Trial' : cancellationScheduled ? 'Cancellation scheduled' : oneTimeAccess ? 'One-time pass' : subscription.status}
         </span>
       </div>
 
@@ -351,10 +353,19 @@ export default function SubscriptionManager({ authToken, billingStatus, checkout
           ? trialEndsAt
             ? `Trial ends on ${new Date(trialEndsAt).toLocaleDateString()}`
             : 'Trial end date unavailable'
-          : subscription.currentPeriodEnd
-            ? `${cancellationScheduled || ['past_due', 'on_hold'].includes(subscription.status) ? 'Access until' : 'Renews on'} ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`
-            : 'No renewal date'}
+          : oneTimeAccess
+            ? subscription.planId === 'lifetime'
+              ? 'Lifetime access'
+              : subscription.currentPeriodEnd
+                ? `Access until ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`
+                : 'Access end date unavailable'
+            : subscription.currentPeriodEnd
+              ? `${renewalLabel} ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`
+              : 'No renewal date'}
       </div>
+      {oneTimeAccess && !trialActive && (
+        <p className="mt-1 text-xs text-fg-3">This one-time pass does not auto-renew.</p>
+      )}
 
       {subscription.trial?.conversionPrompt.visible && (
         <p role="status" className="mt-3 rounded-[var(--radius-md)] border border-warn/30 bg-warn/10 p-3 text-sm text-warn">
@@ -403,7 +414,7 @@ export default function SubscriptionManager({ authToken, billingStatus, checkout
         >
           Change Plan
         </button>
-        {subscription.status === 'active' && subscription.subscriptionId && (
+        {subscription.status === 'active' && subscription.subscriptionId && !oneTimeAccess && (
           <button
             onClick={handleCancel}
             disabled={isCancelling || !dodoBackendReady}

@@ -30,12 +30,39 @@ intend to offer:
 
 - Basic, Pro, and BYOK monthly and annual
 - Student and Team recurring products
-- Weekly recurring and Lifetime one-time products, if those SKUs are enabled
+- A Weekly one-time product for the approved 7-day Pro pass (never a recurring
+  Dodo subscription product); configure `DODO_*_PRODUCT_WEEKLY` and
+  `WEEKLY_AMOUNT_MINOR`. Lifetime remains deferred (#1405 closed).
 
 For ongoing subscriptions, Dodo's payment frequency is separate from its total
 subscription lifetime. The local sandbox catalog uses monthly/yearly payment
 frequency and a 20-year subscription period. Setting the subscription period to
 one month would automatically terminate a monthly subscription after that time.
+The Weekly pass is not an ongoing subscription: configure it as a one-time
+product so Dodo never creates or renews a subscription for it.
+
+### Weekly one-time pass
+
+Weekly is a one-time 7-day Pro pass with no auto-renewal and no recurring Dodo
+subscription. Checkout uses the same server-quoted hosted flow, but successful
+payment activation is direct-product proof only: reconciliation and payment
+webhooks require the matching one-time product cart and reject any recurring
+subscription ID for Weekly fail-closed. Activation records a local 7-day
+`current_period_end`; a provider payment without a subscription period preserves
+that local pass end instead of clearing or inventing a renewal.
+
+Entitlements enforce the pass at request time: Weekly grants Pro only while a
+linked paid row is active with a verified `current_period_end` in the future.
+Missing, unverified or elapsed terms resolve to Free with an explicit
+`fixed_term_period_missing`, `fixed_term_unverified` or `fixed_term_expired`
+reason. Lapsed passes are lazily marked `expired` (clearing a matching user
+pointer) before purchase/cancellation checks so the user can buy a new pass.
+Cancellation does not call Dodo for a fixed-term pass; it explains that the
+pass does not auto-renew and ends automatically at its term. A full refund
+revokes the pass immediately, while a partial refund leaves the remaining paid
+term active. The Weekly description in the plan catalog comes from the same
+approved offer, and the SKU stays hidden until an operator configures both the
+product ID and a positive minor-unit price.
 
 Copy the matching environment's API key, webhook signing key, business ID, and
 product IDs into the environment variables listed in `backend/.env.example`.
@@ -338,6 +365,11 @@ access when the provider grace period expires. Scheduled cancellations end acces
 period boundary even when the final cancellation webhook is delayed or missing,
 including access inherited through a team seat. Recovery requires an already-paid
 matching subscription; an unpaid lifecycle event cannot activate paid access.
+Weekly one-time passes follow the same verified-payment rule but never accept a
+recurring subscription lifecycle; their request-time expiry and lazy cleanup are
+described under “Weekly one-time pass” above. Lifetime checkout activation and
+refund revocation remain covered by the one-time helpers but the Lifetime offer
+is not launched in this change.
 
 ## Local sandbox evidence
 

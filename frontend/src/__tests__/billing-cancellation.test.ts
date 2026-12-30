@@ -45,6 +45,16 @@ describe('end-of-cycle subscription cancellation', () => {
     expect(MANAGER_SOURCE).toContain("subscription.status === 'active' && subscription.subscriptionId")
   })
 
+  test('one-time weekly passes show automatic access end without a cancel flow', () => {
+    expect(MANAGER_SOURCE).toContain("subscription.planId === 'weekly'")
+    expect(MANAGER_SOURCE).toContain('Access until')
+    expect(MANAGER_SOURCE).toContain('does not auto-renew')
+    expect(MANAGER_SOURCE).toContain('!oneTimeAccess')
+    expect(BILLING_PAGE_SOURCE).not.toContain('currentSubscription?.subscriptionId &&')
+    expect(BILLING_PAGE_SOURCE).toContain('currentIsOneTimePass')
+    expect(BILLING_PAGE_SOURCE).toContain('does not auto-renew')
+  })
+
   test('pausing new sales cannot disable the cancellation button', () => {
     expect(MANAGER_SOURCE).toContain('disabled={isCancelling || !dodoBackendReady}')
     expect(MANAGER_SOURCE).not.toContain('disabled={isCancelling || !billingStatus?.available}')

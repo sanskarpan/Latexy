@@ -43,7 +43,7 @@ _DEFAULT_DESCRIPTIONS = {
     "byok_annual": "Bring your own key, billed annually.",
     "student": "Student offer with verified email eligibility.",
     "team": "For teams working together.",
-    "weekly": "A plan with weekly billing.",
+    "weekly": "A one-time 7-day Pro pass. Does not auto-renew.",
     "lifetime": "A plan with a one-time payment.",
 }
 

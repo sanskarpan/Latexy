@@ -58,6 +58,13 @@ export default function PricingCard({
               ? (plan.purchase_type === 'one_time' ? 'one-time payment' : `per ${plan.interval}`)
               : 'Not configured'}
         </p>
+        {plan.purchase_type === 'one_time' ? (
+          <p className="mt-1 text-xs text-fg-2">
+            {typeof plan.access_days === 'number' && plan.access_days > 0
+              ? `${plan.access_days}-day Pro pass · does not auto-renew`
+              : 'One-time purchase · does not auto-renew'}
+          </p>
+        ) : null}
         {plan.price > 0 ? (
           <p className="mt-1 text-xs text-fg-3">Incl. GST &middot; no surprises at checkout</p>
         ) : null}
