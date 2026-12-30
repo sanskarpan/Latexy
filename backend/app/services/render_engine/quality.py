@@ -6,8 +6,9 @@ They run after preview publication and never fetch hyperlink destinations.
 from __future__ import annotations
 
 import hashlib
-import io
+import json
 import math
+import multiprocessing
 import os
 import re
 import shutil
@@ -17,7 +18,6 @@ import tempfile
 import time
 import unicodedata
 import xml.etree.ElementTree as ET
-import zlib
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, m
 
 from ...utils.bounded_io import MAX_COMPILED_PDF_BYTES
 from ...utils.process_watchdog import ProcessWatchdog
+from . import pdf_structure_worker
 
 CheckStatus = Literal["checked", "partial", "unavailable"]
 AccessibilityTagged = Literal["yes", "no", "unknown"]
@@ -330,13 +331,9 @@ def inspect_boxes(xml: bytes, document: dict) -> dict:
 # --------------------------------------------------------------------------- #
 
 _PDF_PARSE_SECONDS = 3.0
-_MAX_DECOMPRESSED_STREAM_BYTES = 4 * 1024 * 1024
-_MAX_TOTAL_DECOMPRESSED_BYTES = 16 * 1024 * 1024
-_MAX_XREF_SECTIONS = 32
-_MAX_XREF_ENTRIES = 65536
-_MAX_OBJECT_LOOKUPS = 2048
-_MAX_OBJECT_STREAM_OBJECTS = 20000
-_MAX_PARSE_TOKENS = 2_000_000
+_PDF_STRUCTURE_STARTUP_GRACE_SECONDS = 0.5
+_PDF_STRUCTURE_OUTPUT_LIMIT_BYTES = 16 * 1024
+_PDF_STRUCTURE_MEMORY_LIMIT_BYTES = 512 * 1024 * 1024
 _VERAPDF_TIMEOUT_SECONDS = 20.0
 _VERAPDF_VERSION_BUDGET_SECONDS = 3.0
 _VERAPDF_VERSION_PATTERN = re.compile(
@@ -347,495 +344,169 @@ _VERAPDF_BARE_VERSION_PATTERN = re.compile(
 )
 
 
-class _PDFParseBudgetExceeded(ValueError):
-    """Raised when bounded PDF parsing exceeds a size/time/object budget."""
+def _kill_pdf_structure_worker(process: multiprocessing.process.BaseProcess) -> None:
+    """Kill and unblock a spawned structure parser, including POSIX helpers."""
 
-
-class _PDFParseBudget:
-    def __init__(self, size: int) -> None:
-        self.size = size
-        self.deadline = time.monotonic() + _PDF_PARSE_SECONDS
-        self.tokens = 0
-        self.decompressed_bytes = 0
-        self.object_lookups = 0
-        self.object_stream_objects = 0
-
-    def tick(self, *, tokens: int = 1) -> None:
-        self.tokens += tokens
-        if self.tokens > _MAX_PARSE_TOKENS:
-            raise _PDFParseBudgetExceeded("PDF token budget exceeded")
-        if self.tokens % 1024 == 0 and time.monotonic() > self.deadline:
-            raise _PDFParseBudgetExceeded("PDF parse deadline reached")
-
-    def add_decompressed(self, amount: int) -> None:
-        self.decompressed_bytes += amount
-        if (
-            amount > _MAX_DECOMPRESSED_STREAM_BYTES
-            or self.decompressed_bytes > _MAX_TOTAL_DECOMPRESSED_BYTES
-        ):
-            raise _PDFParseBudgetExceeded("PDF decompressed stream budget exceeded")
-
-    def consume_lookup(self) -> None:
-        self.object_lookups += 1
-        if self.object_lookups > _MAX_OBJECT_LOOKUPS:
-            raise _PDFParseBudgetExceeded("PDF object lookup budget exceeded")
-
-
-def _bounded_flate_decompress(data: bytes, limit: int) -> bytes:
+    pid = getattr(process, "pid", None)
+    alive = False
     try:
-        decompressor = zlib.decompressobj()
-        output = decompressor.decompress(data, limit + 1)
-        if len(output) > limit or decompressor.unconsumed_tail:
-            raise _PDFParseBudgetExceeded("PDF stream exceeds decompression limit")
-        tail = decompressor.flush(limit + 1 - len(output))
-        if len(output) + len(tail) > limit:
-            raise _PDFParseBudgetExceeded("PDF stream exceeds decompression limit")
-        if not decompressor.eof:
-            raise ValueError("Truncated PDF compressed stream")
-        return output + tail
-    except zlib.error as exc:
-        raise ValueError("Invalid PDF compressed stream") from exc
-
-
-def _bounded_runlength_decode(data: bytes, limit: int) -> bytes:
-    output = bytearray()
-    index = 0
-    while index < len(data):
-        length = data[index]
-        index += 1
-        if length == 128:
-            break
-        if length < 128:
-            count = length + 1
-            if index + count > len(data) or len(output) + count > limit:
-                raise _PDFParseBudgetExceeded("PDF runlength stream exceeds limit")
-            output.extend(data[index:index + count])
-            index += count
-        else:
-            if index >= len(data):
-                raise ValueError("Truncated PDF runlength stream")
-            count = 257 - length
-            if len(output) + count > limit:
-                raise _PDFParseBudgetExceeded("PDF runlength stream exceeds limit")
-            output.extend(bytes([data[index]]) * count)
-            index += 1
-    return bytes(output)
-
-
-def _decode_pdf_text_string(value: Any) -> str | None:
-    if not isinstance(value, (bytes, bytearray)):
-        return None
-    raw = bytes(value)
+        alive = process.is_alive()
+    except (AssertionError, AttributeError, ValueError):
+        return
+    if os.name == "posix" and isinstance(pid, int) and alive:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except (OSError, ProcessLookupError, PermissionError):
+            pass
     try:
-        if raw.startswith(b"\xfe\xff"):
-            text = raw[2:].decode("utf-16-be")
-        elif raw.startswith(b"\xff\xfe"):
-            text = raw[2:].decode("utf-16-le")
-        else:
-            text = raw.decode("latin-1")
-    except UnicodeDecodeError:
-        return None
-    text = text.strip()
-    return text or None
+        if alive:
+            process.kill()
+    except (OSError, ProcessLookupError, AttributeError, ValueError):
+        pass
 
 
-def _bounded_pdf_catalog(data: bytes) -> tuple[Any, str | None] | None:
-    """Parse the latest PDF revision with pdfminer under strict bounds."""
+def _spawn_pdf_structure_worker(
+    pdf: bytes, timeout: float
+) -> tuple[multiprocessing.process.BaseProcess, Any, Any] | None:
+    """Start one bounded spawn-context child and return its parent pipes."""
 
+    context = multiprocessing.get_context("spawn")
+    child_input, parent_input = context.Pipe(duplex=False)
+    parent_output, child_output = context.Pipe(duplex=False)
+    process = context.Process(
+        target=pdf_structure_worker.run_structure_child,
+        args=(
+            child_input,
+            child_output,
+            timeout,
+            _PDF_STRUCTURE_MEMORY_LIMIT_BYTES,
+            MAX_COMPILED_PDF_BYTES,
+        ),
+        name="latexy-pdf-structure",
+        daemon=True,
+    )
     try:
-        from pdfminer.pdfdocument import (
-            PDFDocument,
-            PDFNoValidXRef,
-            PDFSyntaxError,
-            PDFXRef,
-            PDFXRefStream,
-        )
-        from pdfminer.pdfparser import KWD, PSEOF, PDFParser, PDFStreamParser
-        from pdfminer.pdftypes import (
-            LITERALS_ASCII85_DECODE,
-            LITERALS_ASCIIHEX_DECODE,
-            LITERALS_FLATE_DECODE,
-            LITERALS_RUNLENGTH_DECODE,
-            PDFObjRef,
-            PDFStream,
-            apply_png_predictor,
-            apply_tiff_predictor,
-            ascii85decode,
-            asciihexdecode,
-            int_value,
-        )
-        from pdfminer.utils import choplist
-    except ImportError:  # pragma: no cover - dependency is pinned in requirements
-        return None
-
-    budget = _PDFParseBudget(len(data))
-
-    class BoundedStream(PDFStream):
-        def __init__(self, attrs, rawdata, decipher=None):
-            super().__init__(attrs, rawdata, decipher)
-            self._budget = budget
-
-        def decode(self) -> None:
-            if self.data is not None:
-                return
-            if self.decipher is not None:
-                raise ValueError("Encrypted PDF streams are not inspected")
-            stream_data = self.rawdata or b""
-            filters = self.get_filters()
-            if len(filters) > 4:
-                raise _PDFParseBudgetExceeded("PDF filter chain exceeds limit")
-            for name, params in filters:
-                if name in LITERALS_FLATE_DECODE:
-                    stream_data = _bounded_flate_decompress(
-                        stream_data, _MAX_DECOMPRESSED_STREAM_BYTES
-                    )
-                elif name in LITERALS_ASCIIHEX_DECODE:
-                    stream_data = asciihexdecode(stream_data)
-                elif name in LITERALS_ASCII85_DECODE:
-                    stream_data = ascii85decode(stream_data)
-                elif name in LITERALS_RUNLENGTH_DECODE:
-                    stream_data = _bounded_runlength_decode(
-                        stream_data, _MAX_DECOMPRESSED_STREAM_BYTES
-                    )
-                else:
-                    raise ValueError("Unsupported PDF stream filter")
-                if len(stream_data) > _MAX_DECOMPRESSED_STREAM_BYTES:
-                    raise _PDFParseBudgetExceeded("PDF stream exceeds decompression limit")
-                if params and "Predictor" in params:
-                    predictor = int_value(params["Predictor"])
-                    if predictor == 1:
-                        pass
-                    elif predictor == 2:
-                        colors = int_value(params.get("Colors", 1))
-                        columns = int_value(params.get("Columns", 1))
-                        bits = int_value(params.get("BitsPerComponent", 8))
-                        if not (1 <= colors <= 32 and 1 <= columns <= 100_000 and bits in (1, 2, 4, 8, 16)):
-                            raise ValueError("Invalid PDF predictor parameters")
-                        stream_data = apply_tiff_predictor(colors, columns, bits, stream_data)
-                    elif isinstance(predictor, int) and predictor >= 10:
-                        colors = int_value(params.get("Colors", 1))
-                        columns = int_value(params.get("Columns", 1))
-                        bits = int_value(params.get("BitsPerComponent", 8))
-                        if not (1 <= colors <= 32 and 1 <= columns <= 100_000 and bits in (1, 2, 4, 8, 16)):
-                            raise ValueError("Invalid PDF predictor parameters")
-                        stream_data = apply_png_predictor(
-                            predictor, colors, columns, bits, stream_data
-                        )
-                    else:
-                        raise ValueError("Unsupported PDF predictor")
-                    if len(stream_data) > _MAX_DECOMPRESSED_STREAM_BYTES:
-                        raise _PDFParseBudgetExceeded("PDF stream exceeds decompression limit")
-            self._budget.add_decompressed(len(stream_data))
-            self.data = stream_data
-            self.rawdata = None
-
-    class BoundedParser(PDFParser):
-        def __init__(self, fp):
-            super().__init__(fp)
-
-        def nexttoken(self):
-            budget.tick()
-            return super().nexttoken()
-
-        def nextline(self):
-            budget.tick()
-            return super().nextline()
-
-        def do_keyword(self, pos, token):
-            if token is not self.KEYWORD_STREAM:
-                super().do_keyword(pos, token)
-                return
-            popped = self.pop(1)
+        process.start()
+    except (OSError, RuntimeError, ValueError):
+        for connection in (parent_input, child_input, child_output, parent_output):
             try:
-                ((_, dictionary),) = popped
-            except (ValueError, TypeError) as exc:
-                raise PDFSyntaxError("Invalid stream dictionary") from exc
-            if not isinstance(dictionary, dict):
-                raise PDFSyntaxError("Invalid stream dictionary")
-            length = dictionary.get("Length")
-            if isinstance(length, bool) or not isinstance(length, int) or length < 0:
-                raise PDFSyntaxError("Invalid stream length")
-            if length > budget.size:
-                raise _PDFParseBudgetExceeded("PDF stream length exceeds file size")
-            self.seek(pos)
-            try:
-                (_, line) = self.nextline()  # 'stream'
-            except PSEOF as exc:
-                raise PDFSyntaxError("Unexpected PDF stream EOF") from exc
-            start = pos + len(line)
-            self.fp.seek(start)
-            stream_bytes = self.fp.read(length)
-            if len(stream_bytes) != length:
-                raise PDFSyntaxError("Truncated PDF stream")
-            self.seek(start + length)
-            end_position = None
-            for _ in range(16):
-                try:
-                    (line_position, trailer_line) = self.nextline()
-                except PSEOF as exc:
-                    raise PDFSyntaxError("Unterminated PDF stream") from exc
-                if b"endstream" in trailer_line:
-                    end_position = line_position + trailer_line.index(b"endstream")
-                    break
-                budget.tick()
-            if end_position is None:
-                raise PDFSyntaxError("Invalid PDF stream boundary")
-            self.seek(end_position)
-            self.push(
-                (pos, BoundedStream(dictionary, bytes(stream_bytes), self.doc.decipher if self.doc else None))
-            )
-
-    class BoundedDocument(PDFDocument):
-        def __init__(self, parser):
-            # pdfminer's fallback scan only runs when no startxref/xref exists
-            # (old minimal tooling); it still parses through the bounded parser.
-            super().__init__(parser, caching=True, fallback=True)
-
-        def getobj(self, objid):
-            if not isinstance(objid, int) or isinstance(objid, bool) or objid < 0:
-                raise PDFSyntaxError("Invalid PDF object id")
-            if objid not in self._cached_objs:
-                budget.consume_lookup()
-            return super().getobj(objid)
-
-        def _get_objects(self, stream):
-            if not isinstance(stream, PDFStream):
-                raise PDFSyntaxError("Invalid PDF object stream")
-            count = stream.get("N")
-            if not isinstance(count, int) or isinstance(count, bool) or not 0 <= count <= _MAX_OBJECT_STREAM_OBJECTS:
-                raise _PDFParseBudgetExceeded("PDF object stream count exceeds limit")
-            stream_data = stream.get_data()
-            parser = PDFStreamParser(stream_data)
-            parser.set_document(self)
-            objects: list[Any] = []
-            try:
-                while len(objects) <= _MAX_OBJECT_STREAM_OBJECTS:
-                    (_, obj) = parser.nextobject()
-                    objects.append(obj)
-                    budget.tick()
-                    budget.object_stream_objects += 1
-                    if budget.object_stream_objects > _MAX_OBJECT_STREAM_OBJECTS * 4:
-                        raise _PDFParseBudgetExceeded("PDF object budget exceeded")
-            except PSEOF:
+                connection.close()
+            except (OSError, ValueError):
                 pass
-            return objects, count
+        try:
+            process.close()
+        except (OSError, ValueError, AttributeError):
+            pass
+        return None
+    for connection in (child_input, child_output):
+        try:
+            connection.close()
+        except (OSError, ValueError):
+            pass
+    return process, parent_input, parent_output
 
-        def _load_xref_table(self, parser):
-            offsets: dict[int, tuple[int | None, int, int]] = {}
-            entries = 0
-            while True:
-                try:
-                    (pos, line) = parser.nextline()
-                except PSEOF as exc:
-                    raise PDFNoValidXRef("Unexpected PDF xref EOF") from exc
-                line = line.strip()
-                if not line:
-                    continue
-                if line.startswith(b"trailer"):
-                    parser.seek(pos)
-                    break
-                fields = line.split()
-                if len(fields) != 2:
-                    raise PDFNoValidXRef("Invalid PDF xref subsection")
-                try:
-                    start_object, count = int(fields[0]), int(fields[1])
-                except ValueError as exc:
-                    raise PDFNoValidXRef("Invalid PDF xref subsection numbers") from exc
-                if start_object < 0 or count < 0 or entries + count > _MAX_XREF_ENTRIES:
-                    raise PDFNoValidXRef("PDF xref entry budget exceeded")
-                for object_id in range(start_object, start_object + count):
-                    entries += 1
-                    try:
-                        (_, entry_line) = parser.nextline()
-                    except PSEOF as exc:
-                        raise PDFNoValidXRef("Unexpected PDF xref entry EOF") from exc
-                    parts = entry_line.strip().split()
-                    if len(parts) != 3:
-                        raise PDFNoValidXRef("Invalid PDF xref entry")
-                    position_raw, generation_raw, usage = parts
-                    if usage != b"n":
-                        continue
-                    try:
-                        position = int(position_raw)
-                        generation = int(generation_raw)
-                    except (TypeError, ValueError):
-                        continue
-                    if 0 <= position < budget.size:
-                        offsets[object_id] = (None, position, generation)
-            try:
-                (_, keyword) = parser.nexttoken()
-                if keyword is not KWD(b"trailer"):
-                    raise PDFNoValidXRef("Invalid PDF trailer")
-                (_, trailer_value) = parser.nextobject()
-            except PSEOF as exc:
-                raise PDFNoValidXRef("Unexpected PDF trailer EOF") from exc
-            if not isinstance(trailer_value, dict):
-                raise PDFNoValidXRef("Invalid PDF trailer dictionary")
-            xref = PDFXRef()
-            xref.offsets = offsets
-            xref.trailer = dict(trailer_value)
-            return xref
 
-        def _load_xref_stream(self, parser):
-            try:
-                (_, object_id) = parser.nexttoken()
-                (_, generation) = parser.nexttoken()
-                (_, keyword) = parser.nexttoken()
-                if not isinstance(object_id, int) or not isinstance(generation, int):
-                    raise PDFNoValidXRef("Invalid PDF xref stream header")
-                if keyword is not KWD(b"obj"):
-                    raise PDFNoValidXRef("Invalid PDF xref stream keyword")
-                (_, stream) = parser.nextobject()
-            except PSEOF as exc:
-                raise PDFNoValidXRef("Unexpected PDF xref stream EOF") from exc
-            if not isinstance(stream, PDFStream):
-                raise PDFNoValidXRef("Invalid PDF xref stream object")
-            type_value = stream.get("Type")
-            try:
-                from pdfminer.pdfdocument import LITERAL_XREF
+def _run_pdf_structure_worker(pdf: bytes, timeout: float) -> bytes | None:
+    """Run pdfminer in a short-lived spawned child with a hard wall deadline.
 
-                valid_type = type_value is LITERAL_XREF
-            except ImportError:  # pragma: no cover
-                valid_type = str(type_value) == "/XRef"
-            if not valid_type:
-                raise PDFNoValidXRef("Invalid PDF xref stream type")
-            index_value = stream.get("Index")
-            if index_value is None:
-                size = stream.get("Size")
-                if not isinstance(size, int) or isinstance(size, bool) or not 0 <= size <= _MAX_XREF_ENTRIES:
-                    raise PDFNoValidXRef("Invalid PDF xref stream size")
-                index_array = [0, size]
-            else:
-                index_array = index_value
-            if not isinstance(index_array, (list, tuple)) or len(index_array) % 2 or len(index_array) > 1024:
-                raise PDFNoValidXRef("Invalid PDF xref stream index")
-            ranges: list[tuple[int, int]] = []
-            total = 0
-            for first, second in choplist(2, index_array):
-                if (
-                    not isinstance(first, int)
-                    or isinstance(first, bool)
-                    or not isinstance(second, int)
-                    or isinstance(second, bool)
-                    or first < 0
-                    or second < 0
-                ):
-                    raise PDFNoValidXRef("Invalid PDF xref stream range")
-                total += second
-                if total > _MAX_XREF_ENTRIES:
-                    raise PDFNoValidXRef("PDF xref stream entry budget exceeded")
-                ranges.append((first, second))
-            widths = stream.get("W")
-            if (
-                not isinstance(widths, (list, tuple))
-                or len(widths) != 3
-                or any(
-                    not isinstance(width, int)
-                    or isinstance(width, bool)
-                    or not 0 <= width <= 8
-                    for width in widths
-                )
-            ):
-                raise PDFNoValidXRef("Invalid PDF xref stream widths")
-            width_sum = sum(widths)
-            if width_sum <= 0:
-                raise PDFNoValidXRef("Invalid PDF xref stream width")
-            stream_data = stream.get_data()
-            if len(stream_data) < width_sum * total:
-                raise PDFNoValidXRef("Truncated PDF xref stream")
-            xref = PDFXRefStream()
-            xref.ranges = ranges
-            xref.fl1, xref.fl2, xref.fl3 = widths
-            xref.entlen = width_sum
-            xref.data = stream_data
-            xref.trailer = dict(stream.attrs)
-            return xref
+    The child uses multiprocessing spawn with explicit bounded pipe messages; no
+    shell is involved. Input flows through one pipe, output is capped, and the
+    child process group is killed and reaped on timeout, output overflow, crash
+    or watchdog failure. POSIX children apply CPU and address-space limits
+    before parsing untrusted bytes.
+    """
 
-        def read_xref_from(self, parser, start, xrefs):
-            pending = [start]
-            seen: set[int] = set()
-            while pending:
-                if len(xrefs) >= _MAX_XREF_SECTIONS:
-                    raise PDFNoValidXRef("PDF xref section budget exceeded")
-                offset = pending.pop(0)
-                if (
-                    not isinstance(offset, int)
-                    or isinstance(offset, bool)
-                    or offset < 0
-                    or offset >= budget.size
-                ):
-                    raise PDFNoValidXRef("PDF xref offset out of range")
-                if offset in seen:
-                    raise PDFNoValidXRef("Cyclic PDF xref chain")
-                seen.add(offset)
-                parser.seek(offset)
-                parser.reset()
-                try:
-                    (_, token) = parser.nexttoken()
-                except PSEOF as exc:
-                    raise PDFNoValidXRef("Unexpected PDF xref EOF") from exc
-                if isinstance(token, int):
-                    parser.seek(offset)
-                    parser.reset()
-                    xref = self._load_xref_stream(parser)
-                else:
-                    if token is parser.KEYWORD_XREF:
-                        parser.nextline()
-                    xref = self._load_xref_table(parser)
-                xrefs.append(xref)
-                trailer = xref.get_trailer()
-                if not isinstance(trailer, dict):
-                    raise PDFNoValidXRef("Invalid PDF trailer")
-                if "Encrypt" in trailer:
-                    raise PDFSyntaxError("Encrypted PDFs are not inspected")
-                for key in ("XRefStm", "Prev"):
-                    if key in trailer:
-                        candidate = int_value(trailer[key])
-                        if isinstance(candidate, int) and not isinstance(candidate, bool):
-                            pending.append(candidate)
-
-    def resolve(value: Any, depth: int = 0, seen: frozenset[int] = frozenset()) -> Any:
-        while isinstance(value, PDFObjRef):
-            object_id = getattr(value, "objid", None)
-            if (
-                depth > 8
-                or not isinstance(object_id, int)
-                or object_id < 0
-                or object_id in seen
-            ):
-                return None
-            seen = seen | {object_id}
-            try:
-                value = document.getobj(object_id)
-            except Exception:
-                return None
-            depth += 1
-        return value
-
+    if not isinstance(pdf, (bytes, bytearray)) or len(pdf) > MAX_COMPILED_PDF_BYTES:
+        return None
+    deadline = time.monotonic() + timeout + _PDF_STRUCTURE_STARTUP_GRACE_SECONDS
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return None
+    spawned = _spawn_pdf_structure_worker(bytes(pdf), timeout)
+    if spawned is None:
+        return None
+    process, input_conn, output_conn = spawned
+    poll_interval = min(0.25, max(0.01, remaining / 2))
+    watchdog = ProcessWatchdog(
+        process,
+        timeout=remaining,
+        is_cancelled=lambda: False,
+        poll_interval=poll_interval,
+        terminate=_kill_pdf_structure_worker,
+    )
+    monitoring = False
+    clean_exit = False
     try:
-        parser = BoundedParser(io.BytesIO(data))
-        document = BoundedDocument(parser)
-        catalog = document.catalog
-        if not isinstance(catalog, dict):
+        watchdog.start()
+        monitoring = True
+        try:
+            input_conn.send_bytes(bytes(pdf))
+        except (OSError, ValueError, EOFError, BrokenPipeError):
+            pass
+        finally:
+            try:
+                input_conn.close()
+            except (OSError, ValueError):
+                pass
+        raw: bytes | None = None
+        if watchdog.reason is None:
+            try:
+                raw = output_conn.recv_bytes(_PDF_STRUCTURE_OUTPUT_LIMIT_BYTES)
+            except (EOFError, OSError, ValueError):
+                raw = None
+        try:
+            process.join()
+        except (AssertionError, ValueError):
+            pass
+        if watchdog.reason is not None:
             return None
-        return catalog, resolve
-    except Exception:
+        if process.exitcode != 0:
+            return None
+        if raw is not None and len(raw) > _PDF_STRUCTURE_OUTPUT_LIMIT_BYTES:
+            return None
+        clean_exit = True
+        return raw
+    except (OSError, ValueError, RuntimeError):
         return None
+    finally:
+        if monitoring:
+            watchdog.stop()
+        try:
+            if process.is_alive():
+                _kill_pdf_structure_worker(process)
+                process.join(timeout=2)
+                if process.is_alive():
+                    try:
+                        process.kill()
+                    except (OSError, ProcessLookupError, ValueError):
+                        pass
+                    process.join(timeout=2)
+            else:
+                process.join(timeout=0.2)
+        except (AssertionError, OSError, ValueError):
+            pass
+        else:
+            if not clean_exit:
+                _kill_pdf_structure_worker(process)
+        for connection in (input_conn, output_conn):
+            try:
+                connection.close()
+            except (OSError, ValueError):
+                pass
+        try:
+            process.close()
+        except (OSError, ValueError, AttributeError):
+            pass
 
 
-def _inspect_pdf_catalog(data: bytes) -> tuple[Any, Any] | None:
-    try:
-        return _bounded_pdf_catalog(data)
-    except Exception:
-        return None
+def inspect_pdf_structure(pdf: bytes, *, timeout: float | None = None) -> dict:
+    """Inspect only the latest PDF Catalog for tagging markers in a child.
 
-
-def inspect_pdf_structure(pdf: bytes) -> dict:
-    """Inspect only the latest PDF Catalog for tagging markers with bounded parsing.
-
-    pdfminer resolves xref streams, compressed object streams and incremental
-    updates. Any missing/unparseable/encrypted/oversized object returns
-    ``unknown``; absence of a marker is reported only when the Catalog parsed.
+    Parsing is isolated from the caller's process and bounded by a hard
+    wall-clock deadline, memory limit on POSIX and decompression/token/object
+    budgets inside the child. Missing, damaged, encrypted, timed-out or
+    oversized input returns ``unknown``; absence of a marker is reported only
+    when the latest Catalog parsed.
     """
 
     result = {"parsed": False, "tagged": "unknown", "structure_tree": "unknown", "language": None}
@@ -845,45 +516,39 @@ def inspect_pdf_structure(pdf: bytes) -> dict:
         or len(pdf) > MAX_COMPILED_PDF_BYTES
     ):
         return result
-    parsed = _inspect_pdf_catalog(bytes(pdf))
-    if parsed is None:
+    seconds = _PDF_PARSE_SECONDS if timeout is None else timeout
+    try:
+        seconds = float(seconds)
+    except (TypeError, ValueError):
         return result
-    catalog, resolve = parsed
-    result["parsed"] = True
-
-    if "MarkInfo" not in catalog:
-        result["tagged"] = "no"
-    else:
-        mark_info = resolve(catalog.get("MarkInfo"))
-        if isinstance(mark_info, dict):
-            marked = mark_info.get("Marked")
-            if marked is True:
-                result["tagged"] = "yes"
-            elif marked is False or "Marked" not in mark_info:
-                result["tagged"] = "no"
-            else:
-                result["tagged"] = "unknown"
-        else:
-            result["tagged"] = "unknown"
-
-    if "StructTreeRoot" not in catalog or catalog.get("StructTreeRoot") is None:
-        result["structure_tree"] = "missing"
-    else:
-        structure_root = catalog.get("StructTreeRoot")
-        resolved_root = resolve(structure_root)
-        if isinstance(structure_root, dict) or resolved_root is not None:
-            result["structure_tree"] = "present"
-        elif type(structure_root).__name__ == "PDFObjRef":
-            result["structure_tree"] = "present"
-        else:
-            result["structure_tree"] = "unknown"
-
-    language = resolve(catalog.get("Lang"))
-    text = _decode_pdf_text_string(language)
-    normalized = normalize_language_tag(text)
-    if normalized is not None:
-        result["language"] = normalized
-    return result
+    if not math.isfinite(seconds) or seconds <= 0:
+        return result
+    raw = _run_pdf_structure_worker(bytes(pdf), min(seconds, 10.0))
+    if not raw:
+        return result
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return result
+    if not isinstance(payload, dict) or payload.get("parsed") is not True:
+        return result
+    tagged = payload.get("tagged")
+    structure_tree = payload.get("structure_tree")
+    language = payload.get("language")
+    if tagged not in ("yes", "no", "unknown") or structure_tree not in (
+        "present",
+        "missing",
+        "unknown",
+    ):
+        return result
+    if language is not None and not isinstance(language, str):
+        language = None
+    return {
+        "parsed": True,
+        "tagged": tagged,
+        "structure_tree": structure_tree,
+        "language": normalize_language_tag(language),
+    }
 
 
 def _normalize_compiler(value: Any) -> str:

@@ -1,5 +1,6 @@
 """Exact-PDF diagnostics must expose clipping and never certify failed inspection."""
 import json
+import multiprocessing
 import os
 import subprocess
 import sys
@@ -400,6 +401,133 @@ def test_malformed_pdf_is_unknown_and_never_no_or_fail(monkeypatch):
     assert report["failure_reason"] == "structure_unparseable"
     assert report["tagged"] != "no"
     assert report["pdfua_status"] != "fail"
+
+
+def test_dangling_struct_tree_root_is_unknown_not_present(monkeypatch):
+    monkeypatch.setattr(quality.shutil, "which", lambda _: None)
+    dangling = _minimal_pdf(b"/MarkInfo << /Marked true >> /StructTreeRoot 9 0 R /Lang (en-US) ")
+    report = quality.inspect_pdf_accessibility(dangling)
+    assert report["tagged"] == "yes"
+    assert report["structure_tree"] == "unknown"
+    assert report["structure_tree"] != "present"
+    assert report["language"] == "en-US"
+    assert report["failure_reason"] is None
+
+    structure = quality.inspect_pdf_structure(dangling)
+    assert structure["parsed"] is True
+    assert structure["structure_tree"] == "unknown"
+
+
+def test_fallback_only_damaged_incremental_update_never_uses_stale_catalog(monkeypatch):
+    monkeypatch.setattr(quality.shutil, "which", lambda _: None)
+    base = _minimal_pdf(b"")
+    updated = base + (
+        b"1 0 obj\n<< /Type /Catalog /MarkInfo << /Marked true >> "
+        b"/StructTreeRoot 2 0 R /Lang (en-US) >>\nendobj\n"
+        b"2 0 obj\n<< /Type /StructTreeRoot >>\nendobj\n"
+        b"trailer\n<< /Size 3 /Root 1 0 R >>\n%%EOF\n"
+    )
+    report = quality.inspect_pdf_accessibility(updated)
+    assert report["tagged"] == "yes"
+    assert report["structure_tree"] == "present"
+    assert report["language"] == "en-US"
+
+    # The newest trailer is valid but its Root object is absent. Fallback must
+    # not fall back to the earlier untagged trailer in the same file.
+    damaged = base + b"trailer\n<< /Size 3 /Root 99 0 R >>\n%%EOF\n"
+    report = quality.inspect_pdf_accessibility(damaged)
+    assert report["tagged"] == "unknown"
+    assert report["tagged"] != "no"
+    assert report["structure_tree"] == "unknown"
+    assert report["failure_reason"] == "structure_unparseable"
+
+
+def _record_spawned_structure_workers(monkeypatch):
+    real_spawn = quality._spawn_pdf_structure_worker
+    records = []
+
+    def recording_spawn(pdf, timeout):
+        spawned = real_spawn(pdf, timeout)
+        if spawned is not None:
+            _process, input_conn, output_conn = spawned
+            records.append((input_conn, output_conn))
+        return spawned
+
+    monkeypatch.setattr(quality, "_spawn_pdf_structure_worker", recording_spawn)
+    return records
+
+
+def _escape_heavy_catalog_pdf() -> bytes:
+    escapes = b"\\n" * 524288  # 1 MiB of PDF string escapes
+    return _minimal_pdf(
+        b"/MarkInfo << /Marked true >> /StructTreeRoot 2 0 R /Lang (" + escapes + b") ",
+        b"2 0 obj\n<< /Type /StructTreeRoot >>\nendobj\n",
+    )
+
+
+def _fallback_objstm_attack_pdf() -> bytes:
+    catalog = (
+        b"<< /Type /Catalog /MarkInfo << /Marked true >> "
+        b"/StructTreeRoot 2 0 R /Lang (en-US) >>"
+    )
+    # Four compressed object streams bypass the old unmetered fallback parser
+    # (about 17 KiB on disk, ~16 MiB / 8M tokens after decompression).
+    payload = b"1 4 " + catalog + b" " + b"1 " * 2_000_000
+    compressed = zlib.compress(payload, 9)
+    output = bytearray(b"%PDF-1.5\n")
+    for object_id in range(10, 14):
+        output += (
+            f"{object_id} 0 obj\n<< /Type /ObjStm /N 1 /First 4 "
+            f"/Filter /FlateDecode /Length {len(compressed)} >>\nstream\n"
+        ).encode()
+        output += compressed + b"\nendstream\nendobj\n"
+    output += b"trailer\n<< /Size 14 /Root 1 0 R >>\n%%EOF\n"
+    if len(output) < 17 * 1024:
+        padding = 17 * 1024 - len(output)
+        output = bytearray(
+            b"%PDF-1.5\n%" + b"p" * (padding - 2) + b"\n"
+        ) + output[len(b"%PDF-1.5\n"):]
+    return bytes(output)
+
+
+def _assert_single_worker_reaped(records):
+    assert len(records) == 1
+    input_conn, output_conn = records[0]
+    assert input_conn.closed
+    assert output_conn.closed
+    assert multiprocessing.active_children() == []
+
+
+def test_escape_heavy_catalog_string_is_bounded_unknown_and_reaped(monkeypatch):
+    monkeypatch.setattr(quality.shutil, "which", lambda _: None)
+    monkeypatch.setattr(quality, "_PDF_PARSE_SECONDS", 0.15)
+    records = _record_spawned_structure_workers(monkeypatch)
+    pdf = _escape_heavy_catalog_pdf()
+    started = time.monotonic()
+    report = quality.inspect_pdf_accessibility(pdf)
+    elapsed = time.monotonic() - started
+    assert elapsed < 4
+    assert report["tagged"] == "unknown"
+    assert report["structure_tree"] == "unknown"
+    assert report["pdfua_status"] == "unavailable"
+    assert report["failure_reason"] == "structure_unparseable"
+    _assert_single_worker_reaped(records)
+
+
+def test_fallback_objstm_attack_is_bounded_unknown_and_reaped(monkeypatch):
+    monkeypatch.setattr(quality.shutil, "which", lambda _: None)
+    records = _record_spawned_structure_workers(monkeypatch)
+    pdf = _fallback_objstm_attack_pdf()
+    assert 16 * 1024 < len(pdf) < 18 * 1024
+    started = time.monotonic()
+    report = quality.inspect_pdf_accessibility(pdf)
+    elapsed = time.monotonic() - started
+    assert elapsed < 4
+    assert report["tagged"] == "unknown"
+    assert report["structure_tree"] == "unknown"
+    assert report["pdfua_status"] == "unavailable"
+    assert report["failure_reason"] == "structure_unparseable"
+    _assert_single_worker_reaped(records)
 
 
 def _mock_verapdf(monkeypatch, outcome):

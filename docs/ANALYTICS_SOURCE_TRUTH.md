@@ -144,12 +144,14 @@ with the compilation row and does **not** expire with the 40-day
 The admin API caps queries at 366 days (`days <= 366` and date-range checks).
 
 **Definitions.** `tagged=yes` only when the latest parsed PDF catalog (resolved
-through pdfminer with bounded parsing, xref/object streams and incremental
-updates) declares `/MarkInfo /Marked true`; `no` when the catalog parsed
+through pdfminer in an isolated bounded child process, including xref/object
+streams and incremental updates, with a hard deadline and resource limits)
+declares `/MarkInfo /Marked true`; `no` when the catalog parsed
 without tagging markers; `unknown` when the catalog could not be parsed or the
 report is missing. `structure_tree` is `present` when the catalog declares
-`/StructTreeRoot`, `missing` on a parsed catalog without it, and `unknown`
-otherwise. `pdfua_status` is `pass`/`fail` only when a persisted veraPDF
+`/StructTreeRoot` that resolves to a dictionary, `missing` on a parsed catalog
+without it, and `unknown` otherwise (including dangling indirect pointers).
+`pdfua_status` is `pass`/`fail` only when a persisted veraPDF
 result was recorded; everything else is `not_validated` or `unavailable` and
 is never a pass. `/Lang` is normalized to a BCP 47 primary language plus an
 optional allowlisted region; scripts/variants/extensions/private-use subtags
