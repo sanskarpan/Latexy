@@ -27,6 +27,12 @@ const methods: Method[] = [
       apiClient.getAdminCareerAdoption({ days: 30, include_internal }),
   },
   {
+    name: 'academic funnel',
+    path: '/admin/analytics/academic-funnel',
+    run: (include_internal) =>
+      apiClient.getAdminAcademicFunnel({ days: 30, include_internal }),
+  },
+  {
     name: 'ATS score distribution',
     path: '/admin/analytics/ats-score-distribution',
     run: (include_internal) =>

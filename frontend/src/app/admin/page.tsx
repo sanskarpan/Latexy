@@ -42,6 +42,7 @@ import AdminFeatureRequests from '@/components/admin/AdminFeatureRequests'
 import AdminCollaboration from '@/components/admin/AdminCollaboration'
 import AdminCareerAdoption from '@/components/admin/AdminCareerAdoption'
 import AdminTenantBranding from '@/components/admin/AdminTenantBranding'
+import AdminAcademicFunnel from '@/components/admin/AdminAcademicFunnel'
 import AdminIntegrations from '@/components/admin/AdminIntegrations'
 import AdminContentLibraryQuality from '@/components/admin/AdminContentLibraryQuality'
 import AdminChangelogAdoption from '@/components/admin/AdminChangelogAdoption'
@@ -1250,6 +1251,7 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
             <AdminCollaboration />
             <AdminCareerAdoption />
             <AdminTenantBranding />
+            <AdminAcademicFunnel />
             <AdminIntegrations />
             <AdminProduct />
           </div>

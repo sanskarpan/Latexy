@@ -18,7 +18,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import openai
-from fastapi import Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -34,6 +34,12 @@ from ..middleware.auth_middleware import get_current_user_optional, get_current_
 from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..middleware.entitlements import require_feature, require_feature_optional
 from ..middleware.rate_limiting import client_ip_id
+from ..services.academic_funnel_events import (
+    ORCID_IMPORT_FAILED_ACTION,
+    ORCID_IMPORT_SUCCEEDED_ACTION,
+    record_academic_event,
+)
+from ..services.analytics_service import analytics_service
 from ..services.bullet_metric_service import replace_unverified_metrics
 from ..services.entitlement_service import entitlement_service
 from ..services.error_explainer_service import error_explainer_service
@@ -3500,6 +3506,7 @@ def _pubs_cache_key(
 @router.post("/generate-publications", response_model=PublicationsResponse)
 async def generate_publications(
     request: PublicationsRequest,
+    background_tasks: BackgroundTasks = BackgroundTasks(),
     _user=Depends(get_current_user_optional),
 ) -> PublicationsResponse:
     """Fetch publications from ORCID and return as LaTeX bibliography block (Feature 58)."""
@@ -3515,6 +3522,16 @@ async def generate_publications(
     try:
         cached_data = await cache_manager.get(cache_key)
         if cached_data:
+            background_tasks.add_task(
+                analytics_service.track_event_in_own_session,
+                event_type=ORCID_IMPORT_SUCCEEDED_ACTION,
+                user_id=_user,
+                metadata={
+                    "surface": "publications",
+                    "cached": True,
+                    "publication_count": len(cached_data.get("publications") or []),
+                },
+            )
             return PublicationsResponse(
                 publications=cached_data["publications"],
                 latex_section=cached_data["latex_section"],
@@ -3526,16 +3543,31 @@ async def generate_publications(
     try:
         pubs = await publications_service.fetch_from_orcid(request.identifier)
     except OrcidNotFoundError as exc:
+        await record_academic_event(
+            ORCID_IMPORT_FAILED_ACTION,
+            user_id=_user,
+            metadata={"surface": "publications", "reason": "not_found"},
+        )
         raise HTTPException(
             status_code=422,
             detail="ORCID iD not found. Please check the identifier.",
         ) from exc
     except ValueError as exc:
+        await record_academic_event(
+            ORCID_IMPORT_FAILED_ACTION,
+            user_id=_user,
+            metadata={"surface": "publications", "reason": "invalid"},
+        )
         raise HTTPException(
             status_code=422,
             detail="ORCID request was invalid. Please check the identifier.",
         ) from exc
     except Exception as exc:
+        await record_academic_event(
+            ORCID_IMPORT_FAILED_ACTION,
+            user_id=_user,
+            metadata={"surface": "publications", "reason": "upstream_error"},
+        )
         logger.error("ORCID fetch failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=502, detail="Failed to reach ORCID API") from exc
 
@@ -3572,6 +3604,17 @@ async def generate_publications(
         await cache_manager.set(cache_key, payload_data, ttl=3600)
     except Exception:
         pass
+
+    background_tasks.add_task(
+        analytics_service.track_event_in_own_session,
+        event_type=ORCID_IMPORT_SUCCEEDED_ACTION,
+        user_id=_user,
+        metadata={
+            "surface": "publications",
+            "cached": False,
+            "publication_count": len(pubs_out),
+        },
+    )
 
     return PublicationsResponse(
         publications=pubs_out,
