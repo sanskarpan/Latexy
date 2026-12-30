@@ -19,6 +19,7 @@ from httpx import AsyncClient
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api import admin_posthog_controls_routes as admin_posthog_routes
 from app.core.config import settings
 from app.database import models
 from app.services import admin_alert_service
@@ -867,3 +868,445 @@ async def test_admin_cdp_status_projects_destinations_metrics_and_queue_without_
         assert "secret upstream" not in degraded.text
     finally:
         await _cleanup_jobs(db_session, [queue_subject])
+
+
+# --------------------------------------------------------------------------- #
+#  Admin CDP destination disable (#2172 gap)                                  #
+# --------------------------------------------------------------------------- #
+
+CDP_DISABLE_ACTION = "admin.posthog.cdp.destination.disable"
+CDP_DISABLE_REASON = "Disable destination for incident 2172"
+
+
+async def _disable_audits(
+    db_session: AsyncSession, *, actor_id: str
+) -> list[models.AdminAuditLog]:
+    rows = (
+        await db_session.execute(
+            select(models.AdminAuditLog)
+            .where(
+                models.AdminAuditLog.action == CDP_DISABLE_ACTION,
+                models.AdminAuditLog.actor_user_id == actor_id,
+            )
+            .order_by(models.AdminAuditLog.created_at.asc())
+        )
+    ).scalars().all()
+    return list(rows)
+
+
+@pytest.mark.asyncio
+async def test_admin_cdp_disable_requires_admin_and_strict_confirmed_body(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    cdp_configured,
+):
+    admin_id, _admin_email, admin_headers = await _create_user(db_session, role="admin")
+    _uid, _email, user_headers = await _create_user(db_session)
+    url = f"/admin/posthog/cdp/destinations/{VALID_DEST}/disable"
+
+    anonymous = await client.post(url, json={"reason": CDP_DISABLE_REASON, "confirm": True})
+    assert anonymous.status_code == 401
+    forbidden = await client.post(
+        url,
+        json={"reason": CDP_DISABLE_REASON, "confirm": True},
+        headers=user_headers,
+    )
+    assert forbidden.status_code == 403
+    assert _FakeHttp.calls == []
+
+    for bad_body in (
+        {"reason": CDP_DISABLE_REASON, "confirm": False},
+        {"reason": "no", "confirm": True},
+        {"reason": "x" * 1001, "confirm": True},
+        {"reason": CDP_DISABLE_REASON, "confirm": True, "inputs": {"url": "https://evil.example"}},
+        {"reason": CDP_DISABLE_REASON, "confirm": True, "enabled": True},
+    ):
+        bad = await client.post(url, json=bad_body, headers=admin_headers)
+        assert bad.status_code == 422
+        assert "evil.example" not in bad.text
+    assert _FakeHttp.calls == []
+    assert await _disable_audits(db_session, actor_id=admin_id) == []
+
+
+@pytest.mark.asyncio
+async def test_admin_cdp_disable_fails_closed_when_admin_config_missing(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch,
+):
+    monkeypatch.setattr(settings, "POSTHOG_PERSONAL_API_KEY", "")
+    monkeypatch.setattr(settings, "POSTHOG_PROJECT_ID", "756020")
+    monkeypatch.setattr(settings, "POSTHOG_API_HOST", "https://us.posthog.com")
+    monkeypatch.setattr(settings, "POSTHOG_CDP_APPROVED_DESTINATION_IDS", VALID_DEST)
+    admin_id, _admin_email, admin_headers = await _create_user(db_session, role="admin")
+    _FakeHttp.responses = [_FakeResponse(200, {"id": VALID_DEST})]
+
+    response = await client.post(
+        f"/admin/posthog/cdp/destinations/{VALID_DEST}/disable",
+        json={"reason": CDP_DISABLE_REASON, "confirm": True},
+        headers=admin_headers,
+    )
+    assert response.status_code == 503
+    assert response.headers.get("cache-control") == "no-store"
+    detail = response.json()["detail"]
+    assert detail["code"] == "not_configured"
+    assert detail["status"] == "not_configured"
+    assert _FakeHttp.calls == []
+    assert "raw" not in response.text.lower()
+
+    audits = await _disable_audits(db_session, actor_id=admin_id)
+    assert len(audits) == 1
+    row = audits[0]
+    assert row.target_type == "posthog_cdp_destination"
+    assert row.target_id == VALID_DEST
+    assert row.reason == CDP_DISABLE_REASON
+    assert row.event_metadata["outcome"] == "failed"
+    assert row.event_metadata["code"] == "not_configured"
+    assert SECRET_ADMIN not in json.dumps(row.event_metadata)
+    assert SECRET_PRIVACY not in json.dumps(row.event_metadata)
+
+
+@pytest.mark.asyncio
+async def test_admin_cdp_disable_rejects_malformed_and_unapproved_before_upstream(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    cdp_configured,
+):
+    admin_id, _admin_email, admin_headers = await _create_user(db_session, role="admin")
+    _FakeHttp.responses = [_FakeResponse(200, {"id": VALID_DEST})]
+
+    for destination_id, expected_code in (
+        ("not-a-uuid", "invalid_destination"),
+        ("ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF", "invalid_destination"),
+        (f"{{{VALID_DEST}}}", "invalid_destination"),
+        ("../hog_functions/other", "invalid_destination"),
+        (OTHER_DEST, "destination_not_approved"),
+    ):
+        response = await client.post(
+            f"/admin/posthog/cdp/destinations/{destination_id}/disable",
+            json={"reason": CDP_DISABLE_REASON, "confirm": True},
+            headers=admin_headers,
+        )
+        assert response.status_code in {404, 422} if destination_id.startswith("../") else response.status_code == 422
+        if response.status_code == 422:
+            assert response.json()["detail"]["code"] == expected_code
+        assert _FakeHttp.calls == []
+
+    cdp_configured.setattr(
+        settings,
+        "POSTHOG_CDP_APPROVED_DESTINATION_IDS",
+        f"{VALID_DEST},not-a-uuid",
+    )
+    invalid_allowlist = await client.post(
+        f"/admin/posthog/cdp/destinations/{VALID_DEST}/disable",
+        json={"reason": CDP_DISABLE_REASON, "confirm": True},
+        headers=admin_headers,
+    )
+    assert invalid_allowlist.status_code == 503
+    assert invalid_allowlist.json()["detail"]["code"] == "not_configured"
+    assert _FakeHttp.calls == []
+
+    audits = await _disable_audits(db_session, actor_id=admin_id)
+    assert audits
+    assert all(row.event_metadata["outcome"] == "failed" for row in audits)
+    assert all(row.target_id != "../hog_functions/other" for row in audits)
+
+
+@pytest.mark.asyncio
+async def test_admin_cdp_disable_rejects_upstream_id_type_and_enabled_mismatches(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    cdp_configured,
+):
+    admin_id, _admin_email, admin_headers = await _create_user(db_session, role="admin")
+    url = f"/admin/posthog/cdp/destinations/{VALID_DEST}/disable"
+    body = {"reason": CDP_DISABLE_REASON, "confirm": True}
+
+    for payload in (
+        {"id": OTHER_DEST, "type": "destination", "enabled": True},
+        {"id": VALID_DEST, "type": "transformation", "enabled": True},
+        {"id": VALID_DEST, "type": "destination", "enabled": "true"},
+        {"id": VALID_DEST, "type": "destination"},
+        {"type": "destination", "enabled": True},
+    ):
+        _FakeHttp.calls = []
+        _FakeHttp.responses = [_FakeResponse(200, payload)]
+        response = await client.post(url, json=body, headers=admin_headers)
+        assert response.status_code == 502
+        assert response.json()["detail"]["code"] == "destination_mismatch"
+        assert len(_FakeHttp.calls) == 1
+        assert _FakeHttp.calls[0]["method"] == "GET"
+
+    _FakeHttp.calls = []
+    _FakeHttp.responses = [
+        _FakeResponse(200, {"id": VALID_DEST, "type": "destination", "enabled": True}),
+        _FakeResponse(
+            200,
+            {
+                "id": VALID_DEST,
+                "type": "destination",
+                "enabled": True,
+                "inputs": {"url": "https://hooks.example/secret", "token": "hidden-token"},
+            },
+        ),
+    ]
+    patch_mismatch = await client.post(url, json=body, headers=admin_headers)
+    assert patch_mismatch.status_code == 502
+    assert patch_mismatch.json()["detail"]["code"] == "destination_mismatch"
+    assert [call["method"] for call in _FakeHttp.calls] == ["GET", "PATCH"]
+    assert _FakeHttp.calls[1]["json"] == {"enabled": False}
+    assert "hooks.example" not in patch_mismatch.text
+    assert "hidden-token" not in patch_mismatch.text
+
+    audits = await _disable_audits(db_session, actor_id=admin_id)
+    assert len(audits) == 6
+    assert all(row.event_metadata["outcome"] == "failed" for row in audits)
+    assert all(row.event_metadata["code"] == "destination_mismatch" for row in audits)
+    assert all(row.target_id == VALID_DEST for row in audits)
+
+
+@pytest.mark.asyncio
+async def test_admin_cdp_disable_already_disabled_is_idempotent_without_patch(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    cdp_configured,
+):
+    admin_id, _admin_email, admin_headers = await _create_user(db_session, role="admin")
+    url = f"/admin/posthog/cdp/destinations/{VALID_DEST}/disable"
+    payload = {
+        "id": VALID_DEST,
+        "type": "destination",
+        "enabled": False,
+        "updated_at": "2026-12-02T00:00:00Z",
+        "inputs": {"url": "https://hooks.example/secret", "token": "shh"},
+        "filters": {"events": ["*"]},
+    }
+    for _ in range(2):
+        _FakeHttp.calls = []
+        _FakeHttp.responses = [_FakeResponse(200, payload)]
+        response = await client.post(
+            url,
+            json={"reason": CDP_DISABLE_REASON, "confirm": True},
+            headers=admin_headers,
+        )
+        assert response.status_code == 200, response.text
+        assert response.json() == {
+            "id": VALID_DEST,
+            "enabled": False,
+            "changed": False,
+            "updated_at": "2026-12-02T00:00:00Z",
+        }
+        assert len(_FakeHttp.calls) == 1
+        assert _FakeHttp.calls[0]["method"] == "GET"
+        assert _FakeHttp.calls[0]["headers"]["Authorization"] == f"Bearer {SECRET_ADMIN}"
+        for forbidden_text in (
+            "hooks.example",
+            "inputs",
+            "filters",
+            "shh",
+            SECRET_ADMIN,
+            SECRET_PRIVACY,
+        ):
+            assert forbidden_text not in response.text
+
+    audits = await _disable_audits(db_session, actor_id=admin_id)
+    assert len(audits) == 2
+    for row in audits:
+        assert row.target_type == "posthog_cdp_destination"
+        assert row.target_id == VALID_DEST
+        assert row.reason == CDP_DISABLE_REASON
+        assert row.event_metadata["outcome"] == "ok"
+        assert row.event_metadata["code"] == "already_disabled"
+        assert row.event_metadata["changed"] is False
+        assert row.event_metadata["before_enabled"] is False
+        assert row.event_metadata["after_enabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_admin_cdp_disable_patches_enabled_false_with_admin_key_and_audits(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    cdp_configured,
+):
+    admin_id, admin_email, admin_headers = await _create_user(db_session, role="admin")
+    url = f"/admin/posthog/cdp/destinations/{VALID_DEST}/disable"
+    _FakeHttp.responses = [
+        _FakeResponse(
+            200,
+            {
+                "id": VALID_DEST,
+                "type": "destination",
+                "enabled": True,
+                "updated_at": "2026-12-02T00:00:00Z",
+                "inputs": {"url": "https://hooks.example/secret", "token": "shh"},
+                "filters": {"events": ["*"]},
+            },
+        ),
+        _FakeResponse(
+            200,
+            {
+                "id": VALID_DEST,
+                "type": "destination",
+                "enabled": False,
+                "updated_at": "2026-12-31T00:00:00Z",
+                "inputs": {"url": "https://hooks.example/other", "token": "shh"},
+                "filters": {"events": ["*"]},
+            },
+        ),
+    ]
+    response = await client.post(
+        url,
+        json={"reason": CDP_DISABLE_REASON, "confirm": True},
+        headers=admin_headers,
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers.get("cache-control") == "no-store"
+    assert response.json() == {
+        "id": VALID_DEST,
+        "enabled": False,
+        "changed": True,
+        "updated_at": "2026-12-31T00:00:00Z",
+    }
+    assert len(_FakeHttp.calls) == 2
+    get_call, patch_call = _FakeHttp.calls
+    expected_url = (
+        f"https://us.posthog.com/api/projects/756020/hog_functions/{VALID_DEST}/"
+    )
+    assert get_call["method"] == "GET"
+    assert get_call["url"] == expected_url
+    assert get_call["headers"]["Authorization"] == f"Bearer {SECRET_ADMIN}"
+    assert patch_call["method"] == "PATCH"
+    assert patch_call["url"] == expected_url
+    assert patch_call["json"] == {"enabled": False}
+    assert patch_call["headers"]["Authorization"] == f"Bearer {SECRET_ADMIN}"
+    assert SECRET_PRIVACY not in json.dumps(patch_call["headers"])
+
+    serialized = response.text
+    for forbidden_text in (
+        SECRET_ADMIN,
+        SECRET_PRIVACY,
+        "hooks.example",
+        "inputs",
+        "filters",
+        "shh",
+        "supersecretinput",
+        admin_email,
+    ):
+        assert forbidden_text not in serialized
+
+    audits = await _disable_audits(db_session, actor_id=admin_id)
+    assert len(audits) == 1
+    audit = audits[0]
+    assert audit.target_type == "posthog_cdp_destination"
+    assert audit.target_id == VALID_DEST
+    assert audit.reason == CDP_DISABLE_REASON
+    assert audit.before_state == {"enabled": True}
+    assert audit.after_state == {"enabled": False}
+    assert audit.event_metadata["outcome"] == "ok"
+    assert audit.event_metadata["code"] == "disabled"
+    assert audit.event_metadata["changed"] is True
+    assert audit.event_metadata["before_enabled"] is True
+    assert audit.event_metadata["after_enabled"] is False
+    serialized_audit = json.dumps(
+        {
+            "before": audit.before_state,
+            "after": audit.after_state,
+            "metadata": audit.event_metadata,
+            "reason": audit.reason,
+            "target_id": audit.target_id,
+        }
+    )
+    for forbidden_text in (SECRET_ADMIN, SECRET_PRIVACY, "hooks.example", "shh"):
+        assert forbidden_text not in serialized_audit
+
+
+@pytest.mark.asyncio
+async def test_admin_cdp_disable_maps_upstream_failure_to_safe_code_without_body_leak(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    cdp_configured,
+):
+    admin_id, _admin_email, admin_headers = await _create_user(db_session, role="admin")
+    url = f"/admin/posthog/cdp/destinations/{VALID_DEST}/disable"
+    body = {"reason": CDP_DISABLE_REASON, "confirm": True}
+
+    _FakeHttp.responses = [
+        _FakeResponse(
+            500,
+            body='{"detail":"raw secret body https://hooks.example/secret token shh"}',
+        )
+    ]
+    response = await client.post(url, json=body, headers=admin_headers)
+    assert response.status_code == 502
+    assert response.json()["detail"]["code"] == "upstream_error"
+    for forbidden_text in (
+        "raw secret body",
+        "hooks.example",
+        "shh",
+        SECRET_ADMIN,
+        SECRET_PRIVACY,
+    ):
+        assert forbidden_text not in response.text
+
+    _FakeHttp.calls = []
+    _FakeHttp.responses = [_FakeResponse(404, body='{"detail":"gone secret body"}')]
+    not_found = await client.post(url, json=body, headers=admin_headers)
+    assert not_found.status_code == 404
+    assert not_found.json()["detail"]["code"] == "not_found"
+    assert "gone secret body" not in not_found.text
+
+    _FakeHttp.calls = []
+    _FakeHttp.responses = [
+        _FakeResponse(200, {"id": VALID_DEST, "type": "destination", "enabled": True}),
+        _FakeResponse(500, body='{"detail":"secret patch body"}'),
+    ]
+    patch_failure = await client.post(url, json=body, headers=admin_headers)
+    assert patch_failure.status_code == 502
+    assert patch_failure.json()["detail"]["code"] == "upstream_error"
+    assert "secret patch body" not in patch_failure.text
+    assert [call["method"] for call in _FakeHttp.calls] == ["GET", "PATCH"]
+
+    audits = await _disable_audits(db_session, actor_id=admin_id)
+    assert len(audits) == 3
+    by_code = [row.event_metadata["code"] for row in audits]
+    assert by_code == ["upstream_error", "not_found", "upstream_error"]
+    for row in audits:
+        assert row.target_id == VALID_DEST
+        assert row.reason == CDP_DISABLE_REASON
+        assert row.event_metadata["outcome"] == "failed"
+        assert "secret" not in json.dumps(row.event_metadata).lower()
+        assert SECRET_ADMIN not in json.dumps(row.event_metadata)
+        assert SECRET_PRIVACY not in json.dumps(row.event_metadata)
+
+
+@pytest.mark.asyncio
+async def test_admin_cdp_disable_audit_failure_returns_503(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    cdp_configured,
+    monkeypatch,
+):
+    _admin_id, _admin_email, admin_headers = await _create_user(db_session, role="admin")
+    _FakeHttp.responses = [
+        _FakeResponse(200, {"id": VALID_DEST, "type": "destination", "enabled": True}),
+        _FakeResponse(
+            200,
+            {"id": VALID_DEST, "type": "destination", "enabled": False},
+        ),
+    ]
+
+    async def fail_audit(*args, **kwargs):
+        raise RuntimeError("audit database unavailable")
+
+    monkeypatch.setattr(admin_posthog_routes, "record_admin_audit", fail_audit)
+    response = await client.post(
+        f"/admin/posthog/cdp/destinations/{VALID_DEST}/disable",
+        json={"reason": CDP_DISABLE_REASON, "confirm": True},
+        headers=admin_headers,
+    )
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "audit_failed"
+    assert "audit database unavailable" not in response.text
+    assert [call["method"] for call in _FakeHttp.calls] == ["GET", "PATCH"]
+    assert SECRET_ADMIN not in response.text
+    assert SECRET_PRIVACY not in response.text

@@ -7545,6 +7545,13 @@ export interface AdminPostHogCdpStatus {
   secrets_exposed: boolean
 }
 
+export interface AdminPostHogCdpDestinationDisableResult {
+  id: string
+  enabled: false
+  changed: boolean
+  updated_at: string | null
+}
+
 export interface AnalyticsOptOutResponse {
   status: 'accepted'
   action: 'opt_out'
@@ -14140,6 +14147,18 @@ class ApiClient {
 
   async getAdminPostHogCdpStatus(): Promise<AdminPostHogCdpStatus> {
     return this.adminPostHogRead<AdminPostHogCdpStatus>('/admin/posthog/cdp/status')
+  }
+
+  async disableAdminPostHogCdpDestination(
+    destinationId: string,
+    reason: string,
+    confirm: boolean,
+  ): Promise<AdminPostHogCdpDestinationDisableResult> {
+    if (confirm !== true) throw new Error('Explicit confirmation is required')
+    return this.request<AdminPostHogCdpDestinationDisableResult>(
+      `/admin/posthog/cdp/destinations/${encodeURIComponent(destinationId)}/disable`,
+      { method: 'POST', body: JSON.stringify({ reason, confirm }) },
+    )
   }
 
   async recordAnalyticsOptOut(): Promise<AnalyticsOptOutResponse> {

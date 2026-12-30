@@ -11,7 +11,11 @@ This module:
 * performs the two allowed PostHog privacy writes with the dedicated
   ``POSTHOG_PRIVACY_API_KEY`` (never the broad admin key and never a fallback);
 * projects safe admin status from PostHog hog functions/metrics and the local
-  queue without returning destination inputs, URLs, credentials or PII.
+  queue without returning destination inputs, URLs, credentials or PII;
+* allows admins to disable only operator-approved CDP destination ids through
+  the server admin key, verifying the upstream hog function before and after a
+  ``PATCH {"enabled": false}`` and leaving destination setup/credentials
+  operator-only.
 """
 
 from __future__ import annotations
@@ -126,6 +130,26 @@ class CDPNotConfigured(PostHogCDPError):
     code = "not_configured"
     status_code = 503
     default_message = "PostHog CDP propagation is not configured on this server."
+
+
+class CDPInvalidDestination(PostHogCDPError):
+    code = "invalid_destination"
+    status_code = 422
+    default_message = "Invalid PostHog CDP destination id."
+
+
+class CDPUnapprovedDestination(PostHogCDPError):
+    code = "destination_not_approved"
+    status_code = 422
+    default_message = "PostHog CDP destination is not operator-approved."
+
+
+class CDPUpstreamMismatch(PostHogCDPError):
+    code = "destination_mismatch"
+    status_code = 502
+    default_message = (
+        "PostHog CDP destination response did not match the approved destination."
+    )
 
 
 @dataclass(frozen=True)
@@ -355,6 +379,22 @@ def _canonical_uuid(value: Any) -> str:
         return str(uuid.UUID(value.strip()))
     except (ValueError, AttributeError, TypeError):
         raise CDPInvalidSubject() from None
+
+
+def canonical_destination_id(value: Any) -> str | None:
+    """Return the canonical lowercase hyphenated UUID or ``None``.
+
+    Only the exact canonical representation is accepted; uppercase, braces,
+    whitespace, missing hyphens and arbitrary strings are rejected fail-closed.
+    """
+
+    if not isinstance(value, str) or len(value) != 36:
+        return None
+    try:
+        canonical = str(uuid.UUID(value))
+    except (ValueError, AttributeError, TypeError):
+        return None
+    return canonical if canonical == value else None
 
 
 def _safe_person_ref(value: Any) -> str | None:
@@ -1012,4 +1052,82 @@ async def admin_status(db: AsyncSession, *, now: datetime | None = None) -> dict
         "read_only": True,
         "destination_setup": "operator_only",
         "secrets_exposed": False,
+    }
+
+
+# --------------------------------------------------------------------------- #
+#  Admin destination disable (approved ids only)                              #
+# --------------------------------------------------------------------------- #
+
+
+def _verified_destination_payload(
+    payload: Mapping[str, Any],
+    expected_id: str,
+    *,
+    require_disabled: bool = False,
+) -> tuple[bool, str | None]:
+    """Verify an upstream hog function is the approved destination and enabled."""
+
+    raw_id = _safe_id(payload.get("id"))
+    if not raw_id or raw_id.lower() != expected_id:
+        raise CDPUpstreamMismatch()
+    raw_type = payload.get("type")
+    if not isinstance(raw_type, str) or raw_type.strip().lower() != "destination":
+        raise CDPUpstreamMismatch()
+    enabled = payload.get("enabled")
+    if not isinstance(enabled, bool):
+        raise CDPUpstreamMismatch()
+    if require_disabled and enabled is not False:
+        raise CDPUpstreamMismatch()
+    return enabled, admin._safe_iso(payload.get("updated_at"))
+
+
+async def disable_approved_destination(
+    destination_id: Any, *, reason: Any, confirm: Any
+) -> dict[str, Any]:
+    """Disable one operator-approved CDP destination using the admin key.
+
+    The destination id must be an exact canonical UUID present in the parsed
+    ``POSTHOG_CDP_APPROVED_DESTINATION_IDS`` allowlist. An already-disabled
+    destination is an idempotent no-op without an upstream PATCH. Responses
+    contain only the safe destination id, enabled state, changed flag and
+    optional ISO timestamp; inputs, filters, URLs and raw bodies never survive.
+    """
+
+    admin._require_confirm(confirm)
+    admin._validate_reason(reason)
+    canonical = canonical_destination_id(destination_id)
+    if canonical is None:
+        raise CDPInvalidDestination()
+    approved, approved_valid, _ = parse_approved_destination_ids(
+        getattr(settings, "POSTHOG_CDP_APPROVED_DESTINATION_IDS", "")
+    )
+    if not approved_valid:
+        raise CDPNotConfigured("PostHog CDP destination allowlist is invalid.")
+    if canonical not in approved:
+        raise CDPUnapprovedDestination()
+    cfg = admin._require_config()
+    path = f"/api/projects/{cfg.project_id}/hog_functions/{canonical}/"
+    before = await admin._posthog_request("GET", path)
+    before_enabled, before_updated_at = _verified_destination_payload(before, canonical)
+    if before_enabled is False:
+        return {
+            "id": canonical,
+            "enabled": False,
+            "changed": False,
+            "updated_at": before_updated_at,
+        }
+    after = await admin._posthog_request(
+        "PATCH",
+        path,
+        json_body={"enabled": False},
+    )
+    _, updated_at = _verified_destination_payload(
+        after, canonical, require_disabled=True
+    )
+    return {
+        "id": canonical,
+        "enabled": False,
+        "changed": True,
+        "updated_at": updated_at,
     }
