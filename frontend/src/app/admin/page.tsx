@@ -56,6 +56,7 @@ import AdminDocumentComplexity from '@/components/admin/AdminDocumentComplexity'
 import AdminFlagExposure from '@/components/admin/AdminFlagExposure'
 import AdminCohorts from '@/components/admin/AdminCohorts'
 import AdminExperiments from '@/components/admin/AdminExperiments'
+import AdminPostHogSurveysExperiments from '@/components/admin/AdminPostHogSurveysExperiments'
 import AdminAudit from '@/components/admin/AdminAudit'
 import AdminAbuseQueue from '@/components/admin/AdminAbuseQueue'
 import AdminApprovals from '@/components/admin/AdminApprovals'
@@ -81,7 +82,7 @@ interface FlagDetail {
   updated_at: string | null
 }
 
-type TabId = 'analytics' | 'operations' | 'product' | 'feedback' | 'replays' | 'quality' | 'billing' | 'subscriptions' | 'receipts' | 'email' | 'exports' | 'growth' | 'customers' | 'tenants' | 'audit' | 'access' | 'abuse' | 'approvals' | 'privacy' | 'flags' | 'experiments' | 'matrix' | 'plans' | 'views' | 'surveys' | 'feature-requests' | 'synthetic'
+type TabId = 'analytics' | 'operations' | 'product' | 'feedback' | 'replays' | 'quality' | 'billing' | 'subscriptions' | 'receipts' | 'email' | 'exports' | 'growth' | 'customers' | 'tenants' | 'audit' | 'access' | 'abuse' | 'approvals' | 'privacy' | 'flags' | 'experiments' | 'posthog-surveys' | 'matrix' | 'plans' | 'views' | 'surveys' | 'feature-requests' | 'synthetic'
 
 const SAVED_VIEW_SCOPES = new Set<AdminSavedViewScope>([
   'analytics',
@@ -124,6 +125,7 @@ const ADMIN_TABS: Array<{ id: TabId; label: string }> = [
   { id: 'privacy', label: 'Privacy' },
   { id: 'flags', label: 'Feature Flags' },
   { id: 'experiments', label: 'Experiments' },
+  { id: 'posthog-surveys', label: 'PostHog Surveys & Experiments' },
   { id: 'matrix', label: 'Features × Plans & Roles' },
   { id: 'plans', label: 'Plan Catalog' },
   { id: 'surveys', label: 'Surveys' },
@@ -1307,6 +1309,7 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
         {tab === 'privacy' && <AdminGdpr />}
         {tab === 'flags' && <FeatureFlagsTab />}
         {tab === 'experiments' && <AdminExperiments />}
+        {tab === 'posthog-surveys' && <AdminPostHogSurveysExperiments />}
         {tab === 'matrix' && <MatrixTab />}
         {tab === 'plans' && <AdminPlanCatalog />}
         {tab === 'surveys' && <AdminSurveys />}

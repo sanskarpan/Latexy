@@ -127,6 +127,14 @@ from .survey_routes import router as survey_router
 router.include_router(survey_router)
 router.include_router(admin_survey_router)
 
+# Admin PostHog surveys/experiments proxy and consent-gated first-party
+# exposure/completion samples (issue #2167).
+from .admin_posthog_controls_routes import admin_router as admin_posthog_controls_router
+from .admin_posthog_controls_routes import router as posthog_controls_router
+
+router.include_router(posthog_controls_router)
+router.include_router(admin_posthog_controls_router)
+
 # Privacy-safe editor mode, auto-compile and SyncTeX usage (issue #2077).
 from .editor_mode_telemetry_routes import router as editor_mode_telemetry_router
 

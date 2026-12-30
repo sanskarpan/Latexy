@@ -6839,6 +6839,245 @@ export interface AdminExperimentCreateInput {
   reason: string
 }
 
+export type AdminPostHogPlanFamily = 'free' | 'basic' | 'pro' | 'byok' | 'team'
+
+export interface AdminPostHogTargeting {
+  plans: AdminPostHogPlanFamily[]
+  features: string[]
+  source: 'posthog_flag_filters' | 'none'
+}
+
+export interface AdminPostHogGuardrailPolicy {
+  key: string
+  label: string
+  direction: 'up' | 'down'
+  definition: string
+}
+
+export interface AdminPostHogCatalog {
+  plan_families: AdminPostHogPlanFamily[]
+  guardrail_policy: AdminPostHogGuardrailPolicy[]
+  minimum_sample: number
+  minimum_group_size: number
+  pagination: {
+    default_limit: number
+    max_limit: number
+    max_offset: number
+  }
+  privacy: {
+    aggregate_only: boolean
+    free_text_withheld: boolean
+    personal_api_key_exposed: boolean
+    replay_secrets_exposed: boolean
+    pii_fields_accepted: string[]
+  }
+}
+
+export interface AdminPostHogStatus {
+  configured: boolean
+  status: 'configured' | 'not_configured'
+  personal_api_key_configured: boolean
+  project_id_configured: boolean
+  project_id: string | null
+  api_host: string | null
+  api_host_valid: boolean
+  missing: string[]
+  required_env: string[]
+  links: {
+    project: string
+    surveys: string
+    experiments: string
+  } | null
+  minimum_sample: number
+  guardrail_policy: AdminPostHogGuardrailPolicy[]
+  privacy: {
+    aggregate_only: boolean
+    free_text_withheld: boolean
+    personal_api_key_exposed: boolean
+    replay_secrets_exposed: boolean
+  }
+  generated_at: string
+}
+
+export interface AdminPostHogSurveyQuestion {
+  id: string
+  type: string
+  question: string | null
+  description: string | null
+  choices: Array<{ index: number; label: string }>
+  required: boolean
+}
+
+export interface AdminPostHogSurvey {
+  id: string | null
+  name: string
+  description: string | null
+  type: string
+  status: string
+  archived: boolean
+  start_date: string | null
+  end_date: string | null
+  created_at: string | null
+  linked_flag_key: string | null
+  targeting: AdminPostHogTargeting
+  questions: AdminPostHogSurveyQuestion[]
+  question_count: number
+  posthog_url: string | null
+}
+
+export interface AdminPostHogSurveyListResponse {
+  surveys: AdminPostHogSurvey[]
+  count: number
+  upstream_count: number | null
+  filtered_out: number
+  limit: number
+  offset: number
+  has_more: boolean
+  next_offset: number | null
+  filters: {
+    status: string | null
+    search: string | null
+    plan: string | null
+    feature: string | null
+  }
+  catalog: AdminPostHogCatalog
+  generated_at: string
+}
+
+export interface AdminPostHogSurveyResponseQuestion {
+  question_id: string
+  question_type: string
+  answered: number | null
+  answered_suppressed: boolean
+  numeric_answers: number | null
+  numeric_answers_suppressed: boolean
+  boolean_answers: number
+  text_answers_withheld: number
+  score_counts: Record<string, number | null>
+  score_counts_suppressed: boolean
+}
+
+export interface AdminPostHogSurveyResponsesSummary {
+  mode: 'aggregate_only'
+  survey_id: string
+  limit: number
+  offset: number
+  returned: number
+  respondents: number | null
+  respondents_suppressed: boolean
+  has_more: boolean
+  questions: AdminPostHogSurveyResponseQuestion[]
+  text_answers_withheld: number
+  free_text_withheld: boolean
+  row_level_fields_withheld: string[]
+  generated_at: string
+}
+
+export interface AdminPostHogExperimentVariant {
+  key: string
+  name: string | null
+  rollout_percentage: number | null
+}
+
+export interface AdminPostHogExperimentMetric {
+  name: string
+  metric_type: string
+  role: 'primary' | 'secondary'
+}
+
+export interface AdminPostHogExperiment {
+  id: string | null
+  name: string
+  description: string | null
+  status: string
+  type: string
+  archived: boolean
+  start_date: string | null
+  end_date: string | null
+  created_at: string | null
+  updated_at: string | null
+  feature_flag_key: string | null
+  targeting: AdminPostHogTargeting
+  variants: AdminPostHogExperimentVariant[]
+  metrics: AdminPostHogExperimentMetric[]
+  secondary_metrics: AdminPostHogExperimentMetric[]
+  guardrails: string[]
+  conclusion: string | null
+  posthog_url: string | null
+}
+
+export interface AdminPostHogExperimentListResponse {
+  experiments: AdminPostHogExperiment[]
+  count: number
+  upstream_count: number | null
+  filtered_out: number
+  limit: number
+  offset: number
+  has_more: boolean
+  next_offset: number | null
+  filters: {
+    status: string | null
+    search: string | null
+    plan: string | null
+    feature: string | null
+  }
+  catalog: AdminPostHogCatalog
+  generated_at: string
+}
+
+export interface AdminPostHogMutationResult {
+  item_type: 'survey' | 'experiment'
+  action: 'paused' | 'stopped'
+  item: AdminPostHogSurvey | AdminPostHogExperiment
+}
+
+export interface AdminPostHogSamplePlanRow {
+  plan_family: string
+  exposure: number | null
+  completion: number | null
+  dismissal: number | null
+  raw_present: boolean
+  suppressed: boolean
+}
+
+export interface AdminPostHogSampleFeatureRow {
+  feature_key: string
+  exposure: number | null
+  completion: number | null
+  dismissal: number | null
+  suppressed: boolean
+}
+
+export interface AdminPostHogSampleItem {
+  item_type: 'survey' | 'experiment'
+  item_id: string
+  sample_size: number | null
+  exposures: number | null
+  completions: number | null
+  dismissals: number | null
+  completion_rate_pct: number | null
+  minimum_sample: number
+  minimum_sample_met: boolean
+  suppressed: boolean
+  plans: AdminPostHogSamplePlanRow[]
+  features: AdminPostHogSampleFeatureRow[]
+  score_avg: number | null
+  scores_suppressed: boolean
+  last_recorded_at: string | null
+}
+
+export interface AdminPostHogSamplesResponse {
+  days: number
+  period: { start: string; end: string; timezone: string }
+  minimum_sample: number
+  items: AdminPostHogSampleItem[]
+  item_count: number
+  suppressed_items: number
+  truncated: boolean
+  row_level_fields_withheld: string[]
+  generated_at: string
+}
+
 export interface AdminLinterRuleRoute {
   route: string
   issues_detected: number
@@ -12585,6 +12824,128 @@ class ApiClient {
         method: 'POST',
         body: JSON.stringify({ reason, confirm: true }),
       },
+    )
+  }
+
+  async getAdminPostHogStatus(): Promise<AdminPostHogStatus> {
+    return this.request<AdminPostHogStatus>('/admin/posthog/status')
+  }
+
+  async getAdminPostHogSamples(params?: {
+    days?: number
+    item_type?: 'survey' | 'experiment'
+    item_id?: string
+  }): Promise<AdminPostHogSamplesResponse> {
+    const qs = new URLSearchParams()
+    if (params?.days != null) qs.set('days', String(params.days))
+    if (params?.item_type) qs.set('item_type', params.item_type)
+    if (params?.item_id) qs.set('item_id', params.item_id)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminPostHogSamplesResponse>(`/admin/posthog/samples${suffix}`)
+  }
+
+  async getAdminPostHogSurveys(params?: {
+    limit?: number
+    offset?: number
+    status?: string
+    search?: string
+    plan?: string
+    feature?: string
+  }): Promise<AdminPostHogSurveyListResponse> {
+    const qs = new URLSearchParams()
+    if (params?.limit != null) qs.set('limit', String(params.limit))
+    if (params?.offset != null) qs.set('offset', String(params.offset))
+    if (params?.status) qs.set('status', params.status)
+    if (params?.search) qs.set('search', params.search)
+    if (params?.plan) qs.set('plan', params.plan)
+    if (params?.feature) qs.set('feature', params.feature)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminPostHogSurveyListResponse>(`/admin/posthog/surveys${suffix}`)
+  }
+
+  async getAdminPostHogSurvey(surveyId: string): Promise<AdminPostHogSurvey> {
+    return this.request<AdminPostHogSurvey>(
+      `/admin/posthog/surveys/${encodeURIComponent(surveyId)}`,
+    )
+  }
+
+  async getAdminPostHogSurveyResponses(
+    surveyId: string,
+    params?: { limit?: number; offset?: number },
+  ): Promise<AdminPostHogSurveyResponsesSummary> {
+    const qs = new URLSearchParams()
+    if (params?.limit != null) qs.set('limit', String(params.limit))
+    if (params?.offset != null) qs.set('offset', String(params.offset))
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminPostHogSurveyResponsesSummary>(
+      `/admin/posthog/surveys/${encodeURIComponent(surveyId)}/responses${suffix}`,
+    )
+  }
+
+  async pauseAdminPostHogSurvey(
+    surveyId: string,
+    reason: string,
+  ): Promise<AdminPostHogMutationResult> {
+    return this.request<AdminPostHogMutationResult>(
+      `/admin/posthog/surveys/${encodeURIComponent(surveyId)}/pause`,
+      { method: 'POST', body: JSON.stringify({ reason, confirm: true }) },
+    )
+  }
+
+  async stopAdminPostHogSurvey(
+    surveyId: string,
+    reason: string,
+  ): Promise<AdminPostHogMutationResult> {
+    return this.request<AdminPostHogMutationResult>(
+      `/admin/posthog/surveys/${encodeURIComponent(surveyId)}/stop`,
+      { method: 'POST', body: JSON.stringify({ reason, confirm: true }) },
+    )
+  }
+
+  async getAdminPostHogExperiments(params?: {
+    limit?: number
+    offset?: number
+    status?: string
+    search?: string
+    plan?: string
+    feature?: string
+  }): Promise<AdminPostHogExperimentListResponse> {
+    const qs = new URLSearchParams()
+    if (params?.limit != null) qs.set('limit', String(params.limit))
+    if (params?.offset != null) qs.set('offset', String(params.offset))
+    if (params?.status) qs.set('status', params.status)
+    if (params?.search) qs.set('search', params.search)
+    if (params?.plan) qs.set('plan', params.plan)
+    if (params?.feature) qs.set('feature', params.feature)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminPostHogExperimentListResponse>(
+      `/admin/posthog/experiments${suffix}`,
+    )
+  }
+
+  async getAdminPostHogExperiment(experimentId: string): Promise<AdminPostHogExperiment> {
+    return this.request<AdminPostHogExperiment>(
+      `/admin/posthog/experiments/${encodeURIComponent(experimentId)}`,
+    )
+  }
+
+  async pauseAdminPostHogExperiment(
+    experimentId: string,
+    reason: string,
+  ): Promise<AdminPostHogMutationResult> {
+    return this.request<AdminPostHogMutationResult>(
+      `/admin/posthog/experiments/${encodeURIComponent(experimentId)}/pause`,
+      { method: 'POST', body: JSON.stringify({ reason, confirm: true }) },
+    )
+  }
+
+  async stopAdminPostHogExperiment(
+    experimentId: string,
+    reason: string,
+  ): Promise<AdminPostHogMutationResult> {
+    return this.request<AdminPostHogMutationResult>(
+      `/admin/posthog/experiments/${encodeURIComponent(experimentId)}/stop`,
+      { method: 'POST', body: JSON.stringify({ reason, confirm: true }) },
     )
   }
 

@@ -50,6 +50,26 @@ class Settings(BaseSettings):
     POSTHOG_API_KEY: str = ""
     POSTHOG_HOST: str = "https://us.i.posthog.com"
     POSTHOG_ENABLED: bool = True
+    # Server-only PostHog personal API key for the admin surveys/experiments
+    # proxy (issue #2167). Never expose this value to the browser, logs, audit
+    # rows or API responses. Blank keeps the admin proxy fail-closed (503).
+    POSTHOG_PERSONAL_API_KEY: str = Field(
+        default="",
+        repr=False,
+        description="Server-only PostHog personal API key for admin controls",
+    )
+    POSTHOG_PROJECT_ID: str = Field(
+        default="756020",
+        description="Fixed PostHog project id used by the server-side admin proxy",
+    )
+    POSTHOG_API_HOST: str = Field(
+        default="",
+        description="Optional PostHog API host override; blank derives the app host",
+    )
+    POSTHOG_QUERY_TIMEOUT_SECONDS: float = Field(default=10.0, ge=0.5, le=30.0)
+    POSTHOG_QUERY_MAX_RESPONSE_BYTES: int = Field(
+        default=256 * 1024, ge=1024, le=2 * 1024 * 1024
+    )
 
     # LaTeX Configuration
     COMPILE_TIMEOUT: int = 30  # seconds — fallback for unauthenticated/unknown plan
