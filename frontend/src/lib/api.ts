@@ -17,6 +17,7 @@ export interface HealthResponse {
   status: string
   version: string
   latex_available: boolean
+  tagged_pdf_available?: boolean
 }
 
 export interface LogsResponse {

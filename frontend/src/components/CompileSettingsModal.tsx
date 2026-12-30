@@ -34,6 +34,11 @@ const DEFAULT_SETTINGS: Required<CompileSettings> = {
   extra_packages: [],
   halt_on_error: true,
   draft_mode: false,
+  tagged_pdf: false,
+}
+
+export function taggedPdfOptionEnabled(compiler: LatexCompiler, serverAvailable: boolean): boolean {
+  return compiler === 'lualatex' && serverAvailable
 }
 
 // ── Props ────────────────────────────────────────────────────────────────────
@@ -61,8 +66,11 @@ export default function CompileSettingsModal({
   const [flags, setFlags] = useState<Set<LatexmkFlag>>(new Set(initial.latexmk_flags ?? []))
   const [haltOnError, setHaltOnError] = useState(initial.halt_on_error !== false)
   const [draftMode, setDraftMode] = useState(initial.draft_mode === true)
+  const [taggedPdf, setTaggedPdf] = useState(initial.tagged_pdf === true)
+  const [taggedPdfAvailable, setTaggedPdfAvailable] = useState(false)
   const [saving, setSaving] = useState(false)
   const backdropRef = useRef<HTMLDivElement>(null)
+  const taggingAvailable = taggedPdfOptionEnabled(compiler, taggedPdfAvailable)
 
   // Re-sync when initial changes (e.g. first load)
   useEffect(() => {
@@ -72,7 +80,23 @@ export default function CompileSettingsModal({
     setFlags(new Set(initial.latexmk_flags ?? []))
     setHaltOnError(initial.halt_on_error !== false)
     setDraftMode(initial.draft_mode === true)
+    setTaggedPdf(initial.tagged_pdf === true)
   }, [initial])
+
+  // The tagged-PDF pilot is server-gated; enable the option only when the
+  // backend reports the rollout flag and LuaLaTeX is selected.
+  useEffect(() => {
+    if (!open) return
+    let active = true
+    apiClient.health()
+      .then((health) => {
+        if (active) setTaggedPdfAvailable(health.tagged_pdf_available === true)
+      })
+      .catch(() => {
+        if (active) setTaggedPdfAvailable(false)
+      })
+    return () => { active = false }
+  }, [open])
 
   // Close on Escape
   useEffect(() => {
@@ -109,6 +133,7 @@ export default function CompileSettingsModal({
     setFlags(new Set())
     setHaltOnError(true)
     setDraftMode(false)
+    setTaggedPdf(false)
   }
 
   async function handleSave() {
@@ -125,6 +150,7 @@ export default function CompileSettingsModal({
       extra_packages: parsePackages(packagesInput),
       halt_on_error: haltOnError,
       draft_mode: draftMode,
+      tagged_pdf: taggingAvailable && taggedPdf,
     }
 
     setSaving(true)
@@ -272,6 +298,34 @@ export default function CompileSettingsModal({
                 <span className="mt-0.5 block text-[10px] leading-snug text-fg-3">
                   Disable to let TeX continue and collect more errors in one compile. A document with errors still fails.
                 </span>
+              </span>
+            </label>
+          </div>
+
+          <div className="space-y-2">
+            <label className={`flex items-start gap-2.5 rounded-[var(--radius-md)] border border-line px-3 py-2.5 ${taggingAvailable ? 'cursor-pointer hover:border-line-2' : 'cursor-not-allowed opacity-60'}`}>
+              <input
+                type="checkbox"
+                checked={taggingAvailable && taggedPdf}
+                disabled={!taggingAvailable}
+                onChange={(event) => setTaggedPdf(event.target.checked)}
+                className="mt-0.5 h-3 w-3 rounded accent-accent"
+              />
+              <span>
+                <span className="block text-[11px] font-medium text-fg-2">Tagged PDF (PDF/UA-2, experimental)</span>
+                <span className="mt-0.5 block text-[10px] leading-snug text-fg-3">
+                  Experimental tagged output for LuaLaTeX only; this is not an ATS optimization and does not improve ATS parsing. Requires server enablement and TeX Live 2025+. If tagging is unsupported or preflight fails, Latexy falls back to an untagged PDF; no PDF/UA compliance is guaranteed.
+                </span>
+                {!taggedPdfAvailable && (
+                  <span className="mt-0.5 block text-[10px] leading-snug text-fg-3">
+                    Unavailable on this server.
+                  </span>
+                )}
+                {taggedPdfAvailable && compiler !== 'lualatex' && (
+                  <span className="mt-0.5 block text-[10px] leading-snug text-fg-3">
+                    Select LuaLaTeX to enable.
+                  </span>
+                )}
               </span>
             </label>
           </div>

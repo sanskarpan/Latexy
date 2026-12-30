@@ -73,6 +73,9 @@ class Settings(BaseSettings):
     # LaTeX Configuration
     COMPILE_TIMEOUT: int = 30  # seconds — fallback for unauthenticated/unknown plan
     MAX_FILE_SIZE: int = 10 * 1024 * 1024  # 10MB
+    # Opt-in PDF/UA-2 tagged PDF pilot (#1288). Disabled by default; requires
+    # LuaLaTeX on TeX Live 2025+ and fails closed to the untagged compile path.
+    PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED: bool = False
     TEMP_DIR: Path = Path(os.environ.get("TEMP", "/tmp")) / "latex_compile"
     ALLOWED_LATEX_COMPILERS: List[str] = ["pdflatex", "xelatex", "lualatex"]
     # Persisted on newly-created resumes. Keep DEFAULT_LATEX_COMPILER as the

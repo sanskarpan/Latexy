@@ -111,7 +111,12 @@ class TestBatchTailorEndpoint:
         settings_resp = await client.patch(
             f"/resumes/{parent_id}/settings",
             headers=auth_headers,
-            json={"compiler": "xelatex", "main_file": "main.tex", "extra_packages": ["xcolor"]},
+            json={
+                "compiler": "xelatex",
+                "main_file": "main.tex",
+                "extra_packages": ["xcolor"],
+                "tagged_pdf": True,
+            },
         )
         assert settings_resp.status_code == 200, settings_resp.text
 
@@ -141,6 +146,7 @@ class TestBatchTailorEndpoint:
             and call.kwargs["compiler"] == "xelatex"
             and call.kwargs["compile_settings"]["main_file"] == "main.tex"
             and call.kwargs["compile_settings"]["extra_packages"] == ["xcolor"]
+            and call.kwargs["compile_settings"]["tagged_pdf"] is True
             for call in mock_submit.call_args_list
         )
 

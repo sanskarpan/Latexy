@@ -23,6 +23,14 @@ function metrics(overrides: Partial<AdminPdfAccessibilityResponse['totals']> = {
             { reason: 'untagged_pdf', label: 'The PDF catalog does not declare tagged structure.', count: 1 },
             { reason: 'verapdf_failed', label: 'PDF/UA validation reported failures.', count: 1 },
         ],
+        tagging_status: { not_requested: 3, applied: 1, fallback: 1 },
+        tagging_fallback_reasons: [
+            {
+                reason: 'feature_disabled',
+                label: 'Tagged PDF is disabled by the server rollout flag.',
+                count: 1,
+            },
+        ],
         compiler_versions: [
             {
                 compiler: 'pdflatex',
@@ -246,6 +254,11 @@ describe('admin PDF accessibility surface', () => {
         expect(html).toContain('PDF/UA validator result')
         expect(html).toContain('Language metadata')
         expect(html).toContain('Failure reasons')
+        expect(html).toContain('Tagging applied')
+        expect(html).toContain('Tagging fallback')
+        expect(html).toContain('Tagging status')
+        expect(html).toContain('Tagging fallback reasons')
+        expect(html).toContain('feature_disabled')
         expect(html).toContain('untagged_pdf')
         expect(html).toContain('pdflatex')
         expect(html).toContain('Classic · pro')
@@ -267,6 +280,8 @@ describe('admin PDF accessibility surface', () => {
                         validator: { verapdf: 0, none: 0 },
                         language: { present: 0, missing: 0, languages: [] },
                         failure_reasons: [],
+                        tagging_status: { not_requested: 0, applied: 0, fallback: 0 },
+                        tagging_fallback_reasons: [],
                         compiler_versions: [],
                     }),
                     groups: [],

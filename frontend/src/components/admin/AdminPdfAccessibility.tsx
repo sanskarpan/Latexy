@@ -35,6 +35,13 @@ function failureSummary(metrics: AdminPdfAccessibilityMetrics): string {
         .join(', ')
 }
 
+function taggingFallbackSummary(metrics: AdminPdfAccessibilityMetrics): string {
+    if (metrics.tagging_fallback_reasons.length === 0) return '—'
+    return metrics.tagging_fallback_reasons
+        .map(item => `${item.reason} (${formatNumber(item.count)})`)
+        .join(', ')
+}
+
 function compilerSummary(metrics: AdminPdfAccessibilityMetrics): string {
     if (metrics.compiler_versions.length === 0) return '—'
     return metrics.compiler_versions
@@ -114,6 +121,8 @@ function AccessibilityRowsTable<T extends AdminPdfAccessibilityMetrics>({
                         </th>
                         <th scope="col" className="px-2 py-2 text-right">Validator veraPDF / none</th>
                         <th scope="col" className="px-2 py-2 text-right">Language present / missing</th>
+                        <th scope="col" className="px-2 py-2 text-right">Tagging applied / fallback / not requested</th>
+                        <th scope="col" className="px-2 py-2">Tagging fallbacks</th>
                         <th scope="col" className="px-2 py-2">Failure reasons</th>
                         <th scope="col" className="px-2 py-2">Compiler / version</th>
                     </tr>
@@ -150,6 +159,14 @@ function AccessibilityRowsTable<T extends AdminPdfAccessibilityMetrics>({
                                 {formatNumber(row.language.present)} /{' '}
                                 {formatNumber(row.language.missing)}
                             </td>
+                            <td className="px-2 py-2.5 text-right text-xs text-fg-2">
+                                {formatNumber(row.tagging_status.applied)} /{' '}
+                                {formatNumber(row.tagging_status.fallback)} /{' '}
+                                {formatNumber(row.tagging_status.not_requested)}
+                            </td>
+                            <td className="px-2 py-2.5 text-xs text-fg-3">
+                                {taggingFallbackSummary(row)}
+                            </td>
                             <td className="px-2 py-2.5 text-xs text-fg-3">
                                 {failureSummary(row)}
                             </td>
@@ -161,7 +178,7 @@ function AccessibilityRowsTable<T extends AdminPdfAccessibilityMetrics>({
                     {rows.length === 0 && (
                         <tr>
                             <td
-                                colSpan={9}
+                                colSpan={11}
                                 className="px-2 py-8 text-center text-xs text-fg-3"
                             >
                                 No visible aggregate rows for this selection.
@@ -277,6 +294,16 @@ export function AdminPdfAccessibilityView({
                     value={formatNumber(totals.structure_tree.present)}
                     detail={`${formatNumber(totals.structure_tree.missing)} missing, ${formatNumber(totals.structure_tree.unknown)} unknown`}
                 />
+                <MetricCard
+                    label="Tagging applied"
+                    value={formatNumber(totals.tagging_status.applied)}
+                    detail="Tagged yes + structure tree present"
+                />
+                <MetricCard
+                    label="Tagging fallback"
+                    value={formatNumber(totals.tagging_status.fallback)}
+                    detail={`${formatNumber(totals.tagging_status.not_requested)} not requested`}
+                />
             </div>
 
             {data.suppressed && (
@@ -327,6 +354,14 @@ export function AdminPdfAccessibilityView({
                         })),
                     ]}
                 />
+                <Distribution
+                    title="Tagging status"
+                    entries={[
+                        { label: 'Applied', value: totals.tagging_status.applied },
+                        { label: 'Fallback', value: totals.tagging_status.fallback },
+                        { label: 'Not requested', value: totals.tagging_status.not_requested },
+                    ]}
+                />
             </div>
 
             <div className="mt-4 grid gap-2 rounded-[var(--radius-md)] border border-line bg-surface-2/30 px-3 py-2.5 text-[10px] text-fg-3 md:grid-cols-2">
@@ -339,6 +374,22 @@ export function AdminPdfAccessibilityView({
                     ) : (
                         <ul className="mt-1 space-y-0.5">
                             {totals.failure_reasons.map(item => (
+                                <li key={item.reason}>
+                                    {item.reason}: {formatNumber(item.count)} — {item.label}
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </div>
+                <div>
+                    <p className="font-semibold uppercase tracking-wider text-fg-3">
+                        Tagging fallback reasons
+                    </p>
+                    {totals.tagging_fallback_reasons.length === 0 ? (
+                        <p className="mt-1">No tagging fallback reasons recorded for visible compilations.</p>
+                    ) : (
+                        <ul className="mt-1 space-y-0.5">
+                            {totals.tagging_fallback_reasons.map(item => (
                                 <li key={item.reason}>
                                     {item.reason}: {formatNumber(item.count)} — {item.label}
                                 </li>

@@ -73,6 +73,13 @@ from ..services.latex_service import (
 from ..services.render_engine.cancellation import CancellationPoll
 from ..services.render_engine.modal_sandbox import ModalEngineUnavailable
 from ..services.render_engine.passes import RenderPassError
+from ..services.render_engine.tagged_pdf import (
+    TaggingPlan,
+    inject_tagging_metadata,
+    inspection_kwargs_for_plan,
+    overlay_tagging_report,
+    resolve_tagging_plan,
+)
 from ..services.render_engine.terminal_links import (
     attach_terminal_pdf_url,
     terminal_pdf_link_fields,
@@ -347,20 +354,21 @@ def _inject_draft_graphics(latex_content: str) -> str:
     return latex_content[: documentclass.end()] + insertion + latex_content[documentclass.end() :]
 
 
-def _probe_auto_fit_candidate(
+def _run_isolated_compile_probe(
     *,
     job_id: str,
+    directory_name: str,
+    probe_label: str,
     latex_content: str,
-    profile_intensity: int,
     compiler: str,
     main_file: str,
     custom_flags: list[str],
     error_mode_flags: list[str],
     bibtex: object,
     timeout: float,
-) -> tuple[bool, Optional[int], str]:
-    """Compile an isolated fit candidate without publishing its artifact or log."""
-    probe_dir = Path(settings.TEMP_DIR) / f"{job_id}-autofit-{profile_intensity}"
+) -> tuple[bool, Optional[int], str, Optional[bytes]]:
+    """Compile an isolated probe without publishing artifacts, cache or events."""
+    probe_dir = Path(settings.TEMP_DIR) / directory_name
     container_name: Optional[str] = None
     probe_process = None
     probe_watchdog = None
@@ -442,11 +450,12 @@ def _probe_auto_fit_candidate(
             transcript_escape = find_engine_read_escape(line, workspace)
             if transcript_escape:
                 logger.warning(
-                    "Auto-fit probe %s read outside its jail: %s",
+                    "%s probe %s read outside its jail: %s",
+                    probe_label,
                     job_id,
                     transcript_escape,
                 )
-                return False, None, ENGINE_READ_ESCAPE_ERROR
+                return False, None, ENGINE_READ_ESCAPE_ERROR, None
         recorder_escape = find_recorder_read_escape(
             probe_dir / f"resume{RECORDER_SUFFIX}",
             workspace,
@@ -454,17 +463,24 @@ def _probe_auto_fit_candidate(
         )
         if recorder_escape:
             logger.warning(
-                "Auto-fit probe %s recorder read outside its jail: %s",
+                "%s probe %s recorder read outside its jail: %s",
+                probe_label,
                 job_id,
                 recorder_escape,
             )
-            return False, None, ENGINE_READ_ESCAPE_ERROR
+            return False, None, ENGINE_READ_ESCAPE_ERROR, None
         counts = [int(match.group(1)) for match in PAGE_COUNT_RE.finditer(transcript)]
         page_count = counts[-1] if counts else None
         success = completed.returncode == 0 and (probe_dir / "resume.pdf").exists()
-        return success, page_count, "" if success else f"{compiler} probe failed"
+        pdf_bytes: Optional[bytes] = None
+        if success:
+            try:
+                pdf_bytes = read_file_bounded(probe_dir / "resume.pdf", MAX_COMPILED_PDF_BYTES)
+            except (BoundedReadError, OSError, UntrustedFileError):
+                pdf_bytes = None
+        return success, page_count, "" if success else f"{compiler} probe failed", pdf_bytes
     except subprocess.TimeoutExpired:
-        return False, None, "Auto-fit probe timed out"
+        return False, None, f"{probe_label} probe timed out", None
     finally:
         if probe_watchdog is not None:
             probe_watchdog.stop()
@@ -479,6 +495,75 @@ def _probe_auto_fit_candidate(
         cleanup_docker_container(container_name)
         if probe_dir.exists():
             shutil.rmtree(probe_dir, ignore_errors=True)
+
+
+def _probe_auto_fit_candidate(
+    *,
+    job_id: str,
+    latex_content: str,
+    profile_intensity: int,
+    compiler: str,
+    main_file: str,
+    custom_flags: list[str],
+    error_mode_flags: list[str],
+    bibtex: object,
+    timeout: float,
+) -> tuple[bool, Optional[int], str]:
+    """Compile an isolated fit candidate without publishing its artifact or log."""
+    success, page_count, error, _pdf_bytes = _run_isolated_compile_probe(
+        job_id=job_id,
+        directory_name=f"{job_id}-autofit-{profile_intensity}",
+        probe_label="Auto-fit",
+        latex_content=latex_content,
+        compiler=compiler,
+        main_file=main_file,
+        custom_flags=custom_flags,
+        error_mode_flags=error_mode_flags,
+        bibtex=bibtex,
+        timeout=timeout,
+    )
+    return success, page_count, error
+
+
+def _probe_tagged_pdf_candidate(
+    *,
+    job_id: str,
+    latex_content: str,
+    compiler: str,
+    main_file: str,
+    custom_flags: list[str],
+    error_mode_flags: list[str],
+    bibtex: object,
+    timeout: float,
+) -> tuple[bool, str]:
+    """Preflight a tagged candidate in isolation; never publish probe output."""
+    success, _page_count, error, pdf_bytes = _run_isolated_compile_probe(
+        job_id=job_id,
+        directory_name=f"{job_id}-tagpdf",
+        probe_label="Tagged PDF",
+        latex_content=latex_content,
+        compiler=compiler,
+        main_file=main_file,
+        custom_flags=custom_flags,
+        error_mode_flags=error_mode_flags,
+        bibtex=bibtex,
+        timeout=timeout,
+    )
+    if not success:
+        return False, error or "Tagged PDF preflight failed"
+    if not pdf_bytes:
+        return False, "Tagged PDF preflight produced no readable PDF"
+    try:
+        from ..services.render_engine.quality import inspect_pdf_structure
+
+        structure = inspect_pdf_structure(pdf_bytes)
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:
+        return False, "Tagged PDF preflight inspection failed"
+    if structure.get("tagged") == "yes" and structure.get("structure_tree") == "present":
+        return True, ""
+    return False, "Tagged PDF preflight output is not tagged"
 
 
 def write_reference_library(job_dir: Path, bibtex: object) -> bool:
@@ -1015,17 +1100,20 @@ def _inspect_pdf_accessibility_for_compile(
     compiler: str,
     compiler_version: Optional[str],
     engine_fingerprint: Optional[str],
+    tagging_plan: Optional[TaggingPlan] = None,
 ) -> Dict[str, Any]:
     """Build the bounded accessibility DTO for every successful compile path."""
 
     from ..services.render_engine.quality import PDFAccessibilityReport, inspect_pdf_accessibility
 
+    inspection = inspection_kwargs_for_plan(tagging_plan)
     try:
         return inspect_pdf_accessibility(
             pdf_bytes,
             compiler=compiler,
             compiler_version=compiler_version,
             engine_fingerprint=engine_fingerprint,
+            **inspection,
         )
     except Exception:
         try:
@@ -1034,9 +1122,20 @@ def _inspect_pdf_accessibility_for_compile(
                 compiler=compiler,
                 compiler_version=compiler_version,
                 engine_fingerprint=engine_fingerprint,
+                **inspection,
             )
         except Exception:  # pragma: no cover - defensive last resort
-            return PDFAccessibilityReport().model_dump()
+            try:
+                base = PDFAccessibilityReport(
+                    compiler=compiler if isinstance(compiler, str) and re.fullmatch(
+                        r"[a-z0-9][a-z0-9_-]{0,31}", compiler.strip().lower()
+                    ) else "unknown",
+                ).model_dump()
+                if tagging_plan is not None and tagging_plan.requested:
+                    base = overlay_tagging_report(base, tagging_plan)
+                return PDFAccessibilityReport.model_validate(base).model_dump()
+            except Exception:
+                return PDFAccessibilityReport().model_dump()
 
 
 def _resolve_compile_compiler_version(
@@ -2353,20 +2452,41 @@ def compile_latex_task(
                 "fitted_latex": chosen_source,
             }
 
+        # Resolve the opt-in tagged PDF plan before source preparation/cache key.
+        # Any guard or incompatibility fails closed to the untagged source.
+        tagging_requested = _cs.get("tagged_pdf") is True
+        tagging_plan = resolve_tagging_plan(
+            requested=tagging_requested,
+            enabled=bool(settings.PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED),
+            compiler=compiler,
+            preview=(metadata or {}).get("preview") is True,
+            draft=_cs.get("draft_mode") is True,
+            auto_fit=bool(auto_fit),
+            source=latex_content,
+        )
+        effective_tagging_plan = tagging_plan
+        compile_source = (
+            inject_tagging_metadata(latex_content)
+            if tagging_plan.apply
+            else latex_content
+        )
+        canonical_compile_settings = {
+            **_cs,
+            "main_file": main_file,
+            "latexmk_flags": custom_flags,
+            "halt_on_error": _cs.get("halt_on_error") is not False,
+            "tagged_pdf": tagging_requested,
+        }
+
         # Exact-output caching is deliberately checked only after validation
         # and every source transformation. This cannot bypass watermark,
         # package, or sandbox-input validation, and a fresh job id still owns
         # all restored artifacts and authorization metadata.
         cache_owner = f"user:{user_id}" if user_id else (f"device:{device_fingerprint}" if device_fingerprint else None)
         content_cache_key = compile_cache_key(
-            latex_content,
+            compile_source,
             compiler,
-            {
-                **_cs,
-                "main_file": main_file,
-                "latexmk_flags": custom_flags,
-                "halt_on_error": _cs.get("halt_on_error") is not False,
-            },
+            canonical_compile_settings,
             cache_owner,
         )
         from ..services.render_engine.backend import resolve_backend
@@ -2376,9 +2496,8 @@ def compile_latex_task(
         prepared_render_request = {
             **(render_request or {}),
             "owner_scope": cache_owner, "source": requested_source,
-            "render_source": latex_content, "compiler": compiler,
-            "settings": {**_cs, "main_file": main_file, "latexmk_flags": custom_flags,
-                         "halt_on_error": _cs.get("halt_on_error") is not False},
+            "render_source": compile_source, "compiler": compiler,
+            "settings": canonical_compile_settings,
             "engine_fingerprint": render_backend.engine_fingerprint, "cache_key": content_cache_key,
         } if lifecycle_owned and cache_owner else None
         # Includes validation, source/settings transforms and auto-fit probes;
@@ -2439,6 +2558,7 @@ def compile_latex_task(
                 compiler=cache_compiler,
                 compiler_version=cache_compiler_version,
                 engine_fingerprint=render_backend.engine_fingerprint,
+                tagging_plan=tagging_plan,
             )
             cached_result["compiler"] = cache_compiler
             cached_result["compiler_version"] = cache_compiler_version
@@ -2554,6 +2674,45 @@ def compile_latex_task(
         # ── Setup ────────────────────────────────────────────────────
         if cache_only:
             raise RenderPassError("Exact render cache expired before execution")
+        if effective_tagging_plan.apply:
+            probe_timeout = max(5.0, min(10.0, timeout / 2))
+            try:
+                probe_ok, _probe_error = _probe_tagged_pdf_candidate(
+                    job_id=job_id,
+                    latex_content=compile_source,
+                    compiler=compiler,
+                    main_file=main_file,
+                    custom_flags=custom_flags,
+                    error_mode_flags=error_mode_flags,
+                    bibtex=_cs.get("bibtex"),
+                    timeout=probe_timeout,
+                )
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception:
+                probe_ok = False
+            if not probe_ok:
+                logger.warning(
+                    "Tagged PDF preflight failed for job %s; falling back to untagged output",
+                    job_id,
+                )
+                effective_tagging_plan = tagging_plan.fallback("preflight_failed")
+                compile_source = latex_content
+                content_cache_key = compile_cache_key(
+                    compile_source,
+                    compiler,
+                    canonical_compile_settings,
+                    cache_owner,
+                )
+                prepared_render_request = {
+                    **(render_request or {}),
+                    "owner_scope": cache_owner, "source": requested_source,
+                    "render_source": compile_source, "compiler": compiler,
+                    "settings": canonical_compile_settings,
+                    "engine_fingerprint": render_backend.engine_fingerprint,
+                    "cache_key": content_cache_key,
+                } if lifecycle_owned and cache_owner else None
+        latex_content = compile_source
         job_dir = Path(settings.TEMP_DIR) / job_id
         job_dir.mkdir(parents=True, exist_ok=True)
         # job_dir is now set; finally block will clean it up
@@ -3016,6 +3175,7 @@ def compile_latex_task(
                 compiler=compiler,
                 compiler_version=compiler_version,
                 engine_fingerprint=render_backend.engine_fingerprint,
+                tagging_plan=effective_tagging_plan,
             )
 
             result = {

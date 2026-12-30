@@ -1071,6 +1071,7 @@ async def submit_job(
                             "bibtex",
                             "halt_on_error",
                             "draft_mode",
+                            "tagged_pdf",
                         )
                         if k in resume_meta and resume_meta[k] is not None
                     } or None
@@ -1082,7 +1083,9 @@ async def submit_job(
         # previews cache under a distinct settings hash, so they never
         # poison full-fidelity artifacts.
         if request.job_type == "latex_compilation" and safe_meta.get("preview") is True:
-            compile_settings = {**(compile_settings or {}), "draft_mode": True}
+            compile_settings = {**(compile_settings or {}), "draft_mode": True, "tagged_pdf": False}
+        elif compile_settings and compile_settings.get("draft_mode") is True:
+            compile_settings = {**compile_settings, "tagged_pdf": False}
 
         # Validate every condition that can reject the request before charging an
         # anonymous device trial. A missing document, unsupported persona, or bad
@@ -1850,9 +1853,12 @@ async def create_batch_tailor(
                     "bibtex",
                     "halt_on_error",
                     "draft_mode",
+                    "tagged_pdf",
                 )
                 if key in fork_settings and fork_settings[key] is not None
             } or None
+            if compile_settings and compile_settings.get("draft_mode") is True:
+                compile_settings["tagged_pdf"] = False
             stored_compiler = fork_settings.get("compiler")
             compiler = (
                 stored_compiler

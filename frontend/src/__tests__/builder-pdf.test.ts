@@ -87,6 +87,7 @@ describe('guided builder PDF completion', () => {
     ['main_file', 'document.tex'], ['extra_packages', ['amsmath']],
     ['latexmk_flags', ['--synctex=1']], ['texlive_version', '2024'],
     ['bibtex', true], ['halt_on_error', false], ['draft_mode', true],
+    ['tagged_pdf', true],
   ])('recompiles when the saved %s compile setting changes', async (key, value) => {
     const prepare = vi.fn().mockResolvedValue(saved)
     const hook = setup(prepare)

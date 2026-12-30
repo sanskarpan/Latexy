@@ -28,12 +28,15 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, m
 from ...utils.bounded_io import MAX_COMPILED_PDF_BYTES
 from ...utils.process_watchdog import ProcessWatchdog
 from . import pdf_structure_worker
+from .tagged_pdf import TAGGING_FALLBACK_REASONS
 
 CheckStatus = Literal["checked", "partial", "unavailable"]
 AccessibilityTagged = Literal["yes", "no", "unknown"]
 AccessibilityStructureTree = Literal["present", "missing", "unknown"]
 PDFUAStatus = Literal["pass", "fail", "not_validated", "unavailable"]
 AccessibilityValidator = Literal["verapdf", "none"]
+AccessibilityTaggingStatus = Literal["not_requested", "applied", "fallback"]
+AccessibilityValidatorFlavour = Literal["ua1", "ua2"]
 
 ACCESSIBILITY_FAILURE_MESSAGES: dict[str, str] = {
     "pdf_unreadable": "The compiled PDF could not be inspected for accessibility metadata.",
@@ -153,9 +156,19 @@ class PDFAccessibilityReport(BaseModel):
     validator_version: str | None = Field(default=None, max_length=80)
     language: str | None = Field(default=None, max_length=35)
     failure_reason: str | None = Field(default=None, max_length=64)
+    tagging_status: AccessibilityTaggingStatus = "not_requested"
+    tagging_fallback_reason: str | None = Field(default=None, max_length=64)
+    validator_flavour: AccessibilityValidatorFlavour | None = None
     compiler: str = Field(default="unknown", pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")
     compiler_version: str | None = Field(default=None, max_length=200)
     engine_fingerprint: str | None = Field(default=None, max_length=500)
+
+    @field_validator("tagging_fallback_reason")
+    @classmethod
+    def known_tagging_fallback_reason(cls, value: str | None) -> str | None:
+        if value is not None and value not in TAGGING_FALLBACK_REASONS:
+            raise ValueError("Unknown tagged PDF fallback reason")
+        return value
 
     @field_validator("language")
     @classmethod
@@ -187,6 +200,18 @@ class PDFAccessibilityReport(BaseModel):
     def validator_evidence_required(self) -> "PDFAccessibilityReport":
         if self.pdfua_status in ("pass", "fail") and self.validator != "verapdf":
             raise ValueError("PDF/UA results require veraPDF validator evidence")
+        if self.tagging_status == "applied":
+            if self.tagged != "yes" or self.structure_tree != "present":
+                raise ValueError("Tagged PDF applied status requires tagged yes and structure tree present")
+            if self.tagging_fallback_reason is not None:
+                raise ValueError("Tagged PDF applied status cannot carry a fallback reason")
+        elif self.tagging_status == "fallback":
+            if self.tagging_fallback_reason is None:
+                raise ValueError("Tagged PDF fallback status requires a fallback reason")
+        elif self.tagging_fallback_reason is not None:
+            raise ValueError("Tagged PDF not_requested status cannot carry a fallback reason")
+        if self.validator_flavour is not None and self.validator != "verapdf":
+            raise ValueError("validator_flavour requires veraPDF validator evidence")
         return self
 
 
@@ -737,15 +762,24 @@ def _verapdf_version(executable: str, deadline: float) -> str | None:
     return _parse_verapdf_version(output)
 
 
-def _verapdf_result(pdf: bytes, *, path: Path | None, deadline: float | None) -> dict[str, Any]:
+def _verapdf_result(
+    pdf: bytes,
+    *,
+    path: Path | None,
+    deadline: float | None,
+    flavour: AccessibilityValidatorFlavour = "ua1",
+) -> dict[str, Any]:
     """Run veraPDF only when present; never infer a pass without evidence."""
 
+    if flavour not in ("ua1", "ua2"):
+        flavour = "ua1"
     executable = shutil.which("verapdf")
     if not executable:
         return {
             "pdfua_status": "not_validated",
             "validator": "none",
             "validator_version": None,
+            "validator_flavour": None,
             "failure_reason": None,
         }
     if deadline is None:
@@ -754,7 +788,7 @@ def _verapdf_result(pdf: bytes, *, path: Path | None, deadline: float | None) ->
 
     def run(target: Path) -> tuple[int, bytes]:
         return _run_bounded_command(
-            [executable, "--format", "text", "--flavour", "ua1", str(target)],
+            [executable, "--format", "text", "--flavour", flavour, str(target)],
             deadline,
             512 * 1024,
         )
@@ -773,6 +807,7 @@ def _verapdf_result(pdf: bytes, *, path: Path | None, deadline: float | None) ->
             "pdfua_status": "unavailable",
             "validator": "verapdf",
             "validator_version": version,
+            "validator_flavour": flavour,
             "failure_reason": "verapdf_timeout",
         }
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
@@ -780,6 +815,7 @@ def _verapdf_result(pdf: bytes, *, path: Path | None, deadline: float | None) ->
             "pdfua_status": "unavailable",
             "validator": "verapdf",
             "validator_version": version,
+            "validator_flavour": flavour,
             "failure_reason": "verapdf_unavailable",
         }
     text = output.decode("utf-8", "replace")
@@ -789,12 +825,45 @@ def _verapdf_result(pdf: bytes, *, path: Path | None, deadline: float | None) ->
             version = match.group(1)[:80]
     has_pass = re.search(r"(?i)\bPASS\b", text) is not None
     has_fail = re.search(r"(?i)\bFAIL\b", text) is not None
-    identity = {"validator": "verapdf", "validator_version": version}
+    identity = {"validator": "verapdf", "validator_version": version, "validator_flavour": flavour}
     if returncode == 0 and has_pass and not has_fail:
         return {**identity, "pdfua_status": "pass", "failure_reason": None}
     if returncode in (0, 1) and has_fail:
         return {**identity, "pdfua_status": "fail", "failure_reason": "verapdf_failed"}
     return {**identity, "pdfua_status": "unavailable", "failure_reason": "verapdf_unavailable"}
+
+
+def _finalize_accessibility_report(report: dict[str, Any]) -> dict:
+    """Validate a report while failing closed on tagging claims.
+
+    An ``applied`` claim without observed ``tagged=yes`` and
+    ``structure_tree=present`` becomes a ``fallback`` with ``untagged_output``.
+    A ``fallback`` always carries an allowlisted reason. A validator flavour is
+    retained only when veraPDF actually produced validator evidence.
+    """
+
+    data = dict(report)
+    status = data.get("tagging_status", "not_requested")
+    if status not in ("not_requested", "applied", "fallback"):
+        status = "not_requested"
+    reason = data.get("tagging_fallback_reason")
+    if reason not in TAGGING_FALLBACK_REASONS:
+        reason = None
+    if status == "applied":
+        if data.get("tagged") == "yes" and data.get("structure_tree") == "present" and reason is None:
+            reason = None
+        else:
+            status = "fallback"
+            reason = reason or "untagged_output"
+    elif status == "fallback":
+        reason = reason or "verification_failed"
+    else:
+        reason = None
+    data["tagging_status"] = status
+    data["tagging_fallback_reason"] = reason
+    if data.get("validator_flavour") not in ("ua1", "ua2") or data.get("validator") != "verapdf":
+        data["validator_flavour"] = None
+    return PDFAccessibilityReport.model_validate(data).model_dump()
 
 
 def inspect_pdf_accessibility(
@@ -807,14 +876,26 @@ def inspect_pdf_accessibility(
     path: Path | None = None,
     check_validator: bool = True,
     unavailable_reason: str | None = None,
+    flavour: AccessibilityValidatorFlavour = "ua1",
+    tagging_status: AccessibilityTaggingStatus = "not_requested",
+    tagging_fallback_reason: str | None = None,
 ) -> dict:
     """Return the bounded accessibility metadata report for exact PDF bytes."""
 
+    if flavour not in ("ua1", "ua2"):
+        flavour = "ua1"
+    if tagging_status not in ("not_requested", "applied", "fallback"):
+        tagging_status = "not_requested"
     report = PDFAccessibilityReport(
         compiler=_normalize_compiler(compiler),
         compiler_version=_bounded_identity_text(compiler_version, 200),
         engine_fingerprint=_bounded_identity_text(engine_fingerprint, 500),
     ).model_dump()
+    report.update(
+        tagging_status=tagging_status,
+        tagging_fallback_reason=tagging_fallback_reason,
+        validator_flavour=None,
+    )
     if not pdf or len(pdf) > MAX_COMPILED_PDF_BYTES or not pdf.startswith(b"%PDF-"):
         report.update(
             tagged="unknown",
@@ -825,7 +906,7 @@ def inspect_pdf_accessibility(
             validator_version=None,
             failure_reason="pdf_unreadable",
         )
-        return PDFAccessibilityReport.model_validate(report).model_dump()
+        return _finalize_accessibility_report(report)
     try:
         structure = inspect_pdf_structure(pdf)
     except SoftTimeLimitExceeded:
@@ -847,7 +928,7 @@ def inspect_pdf_accessibility(
             validator_version=None,
             failure_reason="structure_unparseable",
         )
-        return PDFAccessibilityReport.model_validate(report).model_dump()
+        return _finalize_accessibility_report(report)
     report.update(
         tagged=structure["tagged"],
         structure_tree=structure["structure_tree"],
@@ -864,14 +945,14 @@ def inspect_pdf_accessibility(
                 else ("untagged_pdf" if structure["tagged"] == "no" else None)
             ),
         )
-        return PDFAccessibilityReport.model_validate(report).model_dump()
-    validator = _verapdf_result(pdf, path=path, deadline=deadline)
+        return _finalize_accessibility_report(report)
+    validator = _verapdf_result(pdf, path=path, deadline=deadline, flavour=flavour)
     report.update(validator)
     if report["pdfua_status"] == "pass":
         report["failure_reason"] = None
     elif report["failure_reason"] is None and structure["tagged"] == "no":
         report["failure_reason"] = "untagged_pdf"
-    return PDFAccessibilityReport.model_validate(report).model_dump()
+    return _finalize_accessibility_report(report)
 
 
 def review_pdf(
@@ -883,6 +964,9 @@ def review_pdf(
     compiler: str = "pdflatex",
     compiler_version: str | None = None,
     engine_fingerprint: str | None = None,
+    flavour: AccessibilityValidatorFlavour = "ua1",
+    tagging_status: AccessibilityTaggingStatus = "not_requested",
+    tagging_fallback_reason: str | None = None,
 ) -> dict:
     """A shared deadline bounds all Poppler calls; failed checks stay explicit."""
     identity = {
@@ -893,8 +977,10 @@ def review_pdf(
         "compiler": compiler,
         "compiler_version": compiler_version,
         "engine_fingerprint": engine_fingerprint,
+        "flavour": flavour,
+        "tagging_status": tagging_status,
+        "tagging_fallback_reason": tagging_fallback_reason,
     }
-
     def unavailable_report() -> dict:
         try:
             accessibility = inspect_pdf_accessibility(
@@ -907,12 +993,20 @@ def review_pdf(
             raise
         except Exception:
             try:
-                accessibility = PDFAccessibilityReport(
+                base = PDFAccessibilityReport(
                     compiler=_normalize_compiler(compiler),
                     compiler_version=_bounded_identity_text(compiler_version, 200),
                     engine_fingerprint=_bounded_identity_text(engine_fingerprint, 500),
                     failure_reason="inspection_unavailable",
                 ).model_dump()
+                base.update(
+                    tagged="unknown",
+                    structure_tree="unknown",
+                    tagging_status=tagging_status,
+                    tagging_fallback_reason=tagging_fallback_reason,
+                    validator_flavour=None,
+                )
+                accessibility = _finalize_accessibility_report(base)
             except SoftTimeLimitExceeded:
                 raise
             except Exception:
