@@ -288,9 +288,9 @@ async def get_admin_posthog_survey_responses(
     survey_id: str,
     request: Request,
     limit: int = Query(
-        default=50,
-        ge=posthog.MIN_RESPONSE_PAGE_SIZE,
-        le=posthog.MAX_RESPONSE_PAGE_SIZE,
+        default=posthog.RESPONSE_PAGE_SIZE,
+        ge=posthog.RESPONSE_PAGE_SIZE,
+        le=posthog.RESPONSE_PAGE_SIZE,
     ),
     offset: int = Query(default=0, ge=0, le=0),
     db: AsyncSession = Depends(get_db),

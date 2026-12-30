@@ -30,7 +30,6 @@ import asyncio
 import json
 import math
 import re
-from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
@@ -53,8 +52,9 @@ MAX_OFFSET = 10_000
 # Survey response aggregation is never addressable at small page sizes or
 # arbitrary offsets: a page must contain at least five respondents and offsets
 # are fixed at zero so an admin cannot drill into an individual response.
-MIN_RESPONSE_PAGE_SIZE = 50
-MAX_RESPONSE_PAGE_SIZE = 100
+RESPONSE_PAGE_SIZE = 50
+MIN_RESPONSE_PAGE_SIZE = RESPONSE_PAGE_SIZE
+MAX_RESPONSE_PAGE_SIZE = RESPONSE_PAGE_SIZE
 MAX_SEARCH_LENGTH = 100
 DEFAULT_TIMEOUT_SECONDS = 10.0
 DEFAULT_MAX_RESPONSE_BYTES = 256 * 1024
@@ -1047,15 +1047,15 @@ def _validated_response_page(limit: Any, offset: Any) -> tuple[int, int]:
         raise PostHogValidationError("limit must be an integer")
     if isinstance(offset, bool) or not isinstance(offset, int):
         raise PostHogValidationError("offset must be an integer")
-    if limit < MIN_RESPONSE_PAGE_SIZE or limit > MAX_RESPONSE_PAGE_SIZE:
+    if limit != RESPONSE_PAGE_SIZE:
         raise PostHogValidationError(
-            f"limit must be between {MIN_RESPONSE_PAGE_SIZE} and {MAX_RESPONSE_PAGE_SIZE}"
+            f"limit must be exactly {RESPONSE_PAGE_SIZE}; response aggregation does not allow variable page sizes"
         )
     if offset != 0:
         raise PostHogValidationError(
             "offset must be 0; aggregate responses cannot be individually paged"
         )
-    return limit, offset
+    return RESPONSE_PAGE_SIZE, 0
 
 
 def _format_rating_bucket(value: float) -> str:
@@ -1085,7 +1085,7 @@ def _parse_rating_value(value: Any) -> str | None:
 
 
 def _respondent_key(row: Mapping[str, Any], index: int) -> str:
-    for field in ("uuid", "distinct_id", "session_id"):
+    for field in ("distinct_id", "session_id", "uuid"):
         value = row.get(field)
         if isinstance(value, str) and value.strip():
             return f"{field}:{value.strip()[:200]}"
@@ -1183,9 +1183,6 @@ async def survey_responses_summary(
     returned_visible, returned_suppressed = _suppressed_count(len(results))
     page_suppressed = respondents_suppressed
 
-    total_text_respondents = sum(len(entry["text"]) for entry in questions.values())
-    text_total_visible, text_total_suppressed = _suppressed_count(total_text_respondents)
-
     normalized_questions: list[dict[str, Any]] = []
     suppressed_questions = 0
     if not page_suppressed:
@@ -1240,6 +1237,22 @@ async def survey_responses_summary(
     suppressed_questions_visible, suppressed_questions_suppressed = _suppressed_count(
         suppressed_questions
     )
+    if page_suppressed:
+        text_total_visible = None
+        text_total_suppressed = True
+    else:
+        # Only sum values that were actually returned; never include a
+        # suppressed/hidden question in the page-level free-text total.
+        shown_text_totals = [
+            int(item["text_answers_withheld"])
+            for item in normalized_questions
+            if item["text_answers_withheld"] is not None
+        ]
+        text_total_visible = sum(shown_text_totals)
+        text_total_suppressed = any(
+            bool(item["text_answers_withheld_suppressed"])
+            for item in normalized_questions
+        )
     return {
         "mode": "aggregate_only",
         "survey_id": safe_id,

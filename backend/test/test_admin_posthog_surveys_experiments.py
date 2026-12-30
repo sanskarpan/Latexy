@@ -368,6 +368,8 @@ async def test_small_survey_response_page_is_fully_suppressed_and_not_pageable(c
         await posthog.survey_responses_summary("survey-1", limit=10, offset=0)
     with pytest.raises(posthog.PostHogValidationError):
         await posthog.survey_responses_summary("survey-1", limit=50, offset=7)
+    with pytest.raises(posthog.PostHogValidationError):
+        await posthog.survey_responses_summary("survey-1", limit=51, offset=0)
 
 
 @pytest.mark.asyncio
@@ -440,6 +442,74 @@ async def test_survey_responses_withhold_small_buckets_questions_and_non_rating_
     assert "person@example.com" not in serialized
     assert "person-0" not in serialized
     assert "resp-0" not in serialized
+
+@pytest.mark.asyncio
+async def test_repeat_respondent_uuid_cannot_satisfy_respondent_floor(configured):
+    results = [
+        {
+            "uuid": f"resp-{index}",
+            "distinct_id": "same-person",
+            "answers": [
+                {"question_id": "q_rating", "question_type": "rating", "answer": "7"}
+            ],
+        }
+        for index in range(5)
+    ]
+    _FakeClient.responses = [_FakeResponse(200, {"has_more": False, "results": results})]
+    result = await posthog.survey_responses_summary("survey-1", limit=50, offset=0)
+    assert result["page_suppressed"] is True
+    assert result["respondents"] is None
+    assert result["respondents_suppressed"] is True
+    assert result["questions"] == []
+    assert "score_counts" not in json.dumps(result)
+
+
+@pytest.mark.asyncio
+async def test_suppressed_page_and_hidden_question_do_not_leak_text_totals(configured):
+    # A suppressed page never reports a free-text total.
+    results = [
+        {
+            "uuid": f"resp-{index}",
+            "distinct_id": f"person-{index}",
+            "answers": [
+                {"question_id": "q_text", "question_type": "open", "answer": f"text {index}"}
+            ],
+        }
+        for index in range(4)
+    ]
+    _FakeClient.responses = [_FakeResponse(200, {"has_more": False, "results": results})]
+    suppressed = await posthog.survey_responses_summary("survey-1", limit=50, offset=0)
+    assert suppressed["page_suppressed"] is True
+    assert suppressed["text_answers_withheld"] is None
+    assert suppressed["text_answers_withheld_suppressed"] is True
+
+    # A visible page totals only shown questions, never a hidden small question.
+    results = []
+    for index in range(6):
+        answers = [
+            {
+                "question_id": "q_visible_text",
+                "question_type": "open",
+                "answer": f"visible text {index}",
+            }
+        ]
+        if index < 2:
+            answers.append(
+                {"question_id": "q_hidden_text", "question_type": "open", "answer": "hidden"}
+            )
+        results.append(
+            {
+                "uuid": f"resp-{index}",
+                "distinct_id": f"person-{index}",
+                "answers": answers,
+            }
+        )
+    _FakeClient.responses = [_FakeResponse(200, {"has_more": False, "results": results})]
+    visible = await posthog.survey_responses_summary("survey-1", limit=50, offset=0)
+    assert visible["page_suppressed"] is False
+    assert visible["text_answers_withheld"] == 6
+    assert "q_hidden_text" not in {q["question_id"] for q in visible["questions"]}
+
 
 @pytest.mark.asyncio
 async def test_mutations_require_confirmation_and_use_lifecycle_endpoints(configured):
