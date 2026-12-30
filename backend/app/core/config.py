@@ -2,9 +2,11 @@
 Application configuration settings.
 """
 
+import base64
 import json
 import logging
 import os
+import re
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List
@@ -17,6 +19,134 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from .disposable_cache_config import DisposableCacheEndpoint
 
 _config_logger = logging.getLogger(__name__)
+
+# Google Search Console read-only integration (#2068). The service-account key
+# is supplied as base64-encoded JSON and must only ever be parsed server-side.
+GOOGLE_SEARCH_CONSOLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
+_GOOGLE_SEARCH_CONSOLE_SERVICE_ACCOUNT_MAX_ENCODED_CHARS = 32_768
+_GOOGLE_SEARCH_CONSOLE_SERVICE_ACCOUNT_MAX_DECODED_BYTES = 16_384
+_GOOGLE_SEARCH_CONSOLE_EMAIL_RE = re.compile(
+    r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$"
+)
+_GOOGLE_SEARCH_CONSOLE_DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$"
+)
+_GOOGLE_SEARCH_CONSOLE_PRIVATE_KEY_MARKERS = (
+    ("-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"),
+    ("-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----"),
+)
+
+
+def parse_google_search_console_service_account(raw_value: str) -> dict[str, Any]:
+    """Decode and validate a base64 Google service-account JSON key.
+
+    Errors use fixed, non-secret reason strings so callers can expose a safe
+    invalid-configuration state without echoing any credential material.
+    """
+    if not isinstance(raw_value, str):
+        raise ValueError("invalid_service_account")
+    encoded = "".join(raw_value.split())
+    if not encoded:
+        raise ValueError("missing_service_account")
+    if len(encoded) > _GOOGLE_SEARCH_CONSOLE_SERVICE_ACCOUNT_MAX_ENCODED_CHARS:
+        raise ValueError("invalid_service_account")
+    try:
+        padded = encoded + "=" * (-len(encoded) % 4)
+        decoded = base64.b64decode(padded, altchars=b"-_", validate=True)
+    except Exception:
+        raise ValueError("invalid_service_account") from None
+    if (
+        not decoded
+        or len(decoded) > _GOOGLE_SEARCH_CONSOLE_SERVICE_ACCOUNT_MAX_DECODED_BYTES
+    ):
+        raise ValueError("invalid_service_account")
+    try:
+        payload = json.loads(decoded.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ValueError("invalid_service_account") from None
+    if not isinstance(payload, dict) or payload.get("type") != "service_account":
+        raise ValueError("invalid_service_account")
+
+    client_email = payload.get("client_email")
+    if (
+        not isinstance(client_email, str)
+        or len(client_email.strip()) > 320
+        or not _GOOGLE_SEARCH_CONSOLE_EMAIL_RE.fullmatch(client_email.strip())
+    ):
+        raise ValueError("invalid_service_account")
+
+    private_key = payload.get("private_key")
+    if (
+        not isinstance(private_key, str)
+        or not (100 <= len(private_key.strip()) <= 16_384)
+        or "\x00" in private_key
+    ):
+        raise ValueError("invalid_service_account")
+    key_text = private_key.strip()
+    if not any(
+        key_text.startswith(begin) and end in key_text
+        for begin, end in _GOOGLE_SEARCH_CONSOLE_PRIVATE_KEY_MARKERS
+    ):
+        raise ValueError("invalid_service_account")
+
+    token_uri = payload.get("token_uri")
+    if not isinstance(token_uri, str) or token_uri.strip() != GOOGLE_SEARCH_CONSOLE_TOKEN_URI:
+        raise ValueError("invalid_token_uri")
+
+    private_key_id = payload.get("private_key_id")
+    if private_key_id is not None:
+        if (
+            not isinstance(private_key_id, str)
+            or not private_key_id.strip()
+            or len(private_key_id.strip()) > 128
+            or any(
+                ord(character) < 32 or ord(character) == 127 or character.isspace()
+                for character in private_key_id.strip()
+            )
+        ):
+            raise ValueError("invalid_service_account")
+        private_key_id = private_key_id.strip()
+
+    return {
+        "client_email": client_email.strip(),
+        "private_key": key_text,
+        "token_uri": GOOGLE_SEARCH_CONSOLE_TOKEN_URI,
+        "private_key_id": private_key_id,
+    }
+
+
+def validate_google_search_console_property(raw_value: str) -> str:
+    """Validate and normalize a Search Console property identifier."""
+    if not isinstance(raw_value, str):
+        raise ValueError("invalid_property")
+    property_value = raw_value.strip()
+    if (
+        not property_value
+        or len(property_value) > 255
+        or any(
+            ord(character) < 32 or ord(character) == 127 or character.isspace()
+            for character in property_value
+        )
+    ):
+        raise ValueError("invalid_property")
+    if property_value.lower().startswith("sc-domain:"):
+        domain = property_value[len("sc-domain:") :].lower().rstrip(".")
+        if not _GOOGLE_SEARCH_CONSOLE_DOMAIN_RE.fullmatch(domain):
+            raise ValueError("invalid_property")
+        return property_value
+    parsed = urlsplit(property_value)
+    hostname = (parsed.hostname or "").lower().rstrip(".")
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or not _GOOGLE_SEARCH_CONSOLE_DOMAIN_RE.fullmatch(hostname)
+    ):
+        raise ValueError("invalid_property")
+    return property_value
 
 # Resolve paths relative to this file so they work regardless of CWD
 _backend_dir = Path(__file__).parent.parent.parent   # backend/
@@ -300,6 +430,22 @@ class Settings(BaseSettings):
         default="http://localhost:8030/github/callback",
         description="Redirect URI for GitHub OAuth (repo sync)",
     )
+
+    # Google Search Console read-only SEO/content performance analytics (#2068).
+    # The service-account JSON key is server-only and must never be exposed to
+    # the browser, logs, errors or API responses. Blank disables the panel;
+    # partial or invalid configuration fails closed.
+    GOOGLE_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON_B64: str = Field(
+        default="",
+        repr=False,
+        description="Base64-encoded Google service-account JSON key for Search Console",
+    )
+    GOOGLE_SEARCH_CONSOLE_PROPERTY: str = Field(
+        default="",
+        description="Exact Search Console property (sc-domain:example.com or https://example.com/)",
+    )
+    GOOGLE_SEARCH_CONSOLE_TIMEOUT_SECONDS: float = Field(default=10.0, ge=0.5, le=30.0)
+    GOOGLE_SEARCH_CONSOLE_CACHE_SECONDS: int = Field(default=900, ge=60, le=3600)
 
     # Better-Auth Configuration
     BETTER_AUTH_SECRET: str = Field(default="", description="Better-Auth secret key")
@@ -926,6 +1072,79 @@ class Settings(BaseSettings):
             }
         return status
 
+    def google_search_console_configuration(self) -> dict[str, Any]:
+        """Return safe configuration state for the Search Console integration.
+
+        The service-account value is never included in this status payload.
+        Blank credentials and property report ``disabled``; partial, malformed
+        or unsafe values report ``invalid`` and must fail closed.
+        """
+        raw_credentials = (self.GOOGLE_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON_B64 or "").strip()
+        raw_property = (self.GOOGLE_SEARCH_CONSOLE_PROPERTY or "").strip()
+        status: dict[str, Any] = {
+            "status": "disabled",
+            "configured": False,
+            "service_account_configured": bool(raw_credentials),
+            "property_configured": bool(raw_property),
+            "property": None,
+            "missing": [],
+            "reason": None,
+        }
+        if not raw_credentials and not raw_property:
+            return status
+
+        missing: list[str] = []
+        if not raw_credentials:
+            missing.append("GOOGLE_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON_B64")
+        if not raw_property:
+            missing.append("GOOGLE_SEARCH_CONSOLE_PROPERTY")
+        if missing:
+            status.update(
+                status="invalid",
+                missing=missing,
+                reason="partial_configuration",
+            )
+            return status
+
+        try:
+            parse_google_search_console_service_account(raw_credentials)
+        except ValueError as exc:
+            status.update(status="invalid", reason=str(exc) or "invalid_service_account")
+            return status
+        try:
+            property_value = validate_google_search_console_property(raw_property)
+        except ValueError as exc:
+            status.update(status="invalid", reason=str(exc) or "invalid_property")
+            return status
+
+        status.update(
+            status="configured",
+            configured=True,
+            property=property_value,
+        )
+        return status
+
+    def google_search_console_configuration_errors(self) -> list[str]:
+        """Return production-blocking Search Console configuration errors."""
+        if not self.is_production_like():
+            return []
+        state = self.google_search_console_configuration()
+        if state["status"] != "invalid":
+            return []
+        reason = state.get("reason") or "invalid_configuration"
+        if reason == "partial_configuration":
+            missing = ", ".join(state.get("missing") or [])
+            return [f"google_search_console: partial configuration (missing {missing})"]
+        return [f"google_search_console: invalid configuration ({reason})"]
+
+    def validate_google_search_console_configuration(self) -> None:
+        """Fail production boot when a configured Search Console key is invalid."""
+        errors = self.google_search_console_configuration_errors()
+        if errors:
+            raise ValueError(
+                "Search Console configuration is invalid: " + "; ".join(errors)
+            )
+
     def provider_oauth_configuration_errors(self) -> list[str]:
         """Return production-blocking provider OAuth configuration errors."""
         if not self.is_production_like():
@@ -1184,6 +1403,7 @@ class Settings(BaseSettings):
         # unset would fail only after a user clicked Connect (503/localhost
         # redirect), so reject that state at boot instead.
         self.validate_provider_oauth_configuration()
+        self.validate_google_search_console_configuration()
 
     def admin_email_set(self) -> set[str]:
         """Return the union of ADMIN_EMAIL + ADMIN_EMAILS, lowercased and stripped.

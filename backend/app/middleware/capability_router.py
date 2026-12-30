@@ -440,6 +440,9 @@ PASSTHROUGH_ENDPOINTS: dict[str, frozenset[str]] = {
     "admin_privacy_breakdown_routes": frozenset({
         "get_admin_privacy_breakdowns",
     }),
+    "admin_search_console_routes": frozenset({
+        "get_admin_search_console",
+    }),
     "admin_rate_limit_routes": frozenset({
         "get_admin_rate_limits",
         "list_admin_rate_limit_reviews",
