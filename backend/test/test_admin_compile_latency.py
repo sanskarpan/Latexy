@@ -380,7 +380,13 @@ class TestCompileAttribution:
         db_session.add(resume)
         await db_session.commit()
 
-        with patch("app.api.job_routes.submit_latex_compilation", return_value=None):
+        with (
+            patch("app.api.job_routes._write_initial_redis_state", new_callable=AsyncMock),
+            patch("app.api.job_routes._mark_dispatch_started", new_callable=AsyncMock),
+            patch("app.api.job_routes._mark_dispatch_accepted", new_callable=AsyncMock),
+            patch("app.api.job_routes.submit_async", new_callable=AsyncMock),
+            patch("app.api.job_routes.submit_latex_compilation", return_value=None),
+        ):
             response = await client.post(
                 "/jobs/submit",
                 json={
