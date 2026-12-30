@@ -766,7 +766,8 @@ def _verapdf_result(pdf: bytes, *, path: Path | None, deadline: float | None) ->
             with tempfile.TemporaryDirectory(prefix="latexy-pdfua-") as directory:
                 target = Path(directory) / "document.pdf"
                 # TemporaryDirectory is private (0700); isolated transient file only.
-                target.write_bytes(pdf)  # codeql[py/clear-text-storage-sensitive-data]
+                # codeql[py/clear-text-storage-sensitive-data]
+                target.write_bytes(pdf)
                 returncode, output = run(target)
     except TimeoutError:
         return {
@@ -934,7 +935,8 @@ def review_pdf(
             root = Path(directory)
             path = root / "document.pdf"
             # TemporaryDirectory is private (0700); isolated transient file only.
-            path.write_bytes(pdf)  # codeql[py/clear-text-storage-sensitive-data]
+            # codeql[py/clear-text-storage-sensitive-data]
+            path.write_bytes(pdf)
 
             def run(arguments, limit):
                 returncode, output = _run_bounded_command(arguments, deadline, limit)
