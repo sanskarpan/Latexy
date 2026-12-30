@@ -62,11 +62,34 @@ _INSIGHT_TYPE_VALUES = frozenset(
 )
 _INSIGHT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _NUMERIC_ID_RE = re.compile(r"^[0-9]{1,20}$")
-_CHART_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_CHART_DATE_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$"
+)
 _CHART_SERIES_TYPES = frozenset({"trends", "line", "sparkline"})
 _CHART_BAR_TYPES = frozenset({"bar", "pie"})
 _CHART_METRIC_TYPES = frozenset({"number", "bold_number"})
 _CHART_TYPES = _CHART_SERIES_TYPES | _CHART_BAR_TYPES | _CHART_METRIC_TYPES
+_QUERY_SOURCE_KIND_TYPES = {
+    "trendsquery": "trends",
+    "stickinessquery": "stickiness",
+    "funnelsquery": "funnels",
+    "pathsquery": "paths",
+    "retentionquery": "retention",
+    "lifecyclequery": "lifecycle",
+}
+_QUERY_DISPLAY_TYPES = {
+    "boldnumber": "bold_number",
+    "actionsnumber": "bold_number",
+    "actionspie": "pie",
+    "actionsbarvalue": "bar",
+    "actionstable": "bar",
+    "actionsbar": "trends",
+    "actionslinegraph": "trends",
+    "actionslinegraphcumulative": "trends",
+    "actionsareagraph": "trends",
+    "actionsunstructuredgraph": "trends",
+    "actionsfunnel": "funnels",
+}
 _CHART_ERROR_CODES = frozenset(
     {
         "invalid_request",
@@ -265,12 +288,56 @@ def _safe_insight_id(value: Any) -> str | None:
     return text if _INSIGHT_ID_RE.fullmatch(text) else None
 
 
+def _type_from_display(raw: Mapping[str, Any]) -> str | None:
+    for container_key in ("trendsFilter", "stickinessFilter", "retentionFilter"):
+        container = raw.get(container_key)
+        if isinstance(container, Mapping) and isinstance(container.get("display"), str):
+            display_map = _QUERY_DISPLAY_TYPES.get(container["display"].strip().lower())
+            if display_map:
+                return display_map
+    if isinstance(raw.get("display"), str):
+        return _QUERY_DISPLAY_TYPES.get(raw["display"].strip().lower())
+    return None
+
+
 def _normalize_insight_type(raw: Mapping[str, Any]) -> str:
+    # Modern PostHog insights store the display/query in a serialized-style
+    # ``query`` object (InsightVizNode -> source.kind + source.*Filter.display).
+    # Read only fixed enum keys and never echo/serialize any query payload.
+    query = raw.get("query")
+    source: Mapping[str, Any] | None = None
+    if isinstance(query, Mapping):
+        nested = query.get("source")
+        source = nested if isinstance(nested, Mapping) else query
+        if isinstance(source, Mapping):
+            source_kind = source.get("kind")
+            if isinstance(source_kind, str):
+                base_type = _QUERY_SOURCE_KIND_TYPES.get(source_kind.strip().lower())
+                if base_type:
+                    display_type = _type_from_display(source)
+                    if base_type == "trends" and display_type:
+                        return display_type
+                    if base_type == "stickiness" and display_type in {
+                        "bar",
+                        "pie",
+                        "bold_number",
+                        "trends",
+                    }:
+                        return display_type
+                    return base_type
+            display_type = _type_from_display(source)
+            if display_type:
+                return display_type
     candidates: list[Any] = [raw.get("type"), raw.get("insight_type")]
     filters = raw.get("filters")
     if isinstance(filters, Mapping):
         candidates.append(filters.get("insight"))
         candidates.append(filters.get("type"))
+        filters_display = filters.get("display")
+        if isinstance(filters_display, str):
+            mapped = _QUERY_DISPLAY_TYPES.get(filters_display.strip().lower())
+            if mapped:
+                return mapped
     for candidate in candidates:
         if isinstance(candidate, str):
             value = candidate.strip().lower()
@@ -334,11 +401,12 @@ def _bounded_sum(values: list[int | float]) -> int | float:
 def _safe_chart_date(value: Any) -> str | None:
     if not isinstance(value, str) or not _CHART_DATE_RE.fullmatch(value):
         return None
+    date_part = value[:10]
     try:
-        datetime.strptime(value, "%Y-%m-%d")
+        datetime.strptime(date_part, "%Y-%m-%d")
     except ValueError:
         return None
-    return value
+    return date_part
 
 
 def _project_series_chart(result: Any) -> dict[str, Any]:
@@ -367,10 +435,13 @@ def _project_series_chart(result: Any) -> dict[str, Any]:
         for index in range(start, len(data)):
             value = _chart_number(data[index])
             if value is None:
+                if data[index] is not None:
+                    truncated = True
                 continue
             if days_list is not None and index < len(days_list):
                 label = _safe_chart_date(days_list[index])
                 if label is None:
+                    truncated = True
                     continue
             else:
                 label = f"Point {len(points) + 1}"
@@ -412,13 +483,17 @@ def _project_bar_chart(result: Any) -> dict[str, Any]:
         if not isinstance(raw, Mapping):
             continue
         value: int | float | None = None
-        for key in ("count", "value", "aggregated_value"):
+        # PostHog total-value/bar responses can include count=0 alongside the
+        # real aggregated_value, so prefer aggregated_value before count.
+        for key in ("aggregated_value", "value", "count"):
             candidate = raw.get(key)
             if candidate is not None:
                 value = _chart_number(candidate)
                 if value is not None:
                     break
         if value is None:
+            if any(raw.get(key) is not None for key in ("aggregated_value", "value", "count")):
+                truncated = True
             continue
         items.append({"label": f"Item {len(items) + 1}", "value": value})
     if not items:

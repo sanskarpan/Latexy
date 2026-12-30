@@ -107,7 +107,7 @@ function SeriesSparkline({
       </div>
       {typeof series.total === 'number' && (
         <p className="mt-0.5 text-[9px] text-fg-3">
-          Total <span className="tabular-nums">{formatChartValue(series.total)}</span>
+          Sum of points <span className="tabular-nums">{formatChartValue(series.total)}</span>
         </p>
       )}
     </div>
@@ -153,6 +153,7 @@ function BarItemsChart({
 
 function InsightChartCard({ insight }: { insight: AdminPostHogEmbedInsight }) {
   const chart = insight.chart
+  const chartReady = chart?.status === 'ok'
   const series = chart?.series ?? []
   const items = chart?.items ?? []
   const unavailableNote =
@@ -169,16 +170,14 @@ function InsightChartCard({ insight }: { insight: AdminPostHogEmbedInsight }) {
           <p className="mt-0.5 font-mono text-[10px] text-fg-3">{insight.type}</p>
         </div>
         <span className="rounded-full border border-line px-2 py-0.5 text-[9px] uppercase tracking-wider text-fg-3">
-          Native chart
+          {chartReady ? 'Native chart' : 'Metadata only'}
         </span>
       </div>
       {chart && chart.status === 'ok' && chart.kind === 'metric' && typeof chart.value === 'number' ? (
         <div className="mt-2">
           <p className="text-[10px] font-semibold uppercase tracking-wider text-fg-3">Aggregate</p>
-          <p
-            className="mt-0.5 text-2xl font-bold tabular-nums text-fg"
-            aria-label={`${insight.name} metric value`}
-          >
+          <p className="mt-0.5 text-2xl font-bold tabular-nums text-fg">
+            <span className="sr-only">{insight.name} metric value: </span>
             {formatChartValue(chart.value)}
           </p>
         </div>

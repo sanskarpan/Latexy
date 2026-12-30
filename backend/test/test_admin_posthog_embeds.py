@@ -716,6 +716,83 @@ def test_chart_projection_bounds_series_points_values_and_drops_upstream_labels(
     }
 
 
+def test_modern_insight_query_display_mapping_and_real_chart_shapes():
+    for display, expected in (
+        ("ActionsTable", "bar"),
+        ("ActionsBarValue", "bar"),
+        ("ActionsPie", "pie"),
+        ("BoldNumber", "bold_number"),
+        ("ActionsLineGraph", "trends"),
+        ("ActionsAreaGraph", "trends"),
+        ("ActionsBar", "trends"),
+    ):
+        insight = {
+            "id": "99",
+            "short_id": "abc_1",
+            "name": "Modern saved insight",
+            "query": {
+                "kind": "InsightVizNode",
+                "source": {
+                    "kind": "TrendsQuery",
+                    "trendsFilter": {"display": display},
+                    "series": [{"event": "person@example.com"}],
+                },
+            },
+            "filters": {},
+        }
+        normalized = embeds._normalize_insight(insight)
+        assert normalized is not None
+        assert normalized["type"] == expected
+        serialized = json.dumps(normalized)
+        assert "person@example.com" not in serialized
+        assert "InsightVizNode" not in serialized
+
+    assert embeds._normalize_insight_type({"filters": {"display": "ActionsTable"}}) == "bar"
+    assert (
+        embeds._normalize_insight_type(
+            {"query": {"kind": "InsightVizNode", "source": {"kind": "FunnelsQuery"}}}
+        )
+        == "funnels"
+    )
+    # Explicit legacy type remains a fallback for existing fixtures.
+    assert embeds._normalize_insight_type({"type": "trends"}) == "trends"
+
+    metric_bar = embeds._project_chart(
+        "bar", {"result": [{"count": 0, "aggregated_value": 7}]}
+    )
+    assert metric_bar == {
+        "status": "ok",
+        "kind": "bar",
+        "items": [{"label": "Item 1", "value": 7}],
+        "truncated": False,
+    }
+
+    hourly = embeds._project_chart(
+        "trends",
+        {
+            "result": [
+                {
+                    "data": [2, 4],
+                    "days": ["2026-12-01T00:00:00Z", "2026-12-01T01:00:00Z"],
+                }
+            ]
+        },
+    )
+    assert hourly["status"] == "ok"
+    assert [point["label"] for point in hourly["series"][0]["points"]] == [
+        "2026-12-01",
+        "2026-12-01",
+    ]
+    assert hourly["series"][0]["total"] == 6
+
+    partially_dropped = embeds._project_chart(
+        "trends", {"result": [{"data": [2, -1, 3]}]}
+    )
+    assert partially_dropped["status"] == "ok"
+    assert partially_dropped["truncated"] is True
+    assert [point["value"] for point in partially_dropped["series"][0]["points"]] == [2, 3]
+
+
 def test_embed_panel_has_no_iframe_public_token_or_csp_broadening():
     root = Path(__file__).resolve().parents[2]
     component = (root / "frontend/src/components/admin/AdminPostHogEmbeds.tsx").read_text(
