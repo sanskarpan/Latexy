@@ -36,6 +36,7 @@ from ..core.config import PLAN_FAMILY_ALIASES
 from ..database import models
 from .admin_audit_service import AdminActor, record_admin_audit
 from .client_environment import normalize_country_code
+from .user_content_safety import reject_unsafe_user_content
 
 MIN_COHORT_SIZE = 5
 MAX_PAGE_SIZE = 100
@@ -78,19 +79,6 @@ _FEATURE_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,64}$")
 _SERVICE_RE = re.compile(r"^[a-z][a-z0-9_.\-]{1,39}$")
 _OPAQUE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:\-]{0,63}$")
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
-_EMAIL_RE = re.compile(r"\b[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}\b", re.IGNORECASE)
-_SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
-_SECRET_RE = re.compile(
-    r"(?i)(?:bearer\s+[a-z0-9._\-]{12,}|sk_(?:live|test)_[a-z0-9]{8,}|"
-    r"ghp_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|"
-    r"xox[baprs]-[a-z0-9\-]{10,}|AKIA[0-9A-Z]{16}|"
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----|"
-    r"api[_-]?key\s*[:=]\s*\S{8,}|password\s*[:=]\s*\S{4,})"
-)
-_DOCUMENT_RE = re.compile(
-    r"\\(?:documentclass|begin\s*\{\s*(?:document|resume|coverletter)|section\s*\{)",
-    re.IGNORECASE,
-)
 
 SCHEMA_VERSION = 1
 
@@ -124,18 +112,15 @@ def _iso(value: datetime | None) -> str | None:
     return normalized.isoformat() if normalized else None
 
 
-_PHONE_SHAPE_RE = re.compile(r"[+\d][\d\s().-]{7,}\d")
-
-
 def _reject_identifiers(text: str, *, field: str) -> None:
-    if _EMAIL_RE.search(text) or _SSN_RE.search(text) or _SECRET_RE.search(text):
-        raise SavedViewsError(f"{field} must not contain customer identifiers or credentials")
-    if _DOCUMENT_RE.search(text):
-        raise SavedViewsError(f"{field} must not contain document content")
     # A 9+ digit run that looks like a phone number is rejected too. Eight-digit
     # date labels such as "2026-11-27" stay valid.
-    if len(re.sub(r"\D", "", text)) >= 9 and _PHONE_SHAPE_RE.search(text):
-        raise SavedViewsError(f"{field} must not contain customer phone numbers")
+    reject_unsafe_user_content(
+        text,
+        field=field,
+        reject_all_markup=False,
+        error_cls=SavedViewsError,
+    )
 
 
 def _clean_name(value: Any) -> tuple[str, str]:

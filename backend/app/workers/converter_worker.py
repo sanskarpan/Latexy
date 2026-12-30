@@ -17,7 +17,14 @@ from ..core.config import settings
 from ..core.logging import get_logger
 from ..core.openai_origin import resolve_openai_base_url
 from ..services.document_converter_service import document_converter_service
+from ..services.llm_attempt_recording import (
+    classify_exception,
+    provider_type_for_base_url,
+    record_llm_attempt_best_effort,
+    response_token_usage,
+)
 from ..services.llm_model_params import completion_parameter_kwargs
+from ..services.prompt_registry import DOCUMENT_CONVERSION
 from ..workers.event_publisher import (
     get_worker_redis,
     is_cancelled,
@@ -172,12 +179,48 @@ def convert_document_task(
         # Explicit origins keep an OpenAI BYOK key away from a platform proxy,
         # including when OPENAI_BASE_URL is also set in the process environment.
         base_url = resolve_openai_base_url(api_key, platform_key=platform_key)
+        provider = provider_type_for_base_url(base_url, default="openai")
         model = settings.OPENAI_MODEL if platform_key else "gpt-4o-mini"
+        attempt_identity = {
+            "provider": provider,
+            "model": model,
+            "feature": "document_conversion",
+            "plan": "unknown",
+            "requested_provider": provider,
+            "requested_model": model,
+            "fallback_reason": "none",
+            "prompt_id": DOCUMENT_CONVERSION.prompt_id,
+            "prompt_version": DOCUMENT_CONVERSION.prompt_version,
+        }
         client = openai.OpenAI(api_key=api_key, base_url=base_url, timeout=60.0, max_retries=0)
-        response = client.chat.completions.create(
-            model=model,
-            messages=messages,
-            **completion_parameter_kwargs(model, max_tokens=4096, temperature=0.2),
+        attempt_started = time.perf_counter()
+        try:
+            response = client.chat.completions.create(
+                model=model,
+                messages=messages,
+                **completion_parameter_kwargs(model, max_tokens=4096, temperature=0.2),
+            )
+        except BaseException as exc:
+            status, error_class, _ = classify_exception(exc)
+            record_llm_attempt_best_effort(
+                **attempt_identity,
+                attempt_number=1,
+                status=status,
+                retry_reason="none",
+                error_class=error_class,
+                latency_ms=(time.perf_counter() - attempt_started) * 1000,
+                exc=exc,
+            )
+            raise
+        input_tokens, output_tokens = response_token_usage(response)
+        record_llm_attempt_best_effort(
+            **attempt_identity,
+            attempt_number=1,
+            status="success",
+            retry_reason="none",
+            latency_ms=(time.perf_counter() - attempt_started) * 1000,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
         )
 
         raw_latex = response.choices[0].message.content or ""

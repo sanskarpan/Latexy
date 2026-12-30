@@ -7,6 +7,7 @@ recruiters, scrape external sites, send messages, or save generated content.
 from __future__ import annotations
 
 import asyncio
+import time
 
 import openai
 from fastapi import Depends, HTTPException, Request, status
@@ -22,6 +23,12 @@ from ..database.models import JobApplication, TrackerContact
 from ..middleware.auth_middleware import get_current_user_required
 from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..middleware.entitlements import require_feature
+from ..services.llm_attempt_recording import (
+    classify_exception,
+    provider_type_for_base_url,
+    record_llm_attempt_async_best_effort,
+    response_token_usage,
+)
 from ..services.llm_model_params import completion_parameter_kwargs
 from ..services.outreach_service import (
     OutreachDraftContent,
@@ -29,6 +36,7 @@ from ..services.outreach_service import (
     parse_outreach_response,
     stage_label,
 )
+from ..services.prompt_registry import OUTREACH_DRAFT
 from ..utils.uuid_guard import ensure_uuid
 from .ai_routes import _charge_ai_assist, _meter_identity, _resolve_ai_api_key
 
@@ -160,16 +168,54 @@ async def generate_outreach_draft(
 
     try:
         client = _openai_client(resolved)
-        response = await client.chat.completions.create(
-            model=settings.OPENAI_MODEL,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            **completion_parameter_kwargs(
-                settings.OPENAI_MODEL, max_tokens=1_200, temperature=0.4
-            ),
-            response_format={"type": "json_object"},
+        model_name = settings.OPENAI_MODEL
+        base_url = resolve_openai_base_url(resolved.key, platform_key=not resolved.byok)
+        provider = provider_type_for_base_url(base_url, default="openai")
+        attempt_identity = {
+            "provider": provider,
+            "model": model_name,
+            "feature": "outreach_draft",
+            "plan": "unknown",
+            "requested_provider": provider,
+            "requested_model": model_name,
+            "fallback_reason": "none",
+            "prompt_id": OUTREACH_DRAFT.prompt_id,
+            "prompt_version": OUTREACH_DRAFT.prompt_version,
+        }
+        attempt_started = time.perf_counter()
+        try:
+            response = await client.chat.completions.create(
+                model=model_name,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                **completion_parameter_kwargs(
+                    model_name, max_tokens=1_200, temperature=0.4
+                ),
+                response_format={"type": "json_object"},
+            )
+        except BaseException as exc:
+            status, error_class, _ = classify_exception(exc)
+            await record_llm_attempt_async_best_effort(
+                **attempt_identity,
+                attempt_number=1,
+                status=status,
+                retry_reason="none",
+                error_class=error_class,
+                latency_ms=(time.perf_counter() - attempt_started) * 1000,
+                exc=exc,
+            )
+            raise
+        input_tokens, output_tokens = response_token_usage(response)
+        await record_llm_attempt_async_best_effort(
+            **attempt_identity,
+            attempt_number=1,
+            status="success",
+            retry_reason="none",
+            latency_ms=(time.perf_counter() - attempt_started) * 1000,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
         )
         raw_content = response.choices[0].message.content or ""
         draft: OutreachDraftContent = parse_outreach_response(raw_content)

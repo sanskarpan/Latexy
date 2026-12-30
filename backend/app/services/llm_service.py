@@ -23,6 +23,10 @@ from ..models.llm_schemas import (
     OptimizationRequest,
     OptimizationResponse,
 )
+from .llm_attempt_recording import (
+    provider_type_for_base_url,
+    record_llm_attempt_async_best_effort,
+)
 from .llm_error_taxonomy import (
     CLASS_AUTH,
     CLASS_UNKNOWN,
@@ -33,8 +37,10 @@ from .llm_error_taxonomy import (
     classify_provider_exception,
     output_invalid_failure,
     retry_delay_seconds,
+    telemetry_error_class,
 )
 from .llm_model_params import completion_parameter_kwargs
+from .prompt_registry import RESUME_OPTIMIZATION
 
 logger = get_logger(__name__)
 
@@ -277,7 +283,60 @@ class LLMService:
             provider_failure: Optional[ProviderFailure] = None
             response = None
             retry_deadline = time.monotonic() + PROVIDER_RETRY_BUDGET_SECONDS
+            requested_model = settings.OPENAI_MODEL
+            platform_base_url = resolve_openai_base_url(settings.OPENAI_API_KEY, platform_key=True)
+            actual_provider = provider_type_for_base_url(platform_base_url, default="openai")
+            # The platform key is intentionally routed to the configured
+            # provider (for example Gemini via OPENAI_BASE_URL); requested
+            # provider must reflect that configured choice, not literal openai,
+            # or every normal call is misreported as a fallback.
+            requested_provider = actual_provider
+            fallback_reason = (
+                "model_override" if requested_model != settings.OPENAI_MODEL else "none"
+            )
+            telemetry_identity = {
+                "provider": actual_provider,
+                "model": settings.OPENAI_MODEL,
+                "requested_provider": requested_provider,
+                "requested_model": requested_model,
+                "fallback_reason": fallback_reason,
+                "prompt_id": RESUME_OPTIMIZATION.prompt_id,
+                "prompt_version": RESUME_OPTIMIZATION.prompt_version,
+            }
+            last_attempt_started: Optional[float] = None
+            last_attempt_number = 1
+            provider_call_succeeded = False
+
+            async def _record_attempt(
+                *,
+                status: str,
+                error_class: Optional[str] = None,
+                retry_reason: Optional[str] = None,
+                input_tokens: Optional[int] = None,
+                output_tokens: Optional[int] = None,
+                exc: Optional[BaseException] = None,
+            ) -> None:
+                nonlocal last_attempt_started
+                if last_attempt_started is None:
+                    return
+                await record_llm_attempt_async_best_effort(
+                    **telemetry_identity,
+                    feature="resume_optimization",
+                    plan="unknown",
+                    attempt_number=last_attempt_number,
+                    status=status,
+                    retry_reason=retry_reason,
+                    error_class=error_class,
+                    latency_ms=(time.perf_counter() - last_attempt_started) * 1000,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                    exc=exc,
+                )
+                last_attempt_started = None
+
             for attempt in range(1, PROVIDER_MAX_ATTEMPTS + 1):
+                last_attempt_number = attempt
+                last_attempt_started = time.perf_counter()
                 try:
                     with traced(
                         "llm.provider_call",
@@ -314,11 +373,18 @@ class LLMService:
                         provider_failure.error_class,
                         extra={"provider_status": provider_failure.status_code},
                     )
-                    if (
+                    will_retry = (
                         provider_failure.retryable
                         and attempt < PROVIDER_MAX_ATTEMPTS
                         and time.monotonic() < retry_deadline
-                    ):
+                    )
+                    telemetry_class = telemetry_error_class(provider_failure.error_class)
+                    await _record_attempt(
+                        status="timeout" if provider_failure.error_class == "timeout" else "error",
+                        error_class=telemetry_class,
+                        retry_reason=telemetry_class if will_retry else "none",
+                    )
+                    if will_retry:
                         await asyncio.sleep(retry_delay_seconds(attempt, provider_failure))
                         continue
                     break
@@ -330,6 +396,7 @@ class LLMService:
                     provider_failure,
                     start_time=start_time,
                 )
+            provider_call_succeeded = True
 
             # Parse the delimiter-formatted response (matches _create_optimization_prompt).
             # A provider that returns empty text or omits the markers must fail
@@ -340,6 +407,11 @@ class LLMService:
             message = getattr(choices[0], "message", None) if choices else None
             raw_content = getattr(message, "content", None)
             if not isinstance(raw_content, str) or not raw_content.strip():
+                await _record_attempt(
+                    status="error",
+                    error_class="invalid_response",
+                    retry_reason="none",
+                )
                 return self._failure_response(
                     request,
                     output_invalid_failure(
@@ -352,6 +424,11 @@ class LLMService:
                 raw_content, request.latex_content
             )
             if "<<<LATEX>>>" not in raw_content or not optimized_latex.strip():
+                await _record_attempt(
+                    status="error",
+                    error_class="invalid_response",
+                    retry_reason="none",
+                )
                 return self._failure_response(
                     request,
                     output_invalid_failure(),
@@ -370,6 +447,14 @@ class LLMService:
             total_tokens = int(getattr(usage, "total_tokens", 0) or 0)
             if total_tokens <= 0:
                 total_tokens = self.count_tokens(raw_content)
+            prompt_tokens = getattr(usage, "prompt_tokens", None)
+            completion_tokens = getattr(usage, "completion_tokens", None)
+            await _record_attempt(
+                status="success",
+                retry_reason="none",
+                input_tokens=prompt_tokens if isinstance(prompt_tokens, int) and not isinstance(prompt_tokens, bool) else None,
+                output_tokens=completion_tokens if isinstance(completion_tokens, int) and not isinstance(completion_tokens, bool) else None,
+            )
 
             optimization_time = time.time() - start_time
 
@@ -404,6 +489,21 @@ class LLMService:
                 "Error during resume optimization",
                 extra={"error_type": type(e).__name__, "error_class": failure.error_class},
             )
+            try:
+                if (
+                    "provider_call_succeeded" in locals()
+                    and provider_call_succeeded
+                    and "last_attempt_started" in locals()
+                    and last_attempt_started is not None
+                ):
+                    await _record_attempt(
+                        status="timeout" if failure.error_class == "timeout" else "error",
+                        error_class=telemetry_error_class(failure.error_class),
+                        retry_reason="none",
+                        exc=e,
+                    )
+            except Exception:
+                pass
             return self._failure_response(
                 request,
                 failure,

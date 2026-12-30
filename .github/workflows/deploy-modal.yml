@@ -526,3 +526,73 @@ jobs:
             curl --fail --silent --show-error --location --max-time 30 --output /dev/null \
               "$BACKEND_URL/templates/$template_id/pdf"
           done
+
+      # Release markers are recorded only for an explicit production release
+      # after the released revision, health checks, and catalog verification
+      # above all pass. Held cutover deployments never call this hook.
+      - name: Record production release marker
+        if: steps.freshness.outputs.current == 'true' && steps.deployment_phase.outputs.phase == 'held-release'
+        env:
+          BACKEND_URL: https://sanskarpandey2004--latexy-backend-fastapi-app.modal.run
+          DEPLOY_EVENT_INGEST_SECRET: ${{ secrets.DEPLOY_EVENT_INGEST_SECRET }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${DEPLOY_EVENT_INGEST_SECRET:-}" ]]; then
+            echo "::warning title=Release marker skipped::DEPLOY_EVENT_INGEST_SECRET is not configured; no production release marker was recorded for ${DEPLOY_SHA}. Configure the repository secret and the backend DEPLOY_EVENT_INGEST_SECRET to enable release markers."
+            exit 0
+          fi
+          tmpdir="$(mktemp -d)"
+          trap 'rm -rf "$tmpdir"' EXIT
+          body="$tmpdir/deploy-event.json"
+          export DEPLOYED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          python3 - "$body" <<'PY'
+          import json
+          import os
+          import sys
+
+          sha = os.environ["DEPLOY_SHA"]
+          if len(sha) != 40 or any(char not in "0123456789abcdef" for char in sha):
+              raise SystemExit("DEPLOY_SHA must be a 40-character lowercase commit SHA")
+          payload = {
+              "commit_sha": sha,
+              "environment": "production",
+              "deployed_at": os.environ["DEPLOYED_AT"],
+              "release_label": f"production-{sha[:7]}",
+              "idempotency_key": (
+                  f"github:deploy-modal:{os.environ['GITHUB_RUN_ID']}:{os.environ['GITHUB_RUN_ATTEMPT']}"
+              ),
+          }
+          with open(sys.argv[1], "w", encoding="utf-8", newline="\n") as handle:
+              json.dump(payload, handle, separators=(",", ":"), sort_keys=True)
+          PY
+          timestamp="$(date +%s)"
+          signature="$(python3 - "$body" "$timestamp" <<'PY'
+          import hashlib
+          import hmac
+          import os
+          import sys
+
+          with open(sys.argv[1], "rb") as handle:
+              body_bytes = handle.read()
+          message = sys.argv[2].encode("utf-8") + b"." + body_bytes
+          secret = os.environ["DEPLOY_EVENT_INGEST_SECRET"].encode("utf-8")
+          print(hmac.new(secret, message, hashlib.sha256).hexdigest())
+          PY
+          )"
+          if ! response="$(curl --fail --silent --show-error --max-time 30 \
+            --retry 3 --retry-delay 2 --retry-connrefused \
+            --request POST "$BACKEND_URL/internal/deploy-events" \
+            --header "Content-Type: application/json" \
+            --header "X-Latexy-Deploy-Timestamp: $timestamp" \
+            --header "X-Latexy-Deploy-Signature: $signature" \
+            --data-binary "@$body")"; then
+            echo "::warning title=Release marker not recorded::The release hook failed for ${DEPLOY_SHA}; the release remains successful. Check that the backend DEPLOY_EVENT_INGEST_SECRET matches the repository secret, or backfill with POST /admin/releases using idempotency_key github:deploy-modal:${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}."
+            exit 0
+          fi
+          if ! jq -e --arg sha "$DEPLOY_SHA" \
+            '.event.commit_sha == $sha and (.status == "recorded" or .status == "unchanged")' \
+            <<<"$response" >/dev/null; then
+            echo "::warning title=Release marker not confirmed::The release hook returned an unexpected response for ${DEPLOY_SHA}; backfill with POST /admin/releases if needed."
+            exit 0
+          fi
+          echo "Recorded production release marker for $DEPLOY_SHA."

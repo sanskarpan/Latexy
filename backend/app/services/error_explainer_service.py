@@ -16,7 +16,14 @@ from typing import Awaitable, Callable, Optional
 from ..core.config import settings
 from ..core.logging import get_logger
 from ..core.redis import cache_manager
+from .llm_attempt_recording import (
+    classify_exception,
+    provider_type_for_base_url,
+    record_llm_attempt_async_best_effort,
+    response_token_usage,
+)
 from .llm_model_params import completion_parameter_kwargs
+from .prompt_registry import ERROR_EXPLAINER
 
 logger = get_logger(__name__)
 
@@ -232,10 +239,24 @@ class ErrorExplainerService:
 
             from ..core.openai_origin import resolve_openai_base_url
 
+            base_url = resolve_openai_base_url(api_key, platform_key=platform_key)
+            provider = provider_type_for_base_url(base_url, default="openai")
             client = AsyncOpenAI(
                 api_key=api_key,
-                base_url=resolve_openai_base_url(api_key, platform_key=platform_key),
+                base_url=base_url,
             )
+            model_name = settings.OPENAI_MODEL
+            attempt_identity = {
+                "provider": provider,
+                "model": model_name,
+                "feature": "error_explainer",
+                "plan": "unknown",
+                "requested_provider": provider,
+                "requested_model": model_name,
+                "fallback_reason": "none",
+                "prompt_id": ERROR_EXPLAINER.prompt_id,
+                "prompt_version": ERROR_EXPLAINER.prompt_version,
+            }
 
             system_prompt = (
                 "You are a LaTeX expert. The user has a LaTeX compilation error. "
@@ -250,16 +271,40 @@ class ErrorExplainerService:
                 f"Surrounding LaTeX code:\n```\n{surrounding_latex}\n```"
             )
 
-            response = await client.chat.completions.create(
-                model=settings.OPENAI_MODEL,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                response_format={"type": "json_object"},
-                **completion_parameter_kwargs(
-                    settings.OPENAI_MODEL, max_tokens=800, temperature=0.3
-                ),
+            attempt_started = time.perf_counter()
+            try:
+                response = await client.chat.completions.create(
+                    model=model_name,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    response_format={"type": "json_object"},
+                    **completion_parameter_kwargs(
+                        model_name, max_tokens=800, temperature=0.3
+                    ),
+                )
+            except BaseException as exc:
+                status, error_class, _ = classify_exception(exc)
+                await record_llm_attempt_async_best_effort(
+                    **attempt_identity,
+                    attempt_number=1,
+                    status=status,
+                    retry_reason="none",
+                    error_class=error_class,
+                    latency_ms=(time.perf_counter() - attempt_started) * 1000,
+                    exc=exc,
+                )
+                raise
+            input_tokens, output_tokens = response_token_usage(response)
+            await record_llm_attempt_async_best_effort(
+                **attempt_identity,
+                attempt_number=1,
+                status="success",
+                retry_reason="none",
+                latency_ms=(time.perf_counter() - attempt_started) * 1000,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
             )
 
             content = response.choices[0].message.content

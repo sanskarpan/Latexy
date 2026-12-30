@@ -18,10 +18,14 @@ import AdminPlanCatalog from '@/components/admin/AdminPlanCatalog'
 import AdminAnalytics from '@/components/admin/AdminAnalytics'
 import AdminActivityFeed from '@/components/admin/AdminActivityFeed'
 import AdminAiLatencyRetry from '@/components/admin/AdminAiLatencyRetry'
+import AdminAiFallbacks from '@/components/admin/AdminAiFallbacks'
+import AdminAiPromptVersions from '@/components/admin/AdminAiPromptVersions'
 import AdminCompileLatency from '@/components/admin/AdminCompileLatency'
 import AdminCompileErrors from '@/components/admin/AdminCompileErrors'
 import AdminOperations from '@/components/admin/AdminOperations'
 import AdminConsentAnalytics from '@/components/admin/AdminConsentAnalytics'
+import AdminSurveys from '@/components/admin/AdminSurveys'
+import AdminFeedbackInbox from '@/components/admin/AdminFeedbackInbox'
 import AdminPathAnalysis from '@/components/admin/AdminPathAnalysis'
 import AdminPostHogInsights from '@/components/admin/AdminPostHogInsights'
 import AdminNotebookLinks from '@/components/admin/AdminNotebookLinks'
@@ -34,6 +38,7 @@ import AdminSubscriptions from '@/components/admin/AdminSubscriptions'
 import AdminDunningRecovery from '@/components/admin/AdminDunningRecovery'
 import AdminGrowth from '@/components/admin/AdminGrowth'
 import AdminProduct from '@/components/admin/AdminProduct'
+import AdminFeatureRequests from '@/components/admin/AdminFeatureRequests'
 import AdminCollaboration from '@/components/admin/AdminCollaboration'
 import AdminCareerAdoption from '@/components/admin/AdminCareerAdoption'
 import AdminTenantBranding from '@/components/admin/AdminTenantBranding'
@@ -42,6 +47,7 @@ import AdminContentLibraryQuality from '@/components/admin/AdminContentLibraryQu
 import AdminChangelogAdoption from '@/components/admin/AdminChangelogAdoption'
 import AdminTemplateHealth from '@/components/admin/AdminTemplateHealth'
 import AdminTemplatePerformance from '@/components/admin/AdminTemplatePerformance'
+import AdminTenantBenchmark from '@/components/admin/AdminTenantBenchmark'
 import AdminOptimizationAcceptance from '@/components/admin/AdminOptimizationAcceptance'
 import AdminPdfAccessibility from '@/components/admin/AdminPdfAccessibility'
 import AdminLinterRules from '@/components/admin/AdminLinterRules'
@@ -55,6 +61,7 @@ import AdminAbuseQueue from '@/components/admin/AdminAbuseQueue'
 import AdminApprovals from '@/components/admin/AdminApprovals'
 import AdminChangeHistory from '@/components/admin/AdminChangeHistory'
 import AdminEmailHealth from '@/components/admin/AdminEmailHealth'
+import AdminSyntheticChecks from '@/components/admin/AdminSyntheticChecks'
 import AdminExports from '@/components/admin/AdminExports'
 import AdminGdpr from '@/components/admin/AdminGdpr'
 import AdminIncidentTimeline from '@/components/admin/AdminIncidentTimeline'
@@ -74,7 +81,7 @@ interface FlagDetail {
   updated_at: string | null
 }
 
-type TabId = 'analytics' | 'operations' | 'product' | 'replays' | 'quality' | 'billing' | 'subscriptions' | 'receipts' | 'email' | 'exports' | 'growth' | 'customers' | 'audit' | 'access' | 'abuse' | 'approvals' | 'privacy' | 'flags' | 'experiments' | 'matrix' | 'plans' | 'views'
+type TabId = 'analytics' | 'operations' | 'product' | 'feedback' | 'replays' | 'quality' | 'billing' | 'subscriptions' | 'receipts' | 'email' | 'exports' | 'growth' | 'customers' | 'tenants' | 'audit' | 'access' | 'abuse' | 'approvals' | 'privacy' | 'flags' | 'experiments' | 'matrix' | 'plans' | 'views' | 'surveys' | 'feature-requests' | 'synthetic'
 
 const SAVED_VIEW_SCOPES = new Set<AdminSavedViewScope>([
   'analytics',
@@ -97,15 +104,19 @@ const ADMIN_TABS: Array<{ id: TabId; label: string }> = [
   { id: 'analytics', label: 'Analytics' },
   { id: 'operations', label: 'Operations' },
   { id: 'product', label: 'Product' },
+  { id: 'feedback', label: 'Feedback' },
+  { id: 'feature-requests', label: 'Feature Requests' },
   { id: 'replays', label: 'Replays' },
   { id: 'quality', label: 'Quality' },
   { id: 'billing', label: 'Revenue' },
   { id: 'subscriptions', label: 'Subscriptions' },
   { id: 'receipts', label: 'Receipts' },
   { id: 'email', label: 'Email Health' },
+  { id: 'synthetic', label: 'Synthetic Checks' },
   { id: 'exports', label: 'Exports' },
   { id: 'growth', label: 'Growth & Cost' },
   { id: 'customers', label: 'Customers' },
+  { id: 'tenants', label: 'Tenant Benchmark' },
   { id: 'audit', label: 'Audit' },
   { id: 'access', label: 'Access Review' },
   { id: 'abuse', label: 'Abuse' },
@@ -115,11 +126,13 @@ const ADMIN_TABS: Array<{ id: TabId; label: string }> = [
   { id: 'experiments', label: 'Experiments' },
   { id: 'matrix', label: 'Features × Plans & Roles' },
   { id: 'plans', label: 'Plan Catalog' },
+  { id: 'surveys', label: 'Surveys' },
   { id: 'views', label: 'Saved Views' },
 ]
 
 const SUPPORT_TABS: Array<{ id: TabId; label: string }> = [
   { id: 'customers', label: 'Customers' },
+  { id: 'feedback', label: 'Feedback' },
 ]
 
 // ── Shared toggle switch ──────────────────────────────────────────────────────
@@ -1193,6 +1206,8 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
             <AdminNotebookLinks />
             <AdminCompileLatency days={analyticsDays} />
             <AdminAiLatencyRetry days={analyticsDays} />
+            <AdminAiFallbacks days={analyticsDays} />
+            <AdminAiPromptVersions days={analyticsDays} />
             <AdminCompileErrors days={analyticsDays} />
             <AdminActivityFeed />
           </div>
@@ -1239,6 +1254,8 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
             <AdminProduct />
           </div>
         )}
+        {tab === 'feedback' && <AdminFeedbackInbox canAdmin={canAdmin} />}
+        {tab === 'feature-requests' && <AdminFeatureRequests />}
         {tab === 'replays' && <AdminReplayBrowser />}
         {tab === 'quality' && (
           <div className="space-y-6">
@@ -1273,9 +1290,11 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
         )}
         {tab === 'receipts' && <AdminReceiptLookup />}
         {tab === 'email' && <AdminEmailHealth />}
+        {tab === 'synthetic' && <AdminSyntheticChecks />}
         {tab === 'exports' && <AdminExports />}
         {tab === 'growth' && <AdminGrowth />}
         {tab === 'customers' && <UsersTab canAdmin={canAdmin} />}
+        {tab === 'tenants' && <AdminTenantBenchmark />}
         {tab === 'access' && <AdminAccessReview />}
         {tab === 'audit' && (
           <div className="space-y-10">
@@ -1290,6 +1309,7 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
         {tab === 'experiments' && <AdminExperiments />}
         {tab === 'matrix' && <MatrixTab />}
         {tab === 'plans' && <AdminPlanCatalog />}
+        {tab === 'surveys' && <AdminSurveys />}
         {tab === 'views' && <AdminSavedViews onApply={applySavedView} />}
       </div>
 

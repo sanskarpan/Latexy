@@ -231,6 +231,7 @@ DYNAMIC_ENDPOINTS = frozenset({
     ("resume_routes", "update_resume_tags"), ("resume_routes", "update_collaborator_role"),
     ("workspace_routes", "update_member_role"),
     ("tenant_routes", "update_tenant"),
+    ("tenant_routes", "update_tenant_benchmark_opt_in"),
     ("routes", "create_subscription"),
     # The email token identifies the purchaser; the payment service enforces
     # i01 after resolving that owner and exact student SKU.
@@ -267,6 +268,9 @@ PASSTHROUGH_ENDPOINTS: dict[str, frozenset[str]] = {
     }),
     "admin_flag_exposure_routes": frozenset({
         "ingest_flag_exposure", "get_admin_flag_exposure",
+    }),
+    "admin_tenant_routes": frozenset({
+        "get_admin_tenants_overview", "get_admin_tenants_benchmark",
     }),
     "admin_experiment_routes": frozenset({
         "record_experiment_assignment", "get_admin_experiment_catalog",
@@ -441,7 +445,7 @@ PASSTHROUGH_ENDPOINTS: dict[str, frozenset[str]] = {
         "list_my_tenants", "list_cohorts",
         "list_cohort_submissions", "get_cohort_engagement", "list_members",
         "remove_member", "leave_tenant", "tenant_stats",
-        "get_domain_health",
+        "get_domain_health", "get_tenant_benchmark_opt_in",
     }),
     "tenant_billing_routes": frozenset({
         "get_tenant_billing", "record_tenant_upgrade_intent",
@@ -586,6 +590,12 @@ def payload_capabilities(module: str, name: str, body: dict, params: dict, query
         body.get(field) for field in ("domain", "custom_domain")
     ):
         keys.append("f11")
+    if (module, name) == ("tenant_routes", "update_tenant_benchmark_opt_in"):
+        # Explicit opt-out (and malformed payloads left to endpoint validation)
+        # stays available as a recovery action; opting in is an F10 tenant
+        # administration action.
+        if _payload_bool(body.get("opted_in")) is not False:
+            keys.append("f10")
     return tuple(dict.fromkeys(keys))
 
 

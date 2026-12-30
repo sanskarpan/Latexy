@@ -1,3 +1,9 @@
+import {
+  currencyExponent,
+  isSupportedCurrency,
+  normalizeCurrencyCode,
+} from '../../lib/currency'
+
 export const numberFormatter = new Intl.NumberFormat('en-IN')
 
 export function formatNumber(value: number | null | undefined): string {
@@ -7,19 +13,31 @@ export function formatNumber(value: number | null | undefined): string {
 export function formatMoney(
   value: number | null | undefined,
   currency: string | null | undefined = 'INR',
-  maximumFractionDigits = 2,
+  maximumFractionDigits?: number,
 ): string {
   // Provider rows created before multi-currency support may carry a null code.
   // Intl.NumberFormat throws on an invalid currency, which would blank the whole
   // admin panel; fall back to the ledger's primary currency instead.
-  const code = typeof currency === 'string' && /^[A-Za-z]{3}$/.test(currency)
-    ? currency.toUpperCase()
-    : 'INR'
+  const normalized = normalizeCurrencyCode(currency)
+  const code = isSupportedCurrency(normalized) ? normalized : 'INR'
+  const digits = maximumFractionDigits ?? currencyExponent(code)
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: code,
-    maximumFractionDigits,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
   }).format(Number.isFinite(value ?? NaN) ? Number(value) : 0)
+}
+
+/** Format an integer minor-unit amount using the currency's ISO exponent. */
+export function formatMinorMoney(
+  minor: number | null | undefined,
+  currency: string | null | undefined,
+): string {
+  if (minor == null || !Number.isFinite(minor)) return '—'
+  const normalized = normalizeCurrencyCode(currency)
+  const code = isSupportedCurrency(normalized) ? normalized : 'INR'
+  return formatMoney(minor / 10 ** currencyExponent(code), code)
 }
 
 export function formatDateTime(value: string | null | undefined): string {

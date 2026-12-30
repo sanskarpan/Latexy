@@ -188,6 +188,28 @@ class DeploymentTrafficHoldTests(unittest.TestCase):
                 self.assertEqual(messages[0]["status"], 503)
                 self.assertEqual(downstream.calls, [])
 
+    def test_synthetic_ingest_hook_is_held_like_other_writes(self) -> None:
+        denied = (
+            ("GET", "/internal/synthetic-runs", b""),
+            ("HEAD", "/internal/synthetic-runs", b""),
+            ("POST", "/internal/synthetic-runs", b""),
+            ("POST", "/internal/synthetic-runs/", b""),
+            ("POST", "/internal/synthetic-runs", b"dry_run=1"),
+            ("POST", "/internal/synthetic-runs-extra", b""),
+            ("POST", "/internal/other", b""),
+        )
+        for method, path, query in denied:
+            with self.subTest(method=method, path=path, query=query):
+                downstream = FakeASGIApp()
+                messages = invoke_http(
+                    DeploymentTrafficHoldMiddleware(downstream, enabled=True),
+                    method,
+                    path,
+                    query_string=query,
+                )
+                self.assertEqual(messages[0]["status"], 503)
+                self.assertEqual(downstream.calls, [])
+
     def test_anonymous_entitlements_probe_requires_exact_query_and_no_auth_material(self) -> None:
         downstream = FakeASGIApp()
         messages = invoke_http(
@@ -224,6 +246,38 @@ class DeploymentTrafficHoldTests(unittest.TestCase):
                 )
                 self.assertEqual(messages[0]["status"], 503)
                 self.assertEqual(dict(messages[0]["headers"])[b"x-latexy-deployment-hold"], b"true")
+                self.assertEqual(downstream.calls, [])
+
+    def test_deployment_event_hook_is_the_only_held_allowlist_addition(self) -> None:
+        downstream = FakeASGIApp()
+        messages = invoke_http(
+            DeploymentTrafficHoldMiddleware(downstream, enabled=True),
+            "POST",
+            "/internal/deploy-events",
+        )
+        self.assertEqual(messages[0]["status"], 200)
+        self.assertEqual(dict(messages[0]["headers"])[b"x-latexy-deployment-hold"], b"true")
+        self.assertEqual(len(downstream.calls), 1)
+
+        denied = (
+            ("GET", "/internal/deploy-events", b""),
+            ("HEAD", "/internal/deploy-events", b""),
+            ("PUT", "/internal/deploy-events", b""),
+            ("POST", "/internal/deploy-events/", b""),
+            ("POST", "/internal/deploy-events/extra", b""),
+            ("POST", "/admin/releases", b""),
+            ("POST", "/internal/deploy-events", b"debug=1"),
+        )
+        for method, path, query in denied:
+            with self.subTest(method=method, path=path, query=query):
+                downstream = FakeASGIApp()
+                messages = invoke_http(
+                    DeploymentTrafficHoldMiddleware(downstream, enabled=True),
+                    method,
+                    path,
+                    query_string=query,
+                )
+                self.assertEqual(messages[0]["status"], 503)
                 self.assertEqual(downstream.calls, [])
 
     def test_disabled_http_flow_is_unchanged_and_carries_false_header(self) -> None:

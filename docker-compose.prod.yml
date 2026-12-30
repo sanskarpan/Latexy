@@ -146,6 +146,9 @@ services:
       - EMAIL_PROVIDER=${EMAIL_PROVIDER:-resend}
       - RESEND_API_KEY=${RESEND_API_KEY:-}
       - RESEND_WEBHOOK_SECRET=${RESEND_WEBHOOK_SECRET:-}
+      # Optional HMAC secret for signed deploy-event markers
+      # (POST /internal/deploy-events); unset fails the hook closed with 503.
+      - DEPLOY_EVENT_INGEST_SECRET=${DEPLOY_EVENT_INGEST_SECRET:-}
       - EMAIL_FROM=${EMAIL_FROM:-noreply@latexy.xyz}
       - EMAIL_FROM_NAME=${EMAIL_FROM_NAME:-Latexy}
       - SMTP_HOST=${SMTP_HOST:-}
@@ -196,6 +199,10 @@ services:
       - OTEL_EXPORTER_MODE=${OTEL_EXPORTER_MODE:-otlp}
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://tempo:4318/v1/traces}
       - OTEL_SERVICE_NAME=${OTEL_SERVICE_NAME:-latexy}
+      # Optional signed synthetic production check ingestion; empty fails
+      # closed (503) without affecting ordinary smoke or API traffic.
+      - SYNTHETIC_CHECK_INGEST_SECRET=${SYNTHETIC_CHECK_INGEST_SECRET:-}
+      - SYNTHETIC_STALE_AFTER_SECONDS=${SYNTHETIC_STALE_AFTER_SECONDS:-86400}
     depends_on:
       redis:
         condition: service_healthy

@@ -180,3 +180,197 @@ export function replayTriageLinks(config: ReplayLinkConfig): ReplayTriageLinks {
     })),
   }
 }
+
+/* -------------------------------------------------------------------------- */
+/*  Product feedback replay/person links (issue #2160)                        */
+/* -------------------------------------------------------------------------- */
+
+export type FeedbackLinkUnavailableReason =
+  | 'project_not_configured'
+  | 'no_consent'
+  | 'missing_session'
+  | 'missing_submitter'
+  | 'invalid_session'
+  | 'invalid_submitter'
+
+export type FeedbackLinkState =
+  | {
+      status: 'available'
+      href: string
+      reason: null
+      message: string
+    }
+  | {
+      status: 'unavailable'
+      href: null
+      reason: FeedbackLinkUnavailableReason
+      message: string
+    }
+
+export interface FeedbackLinkInput {
+  /** Configured public PostHog project/date range, or null when unavailable. */
+  config: ReplayLinkConfig | null
+  /** Whether the submitter granted first-party analytics/replay consent. */
+  analyticsConsentGranted: boolean
+  /** Consent-verified opaque analytics session id, when retained. */
+  analyticsSessionId?: string | null
+  /** Submitter account id, only for the person-investigation link. */
+  submitterUserId?: string | null
+}
+
+const POSTHOG_PROJECT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/
+const FEEDBACK_OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
+const FEEDBACK_UUID_PATTERN =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
+const FEEDBACK_PERSON_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
+const FEEDBACK_SECRET_PREFIX = /^(?:phc_|phx_|sk-|sk_|bearer|ghp_|github_pat_|xox[a-z]-)/i
+
+function safeFeedbackProjectId(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const id = value.trim()
+  if (!id || !POSTHOG_PROJECT_ID_PATTERN.test(id) || FEEDBACK_SECRET_PREFIX.test(id)) return null
+  return id
+}
+
+function safeFeedbackHost(value: string | undefined): string {
+  const raw = (value ?? DEFAULT_POSTHOG_UI_HOST).trim().replace(/\/+$/, '')
+  if (!raw) return DEFAULT_POSTHOG_UI_HOST
+  try {
+    const url = new URL(raw)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return DEFAULT_POSTHOG_UI_HOST
+    if (url.username || url.password || url.search || url.hash) return DEFAULT_POSTHOG_UI_HOST
+    const path = url.pathname.replace(/\/+$/, '')
+    return `${url.origin}${path}`
+  } catch {
+    return DEFAULT_POSTHOG_UI_HOST
+  }
+}
+
+export function normalizeFeedbackSessionId(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const id = value.trim()
+  if (!id || !FEEDBACK_OPAQUE_ID_PATTERN.test(id)) return null
+  if (FEEDBACK_SECRET_PREFIX.test(id) || id.includes('@')) return null
+  return id
+}
+
+export function normalizeFeedbackSubmitterId(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const id = value.trim()
+  if (!id || !FEEDBACK_PERSON_ID_PATTERN.test(id)) return null
+  if (FEEDBACK_SECRET_PREFIX.test(id) || id.includes('@')) return null
+  if (id.includes('-')) {
+    return FEEDBACK_UUID_PATTERN.test(id) ? id : null
+  }
+  return id
+}
+
+function projectFeedbackConfig(input: FeedbackLinkInput):
+  | { ok: true; projectId: string; host: string; days: number }
+  | { ok: false; state: FeedbackLinkState } {
+  const projectId = input.config ? safeFeedbackProjectId(input.config.projectId) : null
+  if (!input.config || !projectId) {
+    return {
+      ok: false,
+      state: {
+        status: 'unavailable',
+        href: null,
+        reason: 'project_not_configured',
+        message: 'PostHog project is not configured; replay and person links are unavailable.',
+      },
+    }
+  }
+  if (!input.analyticsConsentGranted) {
+    return {
+      ok: false,
+      state: {
+        status: 'unavailable',
+        href: null,
+        reason: 'no_consent',
+        message: 'Replay and person links are unavailable because analytics consent was not granted.',
+      },
+    }
+  }
+  return {
+    ok: true,
+    projectId,
+    host: safeFeedbackHost(input.config.uiHost),
+    days: Number.isFinite(input.config.days) && input.config.days > 0 ? Math.min(90, Math.round(input.config.days)) : 30,
+  }
+}
+
+/**
+ * Session-replay link for one feedback row. Requires configured project,
+ * explicit analytics consent and a valid retained session id; otherwise an
+ * explicit unavailable state is returned rather than an empty link.
+ */
+export function feedbackReplayLink(input: FeedbackLinkInput): FeedbackLinkState {
+  const project = projectFeedbackConfig(input)
+  if (!project.ok) return project.state
+  if (input.analyticsSessionId == null || String(input.analyticsSessionId).trim() === '') {
+    return {
+      status: 'unavailable',
+      href: null,
+      reason: 'missing_session',
+      message: 'No consented replay session is attached to this feedback.',
+    }
+  }
+  const sessionId = normalizeFeedbackSessionId(input.analyticsSessionId)
+  if (!sessionId) {
+    return {
+      status: 'unavailable',
+      href: null,
+      reason: 'invalid_session',
+      message: 'The attached replay session id is not a valid opaque identifier.',
+    }
+  }
+  const config: ReplayLinkConfig = {
+    projectId: project.projectId,
+    uiHost: project.host,
+    days: project.days,
+  }
+  const href = buildReplayUrl(config, {
+    filter_group: andGroup([
+      { key: '$session_id', operator: 'exact', type: 'event', value: [sessionId] },
+    ]),
+  })
+  return {
+    status: 'available',
+    href,
+    reason: null,
+    message: 'Open consented session replay for this feedback.',
+  }
+}
+
+/**
+ * PostHog person-investigation link. The submitter id is only included when
+ * analytics consent is recorded and the id is a bounded safe identifier.
+ */
+export function feedbackPersonLink(input: FeedbackLinkInput): FeedbackLinkState {
+  const project = projectFeedbackConfig(input)
+  if (!project.ok) return project.state
+  if (input.submitterUserId == null || String(input.submitterUserId).trim() === '') {
+    return {
+      status: 'unavailable',
+      href: null,
+      reason: 'missing_submitter',
+      message: 'No submitter account is associated with this feedback.',
+    }
+  }
+  const submitterId = normalizeFeedbackSubmitterId(input.submitterUserId)
+  if (!submitterId) {
+    return {
+      status: 'unavailable',
+      href: null,
+      reason: 'invalid_submitter',
+      message: 'The submitter id is not a valid bounded identifier.',
+    }
+  }
+  const href = `${project.host}/project/${encodeURIComponent(project.projectId)}/persons?search=${encodeURIComponent(submitterId)}`
+  return {
+    status: 'available',
+    href,
+    reason: null,
+    message: 'Open the submitter person search in PostHog.',
+  }
+}

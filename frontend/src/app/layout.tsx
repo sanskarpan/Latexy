@@ -24,6 +24,8 @@ import ReferralCapture from '@/components/ReferralCapture'
 import AnalyticsProvider from '@/components/analytics/AnalyticsProvider'
 import LandingPageviewTracker from '@/components/analytics/LandingPageviewTracker'
 import PWARegistration from '@/components/PWARegistration'
+import SurveyPrompt from '@/components/SurveyPrompt'
+import FeedbackWidget from '@/components/FeedbackWidget'
 import { siteUrl } from '@/lib/site-url'
 
 export const metadata: Metadata = {
@@ -117,6 +119,8 @@ export default async function RootLayout({
                 scrolling.
               */}
               <AnalyticsProvider />
+              <SurveyPrompt />
+              <FeedbackWidget />
               <CapabilityStatusNotice />
               <main id="main-content" tabIndex={-1} className="flex-1 focus:outline-none">
                 <AccountContentBoundary><CapabilityRouteBoundary>{children}</CapabilityRouteBoundary></AccountContentBoundary>

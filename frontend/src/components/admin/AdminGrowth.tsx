@@ -17,6 +17,7 @@ import {
 } from '@/lib/api-client'
 import { ActivityAreaChart, FeatureUsageBars } from '@/components/analytics/MetricCharts'
 import AdminTrafficSources from '@/components/admin/AdminTrafficSources'
+import AdminCampaignCosts from '@/components/admin/AdminCampaignCosts'
 import AdminLandingConversion from '@/components/admin/AdminLandingConversion'
 import AdminOnboardingAnalytics from '@/components/admin/AdminOnboardingAnalytics'
 import AdminPrivacyBreakdowns from '@/components/admin/AdminPrivacyBreakdowns'
@@ -1354,6 +1355,7 @@ export default function AdminGrowth() {
       {activation && <Funnel data={activation} />}
       {activation?.signup_funnel && <SignupFunnel data={activation.signup_funnel} />}
       <AdminTrafficSources days={days} />
+      <AdminCampaignCosts days={days} />
       <AdminLandingConversion days={days} />
       <AdminOnboardingAnalytics days={days} />
       <AdminPrivacyBreakdowns days={days} />

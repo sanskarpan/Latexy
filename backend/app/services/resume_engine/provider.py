@@ -10,7 +10,6 @@ import threading
 import time
 from dataclasses import dataclass
 from types import SimpleNamespace
-from urllib.parse import urlparse
 
 import httpx
 import openai
@@ -22,7 +21,11 @@ from ...core.openai_origin import (
     is_platform_openai_key,
     resolve_openai_base_url,
 )
-from ..llm_attempt_recording import record_llm_attempt_best_effort
+from ..llm_attempt_recording import (
+    provider_type_for_base_url,
+    record_llm_attempt_best_effort,
+)
+from ..prompt_registry import prompt_for_stage
 from ..render_engine.cancellation import CancellationPoll
 from .budgets import BudgetExceeded
 from .credential_scope import credential_scope as credential_scope_for_api_key
@@ -102,12 +105,7 @@ def _resolve_implicit_provider(api_key: str, model: str | None) -> ProviderSpec:
     # the SDK would otherwise inherit OPENAI_BASE_URL from the environment for
     # a user key.
     base_url = resolve_openai_base_url(api_key, platform_key=platform)
-    host = urlparse(base_url).hostname
-    provider = (
-        "openai"
-        if host == "api.openai.com"
-        else ("gemini" if host == "generativelanguage.googleapis.com" else "openai_compatible")
-    )
+    provider = provider_type_for_base_url(base_url, default="openai")
     effective_model = model or (settings.OPENAI_MODEL if platform or not settings.OPENAI_BASE_URL else "gpt-4o-mini")
     return _priced_spec(provider, effective_model, base_url)
 
@@ -314,10 +312,16 @@ class SemanticProvider:
         client_factory=None,
         plan: str = "unknown",
         run_id: str | None = None,
+        requested_provider: str | None = None,
+        requested_model: str | None = None,
+        fallback_reason: str = "none",
     ):
         self.spec, self.api_key, self.ledger, self.deadline = spec, api_key, ledger, deadline
         self.cancelled, self.owner_scope, self.client_factory = cancelled, owner_scope, client_factory
         self.plan, self.run_id = plan, run_id
+        self.requested_provider = requested_provider or spec.provider
+        self.requested_model = requested_model or spec.model
+        self.fallback_reason = fallback_reason
         self.credential_scope = credential_scope_for_api_key(api_key)
         self._clients: dict[int, object] = {}
         self._lock = threading.Lock()
@@ -355,6 +359,7 @@ class SemanticProvider:
     def generate(
         self, stage_key: str, *, system: str, payload: dict, schema: dict, max_output_tokens=2048
     ) -> tuple[dict, dict | None, bool]:
+        prompt_identity = prompt_for_stage(stage_key)
         remaining = self.deadline - time.monotonic()
         if self.cancelled() or self._stopped.is_set():
             raise CompactOptimizationCancelled("Optimization cancelled")
@@ -550,10 +555,19 @@ class SemanticProvider:
                     status="success",
                     retry_reason="none",
                     latency_ms=(time.perf_counter() - attempt_started) * 1000,
+                    requested_provider=self.requested_provider,
+                    requested_model=self.requested_model,
+                    fallback_reason=self.fallback_reason,
+                    prompt_id=prompt_identity.prompt_id,
+                    prompt_version=prompt_identity.prompt_version,
+                    input_tokens=(usage or {}).get("input_tokens"),
+                    output_tokens=(usage or {}).get("output_tokens"),
+                    cost_usd=(usage or {}).get("cost_usd"),
                 )
             return value, usage, False
         except Exception as exc:
             if attempt_started is not None:
+                recorded_usage = usage if isinstance(usage, dict) else {}
                 record_llm_attempt_best_effort(
                     provider=self.spec.provider,
                     model=self.spec.model,
@@ -567,6 +581,14 @@ class SemanticProvider:
                     retry_reason="none",
                     latency_ms=(time.perf_counter() - attempt_started) * 1000,
                     exc=exc,
+                    requested_provider=self.requested_provider,
+                    requested_model=self.requested_model,
+                    fallback_reason=self.fallback_reason,
+                    prompt_id=prompt_identity.prompt_id,
+                    prompt_version=prompt_identity.prompt_version,
+                    input_tokens=recorded_usage.get("input_tokens"),
+                    output_tokens=recorded_usage.get("output_tokens"),
+                    cost_usd=recorded_usage.get("cost_usd"),
                 )
             try:
                 self.ledger.fail(stage_key, usage=usage)

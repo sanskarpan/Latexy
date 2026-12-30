@@ -19,6 +19,12 @@ def configuration_report(env):
     return preflight.configuration_report(*preflight.configuration_inputs(env))
 
 
+def known_revisions():
+    # The in-progress parent migration files 0114-0121 land separately; the
+    # test validates the final chain entries even before those files are present.
+    return preflight.known_revisions() | set(preflight.DODO_MAINLINE_REVISIONS)
+
+
 def live_environment():
     return {"ENVIRONMENT": "production", "BILLING_MODE": "required", "DODO_MODE": "live",
             "DODO_LIVE_API_KEY": "private-api-sentinel", "DODO_LIVE_WEBHOOK_KEY": "private-webhook-sentinel",
@@ -129,19 +135,28 @@ def test_environment_precedence_is_allowlisted_without_startup(tmp_path):
     ("0112_analytics_cohort", current_columns(), "known_mainline_dodo_upgrade_required"),
     ("0113_entitlement_matrix", current_columns(), "known_mainline_dodo_upgrade_required"),
     ("0114_tenant_branding_updated_at", current_columns(), "known_mainline_dodo_upgrade_required"),
-    ("0115_pdf_accessibility_status", current_columns(), "current_dodo_head"),
+    ("0115_pdf_accessibility_status", current_columns(), "known_mainline_dodo_upgrade_required"),
+    ("0116_release_events", current_columns(), "known_mainline_dodo_upgrade_required"),
+    ("0117_payment_billing_country", current_columns(), "known_mainline_dodo_upgrade_required"),
+    ("0118_in_app_surveys", current_columns(), "known_mainline_dodo_upgrade_required"),
+    ("0119_product_feedback", current_columns(), "known_mainline_dodo_upgrade_required"),
+    ("0120_feature_voting", current_columns(), "known_mainline_dodo_upgrade_required"),
+    ("0121_ai_routing_prompt_telemetry", current_columns(), "known_mainline_dodo_upgrade_required"),
+    ("0122_synthetic_checks", current_columns(), "known_mainline_dodo_upgrade_required"),
+    ("0123_tenant_benchmark_opt_in", current_columns(), "known_mainline_dodo_upgrade_required"),
+    ("0124_campaign_cost_reporting", current_columns(), "current_dodo_head"),
     ("0068", {}, "schema_revision_mismatch_requires_review"),
     ("secret", current_columns(), "unknown_requires_review"),
 ])
 def test_revision_collision_classification(revision, columns, expected):
-    assert preflight.classify_schema([revision], columns, preflight.known_revisions()) == expected
+    assert preflight.classify_schema([revision], columns, known_revisions()) == expected
 
 
 def test_revision_before_0077_does_not_require_0077_webhook_columns():
     columns = current_columns()
     for column in preflight.BILLING_COLUMNS_ADDED_BY_REVISION["0077_admin_control_room"]["billing_webhook_events"]:
         columns["billing_webhook_events"].remove(column)
-    known = preflight.known_revisions()
+    known = known_revisions()
     assert preflight.classify_schema(
         ["0076_spare_authority_handover"], columns, known
     ) == "known_mainline_dodo_upgrade_required"
@@ -153,7 +168,7 @@ def test_revision_before_0077_does_not_require_0077_webhook_columns():
 def test_revision_before_0078_does_not_require_admin_alerts_table():
     columns = current_columns()
     del columns["admin_alerts"]
-    known = preflight.known_revisions()
+    known = known_revisions()
     assert preflight.classify_schema(
         ["0077_admin_control_room"], columns, known
     ) == "known_mainline_dodo_upgrade_required"
@@ -174,7 +189,7 @@ def test_revision_before_0078_does_not_require_admin_alerts_table():
 def test_stamped_capability_revision_requires_its_schema(revision, table):
     columns = current_columns()
     del columns[table]
-    assert preflight.classify_schema([revision], columns, preflight.known_revisions()) == "schema_revision_mismatch_requires_review"
+    assert preflight.classify_schema([revision], columns, known_revisions()) == "schema_revision_mismatch_requires_review"
 
 
 @pytest.mark.parametrize("revision,table,column", [
@@ -192,11 +207,11 @@ def test_stamped_capability_revision_requires_its_schema(revision, table):
 def test_stamped_capability_revision_rejects_partial_columns(revision, table, column):
     columns = current_columns()
     columns[table].remove(column)
-    assert preflight.classify_schema([revision], columns, preflight.known_revisions()) == "schema_revision_mismatch_requires_review"
+    assert preflight.classify_schema([revision], columns, known_revisions()) == "schema_revision_mismatch_requires_review"
 
 
 def test_d14_insert_only_revision_reuses_previous_schema_without_new_tables():
-    assert preflight.EXPECTED_HEAD == "0115_pdf_accessibility_status"
+    assert preflight.EXPECTED_HEAD == "0124_campaign_cost_reporting"
     assert preflight.CAPABILITY_SCHEMA_COLUMNS["0073_d14_subfeatures"] == {}
     previous_columns = {
         **{table: set(names) for table, names in preflight.CURRENT_BILLING_COLUMNS.items()},
@@ -204,7 +219,7 @@ def test_d14_insert_only_revision_reuses_previous_schema_without_new_tables():
         **{table: set(names) for revision, tables in preflight.CAPABILITY_SCHEMA_COLUMNS.items()
            if revision not in {"0073_d14_subfeatures", "0074_redis_authority_freeze", "0075_durable_quota_ledger",
                                "0076_spare_authority_handover", "0077_admin_control_room",
-                               "0078_admin_alerts", "0084_subscription_history", "0085_gdpr_requests", "0086_trial_attribution", "0087_email_delivery_events", "0088_admin_incidents", "0089_ai_latency_retry", "0090_ats_score_baseline", "0091_dunning_history", "0092_document_complexity", "0093_admin_saved_views", "0094_template_health", "0096_retention_controls", "0097_two_person_approvals", "0099_tenant_domain_health", "0100_daily_metrics", "0101_view_as_user", "0102_admin_user_notes", "0103_abuse_review", "0104_refund_requests", "0106_admin_experiments", "0108_cohort_sync", "0109_error_alerts", "0111_email_outbound_ledger", "0112_analytics_cohort"}
+                               "0078_admin_alerts", "0084_subscription_history", "0085_gdpr_requests", "0086_trial_attribution", "0087_email_delivery_events", "0088_admin_incidents", "0089_ai_latency_retry", "0090_ats_score_baseline", "0091_dunning_history", "0092_document_complexity", "0093_admin_saved_views", "0094_template_health", "0096_retention_controls", "0097_two_person_approvals", "0099_tenant_domain_health", "0100_daily_metrics", "0101_view_as_user", "0102_admin_user_notes", "0103_abuse_review", "0104_refund_requests", "0106_admin_experiments", "0108_cohort_sync", "0109_error_alerts", "0111_email_outbound_ledger", "0112_analytics_cohort", "0114_tenant_branding_updated_at", "0115_pdf_accessibility_status", "0116_release_events", "0117_payment_billing_country", "0118_in_app_surveys", "0119_product_feedback", "0120_feature_voting", "0121_ai_routing_prompt_telemetry", "0122_synthetic_checks", "0123_tenant_benchmark_opt_in", "0124_campaign_cost_reporting"}
            for table, names in tables.items()},
     }
     previous_tables = {
@@ -221,17 +236,34 @@ def test_d14_insert_only_revision_reuses_previous_schema_without_new_tables():
         "abuse_review_items", "feature_cohorts", "feature_cohort_members",
         "feature_cohort_flag_mappings", "admin_error_groups",
         "email_outbound_messages",
+        "deployment_events", "survey_definitions", "survey_responses",
+        "survey_dismissals", "product_feedback", "feature_requests",
+        "feature_request_votes", "synthetic_check_results",
+        "tenant_benchmark_opt_ins",
+        "campaign_costs",
     }
     expected_columns = current_columns()
     expected_columns["users"].discard("is_test_account")
     expected_columns["users"].difference_update(
         preflight.BILLING_COLUMNS_ADDED_BY_REVISION["0113_entitlement_matrix"]["users"]
     )
+    expected_columns["tenants"].difference_update(
+        preflight.CAPABILITY_SCHEMA_COLUMNS["0114_tenant_branding_updated_at"]["tenants"]
+    )
+    expected_columns["compilations"].difference_update(
+        preflight.CAPABILITY_SCHEMA_COLUMNS["0115_pdf_accessibility_status"]["compilations"]
+    )
+    expected_columns.pop("tenants", None)
+    expected_columns.pop("compilations", None)
     expected_columns.pop("usage_analytics", None)
     expected_columns.pop("email_outbound_messages", None)
+    expected_columns.pop("synthetic_check_results", None)
+    expected_columns.pop("tenant_benchmark_opt_ins", None)
+    expected_columns.pop("campaign_costs", None)
+    expected_columns.pop("resume_optimization_stages", None)
     assert previous_columns == {table: names for table, names in expected_columns.items()
                                 if table not in previous_tables}
-    known = preflight.known_revisions()
+    known = known_revisions()
     assert preflight.classify_schema(["0072_capability_roles"], previous_columns, known) == "known_mainline_dodo_upgrade_required"
     assert preflight.classify_schema(["0073_d14_subfeatures"], previous_columns, known) == "known_mainline_dodo_upgrade_required"
     assert preflight.classify_schema(["0074_redis_authority_freeze"], previous_columns, known) == "schema_revision_mismatch_requires_review"
@@ -246,7 +278,7 @@ def test_d14_insert_only_revision_reuses_previous_schema_without_new_tables():
 
 def test_future_revision_is_not_implicitly_approved_by_known_files():
     future = "0083_unreviewed"
-    known = preflight.known_revisions() | {future}
+    known = known_revisions() | {future}
     assert preflight.classify_schema([future], current_columns(), known) == "schema_revision_mismatch_requires_review"
     assert {"redis_authority_control", "quota_ledger_accounts", "quota_ledger_reservations"} <= set(preflight.TABLES)
 
@@ -258,7 +290,7 @@ def test_future_revision_is_not_implicitly_approved_by_known_files():
 def test_current_head_requires_every_prior_capability_column(table, column):
     columns = current_columns()
     columns[table].remove(column)
-    assert preflight.classify_schema([preflight.EXPECTED_HEAD], columns, preflight.known_revisions()) == "schema_revision_mismatch_requires_review"
+    assert preflight.classify_schema([preflight.EXPECTED_HEAD], columns, known_revisions()) == "schema_revision_mismatch_requires_review"
 
 
 @pytest.mark.parametrize("table", [
@@ -267,7 +299,7 @@ def test_current_head_requires_every_prior_capability_column(table, column):
 def test_current_head_requires_every_prior_capability_table(table):
     columns = current_columns()
     del columns[table]
-    assert preflight.classify_schema([preflight.EXPECTED_HEAD], columns, preflight.known_revisions()) == "schema_revision_mismatch_requires_review"
+    assert preflight.classify_schema([preflight.EXPECTED_HEAD], columns, known_revisions()) == "schema_revision_mismatch_requires_review"
 
 
 def fake_engine(columns=None, revision=preflight.EXPECTED_HEAD, historical=0):
@@ -524,25 +556,25 @@ def test_disposable_pre_dodo_database_reports_history_without_changing_it():
 def test_current_revision_with_missing_billing_column_is_not_ready(table, column):
     columns = current_columns()
     columns[table].remove(column)
-    assert preflight.classify_schema([preflight.EXPECTED_HEAD], columns, preflight.known_revisions()) == "schema_revision_mismatch_requires_review"
+    assert preflight.classify_schema([preflight.EXPECTED_HEAD], columns, known_revisions()) == "schema_revision_mismatch_requires_review"
 
 
 @pytest.mark.parametrize("table", list(preflight.CURRENT_BILLING_COLUMNS))
 def test_current_revision_with_missing_billing_table_is_not_ready(table):
     columns = current_columns()
     del columns[table]
-    assert preflight.classify_schema([preflight.EXPECTED_HEAD], columns, preflight.known_revisions()) == "schema_revision_mismatch_requires_review"
+    assert preflight.classify_schema([preflight.EXPECTED_HEAD], columns, known_revisions()) == "schema_revision_mismatch_requires_review"
 
 
 @pytest.mark.parametrize("revision", ["0059", "0060", "0061", "0064"])
 def test_pre_dodo_revision_with_partial_provider_columns_requires_review(revision):
     columns = {"subscriptions": {"provider"}, "resume_optimization_runs": {"id"}, "render_artifact_manifests": {"id"}}
-    assert "requires_review" in preflight.classify_schema([revision], columns, preflight.known_revisions())
+    assert "requires_review" in preflight.classify_schema([revision], columns, known_revisions())
 
 
 @pytest.mark.parametrize("revision", ["0060", "0061", "0062", "0063", "0064"])
 def test_pre_dodo_revision_requires_its_engine_markers(revision):
-    assert "requires_review" in preflight.classify_schema([revision], {}, preflight.known_revisions())
+    assert "requires_review" in preflight.classify_schema([revision], {}, known_revisions())
 
 
 def test_unpointed_historical_mandates_block_readiness(monkeypatch):
@@ -777,7 +809,16 @@ def test_rollout_allows_explicitly_safe_disabled_sales(sales_mode, mode, api, ho
     ("0112_analytics_cohort", "known_mainline_dodo_upgrade_required"),
     ("0113_entitlement_matrix", "known_mainline_dodo_upgrade_required"),
     ("0114_tenant_branding_updated_at", "known_mainline_dodo_upgrade_required"),
-    ("0115_pdf_accessibility_status", "current_dodo_head"),
+    ("0115_pdf_accessibility_status", "known_mainline_dodo_upgrade_required"),
+    ("0116_release_events", "known_mainline_dodo_upgrade_required"),
+    ("0117_payment_billing_country", "known_mainline_dodo_upgrade_required"),
+    ("0118_in_app_surveys", "known_mainline_dodo_upgrade_required"),
+    ("0119_product_feedback", "known_mainline_dodo_upgrade_required"),
+    ("0120_feature_voting", "known_mainline_dodo_upgrade_required"),
+    ("0121_ai_routing_prompt_telemetry", "known_mainline_dodo_upgrade_required"),
+    ("0122_synthetic_checks", "known_mainline_dodo_upgrade_required"),
+    ("0124_campaign_cost_reporting", "known_mainline_dodo_upgrade_required"),
+    ("0124_campaign_cost_reporting", "current_dodo_head"),
 ])
 def test_rollout_allows_recognized_ordinary_mainline_migration_paths(revision, schema):
     assert preflight.rollout_assessment(rollout_report(revision=revision, schema=schema))["safe_to_rollout"]
@@ -788,8 +829,7 @@ def test_rollout_allows_recognized_ordinary_mainline_migration_paths(revision, s
     ("0080_queue_snapshots", "current_dodo_head"),
     ("0092_document_complexity", "current_dodo_head"),
     ("0113_entitlement_matrix", "current_dodo_head"),
-    ("0114_tenant_branding_updated_at", "current_dodo_head"),
-    ("0115_pdf_accessibility_status", "known_mainline_dodo_upgrade_required"),
+    ("0123_tenant_benchmark_opt_in", "known_mainline_dodo_upgrade_required"),
     ("0073_d14_subfeatures", "current_dodo_head"),
 ])
 def test_rollout_rejects_head_revision_classification_mismatch(revision, schema):
@@ -883,9 +923,9 @@ def test_upgrade_schema_must_contain_its_versioned_billing_columns(revision):
         columns["coupon_redemptions"] -= {"subscription_id", "status"}
     if revision < "0066":
         columns["subscriptions"].discard("quoted_tax_inclusive")
-    assert preflight.classify_schema([revision], columns, preflight.known_revisions()) == "known_mainline_dodo_upgrade_required"
+    assert preflight.classify_schema([revision], columns, known_revisions()) == "known_mainline_dodo_upgrade_required"
     columns["payments"].remove("provider_payment_id")
-    assert preflight.classify_schema([revision], columns, preflight.known_revisions()) == "schema_revision_mismatch_requires_review"
+    assert preflight.classify_schema([revision], columns, known_revisions()) == "schema_revision_mismatch_requires_review"
 
 
 @pytest.mark.parametrize("sales_mode,mode,api,hook,allowed", [

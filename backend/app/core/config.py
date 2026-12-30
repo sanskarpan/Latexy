@@ -11,7 +11,7 @@ from typing import Any, Dict, List
 from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .disposable_cache_config import DisposableCacheEndpoint
@@ -192,6 +192,12 @@ class Settings(BaseSettings):
     ADMIN_AI_ANOMALY_MIN_USD: float = Field(default=0.5, ge=0, allow_inf_nan=False)
     ADMIN_AI_INVOICE_TOLERANCE_MINOR: int = Field(default=100, ge=0)
     ADMIN_AI_COST_USD_INR_RATE: float = Field(default=83.0, gt=0, allow_inf_nan=False)
+    # Aggregate routing alert (ai.fallback_rate) evaluated by the existing
+    # five-minute admin alert schedule. This is advisory only: it never
+    # disables providers or changes routing automatically.
+    AI_FALLBACK_ALERT_THRESHOLD_PCT: float = Field(default=25.0, ge=0, le=100, allow_inf_nan=False)
+    AI_FALLBACK_ALERT_MIN_ATTEMPTS: int = Field(default=20, ge=1, le=100000)
+    AI_FALLBACK_ALERT_WINDOW_HOURS: int = Field(default=24, ge=1, le=720)
     RESUME_ENGINE_PROVIDER_RPM: int = Field(default=60, ge=1, le=10000)
     RESUME_ENGINE_PROVIDER_TPM: int = Field(default=100000, ge=1000, le=10000000)
     # Per owner+credential+model limits leave shared platform headroom under
@@ -316,6 +322,61 @@ class Settings(BaseSettings):
     ADMIN_EMAIL: str = Field(default="", description="Email of the admin user for /admin/* access")
     ADMIN_EMAILS: str = Field(default="", description="Comma-separated list of admin emails for /admin/* access")
     ADMIN_SECRET_KEY: str = Field(default="", description="Shared secret for template/admin utility endpoints")
+    # HMAC-SHA256 secret shared with the deploy workflow for the signed
+    # /internal/deploy-events release-marker hook. Unset fails closed (503).
+    DEPLOY_EVENT_INGEST_SECRET: str = Field(
+        default="",
+        description="HMAC secret for signed internal deploy-event ingestion",
+    )
+    DEPLOY_EVENT_SIGNATURE_TOLERANCE_SECONDS: int = Field(
+        default=300,
+        ge=30,
+        le=900,
+        description="Replay window in seconds for signed deploy-event timestamps",
+    )
+    # Dedicated HMAC-SHA256 secret for signed POST /internal/synthetic-runs
+    # ingestion. Unset fails closed (503); never shared with other endpoints.
+    SYNTHETIC_CHECK_INGEST_SECRET: str = Field(
+        default="",
+        description="HMAC secret for signed synthetic check ingestion",
+    )
+    SYNTHETIC_CHECK_SIGNATURE_TOLERANCE_SECONDS: int = Field(
+        default=300,
+        ge=30,
+        le=900,
+        description="Replay window in seconds for signed synthetic check timestamps",
+    )
+    SYNTHETIC_STALE_AFTER_SECONDS: int = Field(
+        default=86400,
+        ge=60,
+        le=2592000,
+        description="Age after which a synthetic check result is considered stale",
+    )
+
+    @field_validator("SYNTHETIC_CHECK_INGEST_SECRET")
+    @classmethod
+    def _validate_synthetic_check_ingest_secret(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            return ""
+        lower = cleaned.lower()
+        if len(cleaned) < 32 or any(
+            marker in lower
+            for marker in (
+                "generate_with_openssl",
+                "placeholder",
+                "changeme",
+                "change_me",
+                "replace_with",
+                "your_",
+                "example",
+            )
+        ):
+            raise ValueError(
+                "SYNTHETIC_CHECK_INGEST_SECRET must be empty or a random value "
+                "of at least 32 characters"
+            )
+        return cleaned
 
     # Comma-separated list of emails that get TEST_TRIAL_LIMIT instead of TRIAL_LIMIT
     TEST_USER_EMAILS: str = Field(default="", description="Comma-separated test user emails with elevated trial quota")

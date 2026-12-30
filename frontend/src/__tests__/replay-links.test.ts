@@ -3,9 +3,13 @@ import {
   buildReplayUrl,
   checkoutFailureReplayUrl,
   DEFAULT_POSTHOG_UI_HOST,
+  feedbackPersonLink,
+  feedbackReplayLink,
   jsErrorReplayUrl,
   LONG_SESSION_MIN_ACTIVE_SECONDS,
   longSessionReplayUrl,
+  normalizeFeedbackSessionId,
+  normalizeFeedbackSubmitterId,
   planReplayUrl,
   REPLAY_TRIAGE_PLANS,
   REPLAY_TRIAGE_ROUTES,
@@ -152,5 +156,110 @@ describe('replay triage URL builder', () => {
       filter_group: { type: 'AND', values: [{ type: 'AND', values: [{ id: 'x', type: 'events', order: 0, name: 'x' }] }] },
     }
     expect(buildReplayUrl(config, override)).toBe(buildReplayUrl(config, override))
+  })
+})
+
+describe('feedback replay and person links', () => {
+  const consent = true
+  const sessionId = '550e8400-e29b-41d4-a716-446655440000'
+  const submitterId = '123e4567-e89b-12d3-a456-426614174000'
+
+  it('returns an explicit unavailable state when PostHog project is not configured', () => {
+    const replay = feedbackReplayLink({
+      config: null,
+      analyticsConsentGranted: consent,
+      analyticsSessionId: sessionId,
+      submitterUserId: submitterId,
+    })
+    const person = feedbackPersonLink({
+      config: null,
+      analyticsConsentGranted: consent,
+      submitterUserId: submitterId,
+    })
+    expect(replay).toMatchObject({ status: 'unavailable', reason: 'project_not_configured', href: null })
+    expect(person).toMatchObject({ status: 'unavailable', reason: 'project_not_configured', href: null })
+  })
+
+  it('never emits replay or person links without recorded consent', () => {
+    const replay = feedbackReplayLink({
+      config,
+      analyticsConsentGranted: false,
+      analyticsSessionId: sessionId,
+      submitterUserId: submitterId,
+    })
+    const person = feedbackPersonLink({
+      config,
+      analyticsConsentGranted: false,
+      submitterUserId: submitterId,
+    })
+    expect(replay.status).toBe('unavailable')
+    expect(person.status).toBe('unavailable')
+    if (replay.status === 'unavailable') {
+      expect(replay.reason).toBe('no_consent')
+      expect(replay.message.toLowerCase()).toContain('consent')
+    }
+    if (person.status === 'unavailable') {
+      expect(person.reason).toBe('no_consent')
+    }
+  })
+
+  it('requires a valid opaque session and submitter id before linking', () => {
+    expect(
+      feedbackReplayLink({ config, analyticsConsentGranted: true, analyticsSessionId: null }),
+    ).toMatchObject({ status: 'unavailable', reason: 'missing_session' })
+    expect(
+      feedbackReplayLink({
+        config,
+        analyticsConsentGranted: true,
+        analyticsSessionId: 'bad id?token=1',
+      }),
+    ).toMatchObject({ status: 'unavailable', reason: 'invalid_session' })
+    expect(
+      feedbackPersonLink({ config, analyticsConsentGranted: true, submitterUserId: null }),
+    ).toMatchObject({ status: 'unavailable', reason: 'missing_submitter' })
+    expect(
+      feedbackPersonLink({ config, analyticsConsentGranted: true, submitterUserId: 'a@b.com' }),
+    ).toMatchObject({ status: 'unavailable', reason: 'invalid_submitter' })
+    expect(normalizeFeedbackSessionId('phc_secretvalue')).toBeNull()
+    expect(normalizeFeedbackSubmitterId('sk-secretvalue')).toBeNull()
+  })
+
+  it('builds project-scoped consented replay and person links with encoded ids', () => {
+    const replay = feedbackReplayLink({
+      config: { projectId: '756020', days: 30 },
+      analyticsConsentGranted: true,
+      analyticsSessionId: sessionId,
+      submitterUserId: submitterId,
+    })
+    expect(replay.status).toBe('available')
+    if (replay.status === 'available') {
+      expect(replay.href).toContain('/project/756020/replay/home?filters=')
+      const filters = parseFilters(replay.href)
+      const group = filters.filter_group as { values: Array<{ values: unknown[] }> }
+      expect(group.values[0].values).toEqual([
+        { key: '$session_id', operator: 'exact', type: 'event', value: [sessionId] },
+      ])
+    }
+    const person = feedbackPersonLink({
+      config: { projectId: '756020', days: 30 },
+      analyticsConsentGranted: true,
+      submitterUserId: submitterId,
+    })
+    expect(person.status).toBe('available')
+    if (person.status === 'available') {
+      expect(person.href).toBe(
+        `${DEFAULT_POSTHOG_UI_HOST}/project/756020/persons?search=${encodeURIComponent(submitterId)}`,
+      )
+      expect(person.href).not.toContain('@')
+    }
+  })
+
+  it('rejects token-shaped project ids instead of reflecting them', () => {
+    const state = feedbackReplayLink({
+      config: { projectId: 'phc_abcdef', days: 30 },
+      analyticsConsentGranted: true,
+      analyticsSessionId: sessionId,
+    })
+    expect(state).toMatchObject({ status: 'unavailable', reason: 'project_not_configured' })
   })
 })

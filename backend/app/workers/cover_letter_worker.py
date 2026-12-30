@@ -20,8 +20,12 @@ from ..core.config import settings
 from ..core.logging import get_logger
 from ..core.openai_origin import resolve_openai_base_url
 from ..services.document_converter_service import document_converter_service
-from ..services.llm_attempt_recording import record_llm_attempt_best_effort
+from ..services.llm_attempt_recording import (
+    provider_type_for_base_url,
+    record_llm_attempt_best_effort,
+)
 from ..services.llm_model_params import completion_parameter_kwargs
+from ..services.prompt_registry import COVER_LETTER
 from ..workers.event_publisher import (
     get_worker_redis,
     is_cancelled,
@@ -209,6 +213,38 @@ def generate_cover_letter_task(
     })
 
     attempt_started = time.perf_counter()
+    prompt_tokens = 0
+    completion_tokens = 0
+    # Route only the platform credential through the configured
+    # OpenAI-compatible base URL (e.g. Gemini). A BYOK key is always pinned
+    # to the official OpenAI endpoint, so the SDK can never inherit the
+    # platform proxy from the process environment.
+    _use_platform_base = bool(settings.OPENAI_BASE_URL) and not user_api_key
+    base_url = resolve_openai_base_url(api_key, platform_key=not user_api_key)
+    configured_platform_base = getattr(settings, "OPENAI_BASE_URL", "")
+    if (
+        not user_api_key
+        and isinstance(configured_platform_base, str)
+        and configured_platform_base.strip()
+    ):
+        base_url = configured_platform_base.strip()
+    attempt_provider = provider_type_for_base_url(base_url, default="openai")
+    requested_provider = attempt_provider
+    requested_model = model or settings.OPENAI_MODEL
+    model_name = requested_model
+    fallback_reason = (
+        "model_override"
+        if attempt_provider != requested_provider or model_name != requested_model
+        else "none"
+    )
+    attempt_identity = {
+        "provider": attempt_provider,
+        "requested_provider": requested_provider,
+        "requested_model": requested_model,
+        "fallback_reason": fallback_reason,
+        "prompt_id": COVER_LETTER.prompt_id,
+        "prompt_version": COVER_LETTER.prompt_version,
+    }
     try:
         publish_event(job_id, "job.progress", {
             "percent": 5,
@@ -227,17 +263,10 @@ def generate_cover_letter_task(
             "message": "Streaming LLM response",
         })
 
-        # Route only the platform credential through the configured
-        # OpenAI-compatible base URL (e.g. Gemini). A BYOK key is always pinned
-        # to the official OpenAI endpoint, so the SDK can never inherit the
-        # platform proxy from the process environment.
-        _use_platform_base = bool(settings.OPENAI_BASE_URL) and not user_api_key
-        provider = "openai"
-        model_name = model or settings.OPENAI_MODEL
         attempt_started = time.perf_counter()
         client = openai.OpenAI(
             api_key=api_key,
-            base_url=resolve_openai_base_url(api_key, platform_key=not user_api_key),
+            base_url=base_url,
         )
         start_time = time.time()
         accumulated = ""
@@ -269,9 +298,13 @@ def generate_cover_letter_task(
         stream = client.chat.completions.create(**create_kwargs)
 
         tokens_total = 0
+        prompt_tokens = 0
+        completion_tokens = 0
         for chunk in stream:
             if hasattr(chunk, "usage") and chunk.usage is not None:
                 tokens_total = chunk.usage.total_tokens
+                prompt_tokens = getattr(chunk.usage, "prompt_tokens", 0) or 0
+                completion_tokens = getattr(chunk.usage, "completion_tokens", 0) or 0
                 continue
 
             if not chunk.choices:
@@ -287,7 +320,7 @@ def generate_cover_letter_task(
 
                 if token_count % 20 == 0 and is_cancelled(job_id):
                     record_llm_attempt_best_effort(
-                        provider=provider,
+                        **attempt_identity,
                         model=model_name,
                         feature="cover_letter_generation",
                         plan=user_plan,
@@ -296,6 +329,8 @@ def generate_cover_letter_task(
                         status="cancelled",
                         retry_reason="none",
                         latency_ms=(time.perf_counter() - attempt_started) * 1000,
+                        input_tokens=prompt_tokens or None,
+                        output_tokens=completion_tokens or None,
                     )
                     return _finish_terminal(
                         {"success": False, "job_id": job_id, "cancelled": True},
@@ -312,7 +347,7 @@ def generate_cover_letter_task(
             logger.warning(f"Cover letter job {job_id}: LLM output missing <<<LATEX>>> delimiters")
             retryable = self.request.retries < self.max_retries
             record_llm_attempt_best_effort(
-                provider=provider,
+                **attempt_identity,
                 model=model_name,
                 feature="cover_letter_generation",
                 plan=user_plan,
@@ -322,6 +357,8 @@ def generate_cover_letter_task(
                 retry_reason="empty_output" if retryable else "none",
                 error_class="invalid_response",
                 latency_ms=(time.perf_counter() - attempt_started) * 1000,
+                input_tokens=prompt_tokens or None,
+                output_tokens=completion_tokens or None,
             )
             if retryable:
                 publish_event(job_id, "job.failed", {
@@ -357,7 +394,7 @@ def generate_cover_letter_task(
             logger.warning(f"Cover letter job {job_id}: invalid LaTeX — {validation_error}")
             retryable = self.request.retries < self.max_retries
             record_llm_attempt_best_effort(
-                provider=provider,
+                **attempt_identity,
                 model=model_name,
                 feature="cover_letter_generation",
                 plan=user_plan,
@@ -367,6 +404,8 @@ def generate_cover_letter_task(
                 retry_reason="invalid_response" if retryable else "none",
                 error_class="invalid_response",
                 latency_ms=(time.perf_counter() - attempt_started) * 1000,
+                input_tokens=prompt_tokens or None,
+                output_tokens=completion_tokens or None,
             )
             if retryable:
                 publish_event(job_id, "job.failed", {
@@ -393,7 +432,7 @@ def generate_cover_letter_task(
             )
 
         record_llm_attempt_best_effort(
-            provider=provider,
+            **attempt_identity,
             model=model_name,
             feature="cover_letter_generation",
             plan=user_plan,
@@ -402,6 +441,8 @@ def generate_cover_letter_task(
             status="success",
             retry_reason="none",
             latency_ms=(time.perf_counter() - attempt_started) * 1000,
+            input_tokens=prompt_tokens or None,
+            output_tokens=completion_tokens or None,
         )
         result = {
             "success": True,
@@ -470,8 +511,8 @@ def generate_cover_letter_task(
     except SoftTimeLimitExceeded:
         logger.error(f"Cover letter task {task_id} exceeded soft time limit for job {job_id}")
         record_llm_attempt_best_effort(
-            provider="openai",
-            model=model or settings.OPENAI_MODEL,
+            **attempt_identity,
+            model=model_name,
             feature="cover_letter_generation",
             plan=user_plan,
             run_id=job_id,
@@ -502,8 +543,8 @@ def generate_cover_letter_task(
         has_retries_left = self.request.retries < self.max_retries
         retryable = has_retries_left
         record_llm_attempt_best_effort(
-            provider="openai",
-            model=model or settings.OPENAI_MODEL,
+            **attempt_identity,
+            model=model_name,
             feature="cover_letter_generation",
             plan=user_plan,
             run_id=job_id,
@@ -512,6 +553,8 @@ def generate_cover_letter_task(
             retry_reason=None if has_retries_left else "none",
             latency_ms=(time.perf_counter() - attempt_started) * 1000,
             exc=exc,
+            input_tokens=prompt_tokens or None,
+            output_tokens=completion_tokens or None,
         )
         if has_retries_left:
             publish_event(job_id, "job.failed", {

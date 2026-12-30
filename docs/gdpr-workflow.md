@@ -41,10 +41,13 @@ Migration: `backend/alembic/versions/0083_gdpr_requests.py`
    queue row.
 
 Included: profile, resume metadata + LaTeX source + structured content, cover
-letters, job applications, payment/subscription summary, usage summary and
+letters, job applications, payment/subscription summary, product feedback
+submitted by the account (bounded message plus allowlisted category/status/tags,
+route, tenant and consent-verified session metadata only), usage summary and
 credential **metadata**. Excluded: passwords/hashes, OAuth access and refresh
 tokens, encrypted BYOK keys, developer key hashes, other users' data and binary
-PDF import content (checksum + metadata only).
+PDF import content (checksum + metadata only). Product feedback never stores IP
+addresses, user agents, emails, secrets or document content.
 
 ## Deletion
 
@@ -80,6 +83,9 @@ PDF import content (checksum + metadata only).
    reported as `count_failed` rather than silently shown as zero. A completed
    job anonymizes the `users` row in place instead of deleting it so statutory
    financial rows keep a stable, non-identifying link.
+9. Product feedback submitted by the subject is deleted with the account. Any
+   feedback where the departing subject was only the assignee or resolver keeps
+   the operational thread but has the staff link columns set to NULL.
 
 The user sees `status`, `legal_review_status`, review note, failure summary,
 failed table names and the retention exceptions through
@@ -119,3 +125,5 @@ retry, idempotent replay, append-only triggers and secret exclusion.
 `backend/test/test_onboarding_analytics.py` covers five-account suppression,
 including the nested `available_flow_versions[].events` selector. The migration
 test asserts this revision's own parent only, never a repository-wide head.
+`backend/test/test_product_feedback.py` covers product feedback export
+inclusion and deletion (submitted rows erased, staff-only links nulled).

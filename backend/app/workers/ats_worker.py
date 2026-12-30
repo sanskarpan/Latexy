@@ -24,7 +24,14 @@ from ..core.tracing import traced
 from ..services.ats_scoring_service import ats_scoring_service
 from ..services.deep_ats_response import DeepATSResponse
 from ..services.industry_ats_profiles import detect_industry
+from ..services.llm_attempt_recording import (
+    classify_exception,
+    provider_type_for_base_url,
+    record_llm_attempt_async_best_effort,
+    response_token_usage,
+)
 from ..services.llm_model_params import completion_parameter_kwargs
+from ..services.prompt_registry import ATS_DEEP_ANALYSIS
 from ..workers.event_publisher import (
     get_worker_redis,
     is_cancelled,
@@ -786,24 +793,62 @@ async def _async_deep_analyze(
         },
     )
 
+    base_url = resolve_openai_base_url(resolved_key, platform_key=not api_key)
+    provider = provider_type_for_base_url(base_url, default="openai")
+    model_name = settings.OPENAI_MODEL
+    attempt_identity = {
+        "provider": provider,
+        "model": model_name,
+        "feature": "ats_deep_analysis",
+        "plan": "unknown",
+        "requested_provider": provider,
+        "requested_model": model_name,
+        "fallback_reason": "none",
+        "prompt_id": ATS_DEEP_ANALYSIS.prompt_id,
+        "prompt_version": ATS_DEEP_ANALYSIS.prompt_version,
+    }
     # Close the provider transport on success, errors, and cancellation. Keep
     # provider retries below Celery's job-level retry/time-limit boundary.
     async with AsyncOpenAI(
         api_key=resolved_key,
-        base_url=resolve_openai_base_url(resolved_key, platform_key=not api_key),
+        base_url=base_url,
         timeout=60.0,
         max_retries=0,
     ) as client:
-        response = await client.chat.completions.create(
-            model=settings.OPENAI_MODEL,
-            response_format={"type": "json_object"},
-            messages=[
-                {"role": "system", "content": "You are an expert resume analyst. Return only valid JSON."},
-                {"role": "user", "content": prompt},
-            ],
-            **completion_parameter_kwargs(
-                settings.OPENAI_MODEL, max_tokens=2000, temperature=0.3
-            ),
+        attempt_started = time.perf_counter()
+        try:
+            response = await client.chat.completions.create(
+                model=model_name,
+                response_format={"type": "json_object"},
+                messages=[
+                    {"role": "system", "content": "You are an expert resume analyst. Return only valid JSON."},
+                    {"role": "user", "content": prompt},
+                ],
+                **completion_parameter_kwargs(
+                    model_name, max_tokens=2000, temperature=0.3
+                ),
+            )
+        except BaseException as exc:
+            status, error_class, _ = classify_exception(exc)
+            await record_llm_attempt_async_best_effort(
+                **attempt_identity,
+                attempt_number=1,
+                status=status,
+                retry_reason="none",
+                error_class=error_class,
+                latency_ms=(time.perf_counter() - attempt_started) * 1000,
+                exc=exc,
+            )
+            raise
+        input_tokens, output_tokens = response_token_usage(response)
+        await record_llm_attempt_async_best_effort(
+            **attempt_identity,
+            attempt_number=1,
+            status="success",
+            retry_reason="none",
+            latency_ms=(time.perf_counter() - attempt_started) * 1000,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
         )
 
     publish_event(

@@ -11,9 +11,9 @@ source-generated schema in non-production (`ENVIRONMENT=development`) or
 
 ## Counts
 
-- Registered operations (including hidden): **684**
-- Operations excluded from OpenAPI: **38**
-- Schema-visible operations: **646**
+- Registered operations (including hidden): **727**
+- Operations excluded from OpenAPI: **40**
+- Schema-visible operations: **687**
 - Handlers registered at more than one path: **36**
 - Operations contributed by alias groups: **86**
 - Duplicate schema-visible operationIds: **0**
@@ -32,9 +32,11 @@ though they are omitted from the public client schema.
 | `GET` | `/admin/analytics/dunning-recovery` | `get_admin_dunning_recovery` |
 | `GET` | `/admin/analytics/optimization-acceptance/export.csv` | `export_admin_optimization_acceptance_csv` |
 | `GET` | `/admin/analytics/paths/export.csv` | `export_admin_path_analysis_csv` |
+| `GET` | `/admin/analytics/prompt-versions/export.csv` | `export_admin_ai_prompt_versions_csv` |
 | `GET` | `/admin/billing/coupon-student-performance` | `get_coupon_student_performance` |
 | `GET` | `/admin/billing/dunning` | `get_admin_dunning_recovery` |
 | `GET` | `/admin/billing/dunning/recovery` | `get_admin_dunning_recovery` |
+| `GET` | `/admin/billing/revenue-breakdown/export.csv` | `export_admin_billing_revenue_breakdown_csv` |
 | `GET` | `/admin/content-library/adoption/export.csv` | `export_admin_content_library_adoption_csv` |
 | `GET` | `/admin/dunning` | `get_admin_dunning_recovery` |
 | `GET` | `/admin/dunning/recovery` | `get_admin_dunning_recovery` |

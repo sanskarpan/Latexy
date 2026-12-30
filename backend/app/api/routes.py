@@ -97,6 +97,13 @@ from .consent_analytics_routes import router as consent_analytics_router
 router.include_router(consent_analytics_router)
 router.include_router(admin_consent_analytics_router)
 
+# First-party product feedback intake, admin triage inbox and CSV export.
+from .product_feedback_routes import admin_router as admin_product_feedback_router
+from .product_feedback_routes import router as product_feedback_router
+
+router.include_router(product_feedback_router)
+router.include_router(admin_product_feedback_router)
+
 # Consent-covered feature-flag exposure capture and aggregate outcome joins.
 from .admin_flag_exposure_routes import admin_router as admin_flag_exposure_router
 from .admin_flag_exposure_routes import router as flag_exposure_router
@@ -111,6 +118,14 @@ from .admin_experiment_routes import router as experiment_assignment_router
 
 router.include_router(experiment_assignment_router)
 router.include_router(admin_experiment_router)
+
+# Consent-gated in-app NPS/CSAT surveys and aggregate-only admin results
+# (issue #2159).
+from .survey_routes import admin_router as admin_survey_router
+from .survey_routes import router as survey_router
+
+router.include_router(survey_router)
+router.include_router(admin_survey_router)
 
 # Privacy-safe editor mode, auto-compile and SyncTeX usage (issue #2077).
 from .editor_mode_telemetry_routes import router as editor_mode_telemetry_router
@@ -139,6 +154,11 @@ from .trial_attribution_routes import router as trial_attribution_router
 
 router.include_router(trial_attribution_router)
 router.include_router(admin_trial_attribution_router)
+
+# Campaign cost ledger, audited corrections, bounded import and first-touch ROI.
+from .campaign_cost_routes import router as campaign_cost_router
+
+router.include_router(campaign_cost_router)
 
 # Include Resume routes
 from .pdf_import_routes import router as pdf_import_router
@@ -212,12 +232,15 @@ from .admin_abuse_routes import router as admin_abuse_router
 from .admin_access_review_routes import router as admin_access_review_router
 from .admin_activity_routes import router as admin_activity_router
 from .admin_ai_credential_mix_routes import router as admin_ai_credential_mix_router
+from .admin_ai_fallbacks_routes import router as admin_ai_fallbacks_router
 from .admin_ai_latency_retry_routes import router as admin_ai_latency_retry_router
+from .admin_ai_prompt_versions_routes import router as admin_ai_prompt_versions_router
 from .admin_alert_routes import router as admin_alert_router
 from .admin_approval_routes import router as admin_approval_router
 from .admin_artifact_lifecycle_routes import router as admin_artifact_lifecycle_router
 from .admin_ats_score_routes import router as admin_ats_score_router
 from .admin_billing_reconciliation_routes import router as admin_billing_reconciliation_router
+from .admin_billing_revenue_breakdown_routes import router as admin_billing_revenue_breakdown_router
 from .admin_career_adoption_routes import router as admin_career_adoption_router
 from .admin_changelog_routes import router as admin_changelog_router
 from .admin_checkout_funnel_routes import router as admin_checkout_funnel_router
@@ -235,6 +258,7 @@ from .admin_email_health_routes import router as admin_email_health_router
 from .admin_error_routes import router as admin_error_router
 from .admin_export_routes import router as admin_export_router
 from .admin_feature_adoption_routes import router as admin_feature_adoption_router
+from .admin_feature_requests_routes import router as admin_feature_requests_router
 from .admin_gdpr_routes import router as admin_gdpr_router
 from .admin_incident_routes import router as admin_incident_router
 from .admin_integration_routes import router as admin_integration_router
@@ -246,6 +270,7 @@ from .admin_pdf_accessibility_routes import router as admin_pdf_accessibility_ro
 from .admin_plan_health_routes import router as admin_plan_health_router
 from .admin_privacy_breakdown_routes import router as admin_privacy_breakdown_router
 from .admin_referral_analytics_routes import router as admin_referral_analytics_router
+from .admin_release_routes import router as admin_release_router
 from .admin_retention_routes import router as admin_retention_router
 from .admin_revenue_lifecycle_routes import router as admin_revenue_lifecycle_router
 from .admin_routes import router as admin_router
@@ -253,13 +278,16 @@ from .admin_saved_views_routes import router as admin_saved_views_router
 from .admin_stuck_job_routes import router as admin_stuck_job_router
 from .admin_subscription_routes import router as admin_subscription_router
 from .admin_support_action_routes import router as admin_support_action_router
+from .admin_synthetic_checks_routes import router as admin_synthetic_checks_router
 from .admin_team_seat_routes import router as admin_team_seat_router
 from .admin_template_health_routes import router as admin_template_health_router
 from .admin_template_performance_routes import router as admin_template_performance_router
 from .admin_tenant_branding_routes import router as admin_tenant_branding_router
+from .admin_tenant_routes import router as admin_tenant_router
 from .admin_trial_health_routes import router as admin_trial_health_router
 from .admin_user_notes_routes import router as admin_user_notes_router
 from .admin_view_as_routes import router as admin_view_as_router
+from .feature_requests_routes import router as feature_requests_router
 from .landing_conversion_routes import router as landing_conversion_router
 
 router.include_router(admin_router)
@@ -271,9 +299,12 @@ router.include_router(admin_abuse_router)
 router.include_router(admin_activity_router)
 router.include_router(admin_access_review_router)
 router.include_router(admin_ai_latency_retry_router)
+router.include_router(admin_ai_fallbacks_router)
+router.include_router(admin_ai_prompt_versions_router)
 router.include_router(admin_ai_credential_mix_router)
 router.include_router(admin_feature_adoption_router)
 router.include_router(admin_billing_reconciliation_router)
+router.include_router(admin_billing_revenue_breakdown_router)
 router.include_router(admin_career_adoption_router)
 router.include_router(admin_changelog_router)
 router.include_router(admin_checkout_funnel_router)
@@ -299,11 +330,15 @@ router.include_router(landing_conversion_router)
 router.include_router(admin_privacy_breakdown_router)
 router.include_router(admin_revenue_lifecycle_router)
 router.include_router(admin_saved_views_router)
+router.include_router(admin_feature_requests_router)
+router.include_router(feature_requests_router)
 router.include_router(admin_subscription_router)
 router.include_router(admin_support_action_router)
+router.include_router(admin_synthetic_checks_router)
 router.include_router(admin_user_notes_router)
 router.include_router(admin_team_seat_router)
 router.include_router(admin_tenant_branding_router)
+router.include_router(admin_tenant_router)
 router.include_router(admin_dunning_router)
 router.include_router(admin_editor_mode_router)
 router.include_router(admin_integration_router)
@@ -315,6 +350,13 @@ router.include_router(admin_export_router)
 router.include_router(admin_trial_health_router)
 router.include_router(admin_view_as_router)
 router.include_router(admin_referral_analytics_router)
+router.include_router(admin_release_router)
+
+# Signed deploy-event ingestion hook. Like provider webhooks this is outside
+# the browser admin surface; its HMAC signature is the authentication boundary.
+from .deploy_event_routes import router as deploy_event_router
+
+router.include_router(deploy_event_router)
 
 # Signed Resend delivery/bounce/complaint evidence. Kept outside the admin
 # surface: the provider must reach it without an account session, and the Svix
@@ -322,6 +364,12 @@ router.include_router(admin_referral_analytics_router)
 from .email_webhook_routes import router as email_webhook_router
 
 router.include_router(email_webhook_router)
+
+# Signed synthetic-check ingestion. HMAC authentication is the boundary; the
+# endpoint deliberately has no update/delete operations.
+from .synthetic_check_routes import router as synthetic_check_router
+
+router.include_router(synthetic_check_router)
 
 # Data-subject GDPR rights are intentionally outside the admin capability
 # surface: an account must be able to export or delete itself regardless of

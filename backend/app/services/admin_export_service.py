@@ -36,11 +36,11 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import PLAN_FAMILY_ALIASES, resolve_plan_family, settings
-from ..core.redis import get_redis_client
 from ..database import models
 from .admin_audit_service import AdminActor, record_admin_audit
 from .analytics_definitions import cohort_context, exclude_internal_user
 from .email_service import email_service
+from .rate_limit_service import RateLimitRule, allow_rate_limits
 
 AdminAuditLog = models.AdminAuditLog
 Compilation = models.Compilation
@@ -1204,27 +1204,15 @@ def validate_export_token(
 
 async def allow_export_request(actor_user_id: str, *, window_seconds: int = 60, limit: int = 10) -> bool:
     """Bounded per-admin limiter; fails open only on Redis outages."""
-    try:
-        redis = await get_redis_client()
-    except Exception:
-        return True
-    key = f"ratelimit:admin:exports:{str(actor_user_id)[:64]}"
-    try:
-        count = await redis.eval(
-            """
-            local n = redis.call('INCR', KEYS[1])
-            if n == 1 then
-              redis.call('EXPIRE', KEYS[1], ARGV[1])
-            end
-            return n
-            """,
-            1,
-            key,
-            window_seconds,
-        )
-        return int(count) <= limit
-    except Exception:
-        return True
+    return await allow_rate_limits(
+        [
+            (
+                "admin:exports",
+                str(actor_user_id),
+                [RateLimitRule(name="window", limit=limit, window_seconds=window_seconds)],
+            )
+        ]
+    )
 
 
 # ---------------------------------------------------------------------------

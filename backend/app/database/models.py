@@ -17,6 +17,7 @@ from sqlalchemy import (
     Index,
     Integer,
     LargeBinary,
+    Numeric,
     PrimaryKeyConstraint,
     SmallInteger,
     String,
@@ -95,6 +96,12 @@ class ResumeOptimizationStage(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     run_id: Mapped[str] = mapped_column(String(255), ForeignKey("resume_optimization_runs.id", ondelete="CASCADE"), nullable=False)
     stage_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    prompt_id: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="unknown", server_default="unknown"
+    )
+    prompt_version: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="unknown", server_default="unknown"
+    )
     input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="requesting", server_default="requesting")
     owner_token: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -1199,6 +1206,96 @@ class TrialAttribution(Base):
     )
 
 
+class CampaignCost(Base):
+    """Manual or imported paid-media cost line for one campaign/source period.
+
+    Amounts are stored as integer minor units in the given ISO-4217 currency.
+    Rows carry no customer identifiers, payment credentials, or document data.
+    Corrections are audited in ``admin_audit_log``; no FX conversion or tax
+    normalization is attempted here.
+    """
+
+    __tablename__ = "campaign_costs"
+    __table_args__ = (
+        CheckConstraint(
+            "spend_minor > 0",
+            name="ck_campaign_costs_spend_positive",
+        ),
+        CheckConstraint(
+            "length(trim(campaign)) BETWEEN 1 AND 64",
+            name="ck_campaign_costs_campaign",
+        ),
+        CheckConstraint(
+            "source IS NULL OR length(trim(source)) BETWEEN 1 AND 64",
+            name="ck_campaign_costs_source",
+        ),
+        CheckConstraint(
+            "currency ~ '^[A-Z]{3}$'",
+            name="ck_campaign_costs_currency",
+        ),
+        CheckConstraint(
+            "period_end >= period_start AND period_end - period_start <= 366",
+            name="ck_campaign_costs_period",
+        ),
+        CheckConstraint(
+            "notes IS NULL OR length(notes) <= 500",
+            name="ck_campaign_costs_notes",
+        ),
+        Index(
+            "idx_campaign_costs_period",
+            "period_start",
+            "period_end",
+        ),
+        Index(
+            "idx_campaign_costs_campaign",
+            "campaign",
+        ),
+        Index(
+            "idx_campaign_costs_currency_period",
+            "currency",
+            "period_start",
+            "period_end",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4())
+    )
+    campaign: Mapped[str] = mapped_column(String(64), nullable=False)
+    source: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    spend_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    currency: Mapped[str] = mapped_column(
+        String(3), nullable=False, default="INR", server_default="INR"
+    )
+    notes: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    created_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    updated_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+# Duplicate/replay protection for manual entry and imports: one row per
+# campaign/source/period/currency (missing source normalised to '').
+Index(
+    "uq_campaign_costs_natural_key",
+    CampaignCost.campaign,
+    func.coalesce(CampaignCost.source, ""),
+    CampaignCost.period_start,
+    CampaignCost.period_end,
+    CampaignCost.currency,
+    unique=True,
+)
+
+
 class Subscription(Base):
     """Subscription management."""
 
@@ -1384,6 +1481,11 @@ class Payment(Base):
     __tablename__ = "payments"
     __table_args__ = (
         UniqueConstraint("provider", "provider_payment_id", name="uq_payments_provider_payment_id"),
+        CheckConstraint(
+            "billing_country IS NULL OR billing_country ~ '^[A-Z]{2}$'",
+            name="ck_payments_billing_country_format",
+        ),
+        Index("ix_payments_billing_country_created_at", "billing_country", "created_at"),
     )
 
     id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4()))
@@ -1401,6 +1503,8 @@ class Payment(Base):
     currency: Mapped[str] = mapped_column(String(3), default="INR")
     status: Mapped[str] = mapped_column(String(50), nullable=False)
     payment_method: Mapped[Optional[str]] = mapped_column(String(50))
+    # Provider payment billing country only (ISO 3166-1 alpha-2); NULL = unknown.
+    billing_country: Mapped[Optional[str]] = mapped_column(String(2), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     provider_event_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
@@ -1455,6 +1559,63 @@ class AdminAuditLog(Base):
     after_state: Mapped[Optional[Dict]] = mapped_column("after", JSONB, nullable=True)
     event_metadata: Mapped[Optional[Dict]] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class DeploymentEvent(Base):
+    """Append-only production deployment marker for admin release charts.
+
+    Rows are written on idempotency_key by the signed deploy hook or an audited
+    admin endpoint. They are never updated in place; the database trigger from
+    migration 0116 rejects UPDATE and DELETE. The table stores only deployment
+    identity and timing -- no secrets, URLs, tokens or traffic data.
+    """
+
+    __tablename__ = "deployment_events"
+    __table_args__ = (
+        CheckConstraint(
+            "commit_sha ~ '^[0-9a-f]{40}$'",
+            name="ck_deployment_events_commit_sha",
+        ),
+        CheckConstraint(
+            "environment IN ('production')",
+            name="ck_deployment_events_environment",
+        ),
+        CheckConstraint(
+            "release_label IS NULL OR (char_length(btrim(release_label)) BETWEEN 1 AND 120)",
+            name="ck_deployment_events_release_label",
+        ),
+        CheckConstraint(
+            "source IN ('admin_manual', 'deploy_hook')",
+            name="ck_deployment_events_source",
+        ),
+        CheckConstraint(
+            "char_length(btrim(idempotency_key)) BETWEEN 1 AND 160",
+            name="ck_deployment_events_idempotency_key",
+        ),
+        UniqueConstraint(
+            "idempotency_key",
+            name="uq_deployment_events_idempotency_key",
+        ),
+        Index(
+            "idx_deployment_events_environment_deployed_at",
+            "environment",
+            "deployed_at",
+        ),
+        Index("idx_deployment_events_commit_sha", "commit_sha"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4())
+    )
+    commit_sha: Mapped[str] = mapped_column(String(40), nullable=False)
+    environment: Mapped[str] = mapped_column(String(32), nullable=False)
+    deployed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    release_label: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
 
@@ -2336,12 +2497,28 @@ class LLMCallAttempt(Base):
             "latency_ms IS NULL OR latency_ms >= 0",
             name="ck_llm_call_attempts_latency",
         ),
+        CheckConstraint(
+            "fallback_reason IN ('none', 'timeout', 'rate_limit', 'connection', "
+            "'provider_error', 'invalid_response', 'cancelled', 'unknown', "
+            "'model_override')",
+            name="ck_llm_call_attempts_fallback_reason",
+        ),
         Index("idx_llm_attempts_occurred", "occurred_at"),
         Index("idx_llm_attempts_provider_occurred", "provider", "occurred_at"),
         Index("idx_llm_attempts_model_occurred", "provider", "model", "occurred_at"),
         Index("idx_llm_attempts_feature_occurred", "feature", "occurred_at"),
         Index("idx_llm_attempts_plan_occurred", "plan", "occurred_at"),
         Index("idx_llm_attempts_run", "run_ref"),
+        Index(
+            "idx_llm_attempts_fallback_occurred",
+            "fallback_reason",
+            "occurred_at",
+        ),
+        Index(
+            "idx_llm_attempts_requested_provider_occurred",
+            "requested_provider",
+            "occurred_at",
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -2372,6 +2549,20 @@ class LLMCallAttempt(Base):
     )
     error_class: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     latency_ms: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    requested_provider: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    requested_model: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    fallback_reason: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="none", server_default="none"
+    )
+    prompt_id: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="unknown", server_default="unknown"
+    )
+    prompt_version: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="unknown", server_default="unknown"
+    )
+    input_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    cost_usd: Mapped[Optional[float]] = mapped_column(Numeric(12, 6), nullable=True)
 
 
 class CeleryQueueSnapshot(Base):
@@ -3573,6 +3764,30 @@ class TenantDomainEvent(Base):
     )
 
 
+class TenantBenchmarkOptIn(Base):
+    """Explicit per-tenant opt-in for the cross-tenant aggregate benchmark.
+
+    A missing row is deliberately distinct from ``opted_in = false`` and fails
+    closed (excluded from every aggregate). Only the tenant id, explicit opt-in
+    boolean and update timestamp are persisted.
+    """
+
+    __tablename__ = "tenant_benchmark_opt_ins"
+
+    tenant_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    opted_in: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
 class TenantMember(Base):
     """Membership record linking a user to a tenant."""
 
@@ -4113,6 +4328,97 @@ class AdminUserTag(Base):
     remove_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 
+class ProductFeedback(Base):
+    """First-party product feedback intake and triage queue.
+
+    Only the bounded message and low-cardinality metadata are stored. The table
+    has no IP address, user-agent, email, secret or document-content columns.
+    An analytics session identifier is retained only after the server verifies
+    the latest first-party consent decision for that opaque id/session.
+    """
+
+    __tablename__ = "product_feedback"
+    __table_args__ = (
+        CheckConstraint(
+            "category IN ('bug', 'feature_request', 'ux', 'performance', 'billing', 'other')",
+            name="ck_product_feedback_category",
+        ),
+        CheckConstraint(
+            "length(trim(message)) BETWEEN 10 AND 4000",
+            name="ck_product_feedback_message",
+        ),
+        CheckConstraint(
+            "status IN ('new', 'triaged', 'in_progress', 'resolved', 'closed', 'duplicate')",
+            name="ck_product_feedback_status",
+        ),
+        CheckConstraint("version >= 1", name="ck_product_feedback_version"),
+        CheckConstraint(
+            "jsonb_typeof(tags) = 'array' AND jsonb_array_length(tags) <= 8",
+            name="ck_product_feedback_tags",
+        ),
+        CheckConstraint(
+            "route IS NULL OR (char_length(route) <= 128 AND left(route, 1) = '/' "
+            "AND position('?' in route) = 0 AND position('#' in route) = 0 "
+            "AND route !~ '[[:space:]]')",
+            name="ck_product_feedback_route",
+        ),
+        CheckConstraint(
+            "analytics_session_id IS NULL OR "
+            "analytics_session_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'",
+            name="ck_product_feedback_analytics_session",
+        ),
+        Index("ix_product_feedback_submitter_user_id", "submitter_user_id"),
+        Index("ix_product_feedback_tenant_id", "tenant_id"),
+        Index("ix_product_feedback_assignee_user_id", "assignee_user_id"),
+        Index("idx_product_feedback_status_created", "status", "created_at"),
+        Index("idx_product_feedback_assignee_created", "assignee_user_id", "created_at"),
+        Index("idx_product_feedback_tenant_created", "tenant_id", "created_at"),
+        Index(
+            "idx_product_feedback_tags",
+            "tags",
+            postgresql_using="gin",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4()))
+    submitter_user_id: Mapped[Optional[str]] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    tenant_id: Mapped[Optional[str]] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("tenants.id", ondelete="SET NULL"), nullable=True
+    )
+    category: Mapped[str] = mapped_column(String(32), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="new", server_default="new"
+    )
+    assignee_user_id: Mapped[Optional[str]] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    tags: Mapped[List[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    route: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    analytics_session_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    analytics_consent_granted: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    consent_recorded_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_by: Mapped[Optional[str]] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
 class AbuseReviewItem(Base):
     """One human-reviewable abuse signal with an opaque subject.
 
@@ -4423,4 +4729,401 @@ class AdminErrorGroup(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class SurveyDefinition(Base):
+    """Bounded in-app survey configuration owned by admins.
+
+    Prompts and targeting are operator-authored allowlists. No respondent
+    identifier, response value or free-form comment lives on this table.
+    """
+
+    __tablename__ = "survey_definitions"
+    __table_args__ = (
+        CheckConstraint(
+            "key ~ '^[a-z][a-z0-9_-]{1,63}$'",
+            name="ck_survey_definitions_key_slug",
+        ),
+        CheckConstraint(
+            "char_length(btrim(name)) BETWEEN 1 AND 120",
+            name="ck_survey_definitions_name_bounded",
+        ),
+        CheckConstraint(
+            "char_length(btrim(prompt)) BETWEEN 1 AND 500",
+            name="ck_survey_definitions_prompt_bounded",
+        ),
+        CheckConstraint("kind IN ('nps', 'csat')", name="ck_survey_definitions_kind"),
+        CheckConstraint(
+            "status IN ('draft', 'active', 'paused', 'archived')",
+            name="ck_survey_definitions_status",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(target_plan_families) = 'array' "
+            "AND target_plan_families <@ '[\"free\", \"basic\", \"pro\", \"byok\", \"team\"]'::jsonb "
+            "AND octet_length(target_plan_families::text) <= 512",
+            name="ck_survey_definitions_plan_targets",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(target_feature_keys) = 'array' "
+            "AND octet_length(target_feature_keys::text) <= 2048",
+            name="ck_survey_definitions_feature_targets",
+        ),
+        CheckConstraint(
+            "trigger_event IN ('page_view', 'dashboard_view', 'compile_completed', "
+            "'optimization_completed', 'export_completed', 'session_start', 'manual')",
+            name="ck_survey_definitions_trigger_event",
+        ),
+        CheckConstraint(
+            "surface IN ('app', 'dashboard', 'tracker', 'settings', 'templates', "
+            "'billing', 'byok', 'account', 'admin')",
+            name="ck_survey_definitions_surface",
+        ),
+        CheckConstraint(
+            "cooldown_days BETWEEN 0 AND 365",
+            name="ck_survey_definitions_cooldown",
+        ),
+        CheckConstraint(
+            "display_cap BETWEEN 1 AND 20",
+            name="ck_survey_definitions_display_cap",
+        ),
+        CheckConstraint("version >= 1", name="ck_survey_definitions_version"),
+        UniqueConstraint("key", name="uq_survey_definitions_key"),
+        Index("idx_survey_definitions_status", "status"),
+        Index("idx_survey_definitions_created_at", "created_at"),
+        Index("idx_survey_definitions_created_by", "created_by"),
+        Index("idx_survey_definitions_updated_by", "updated_by"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4()))
+    key: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    prompt: Mapped[str] = mapped_column(String(500), nullable=False)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft", server_default="draft")
+    target_plan_families: Mapped[List[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    target_feature_keys: Mapped[List[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    trigger_event: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="page_view", server_default="page_view"
+    )
+    surface: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="dashboard", server_default="dashboard"
+    )
+    cooldown_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=30, server_default="30"
+    )
+    display_cap: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+    activated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    archived_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[Optional[str]] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_by: Mapped[Optional[str]] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class SurveyResponse(Base):
+    """One consent-verified score per survey and pseudonymous respondent.
+
+    ``respondent_key`` is a domain-separated HMAC-SHA256 of the server user id.
+    No raw user id, email, IP address, user agent, comment or free-form text is
+    stored. ``consent_evidence``/``consent_verified_at`` record that the latest
+    first-party consent decision was granted at write time without retaining
+    the client-supplied opaque consent identifiers.
+    """
+
+    __tablename__ = "survey_responses"
+    __table_args__ = (
+        CheckConstraint(
+            "char_length(respondent_key) = 64 AND respondent_key ~ '^[0-9a-f]{64}$'",
+            name="ck_survey_responses_respondent_key",
+        ),
+        CheckConstraint("score BETWEEN 0 AND 10", name="ck_survey_responses_score"),
+        CheckConstraint(
+            "plan_family IN ('free', 'basic', 'pro', 'byok', 'team')",
+            name="ck_survey_responses_plan_family",
+        ),
+        CheckConstraint(
+            "feature_key IS NULL OR feature_key ~ '^[A-Za-z0-9_.:-]{1,64}$'",
+            name="ck_survey_responses_feature_key",
+        ),
+        CheckConstraint(
+            "trigger_event IN ('page_view', 'dashboard_view', 'compile_completed', "
+            "'optimization_completed', 'export_completed', 'session_start', 'manual')",
+            name="ck_survey_responses_trigger_event",
+        ),
+        CheckConstraint(
+            "surface IN ('app', 'dashboard', 'tracker', 'settings', 'templates', "
+            "'billing', 'byok', 'account', 'admin')",
+            name="ck_survey_responses_surface",
+        ),
+        CheckConstraint(
+            "consent_evidence IN ('anonymous_id', 'session_id')",
+            name="ck_survey_responses_consent_evidence",
+        ),
+        UniqueConstraint(
+            "survey_id",
+            "respondent_key",
+            name="uq_survey_responses_survey_respondent",
+        ),
+        Index("idx_survey_responses_survey_created", "survey_id", "created_at"),
+        Index("idx_survey_responses_plan_created", "plan_family", "created_at"),
+        Index("idx_survey_responses_feature_created", "feature_key", "created_at"),
+        Index("idx_survey_responses_respondent_survey", "respondent_key", "survey_id"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4()))
+    survey_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("survey_definitions.id", ondelete="CASCADE"), nullable=False
+    )
+    respondent_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    score: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    plan_family: Mapped[str] = mapped_column(String(16), nullable=False)
+    feature_key: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    trigger_event: Mapped[str] = mapped_column(String(64), nullable=False)
+    surface: Mapped[str] = mapped_column(String(64), nullable=False)
+    consent_evidence: Mapped[str] = mapped_column(String(16), nullable=False)
+    consent_verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class SurveyDismissal(Base):
+    """Pseudonymous dismissal/snooze state for a survey definition."""
+
+    __tablename__ = "survey_dismissals"
+    __table_args__ = (
+        CheckConstraint(
+            "char_length(respondent_key) = 64 AND respondent_key ~ '^[0-9a-f]{64}$'",
+            name="ck_survey_dismissals_respondent_key",
+        ),
+        CheckConstraint(
+            "snoozed_until IS NULL OR snoozed_until > dismissed_at",
+            name="ck_survey_dismissals_snooze_after_dismiss",
+        ),
+        UniqueConstraint(
+            "survey_id",
+            "respondent_key",
+            name="uq_survey_dismissals_survey_respondent",
+        ),
+        Index(
+            "idx_survey_dismissals_respondent_snoozed",
+            "respondent_key",
+            "snoozed_until",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4()))
+    survey_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("survey_definitions.id", ondelete="CASCADE"), nullable=False
+    )
+    respondent_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    dismissed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    snoozed_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class FeatureRequest(Base):
+    """First-party product feature request in the public or tenant board.
+
+    Titles and bodies are bounded and sanitized by the service layer. Public
+    payloads never include author or tenant identifiers. Tenant visibility is
+    enforced by a check constraint and readable only by current tenant members.
+    """
+
+    __tablename__ = "feature_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "length(trim(title)) BETWEEN 5 AND 160",
+            name="ck_feature_requests_title",
+        ),
+        CheckConstraint(
+            "length(trim(body)) BETWEEN 20 AND 4000",
+            name="ck_feature_requests_body",
+        ),
+        CheckConstraint(
+            "visibility IN ('public', 'tenant')",
+            name="ck_feature_requests_visibility",
+        ),
+        CheckConstraint(
+            "(visibility = 'public' AND tenant_id IS NULL) "
+            "OR (visibility = 'tenant' AND tenant_id IS NOT NULL)",
+            name="ck_feature_requests_visibility_tenant",
+        ),
+        CheckConstraint(
+            "status IN ('open', 'under_review', 'planned', 'in_progress', "
+            "'completed', 'declined', 'duplicate')",
+            name="ck_feature_requests_status",
+        ),
+        CheckConstraint(
+            "merged_into_request_id IS NULL OR merged_into_request_id <> id",
+            name="ck_feature_requests_merge_not_self",
+        ),
+        CheckConstraint("version >= 1", name="ck_feature_requests_version"),
+        Index(
+            "idx_feature_requests_visibility_status_created",
+            "visibility",
+            "status",
+            "created_at",
+        ),
+        Index(
+            "idx_feature_requests_tenant_status_created",
+            "tenant_id",
+            "status",
+            "created_at",
+        ),
+        Index("idx_feature_requests_author_created", "author_user_id", "created_at"),
+        Index("idx_feature_requests_merged_into", "merged_into_request_id"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4()))
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    author_user_id: Mapped[Optional[str]] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    visibility: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="public", server_default="public"
+    )
+    tenant_id: Mapped[Optional[str]] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("tenants.id", ondelete="SET NULL"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="open", server_default="open"
+    )
+    merged_into_request_id: Mapped[Optional[str]] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("feature_requests.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+    closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    moderated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    moderated_by: Mapped[Optional[str]] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class FeatureRequestVote(Base):
+    """One idempotent vote per user on a feature request."""
+
+    __tablename__ = "feature_request_votes"
+    __table_args__ = (
+        UniqueConstraint(
+            "request_id",
+            "user_id",
+            name="uq_feature_request_votes_request_user",
+        ),
+        Index("idx_feature_request_votes_request_created", "request_id", "created_at"),
+        Index("idx_feature_request_votes_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4()))
+    request_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("feature_requests.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class SyntheticCheckResult(Base):
+    """Append-only synthetic production check result (issue #2120).
+
+    Migration 0122 adds a trigger rejecting UPDATE and DELETE. Only bounded
+    allowlisted check identifiers, status, timing, and sanitized failure
+    metadata are stored; URLs, bodies, headers, credentials and user data never
+    enter this table.
+    """
+
+    __tablename__ = "synthetic_check_results"
+    __table_args__ = (
+        CheckConstraint(
+            "tool IN ('production-launch-smoke')",
+            name="ck_synthetic_check_results_tool",
+        ),
+        CheckConstraint(
+            "environment IN ('production')",
+            name="ck_synthetic_check_results_environment",
+        ),
+        CheckConstraint(
+            "check_key ~ '^[a-z][a-z0-9._-]{1,95}$'",
+            name="ck_synthetic_check_results_check_key",
+        ),
+        CheckConstraint(
+            "status IN ('passed', 'failed', 'skipped')",
+            name="ck_synthetic_check_results_status",
+        ),
+        CheckConstraint(
+            "latency_ms IS NULL OR (latency_ms >= 0 AND latency_ms <= 3600000)",
+            name="ck_synthetic_check_results_latency_ms",
+        ),
+        CheckConstraint(
+            "failure_code IS NULL OR (char_length(failure_code) <= 120 "
+            "AND failure_code ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$')",
+            name="ck_synthetic_check_results_failure_code",
+        ),
+        CheckConstraint(
+            "failure_summary IS NULL OR (char_length(btrim(failure_summary)) "
+            "BETWEEN 1 AND 240 AND failure_summary !~ '[[:cntrl:]]')",
+            name="ck_synthetic_check_results_failure_summary",
+        ),
+        UniqueConstraint(
+            "run_key",
+            "check_key",
+            name="uq_synthetic_check_results_run_check",
+        ),
+        Index(
+            "idx_synthetic_check_results_check_observed",
+            "check_key",
+            text("observed_at DESC"),
+        ),
+        Index("idx_synthetic_check_results_run_key", "run_key"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4())
+    )
+    run_key: Mapped[str] = mapped_column(String(120), nullable=False)
+    tool: Mapped[str] = mapped_column(String(64), nullable=False)
+    environment: Mapped[str] = mapped_column(String(32), nullable=False)
+    check_key: Mapped[str] = mapped_column(String(96), nullable=False)
+    required: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    latency_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    observed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    failure_code: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    failure_summary: Mapped[Optional[str]] = mapped_column(
+        String(240), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )

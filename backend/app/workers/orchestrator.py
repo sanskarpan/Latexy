@@ -25,6 +25,7 @@ All Redis I/O via event_publisher (sync redis.Redis — no asyncio).
 
 import asyncio
 import hashlib
+import hmac
 import json
 import re
 import shutil
@@ -42,7 +43,7 @@ from ..core.config import get_compile_timeout, resolve_plan_family, settings
 from ..core.engine_observability import PhaseTimer, engine_span
 from ..core.logging import get_logger
 from ..core.observability import record_compile
-from ..core.openai_origin import is_platform_openai_key, resolve_openai_base_url
+from ..core.openai_origin import OFFICIAL_OPENAI_BASE_URL, is_platform_openai_key
 from ..core.tracing import traced
 from ..services.ats_scoring_service import ats_scoring_service
 from ..services.cover_letter_signature_service import materialize_embedded_signature
@@ -64,9 +65,16 @@ from ..services.latex_service import (
     native_engine_command,
     publish_verified_engine_log,
 )
+from ..services.llm_attempt_recording import (
+    classify_exception,
+    models_match,
+    provider_type_for_base_url,
+    record_llm_attempt_best_effort,
+)
 from ..services.llm_model_params import completion_parameter_kwargs
 from ..services.llm_service import llm_service
 from ..services.optimization_personas import PERSONAS
+from ..services.prompt_registry import RESUME_OPTIMIZATION
 from ..services.render_engine.cancellation import CancellationPoll
 from ..services.render_engine.terminal_links import (
     attach_terminal_pdf_url,
@@ -383,6 +391,7 @@ def optimize_and_compile_task(
                 tone=tone,
                 emphasize=emphasize,
                 downplay=downplay,
+                plan=user_plan,
             )
             if checkpoint is not None:
                 checkpoint.complete(stage_output)
@@ -873,6 +882,35 @@ def optimize_and_compile_task(
 # ------------------------------------------------------------------ #
 
 
+def _worker_openai_endpoint(api_key: str) -> tuple[str, bool]:
+    """Resolve endpoint + whether the configured platform proxy is active.
+
+    Mirrors resolve_openai_base_url while honoring a module-level ``settings``
+    object (tests substitute it directly) so telemetry provider identity and
+    the actual client origin cannot disagree.
+    """
+    platform_key = is_platform_openai_key(api_key)
+    if not platform_key:
+        configured_key = getattr(settings, "OPENAI_API_KEY", "")
+        if (
+            isinstance(api_key, str)
+            and isinstance(configured_key, str)
+            and api_key
+            and configured_key
+        ):
+            platform_key = hmac.compare_digest(
+                api_key.encode("utf-8"), configured_key.encode("utf-8")
+            )
+    configured_base = getattr(settings, "OPENAI_BASE_URL", "")
+    if (
+        platform_key
+        and isinstance(configured_base, str)
+        and configured_base.strip()
+    ):
+        return configured_base.strip(), True
+    return OFFICIAL_OPENAI_BASE_URL, False
+
+
 def _run_llm_stage(
     job_id: str,
     latex_content: str,
@@ -888,6 +926,7 @@ def _run_llm_stage(
     tone: Optional[str] = None,
     emphasize: Optional[List[str]] = None,
     downplay: Optional[List[str]] = None,
+    plan: str = "unknown",
 ) -> tuple[str, List[Dict], int, float]:
     """
     Stream OpenAI tokens through a delimiter state machine.
@@ -904,9 +943,20 @@ def _run_llm_stage(
 
         snapshot = project_literal_bullets(latex_content, target_sections)
         if snapshot.nodes and len(snapshot.nodes) <= 24:
-            platform_base = bool(settings.OPENAI_BASE_URL) and is_platform_openai_key(api_key)
+            compact_base_url, platform_base = _worker_openai_endpoint(api_key)
             effective_model = model or (
                 settings.OPENAI_MODEL if platform_base or not settings.OPENAI_BASE_URL else "gpt-4o-mini"
+            )
+            compact_provider = provider_type_for_base_url(compact_base_url, default="openai")
+            # The configured provider implied by the endpoint is the requested
+            # provider when no explicit provider switch occurred.
+            compact_requested_provider = compact_provider
+            compact_requested_model = model or settings.OPENAI_MODEL
+            compact_fallback_reason = (
+                "model_override"
+                if compact_provider != compact_requested_provider
+                or not models_match(effective_model, compact_requested_model)
+                else "none"
             )
             publish_event(job_id, "job.progress", {
                 "percent": 10, "stage": "llm_optimization", "message": "Reviewing supported resume bullets",
@@ -914,11 +964,18 @@ def _run_llm_stage(
             try:
                 compact = optimize_snapshot(
                     snapshot, client_factory=openai.OpenAI, api_key=api_key, model=effective_model,
-                    base_url=resolve_openai_base_url(api_key),
+                    base_url=compact_base_url,
                     count_tokens=llm_service.count_tokens, cancelled=lambda: is_cancelled(job_id),
                     job_description=job_description, instructions=custom_instructions,
                     direction={"style": optimization_level, "persona": persona, "industry": industry,
                                "seniority": seniority, "tone": tone, "emphasize": emphasize, "downplay": downplay},
+                    telemetry_provider=compact_provider,
+                    requested_provider=compact_requested_provider,
+                    requested_model=compact_requested_model,
+                    fallback_reason=compact_fallback_reason,
+                    feature="resume_optimization",
+                    plan=plan,
+                    run_id=job_id,
                 )
             except CompactOptimizationCancelled as exc:
                 raise LLMStreamCancelled(str(exc)) from exc
@@ -966,19 +1023,40 @@ def _run_llm_stage(
     # Route the PLATFORM key through an OpenAI-compatible base URL when configured
     # (e.g. Gemini). BYOK keys always use native OpenAI and never inherit the
     # platform model override.
-    _use_platform_base = bool(settings.OPENAI_BASE_URL) and is_platform_openai_key(api_key)
     # Explicit origin: BYOK keys can never inherit the platform proxy through
     # the SDK's OPENAI_BASE_URL environment fallback.
-    client = openai.OpenAI(api_key=api_key, base_url=resolve_openai_base_url(api_key))
+    base_url, _use_platform_base = _worker_openai_endpoint(api_key)
+    client = openai.OpenAI(api_key=api_key, base_url=base_url)
+    actual_provider = provider_type_for_base_url(base_url, default="openai")
+    requested_provider = actual_provider
+    requested_model = model or settings.OPENAI_MODEL
     if _use_platform_base:
         effective_model = model or settings.OPENAI_MODEL
     else:
         effective_model = model or ("gpt-4o-mini" if settings.OPENAI_BASE_URL else settings.OPENAI_MODEL)
+    fallback_reason = (
+        "model_override"
+        if actual_provider != requested_provider
+        or not models_match(effective_model, requested_model)
+        else "none"
+    )
+    attempt_identity = {
+        "provider": actual_provider,
+        "requested_provider": requested_provider,
+        "requested_model": requested_model,
+        "fallback_reason": fallback_reason,
+        "prompt_id": RESUME_OPTIMIZATION.prompt_id,
+        "prompt_version": RESUME_OPTIMIZATION.prompt_version,
+    }
     start_time = time.time()
+    attempt_started = time.perf_counter()
     accumulated = ""
     token_count = 0
     tokens_total = 0
+    prompt_tokens = 0
+    completion_tokens = 0
     finish_reason: Optional[str] = None
+    telemetry_recorded = False
 
     base_system = (
         "You are an expert resume optimizer specializing in ATS-friendly "
@@ -1007,167 +1085,204 @@ def _run_llm_stage(
     # the parser. Disable it on the platform-base (Gemini) path only.
     if _use_platform_base:
         create_kwargs["extra_body"] = {"reasoning_effort": "none"}
-    stream = client.chat.completions.create(**create_kwargs)
+    try:
+        stream = client.chat.completions.create(**create_kwargs)
 
-    # ── Delimiter state machine ──────────────────────────────────────
-    # States: BEFORE → IN_LATEX → AFTER_LATEX → IN_CHANGES
-    # Only tokens inside <<<LATEX>>>...<<<END_LATEX>>> are published.
-    llm_state = _BEFORE
-    latex_parts: List[str] = []
-    changes_parts: List[str] = []
-    buf = ""  # rolling buffer for delimiter detection
+        # ── Delimiter state machine ──────────────────────────────────────
+        # States: BEFORE → IN_LATEX → AFTER_LATEX → IN_CHANGES
+        # Only tokens inside <<<LATEX>>>...<<<END_LATEX>>> are published.
+        llm_state = _BEFORE
+        latex_parts: List[str] = []
+        changes_parts: List[str] = []
+        buf = ""  # rolling buffer for delimiter detection
 
-    from .buffered_events import BufferedEventPublisher
-    with BufferedEventPublisher(job_id, publisher=publish_event) as content_events:
-        for chunk in stream:
-            if hasattr(chunk, "usage") and chunk.usage is not None:
-                tokens_total = chunk.usage.total_tokens
-                continue
-            if not chunk.choices:
-                continue
-            choice = chunk.choices[0]
-            reason = getattr(choice, "finish_reason", None)
-            if isinstance(reason, str):
-                finish_reason = reason
-            delta = choice.delta.content
-            if not delta:
-                continue
+        from .buffered_events import BufferedEventPublisher
+        with BufferedEventPublisher(job_id, publisher=publish_event) as content_events:
+            for chunk in stream:
+                if hasattr(chunk, "usage") and chunk.usage is not None:
+                    tokens_total = chunk.usage.total_tokens
+                    prompt_tokens = getattr(chunk.usage, "prompt_tokens", 0) or 0
+                    completion_tokens = getattr(chunk.usage, "completion_tokens", 0) or 0
+                    continue
+                if not chunk.choices:
+                    continue
+                choice = chunk.choices[0]
+                reason = getattr(choice, "finish_reason", None)
+                if isinstance(reason, str):
+                    finish_reason = reason
+                delta = choice.delta.content
+                if not delta:
+                    continue
 
-            accumulated += delta
-            token_count += 1
-            buf += delta
+                accumulated += delta
+                token_count += 1
+                buf += delta
 
-            if token_count % 20 == 0 and is_cancelled(job_id):
-                raise LLMStreamCancelled("Job cancelled during LLM streaming")
+                if token_count % 20 == 0 and is_cancelled(job_id):
+                    raise LLMStreamCancelled("Job cancelled during LLM streaming")
 
-            # Process state transitions; loop allows multiple per chunk
-            # (e.g. chunk contains both <<<END_LATEX>>> and <<<CHANGES>>>)
-            for _ in range(4):
-                if llm_state == _BEFORE:
-                    if _LS in buf:
-                        buf = buf.split(_LS, 1)[1]
-                        llm_state = _IN_LATEX
-                        continue  # re-process buf with IN_LATEX state
-                    else:
-                        if len(buf) >= len(_LS):
-                            buf = buf[-len(_LS) :]  # keep potential partial match
-                    break
+                # Process state transitions; loop allows multiple per chunk
+                # (e.g. chunk contains both <<<END_LATEX>>> and <<<CHANGES>>>)
+                for _ in range(4):
+                    if llm_state == _BEFORE:
+                        if _LS in buf:
+                            buf = buf.split(_LS, 1)[1]
+                            llm_state = _IN_LATEX
+                            continue  # re-process buf with IN_LATEX state
+                        else:
+                            if len(buf) >= len(_LS):
+                                buf = buf[-len(_LS) :]  # keep potential partial match
+                        break
 
-                elif llm_state == _IN_LATEX:
-                    if _LE in buf:
-                        before, _, buf = buf.partition(_LE)
-                        if before:
-                            latex_parts.append(before)
-                            content_events.publish("llm.token", {"token": before})
-                        llm_state = _AFTER_LATEX
-                        continue  # re-process buf with AFTER_LATEX state
-                    else:
-                        # Flush safe portion (hold back enough to detect end delimiter)
-                        safe_len = len(buf) - len(_LE) + 1
-                        if safe_len > 0:
-                            safe = buf[:safe_len]
-                            latex_parts.append(safe)
-                            content_events.publish("llm.token", {"token": safe})
-                            buf = buf[safe_len:]
-                    break
+                    elif llm_state == _IN_LATEX:
+                        if _LE in buf:
+                            before, _, buf = buf.partition(_LE)
+                            if before:
+                                latex_parts.append(before)
+                                content_events.publish("llm.token", {"token": before})
+                            llm_state = _AFTER_LATEX
+                            continue  # re-process buf with AFTER_LATEX state
+                        else:
+                            # Flush safe portion (hold back enough to detect end delimiter)
+                            safe_len = len(buf) - len(_LE) + 1
+                            if safe_len > 0:
+                                safe = buf[:safe_len]
+                                latex_parts.append(safe)
+                                content_events.publish("llm.token", {"token": safe})
+                                buf = buf[safe_len:]
+                        break
 
-                elif llm_state == _AFTER_LATEX:
-                    if _CS in buf:
-                        buf = buf.split(_CS, 1)[1]
-                        llm_state = _IN_CHANGES
-                        continue  # re-process buf with IN_CHANGES state
-                    else:
-                        if len(buf) >= len(_CS):
-                            buf = buf[-len(_CS) :]
-                    break
+                    elif llm_state == _AFTER_LATEX:
+                        if _CS in buf:
+                            buf = buf.split(_CS, 1)[1]
+                            llm_state = _IN_CHANGES
+                            continue  # re-process buf with IN_CHANGES state
+                        else:
+                            if len(buf) >= len(_CS):
+                                buf = buf[-len(_CS) :]
+                        break
 
-                elif llm_state == _IN_CHANGES:
-                    if _CE in buf:
-                        before, _, _ = buf.partition(_CE)
-                        changes_parts.append(before)
-                        buf = ""
-                    else:
-                        # Hold back potential delimiter chars (same pattern as IN_LATEX)
-                        safe_len = len(buf) - len(_CE) + 1
-                        if safe_len > 0:
-                            changes_parts.append(buf[:safe_len])
-                            buf = buf[safe_len:]
-                    break
+                    elif llm_state == _IN_CHANGES:
+                        if _CE in buf:
+                            before, _, _ = buf.partition(_CE)
+                            changes_parts.append(before)
+                            buf = ""
+                        else:
+                            # Hold back potential delimiter chars (same pattern as IN_LATEX)
+                            safe_len = len(buf) - len(_CE) + 1
+                            if safe_len > 0:
+                                changes_parts.append(buf[:safe_len])
+                                buf = buf[safe_len:]
+                        break
 
-    # Never publish or compile a response the provider explicitly says was cut
-    # off by the output-token limit. It can contain a deceptively valid prefix
-    # (or even the closing LaTeX delimiter while truncating the change payload),
-    # but it is not the complete response the user paid for.
-    if finish_reason == "length":
-        raise RuntimeError("AI output reached the configured token limit before completion.")
+        # Never publish or compile a response the provider explicitly says was cut
+        # off by the output-token limit. It can contain a deceptively valid prefix
+        # (or even the closing LaTeX delimiter while truncating the change payload),
+        # but it is not the complete response the user paid for.
+        if finish_reason == "length":
+            raise RuntimeError("AI output reached the configured token limit before completion.")
 
-    # A provider can end a syntactically complete response without emitting the
-    # requested closing delimiter (or can omit only the changes delimiter). The
-    # streaming state machine intentionally holds back delimiter-length tails,
-    # so failing to flush here silently truncates valid LaTeX such as
-    # ``\\end{document}``. Preserve the residual content; the shared LaTeX
-    # validator still rejects an actually incomplete/unsafe document before it
-    # reaches the compiler.
-    if buf and llm_state == _IN_LATEX:
-        latex_parts.append(buf)
-        publish_event(job_id, "llm.token", {"token": buf})
-        buf = ""
-    elif buf and llm_state == _IN_CHANGES:
-        changes_parts.append(buf)
-        buf = ""
+        # A provider can end a syntactically complete response without emitting the
+        # requested closing delimiter (or can omit only the changes delimiter). The
+        # streaming state machine intentionally holds back delimiter-length tails,
+        # so failing to flush here silently truncates valid LaTeX such as
+        # ``\\end{document}``. Preserve the residual content; the shared LaTeX
+        # validator still rejects an actually incomplete/unsafe document before it
+        # reaches the compiler.
+        if buf and llm_state == _IN_LATEX:
+            latex_parts.append(buf)
+            publish_event(job_id, "llm.token", {"token": buf})
+            buf = ""
+        elif buf and llm_state == _IN_CHANGES:
+            changes_parts.append(buf)
+            buf = ""
 
-    optimization_time = time.time() - start_time
-    if tokens_total == 0:
-        tokens_total = llm_service.count_tokens(accumulated)
+        optimization_time = time.time() - start_time
+        if tokens_total == 0:
+            tokens_total = llm_service.count_tokens(accumulated)
 
-    # ── Build result from delimiter-parsed parts ─────────────────────
-    optimized_latex = "".join(latex_parts).strip()
-    changes_raw = "".join(changes_parts).strip()
+        # ── Build result from delimiter-parsed parts ─────────────────────
+        optimized_latex = "".join(latex_parts).strip()
+        changes_raw = "".join(changes_parts).strip()
 
-    # Fallback: if LLM ignored delimiter format, try JSON parse
-    if not optimized_latex:
-        logger.warning(f"[{job_id}] Delimiter format not found; falling back to JSON parse")
-        try:
-            parsed = json.loads(accumulated)
-            optimized_latex = parsed.get("optimized_latex", latex_content)
-            raw_changes = parsed.get("changes", [])
-        except Exception:
-            match = re.search(
-                r'"optimized_latex"\s*:\s*"(.*?)"(?=\s*[,}])',
-                accumulated,
-                re.DOTALL,
+        # Fallback: if LLM ignored delimiter format, try JSON parse
+        if not optimized_latex:
+            logger.warning(f"[{job_id}] Delimiter format not found; falling back to JSON parse")
+            try:
+                parsed = json.loads(accumulated)
+                optimized_latex = parsed.get("optimized_latex", latex_content)
+                raw_changes = parsed.get("changes", [])
+            except Exception:
+                match = re.search(
+                    r'"optimized_latex"\s*:\s*"(.*?)"(?=\s*[,}])',
+                    accumulated,
+                    re.DOTALL,
+                )
+                if match:
+                    optimized_latex = match.group(1).replace("\\n", "\n").replace('\\"', '"')
+                else:
+                    optimized_latex = latex_content
+                raw_changes = []
+        else:
+            try:
+                raw_changes = json.loads(changes_raw) if changes_raw else []
+            except Exception:
+                raw_changes = []
+
+        changes_made = [
+            {
+                "section": c.get("section", ""),
+                "change_type": c.get("change_type", "modified"),
+                "reason": c.get("reason", ""),
+            }
+            for c in raw_changes
+            if isinstance(c, dict)
+        ]
+
+        record_llm_attempt_best_effort(
+            **attempt_identity,
+            model=effective_model,
+            feature="resume_optimization",
+            plan=plan,
+            run_id=job_id,
+            attempt_number=1,
+            status="success",
+            retry_reason="none",
+            latency_ms=(time.perf_counter() - attempt_started) * 1000,
+            input_tokens=prompt_tokens or None,
+            output_tokens=completion_tokens or None,
+        )
+        telemetry_recorded = True
+
+        # Publish with the fully-parsed LaTeX so the editor reflects final content
+        publish_event(
+            job_id,
+            "llm.complete",
+            {
+                "full_content": optimized_latex,
+                "tokens_total": tokens_total,
+            },
+        )
+
+    except BaseException as exc:
+        if not telemetry_recorded:
+            failure_status, failure_class, _ = classify_exception(exc)
+            record_llm_attempt_best_effort(
+                **attempt_identity,
+                model=effective_model,
+                feature="resume_optimization",
+                plan=plan,
+                run_id=job_id,
+                attempt_number=1,
+                status=failure_status,
+                retry_reason="none",
+                error_class=failure_class,
+                latency_ms=(time.perf_counter() - attempt_started) * 1000,
+                exc=exc,
+                input_tokens=prompt_tokens or None,
+                output_tokens=completion_tokens or None,
             )
-            if match:
-                optimized_latex = match.group(1).replace("\\n", "\n").replace('\\"', '"')
-            else:
-                optimized_latex = latex_content
-            raw_changes = []
-    else:
-        try:
-            raw_changes = json.loads(changes_raw) if changes_raw else []
-        except Exception:
-            raw_changes = []
-
-    changes_made = [
-        {
-            "section": c.get("section", ""),
-            "change_type": c.get("change_type", "modified"),
-            "reason": c.get("reason", ""),
-        }
-        for c in raw_changes
-        if isinstance(c, dict)
-    ]
-
-    # Publish with the fully-parsed LaTeX so the editor reflects final content
-    publish_event(
-        job_id,
-        "llm.complete",
-        {
-            "full_content": optimized_latex,
-            "tokens_total": tokens_total,
-        },
-    )
-
+        raise
     return optimized_latex, changes_made, tokens_total, optimization_time
 
 

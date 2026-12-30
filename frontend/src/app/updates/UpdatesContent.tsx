@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import Link from 'next/link'
 import { MotionItem, MotionReveal, MotionStagger } from '@/components/marketing/MotionPrimitives'
 import ChangelogTracker from '@/components/analytics/ChangelogTracker'
 import { changelog as updates } from '@/data/changelog'
@@ -23,6 +24,23 @@ export default function UpdatesContent({ staticFallback = false }: { staticFallb
           </h1>
           <p className="mt-6 max-w-[46ch] font-body text-lg text-fg-2">
             Product and engineering updates published with clear release dates and impact notes.
+          </p>
+          <p className="mt-4 text-sm text-fg-3">
+            Have an idea for what comes next?{' '}
+            <Link
+              href="/feature-requests"
+              className="underline decoration-line underline-offset-4 hover:text-fg"
+            >
+              Vote on feature requests
+            </Link>{' '}
+            or browse the{' '}
+            <Link
+              href="/roadmap"
+              className="underline decoration-line underline-offset-4 hover:text-fg"
+            >
+              public roadmap
+            </Link>
+            .
           </p>
         </Reveal>
       </section>

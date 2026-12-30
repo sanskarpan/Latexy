@@ -631,7 +631,45 @@ export function disableAnalytics(): void {
   }
 }
 
+const SURVEY_TRIGGER_EVENT_NAMES = new Set([
+  'compile_completed',
+  'optimization_completed',
+  'export_completed',
+])
+
+/**
+ * Current PostHog session id for consented replay investigation links.
+ * Returns null when analytics is not initialized/consented; the value is an
+ * opaque session id and must never be used as the first-party consent id.
+ */
+export function currentAnalyticsSessionId(): string | null {
+  if (!client) return null
+  try {
+    const getter = (client as unknown as { get_session_id?: () => unknown }).get_session_id
+    const value = typeof getter === "function" ? getter.call(client) : null
+    if (typeof value !== "string") return null
+    const trimmed = value.trim()
+    return trimmed ? trimmed.slice(0, 256) : null
+  } catch {
+    return null
+  }
+}
+
 export function captureAnalyticsEvent(event: string, properties?: AnalyticsProperties): void {
+  if (
+    typeof window !== 'undefined' &&
+    SURVEY_TRIGGER_EVENT_NAMES.has(event)
+  ) {
+    try {
+      window.dispatchEvent(
+        new CustomEvent('latexy:survey-trigger', {
+          detail: { trigger_event: event },
+        }),
+      )
+    } catch {
+      // Survey trigger fan-out is best-effort.
+    }
+  }
   if (!client || readAnalyticsConsent() !== 'granted') return
   try {
     client.capture(event, sanitizeAnalyticsProperties(properties))
@@ -856,5 +894,19 @@ export function analyticsNotebookLinkConfig(): NotebookLinkConfig | null {
       checkout_failure: POSTHOG_NOTEBOOK_CHECKOUT_FAILURE_ID,
       ai_cost_spike: POSTHOG_NOTEBOOK_AI_COST_SPIKE_ID,
     },
+  }
+}
+
+/**
+ * Project/date-range configuration for product-feedback replay/person links.
+ * The project id is public and the caller still gates every link on the
+ * feedback row's recorded consent and retained opaque session id.
+ */
+export function analyticsFeedbackLinkConfig(): ReplayLinkConfig | null {
+  if (!POSTHOG_PROJECT_ID) return null
+  return {
+    projectId: POSTHOG_PROJECT_ID,
+    uiHost: POSTHOG_UI_HOST,
+    days: 30,
   }
 }
