@@ -21,6 +21,8 @@ from ..core.config import settings
 from ..core.logging import get_logger
 from ..core.openai_origin import resolve_openai_base_url
 from ..core.tracing import traced
+from ..services.admin_ats_coverage_service import record_ats_score_keyword_coverage
+from ..services.ats_score_dimensions import normalize_profile
 from ..services.ats_scoring_service import ats_scoring_service
 from ..services.deep_ats_response import DeepATSResponse
 from ..services.industry_ats_profiles import detect_industry
@@ -154,6 +156,41 @@ def score_resume_ats_task(
                 )
             )
         scoring_time = time.time() - start_time
+
+        # Record aggregate count-only keyword coverage for the default async
+        # scoring path too (the synchronous route instrumented only sync
+        # requests previously). Idempotency is keyed by job_id so retries do
+        # not duplicate the event; analytics failures never fail the score.
+        try:
+            if user_id:
+                coverage_industry = (
+                    getattr(scoring_result, "industry_key", None)
+                    or industry
+                    or effective_profile_key
+                    or "generic"
+                )
+                profile_key = (
+                    normalize_profile(metadata.get("profile"))
+                    if isinstance(metadata, dict)
+                    else None
+                )
+                asyncio.run(
+                    record_ats_score_keyword_coverage(
+                        latex_content=latex_content,
+                        job_id=job_id,
+                        user_id=user_id,
+                        industry_key=coverage_industry,
+                        profile=profile_key,
+                        has_job_description=bool(
+                            job_description and job_description.strip()
+                        ),
+                    )
+                )
+        except Exception as coverage_exc:
+            logger.warning(
+                "ATS keyword coverage instrumentation failed (%s)",
+                type(coverage_exc).__name__,
+            )
 
         publish_event(
             job_id,
