@@ -708,7 +708,7 @@ a real key in the repo or browser bundle.
 ### Propagation behavior and outbox
 
 Migration `0127_cdp_export_propagation` (down-revision
-`0124_campaign_cost_reporting`) adds `posthog_propagation_jobs`: UUID `id`,
+`0126_legal_cases_and_exports`) adds `posthog_propagation_jobs`: UUID `id`,
 `action` (`deletion`/`opt_out`), one-way `subject_digest` unique per action,
 nullable opaque UUID `subject_id`, `status`
 (`pending`/`processing`/`completed`/`failed`), `attempts`, `last_error_code`,

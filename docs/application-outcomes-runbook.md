@@ -69,7 +69,7 @@ Operational properties:
 ## Data and correlation notes
 
 - Migration `0125_application_outcome_signals` (down_revision
-  `0124_campaign_cost_reporting`, branch-local; re-chain on integration) adds
+  `0124_campaign_cost_reporting`) adds
   `employer_integrations`, append-only `application_outcome_events`,
   `application_candidate_signals`, and nullable
   `application_submissions.external_application_id` /
@@ -111,8 +111,9 @@ Operational properties:
 5. **Redis availability**: employer ingest rate limiting fails closed (503) if
    Redis is unavailable; confirm Redis and the `lx_emp_` key handling in the
    target environment before rollout.
-6. **Migration integration**: integration must re-chain `0125` after any
-   concurrent migration wave and update preflight/head expectations accordingly.
+6. **Future migration maintenance**: future migration waves after `0125`
+   must chain sequentially after their newest parent and update preflight/head
+   expectations accordingly.
 
 ## Verification
 

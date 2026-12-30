@@ -93,8 +93,7 @@ Flow:
 ## Data map
 
 Database table `identity_verifications` (migration
-`0128_identity_verifications`, chained to `0124_campaign_cost_reporting` on
-this branch):
+`0128_identity_verifications`, chained after `0127_cdp_export_propagation`):
 
 | Column | Type | Content |
 |---|---|---|

@@ -68,8 +68,7 @@ multiple cases but not duplicated within one case.
 
 Existing holds are backfilled into the immutable legacy case
 `LEGACY-GDPR-LEGAL-HOLDS` with `scope_type = 'user'` and `scope_id = user_id`.
-The branch-local migration chains to `0124_campaign_cost_reporting` and is
-re-chained by integration if needed.
+The migration chains after `0125_application_outcome_signals`.
 
 ## API (all routes require `require_legal_actor`)
 

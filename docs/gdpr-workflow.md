@@ -27,8 +27,7 @@ described below.
 Migrations: `backend/alembic/versions/0085_gdpr_requests.py`
 (down_revision `0084_subscription_history`) and
 `backend/alembic/versions/0126_legal_cases_and_exports.py`
-(down_revision `0124_campaign_cost_reporting`, branch-local; integration
-re-chains if numbering changes). Existing holds backfill into the legacy case
+(down_revision `0125_application_outcome_signals`). Existing holds backfill into the legacy case
 `LEGACY-GDPR-LEGAL-HOLDS` with `scope_type=user`, `scope_id=user_id`.
 
 Legal holds and case exports are counsel-only (`require_legal_actor`: verified
