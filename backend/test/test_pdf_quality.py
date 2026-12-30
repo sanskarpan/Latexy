@@ -147,7 +147,7 @@ def test_durable_review_cannot_attach_to_different_artifact(changed):
     assert ("pdf_quality" in result) is (changed is None)
 
 
-SECRET_DOCUMENT_MARKER = "PRIVATE_DOCUMENT_MARKER_2149"
+DOCUMENT_MARKER_TEXT = "DOCUMENT_MARKER_2149"
 
 
 def _minimal_pdf(catalog: bytes, objects: bytes = b"") -> bytes:
@@ -831,7 +831,7 @@ def test_unvalidated_pass_claim_and_extra_fields_are_rejected():
                 "tagged": "yes",
                 "pdfua_status": "pass",
                 "validator": "verapdf",
-                "document_text": SECRET_DOCUMENT_MARKER,
+                "document_text": DOCUMENT_MARKER_TEXT,
             },
         )
 
@@ -842,13 +842,13 @@ def test_accessibility_report_never_contains_document_content(monkeypatch):
         b"/MarkInfo << /Marked true >> /StructTreeRoot 2 0 R /Lang (en-US) ",
         (
             b"2 0 obj\n<< /Length 64 >>\nstream\nBT ("
-            + SECRET_DOCUMENT_MARKER.encode()
+            + DOCUMENT_MARKER_TEXT.encode()
             + b") Tj ET\nendstream\nendobj\n"
         ),
     )
     report = quality.inspect_pdf_accessibility(pdf, compiler="pdflatex")
     serialized = json.dumps(report)
-    assert SECRET_DOCUMENT_MARKER not in serialized
+    assert DOCUMENT_MARKER_TEXT not in serialized
     assert "document_text" not in report
     assert "pdf_sha256" not in report and "source_sha256" not in report
     assert set(report) == {
@@ -871,7 +871,7 @@ def test_review_pdf_persists_compiler_identity_and_runs_optional_validator(monke
     document = {"source_sha256": sha256(b"source").hexdigest()}
     monkeypatch.setattr(quality.shutil, "which", lambda tool: "/usr/bin/" + tool)
     calls = []
-    secret_pdf = TAGGED_PDF + b"% " + SECRET_DOCUMENT_MARKER.encode() + b"\n"
+    marked_fixture_pdf = TAGGED_PDF + b"% " + DOCUMENT_MARKER_TEXT.encode() + b"\n"
 
     def fake_run(arguments, deadline, limit):
         calls.append(arguments)
@@ -888,7 +888,7 @@ def test_review_pdf_persists_compiler_identity_and_runs_optional_validator(monke
 
     monkeypatch.setattr(quality, "_run_bounded_command", fake_run)
     report = quality.review_pdf(
-        secret_pdf,
+        marked_fixture_pdf,
         document,
         source,
         compiler="pdflatex",
@@ -903,7 +903,7 @@ def test_review_pdf_persists_compiler_identity_and_runs_optional_validator(monke
     assert report["accessibility"]["compiler_version"] == "3.14159265"
     assert report["accessibility"]["engine_fingerprint"] == "oci:sha256:abc"
     assert any(str(call[0]).endswith("verapdf") for call in calls)
-    assert SECRET_DOCUMENT_MARKER not in json.dumps(report["accessibility"])
+    assert DOCUMENT_MARKER_TEXT not in json.dumps(report["accessibility"])
 
 
 def test_review_pdf_parses_structure_once_on_success_and_failure(monkeypatch):
