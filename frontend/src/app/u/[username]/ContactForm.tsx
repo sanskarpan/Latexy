@@ -10,12 +10,32 @@ type ContactStatus =
   | { kind: 'success'; message: string }
   | { kind: 'error'; message: string }
 
-export default function ContactForm({ username }: { username: string }) {
+export default function ContactForm({ username, theme = 'default' }: { username: string; theme?: string }) {
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [message, setMessage] = useState('')
   const [sending, setSending] = useState(false)
   const [status, setStatus] = useState<ContactStatus>({ kind: 'idle' })
+
+  const isDark = theme === 'dark'
+  const isProfessional = theme === 'professional'
+  const labelClass = isDark ? 'text-gray-200' : isProfessional ? 'text-slate-700' : 'text-gray-700'
+  const fieldClass = `rounded-lg border bg-transparent px-3 py-2 text-sm text-inherit transition focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 ${
+    isDark
+      ? 'border-gray-500 placeholder:text-gray-400 focus-visible:ring-offset-gray-950'
+      : isProfessional
+        ? 'border-slate-500 placeholder:text-slate-500 focus-visible:ring-offset-slate-50'
+        : 'border-gray-500 placeholder:text-gray-500 focus-visible:ring-offset-white'
+  }`
+  const buttonRingClass = isDark
+    ? 'focus-visible:ring-offset-gray-950'
+    : isProfessional
+      ? 'focus-visible:ring-offset-slate-50'
+      : 'focus-visible:ring-offset-white'
+  const statusClass =
+    status.kind === 'success'
+      ? isDark ? 'text-green-400' : 'text-green-700'
+      : isDark ? 'text-red-400' : 'text-red-700'
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -41,7 +61,7 @@ export default function ContactForm({ username }: { username: string }) {
   return (
     <form className="grid max-w-lg grid-cols-2 gap-4" onSubmit={handleSubmit}>
       <div className="flex flex-col gap-1">
-        <label htmlFor="portfolio-contact-name" className="text-sm text-gray-500">Name</label>
+        <label htmlFor="portfolio-contact-name" className={`text-sm ${labelClass}`}>Name</label>
         <input
           id="portfolio-contact-name"
           name="name"
@@ -51,11 +71,11 @@ export default function ContactForm({ username }: { username: string }) {
           maxLength={100}
           autoComplete="name"
           placeholder="Your name"
-          className="rounded-lg border border-gray-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500"
+          className={fieldClass}
         />
       </div>
       <div className="flex flex-col gap-1">
-        <label htmlFor="portfolio-contact-email" className="text-sm text-gray-500">Email</label>
+        <label htmlFor="portfolio-contact-email" className={`text-sm ${labelClass}`}>Email</label>
         <input
           id="portfolio-contact-email"
           name="email"
@@ -66,11 +86,11 @@ export default function ContactForm({ username }: { username: string }) {
           autoComplete="email"
           type="email"
           placeholder="your@email.com"
-          className="rounded-lg border border-gray-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500"
+          className={fieldClass}
         />
       </div>
       <div className="col-span-2 flex flex-col gap-1">
-        <label htmlFor="portfolio-contact-message" className="text-sm text-gray-500">Message</label>
+        <label htmlFor="portfolio-contact-message" className={`text-sm ${labelClass}`}>Message</label>
         <textarea
           id="portfolio-contact-message"
           name="message"
@@ -80,19 +100,22 @@ export default function ContactForm({ username }: { username: string }) {
           maxLength={5000}
           rows={4}
           placeholder="Say hello…"
-          className="resize-y rounded-lg border border-gray-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500"
+          className={`resize-y ${fieldClass}`}
         />
       </div>
       <div className="col-span-2 flex items-center gap-3">
         <button
           type="submit"
           disabled={sending}
-          className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
+          className={`rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white transition focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 ${buttonRingClass}`}
         >
           {sending ? 'Sending…' : 'Send'}
         </button>
         {status.kind !== 'idle' && (
-          <p role="status" className={`text-sm ${status.kind === 'success' ? 'text-green-600' : 'text-red-600'}`}>
+          <p
+            role={status.kind === 'error' ? 'alert' : 'status'}
+            className={`text-sm ${statusClass}`}
+          >
             {status.message}
           </p>
         )}

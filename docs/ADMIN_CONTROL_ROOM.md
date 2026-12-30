@@ -35,6 +35,7 @@ Status: Phase 1 implementation (billing/webhook control room, User 360, audit).
 | Overview | `GET /analytics/admin/overview` | Seven executive KPIs with equal-length prior-period comparison, absolute/percent deltas and daily sparklines; cached for 60 seconds in-process and in Redis |
 | Overview | `GET /admin/operations/attention` | Failed webhooks/payments, past-due subscriptions, stuck jobs, and partial domain coverage with one-click filtered links |
 | Overview | `GET /admin/operations/health` | Cached aggregate of dependency, storage, capacity, queue, billing, compile and worker/container health with per-section status, worker CPU/memory/last-seen, stale-worker counts, queue ownership and provider-console links |
+| Overview | `GET /admin/operations/providers` | Cached read-only public status feeds for Dodo, Modal, Neon, Upstash and Resend with sanitized incident and scheduled-maintenance metadata; optional per-provider overrides use `PROVIDER_STATUS_FEED_<KEY>` (legacy alias `PROVIDER_STATUS_URL_<KEY>`) and must be HTTPS on the allowlisted host |
 | Overview | `GET /admin/operations/queues` | Per-queue sampled depth, oldest pending message age, and enqueue/completion rates with a bounded throughput series |
 | Overview | `GET /admin/operations/stuck-jobs` | Bounded per-job queued/processing/stale diagnosis with age, heartbeat/lease, worker, queue, stage and reason |
 | Overview | `POST /admin/operations/stuck-jobs/{job_id}/retry` | Fence the stuck original and dispatch one linked replacement (recoverable compilation families only); reason, confirmation and audit required |
@@ -42,6 +43,50 @@ Status: Phase 1 implementation (billing/webhook control room, User 360, audit).
 | Overview | `POST /admin/operations/stuck-jobs/{job_id}/fence` | Durable stale-worker fence and non-revivable tombstone; reason, confirmation and audit required |
 | Overview | `GET /admin/alerts` | Durable, deduplicated alerts with severity, owner, state, occurrence count and runbook |
 | Overview | `PATCH /admin/alerts/{id}` | Acknowledge or snooze an alert with a mandatory reason; every action is audited |
+
+## Credential health metadata
+
+`GET /admin/credentials/health` is read-only admin metadata backed by allowlisted
+presence booleans, operator rotation metadata and aggregate telemetry. Secret
+values, prefixes, ciphertext, fingerprints, tokens, raw provider errors and user
+identifiers are never selected, logged or returned.
+
+Three optional environment settings (wired through `docker-compose.prod.yml`
+for backend, celery-worker and celery-beat, the k8s `latexy-config` ConfigMap,
+and both `.env.production.example` / `backend/.env.example`) drive rotation and
+expiry state:
+
+- `CREDENTIAL_ROTATED_AT` — JSON map of allowlisted provider id to ISO-8601
+  timestamp/date when the current credential was set/replaced. Evidence older
+  than this timestamp is ignored for verification.
+- `CREDENTIAL_EXPIRES_AT` — JSON map of allowlisted provider id to ISO-8601
+  expiry timestamp/date.
+- `CREDENTIAL_ROTATION_MAX_AGE_DAYS` — maximum key age in days before rotation
+  is due (default 90).
+
+Malformed or unknown metadata entries are ignored, never echoed, surfaced via
+`invalid_rotation_metadata` / `invalid_expiry_metadata` and an explicit
+`credentials.metadata_invalid` alert. Expired and rotation-due alerts are built
+from rotation metadata independently of a provider's single display status, so
+expired/incomplete and rotation-due/validation-failed states both stay visible.
+
+Validation evidence is intentionally conservative:
+
+- LLM call-attempt telemetry (`llm_call_attempts`) is informational usage
+  evidence over a 30-day window only; BYOK and platform-key calls cannot be
+  separated, and cancellations, timeouts, rate limits or invalid output never
+  mark a platform credential failed or open `credentials.invalid`.
+- Dodo billing webhook events have no recorded mode or signature-failure proof,
+  so they never verify the active-mode credential and handler failures are
+  surfaced only through `billing.webhook_failures`, never `credentials.invalid`.
+- Resend delivery events are per-message outcomes; `email.failed` and other
+  delivery failures are not credential failures. Signed events after rotation
+  can verify the configured webhook secret in active live mode, while the API
+  key itself stays `configured_unverified` absent real validation metadata.
+- OAuth and infrastructure rows stay `configured_unverified` from presence
+  alone. BYOK `rotation_due_keys` measures key set/replacement age
+  (`user_api_keys.created_at`, refreshed on key replacement); `stale_keys`
+  separately counts keys whose last validation is older than the window.
 
 ## Security invariants
 
@@ -109,6 +154,14 @@ Status: Phase 1 implementation (billing/webhook control room, User 360, audit).
   only. Probe failures return fixed details; raw provider errors, connection
   strings, credentials, document content and customer identifiers are never
   returned.
+- Provider status feeds are read-only public HTTPS endpoints on a fixed host
+  allowlist. Overrides use `PROVIDER_STATUS_FEED_<KEY>` (or the legacy alias
+  `PROVIDER_STATUS_URL_<KEY>`) and are validated before use. Requests never
+  carry credentials, cookies or operator headers; responses expose only
+  sanitized status, incident and scheduled-maintenance metadata. A malformed or
+  crashing feed degrades to `unknown` for that provider only, Dodo's RSS feed is
+  never treated as proof of operational status, and last-success timestamps are
+  persisted in Redis with a longer TTL than the 60-second snapshot cache.
 - Worker/container heartbeats are short-lived Redis keys written by Celery
   workers and Modal invocations. Only an opaque worker label, worker kind, CPU
   and memory percentages, last-seen time and logical queue names are stored.

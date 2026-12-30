@@ -63,6 +63,17 @@ def mock_result_store():
         yield m
 
 
+@pytest.fixture(autouse=True)
+def mock_keyword_coverage():
+    """Keep DB-backed keyword instrumentation inert in worker unit tests."""
+    with patch(
+        "app.workers.ats_worker.record_ats_score_keyword_coverage",
+        new_callable=AsyncMock,
+        return_value=True,
+    ) as mocked:
+        yield mocked
+
+
 @pytest.fixture
 def mock_scoring():
     """Mock ats_scoring_service.score_resume to return a predictable result."""
@@ -73,6 +84,7 @@ def mock_scoring():
     fake.strengths = ["Clear formatting", "Relevant experience"]
     fake.warnings = ["Missing summary section"]
     fake.detailed_analysis = {"word_count": 200, "sections_found": 3}
+    fake.industry_key = "tech_saas"
     fake.industry_label = None  # Feature 46: must be str | None, not a MagicMock
     fake.locale_key = "global"
     fake.locale_label = "Global / role-only"
@@ -180,6 +192,37 @@ class TestScoreResumeAtsTaskSuccess:
         score_resume_ats_task.apply(args=[GOOD_LATEX], kwargs={"job_id": job_id})
         result_arg = mock_result_store.call_args[0][1]
         assert result_arg["job_id"] == job_id
+
+    def test_default_async_path_records_keyword_event(
+        self, mock_publish, mock_result_store, mock_scoring, mock_keyword_coverage
+    ):
+        job_id = str(uuid.uuid4())
+        user_id = str(uuid.uuid4())
+        score_resume_ats_task.apply(
+            args=[GOOD_LATEX],
+            kwargs={
+                "job_id": job_id,
+                "user_id": user_id,
+                "job_description": TECH_JD,
+                "industry": "tech_saas",
+                "industry_profile_key": "tech_saas",
+                "metadata": {"profile": "startup"},
+            },
+        )
+        mock_keyword_coverage.assert_awaited_once()
+        kwargs = mock_keyword_coverage.await_args.kwargs
+        assert kwargs["latex_content"] == GOOD_LATEX
+        assert kwargs["job_id"] == job_id
+        assert kwargs["user_id"] == user_id
+        assert kwargs["industry_key"] == "tech_saas"
+        assert kwargs["profile"] == "startup"
+        assert kwargs["has_job_description"] is True
+
+    def test_anonymous_path_does_not_record_unlinked_keyword_event(
+        self, mock_publish, mock_result_store, mock_scoring, mock_keyword_coverage
+    ):
+        score_resume_ats_task.apply(args=[GOOD_LATEX], kwargs={"job_id": str(uuid.uuid4())})
+        mock_keyword_coverage.assert_not_awaited()
 
 
 # ── score_resume_ats_task — event sequence ────────────────────────────────────

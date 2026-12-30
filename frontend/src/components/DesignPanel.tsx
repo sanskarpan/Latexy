@@ -134,9 +134,9 @@ export default function DesignPanel({
 
   // ── Section header ────────────────────────────────────────────────────────
 
-  function SectionLabel({ label }: { label: string }) {
+  function SectionLabel({ label, id }: { label: string; id?: string }) {
     return (
-      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-fg-3">
+      <p id={id} className="text-[10px] font-semibold uppercase tracking-[0.14em] text-fg-3">
         {label}
       </p>
     )
@@ -149,14 +149,14 @@ export default function DesignPanel({
       <div className="space-y-6 p-4">
 
         {/* ── Font Family ────────────────────────────────────────────── */}
-        <div className="space-y-2">
-          <SectionLabel label="Font Family" />
+        <div role="group" aria-labelledby="design-font-family-label" className="space-y-2">
+          <SectionLabel label="Font Family" id="design-font-family-label" />
           <div
             className="max-h-[200px] overflow-y-auto rounded-[var(--radius-lg)] border border-line bg-surface-2"
           >
             {/* Serif group */}
-            <div className="px-2 pt-2 pb-1">
-              <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-fg-3 px-1 mb-1">
+            <div role="group" aria-label="Serif fonts" className="px-2 pt-2 pb-1">
+              <p aria-hidden="true" className="text-[9px] font-semibold uppercase tracking-[0.16em] text-fg-3 px-1 mb-1">
                 Serif
               </p>
               {LATEX_FONTS.filter((f) => f.category === 'serif').map((font) => (
@@ -171,8 +171,8 @@ export default function DesignPanel({
             </div>
 
             {/* Sans-serif group */}
-            <div className="border-t border-line px-2 pt-2 pb-1">
-              <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-fg-3 px-1 mb-1">
+            <div role="group" aria-label="Sans-Serif fonts" className="border-t border-line px-2 pt-2 pb-1">
+              <p aria-hidden="true" className="text-[9px] font-semibold uppercase tracking-[0.16em] text-fg-3 px-1 mb-1">
                 Sans-Serif
               </p>
               {LATEX_FONTS.filter((f) => f.category === 'sans-serif').map((font) => (
@@ -187,8 +187,8 @@ export default function DesignPanel({
             </div>
 
             {/* Monospace group */}
-            <div className="border-t border-line px-2 pt-2 pb-2">
-              <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-fg-3 px-1 mb-1">
+            <div role="group" aria-label="Monospace fonts" className="border-t border-line px-2 pt-2 pb-2">
+              <p aria-hidden="true" className="text-[9px] font-semibold uppercase tracking-[0.16em] text-fg-3 px-1 mb-1">
                 Monospace
               </p>
               {LATEX_FONTS.filter((f) => f.category === 'monospace').map((font) => (
@@ -213,19 +213,22 @@ export default function DesignPanel({
         </div>
 
         {/* ── Accent Color ───────────────────────────────────────────── */}
-        <div className="space-y-2">
-          <SectionLabel label="Accent Color" />
-          <div className="flex flex-wrap gap-1.5">
+        <div role="group" aria-labelledby="design-accent-color-label" className="space-y-2">
+          <SectionLabel label="Accent Color" id="design-accent-color-label" />
+          <div role="group" aria-label="Accent color swatches" className="flex flex-wrap gap-1.5">
             {PRESET_COLORS.map(({ hex, label }) => (
               <button
                 key={hex}
+                type="button"
                 title={label}
+                aria-label={label}
+                aria-pressed={accentColor.toUpperCase() === hex}
                 onClick={() => handleAccentColorChange(hex)}
-                className="relative h-6 w-6 rounded-full transition-transform hover:scale-110 focus:outline-none"
+                className="relative h-6 w-6 rounded-full transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-bg"
                 style={{ backgroundColor: `#${hex}` }}
               >
                 {accentColor.toUpperCase() === hex && (
-                  <span className="absolute inset-0 rounded-full ring-2 ring-fg ring-offset-1 ring-offset-bg" />
+                  <span aria-hidden="true" className="absolute inset-0 rounded-full ring-2 ring-fg ring-offset-1 ring-offset-bg" />
                 )}
               </button>
             ))}
@@ -233,11 +236,12 @@ export default function DesignPanel({
             {/* Custom color picker */}
             <label
               title="Custom color"
-              className="relative flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-line bg-surface-2 transition hover:brightness-110"
+              className="relative flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-line bg-surface-2 transition hover:brightness-110 focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-2 focus-within:ring-offset-bg"
             >
-              <span className="text-[10px] text-fg-3">+</span>
+              <span aria-hidden="true" className="text-[10px] text-fg-3">+</span>
               <input
                 type="color"
+                aria-label="Custom accent color"
                 value={`#${accentColor}`}
                 onChange={(e) => {
                   const hex = e.target.value.replace('#', '')
@@ -250,7 +254,7 @@ export default function DesignPanel({
 
           {!hasAccentDefined && (
             <div className="flex items-start gap-1.5 rounded-[var(--radius-md)] bg-warn/10 px-2.5 py-2 text-[10px] text-warn ring-1 ring-warn/20">
-              <AlertTriangle size={11} className="mt-px shrink-0" />
+              <AlertTriangle size={11} aria-hidden="true" className="mt-px shrink-0" />
               <span>
                 No <code className="opacity-70">\definecolor&#123;accent&#125;</code> found. Applying will
                 add it — it only affects templates that use this color.
@@ -260,12 +264,14 @@ export default function DesignPanel({
         </div>
 
         {/* ── Font Size ──────────────────────────────────────────────── */}
-        <div className="space-y-2">
-          <SectionLabel label="Base Font Size" />
+        <div role="group" aria-labelledby="design-font-size-label" className="space-y-2">
+          <SectionLabel label="Base Font Size" id="design-font-size-label" />
           <div className="grid grid-cols-3 gap-1 rounded-[var(--radius-lg)] border border-line bg-surface-2 p-1">
             {(['10pt', '11pt', '12pt'] as const).map((s) => (
               <button
                 key={s}
+                type="button"
+                aria-pressed={fontSize === s}
                 onClick={() => handleFontSizeChange(s)}
                 className={`rounded-[var(--radius-md)] py-2 text-[11px] font-medium transition ${
                   fontSize === s
@@ -280,8 +286,8 @@ export default function DesignPanel({
         </div>
 
         {/* ── Margins ────────────────────────────────────────────────── */}
-        <div className="space-y-2">
-          <SectionLabel label="Margins" />
+        <div role="group" aria-labelledby="design-margins-label" className="space-y-2">
+          <SectionLabel label="Margins" id="design-margins-label" />
           <div className="grid grid-cols-3 gap-1 rounded-[var(--radius-lg)] border border-line bg-surface-2 p-1">
             {([
               { label: 'Tight', value: '0.5in' },
@@ -290,6 +296,8 @@ export default function DesignPanel({
             ] as const).map(({ label, value }) => (
               <button
                 key={value}
+                type="button"
+                aria-pressed={margin === value}
                 onClick={() => handleMarginChange(value)}
                 className={`rounded-[var(--radius-md)] py-2 text-[11px] font-medium transition ${
                   margin === value
@@ -319,12 +327,14 @@ export default function DesignPanel({
               </p>
               <div className="flex gap-2">
                 <button
+                  type="button"
                   onClick={handleReset}
                   className="rounded-[var(--radius-md)] bg-err/20 px-3 py-1.5 text-[11px] font-semibold text-err ring-1 ring-err/30 transition hover:bg-err/30"
                 >
                   Reset
                 </button>
                 <button
+                  type="button"
                   onClick={() => setShowResetConfirm(false)}
                   className="rounded-[var(--radius-md)] px-3 py-1.5 text-[11px] text-fg-3 transition hover:text-fg-2"
                 >
@@ -334,10 +344,11 @@ export default function DesignPanel({
             </div>
           ) : (
             <button
+              type="button"
               onClick={() => setShowResetConfirm(true)}
               className="flex items-center gap-1.5 text-[11px] text-fg-3 transition hover:text-fg-2"
             >
-              <RotateCcw size={11} />
+              <RotateCcw size={11} aria-hidden="true" />
               Reset to defaults
             </button>
           )}
@@ -362,6 +373,8 @@ function FontRow({
 }) {
   return (
     <button
+      type="button"
+      aria-pressed={active}
       onClick={onClick}
       disabled={!available}
       title={available ? undefined : 'Unavailable in the hosted compiler'}
@@ -380,7 +393,7 @@ function FontRow({
         {font.name}
       </span>
       {active && (
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
+        <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
       )}
       {!available && <span className="shrink-0 text-[9px] no-underline">Unavailable</span>}
     </button>

@@ -24,7 +24,7 @@ export const metadata: Metadata = {
   },
 }
 
-const reviewedOn = 'November 21, 2026'
+const reviewedOn = 'December 30, 2026'
 
 export default function AccessibilityPage() {
   return (
@@ -59,7 +59,9 @@ export default function AccessibilityPage() {
                 An Atkinson Hyperlegible document-font option in the résumé design panel.
               </li>
               <li>
-                Readable HTML text alternatives on public share links and portfolio résumés.
+                An accessible text view in app PDF previews when extracted text is available,
+                alongside readable HTML text alternatives on public share links and portfolio
+                résumés.
               </li>
               <li>
                 Optional browser analytics and session replay are consent-based; replay is fully

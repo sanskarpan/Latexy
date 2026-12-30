@@ -65,6 +65,10 @@ beforeAll(() => {
     commit('frontend', { 'frontend/src/app.ts': 'b' })
     commit('lock', { 'pnpm-lock.yaml': 'l' })
     commit('patch', { 'patches/x.patch': 'p' })
+    commit('public-legal', {
+        'frontend/public/legal/privacy-policy.md': 'privacy',
+        'frontend/public/legal/terms-of-service.md': 'terms',
+    })
 })
 
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -89,6 +93,10 @@ describe('frontend vercel-ignore-build', () => {
     it('builds when workspace install inputs changed', () => {
         expect(between('frontend', 'lock')).toBe(1)
         expect(between('lock', 'patch')).toBe(1)
+    })
+
+    it('builds when build-time public assets including legal markdown change', () => {
+        expect(between('patch', 'public-legal')).toBe(1)
     })
 
     it('applies the path rule to production too', () => {

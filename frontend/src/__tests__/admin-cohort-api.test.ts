@@ -27,10 +27,22 @@ const methods: Method[] = [
       apiClient.getAdminCareerAdoption({ days: 30, include_internal }),
   },
   {
+    name: 'academic funnel',
+    path: '/admin/analytics/academic-funnel',
+    run: (include_internal) =>
+      apiClient.getAdminAcademicFunnel({ days: 30, include_internal }),
+  },
+  {
     name: 'ATS score distribution',
     path: '/admin/analytics/ats-score-distribution',
     run: (include_internal) =>
       apiClient.getAdminAtsScoreDistribution({ days: 30, include_internal }),
+  },
+  {
+    name: 'ATS keyword coverage',
+    path: '/admin/analytics/ats-coverage',
+    run: (include_internal) =>
+      apiClient.getAdminAtsCoverage({ days: 30, include_internal }),
   },
   {
     name: 'AI credential mix',
@@ -91,6 +103,12 @@ const methods: Method[] = [
     path: '/admin/analytics/onboarding',
     run: (include_internal) =>
       apiClient.getAdminOnboardingAnalytics({ days: 30, include_internal }),
+  },
+  {
+    name: 'localization analytics',
+    path: '/admin/analytics/localization',
+    run: (include_internal) =>
+      apiClient.getAdminAnalyticsLocalization({ days: 30, include_internal }),
   },
   {
     name: 'dunning recovery',

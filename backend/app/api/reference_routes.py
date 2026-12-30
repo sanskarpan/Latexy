@@ -9,14 +9,21 @@ import unicodedata
 from difflib import SequenceMatcher
 from typing import List, Literal, Optional
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..core.log_sanitize import sanitize_for_log
 from ..core.logging import get_logger
+from ..middleware.auth_middleware import get_current_user_optional
 from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..middleware.entitlements import require_feature_optional
 from ..middleware.rate_limiting import client_ip_id
+from ..services.academic_funnel_events import (
+    ORCID_IMPORT_FAILED_ACTION,
+    ORCID_IMPORT_SUCCEEDED_ACTION,
+    record_academic_event,
+)
+from ..services.analytics_service import analytics_service
 from ..services.external_budget_service import enforce_external_budget
 from ..services.publications_service import latex_escape
 from ..services.reference_service import reference_service
@@ -57,6 +64,20 @@ async def _enforce_reference_budget(request: Request, cost: int) -> None:
         global_limit=_REFERENCE_GLOBAL_UNITS_PER_MINUTE,
         window_seconds=_REFERENCE_BUDGET_WINDOW,
     )
+
+
+async def _enforce_orcid_budget(
+    request: Request, cost: int, *, user_id: Optional[str]
+) -> None:
+    try:
+        await _enforce_reference_budget(request, cost)
+    except HTTPException:
+        await record_academic_event(
+            ORCID_IMPORT_FAILED_ACTION,
+            user_id=user_id,
+            metadata={"surface": "references", "reason": "budget"},
+        )
+        raise
 
 
 # ── Schemas ──────────────────────────────────────────────────────────────────
@@ -482,6 +503,8 @@ class FetchOrcidRequest(BaseModel):
 async def fetch_orcid_publications(
     request: FetchOrcidRequest,
     http_request: Request,
+    background_tasks: BackgroundTasks = BackgroundTasks(),
+    user_id: Optional[str] = Depends(get_current_user_optional),
 ):
     """
     Fetch publications from a public ORCID profile.
@@ -492,6 +515,11 @@ async def fetch_orcid_publications(
     # Normalize ORCID ID (accept URLs too)
     normalized = reference_service.normalize_orcid(request.orcid_id)
     if normalized is None:
+        await record_academic_event(
+            ORCID_IMPORT_FAILED_ACTION,
+            user_id=user_id,
+            metadata={"surface": "references", "reason": "invalid"},
+        )
         from fastapi import HTTPException
         raise HTTPException(
             status_code=422,
@@ -500,17 +528,35 @@ async def fetch_orcid_publications(
 
     # Reserve the ORCID profile request first; DOI enrichment is charged below
     # only after the returned work list tells us how many Crossref calls exist.
-    await _enforce_reference_budget(http_request, 1)
+    await _enforce_orcid_budget(http_request, 1, user_id=user_id)
 
     try:
         works = await reference_service.fetch_orcid_works(normalized, request.max_results)
     except ValueError as exc:
         from fastapi import HTTPException
-        status = 404 if "not found" in str(exc).casefold() else 503
+        not_found = "not found" in str(exc).casefold()
+        await record_academic_event(
+            ORCID_IMPORT_FAILED_ACTION,
+            user_id=user_id,
+            metadata={
+                "surface": "references",
+                "reason": "not_found" if not_found else "upstream_error",
+            },
+        )
+        status = 404 if not_found else 503
         detail = "ORCID profile not found" if status == 404 else "ORCID service temporarily unavailable"
         raise HTTPException(status_code=status, detail=detail) from exc
 
     if not works:
+        background_tasks.add_task(
+            analytics_service.track_event_in_own_session,
+            event_type=ORCID_IMPORT_SUCCEEDED_ACTION,
+            user_id=user_id,
+            metadata={
+                "surface": "references",
+                "publication_count": 0,
+            },
+        )
         return FetchReferencesResponse(entries=[], total=0, successful=0, processing_time=0.0)
 
     # Separate DOI-bearing works (fetch Crossref BibTeX, up to 10) from others
@@ -519,7 +565,9 @@ async def fetch_orcid_publications(
 
     # Concurrent Crossref fetches for works with DOI
     if doi_indices:
-        await _enforce_reference_budget(http_request, len(doi_indices))
+        await _enforce_orcid_budget(
+            http_request, len(doi_indices), user_id=user_id
+        )
         doi_tasks = [asyncio.create_task(_fetch_one(works[i]["doi"])) for i in doi_indices]
         done, pending = await asyncio.wait(doi_tasks, timeout=25.0)
         await _cancel_and_wait(pending)
@@ -569,6 +617,15 @@ async def fetch_orcid_publications(
 
     valid = [e for e in entries if e is not None]
     successful = sum(1 for e in valid if e.bibtex is not None)
+    background_tasks.add_task(
+        analytics_service.track_event_in_own_session,
+        event_type=ORCID_IMPORT_SUCCEEDED_ACTION,
+        user_id=user_id,
+        metadata={
+            "surface": "references",
+            "publication_count": len(valid),
+        },
+    )
 
     return FetchReferencesResponse(
         entries=valid,

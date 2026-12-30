@@ -1,6 +1,6 @@
 # Launch Checklist
 
-Last public-evidence reconciliation: **2026-11-18**. Snapshot source: [`main` at `19d11cea92696d3ac21d1a6743b8f9068cec8add`](https://github.com/sanskarpan/Latexy/commit/19d11cea92696d3ac21d1a6743b8f9068cec8add). The detailed evidence baseline below remains anchored to the 2026-10-20 snapshot of [`c062da81db98cad8be6569ed8f6d79ef0c404087`](https://github.com/sanskarpan/Latexy/commit/c062da81db98cad8be6569ed8f6d79ef0c404087) unless a row is explicitly updated. Full source-audit baseline: [`c24531e2722bbe36d40fffb38684cecfe2682790`](https://github.com/sanskarpan/Latexy/commit/c24531e2722bbe36d40fffb38684cecfe2682790) from 2026-10-13.
+Last public-evidence reconciliation: **2026-12-30**. Snapshot source: [`main` at `b465f7b36c8f54d6470e3350fc2343695689da38`](https://github.com/sanskarpan/Latexy/commit/b465f7b36c8f54d6470e3350fc2343695689da38). The detailed evidence baseline below remains anchored to the dated 2026-11-18 reconciliation, the 2026-10-20 snapshot of [`c062da81db98cad8be6569ed8f6d79ef0c404087`](https://github.com/sanskarpan/Latexy/commit/c062da81db98cad8be6569ed8f6d79ef0c404087), and the 2026-10-13 source audit of [`c24531e2722bbe36d40fffb38684cecfe2682790`](https://github.com/sanskarpan/Latexy/commit/c24531e2722bbe36d40fffb38684cecfe2682790). Earlier sections are historical unless explicitly revalidated in the latest reconciliation.
 
 This is a release decision ledger, not a claim that every feature works or that the
 absence of findings proves the absence of bugs. Read it with the individual
@@ -41,7 +41,41 @@ not a completed drain, migration or recovery. A fresh fleet sample still found
 the old v87 App deployed, with zero reported running inputs/backlog; stopped
 writer and recovery-point acceptance remain open.
 
+## 2026-12-30 reconciliation
+
+**Evidence cut:** repository/provider metadata and public frontend deployment
+identity observed on 2026-12-30. This is a status refresh, not a launch approval
+or a full-product acceptance pass. No production operation, credential change,
+provider configuration, migration or deployment was performed for this
+reconciliation. Earlier dated sections remain historical records.
+
+| Check | Observation at reconciliation | Status |
+|---|---|---|
+| `main` / frontend | `origin/main` was `b465f7b36c8f54d6470e3350fc2343695689da38`; `https://latexy.xyz/api/deployment-identity` reported the same SHA with `source=vercel`. | `LIVE` identity only |
+| Modal deploy workflow | Recent `.github/workflows/deploy-modal.yml` runs on `main` conclude successfully, including run `52670547895` for `b465f7b3` (2026-12-30). Recent automatic runs can be skipped by the stale-head guard; check step-level evidence before treating a green run as a deployment. The last run that executed deploy and health steps was manual dispatch `48247744494` for `29469448` on 2026-12-09. | `CI` workflow status; verify serving SHA |
+| 2026-11-18 drift/provenance blockers | Historical: serving backend `4b0729f3` 16 commits behind `19d11cea`, red approval gate, stale `4b0729f3` approvals, and `MODAL_REDIS_HANDOVER_ID` trap no longer describe current repository state. Current non-secret release variables name `29469448…`; `MODAL_REDIS_HANDOVER_ID` is unset. | superseded historical |
+| Docs/PRD reconciliation | #1685 / PR #1686 completed; this pass reconciles remaining stale handoff/checklist/QA coverage claims. | `SOURCE` |
+| Redis capacity | Monitoring/guard code shipped in PR #1659 (#1628); production `redis_capacity` remains `unconfigured` pending operator-provided Upstash management credentials and acceptance. | `GAP` — operator (#1628) |
+| TUI delivery | Defaults/headless source shipped in PRs #1667/#1671 (#1670); trusted publish workflow exists (PR #1669). npm latest is still `1.0.3` pending publisher binding and `tui-v1.0.4` release. | `GAP` — operator (#1668/#1670) |
+| GitHub secret scanning | Non-provider patterns and validity checks remain disabled; repository API PATCH does not persist on the current personal-account plan. | `GAP` — operator (#1713) |
+
+**Remaining operator-only blockers:** [#1628](https://github.com/sanskarpan/Latexy/issues/1628),
+[#1668](https://github.com/sanskarpan/Latexy/issues/1668) /
+[#1670](https://github.com/sanskarpan/Latexy/issues/1670), and
+[#1713](https://github.com/sanskarpan/Latexy/issues/1713).
+
+**Launch decision:** unchanged — public launch **HOLD**; no new beta or live
+acceptance is recorded here. Any future decision requires fresh exact-revision
+and deployed-flow evidence. See
+[the coverage traceability map](qa/COVERAGE-TRACEABILITY-2026-12-30.md) for
+bounded test coverage and the [2026-11-04 E2E report](qa/E2E-PRODUCT-TEST-2026-11-04.md)
+for the draft/unreconciled local sweep.
+
 ## 2026-11-18 reconciliation
+
+> **Historical snapshot (superseded by the 2026-12-30 reconciliation).** The
+> serving identities, backend drift, red workflow, stale variable values and
+> operator actions below describe 2026-11-18 and are not current state.
 
 **Evidence cut:** public read-only probes and repository/provider metadata observed
 on 2026-11-18. This section updates the ledger; it is not a launch approval and
@@ -113,9 +147,10 @@ launch. This reconciliation does not authorize any operator action.
 The [2026-11-04 E2E report](qa/E2E-PRODUCT-TEST-2026-11-04.md) cannot be used as
 launch sign-off. Its results tables record LLM optimize, admin tenant toggles,
 Dodo test checkout and the share-link positive path as passed, while its final
-"What was NOT covered" section says those paths were not exercised. Treat the
-report as an unreconciled draft until the contradiction is resolved and exact
-deployed evidence is attached.
+"What was NOT covered" section says those paths were not exercised. The report
+is now explicitly marked as a draft/unreconciled local sweep; keep it out of
+release evidence until the contradiction is resolved and exact deployed
+evidence is attached.
 
 BUG-01 through BUG-06 are recorded as merged or fixed, BUG-07 as fixed, and
 BUG-08 (React-chunk tamper gate) remains open and blocks dependency PRs. None of
@@ -262,7 +297,7 @@ recommendation.
 
 ### Source and implementation
 
-The 2026-10-20 baseline in this section is anchored to `main` at `c062da81db98cad8be6569ed8f6d79ef0c404087`; the 2026-11-18 reconciliation above updates the current status. Recent merged changes add or repair source/test paths; a merge alone does not establish that the changed source is serving in production.
+The 2026-10-20 baseline in this section is anchored to `main` at `c062da81db98cad8be6569ed8f6d79ef0c404087`; use the latest 2026-12-30 reconciliation above for current status, and treat this section and the 2026-11-18 snapshot as dated evidence. Recent merged changes add or repair source/test paths; a merge alone does not establish that the changed source is serving in production.
 
 | Merged change | Main commit / merge date | What the public record establishes |
 |---|---|---|

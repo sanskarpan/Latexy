@@ -85,10 +85,19 @@ missing instead of pretending every event belongs to an unknown release.
 | Variable | Purpose |
 | --- | --- |
 | `POSTHOG_API_KEY` | Same public project token; the Python SDK uses it. |
-| `POSTHOG_HOST` | `https://us.i.posthog.com`. |
+| `POSTHOG_HOST` | `https://us.i.posthog.com`; the admin query proxy derives `https://us.posthog.com` from it when `POSTHOG_API_HOST` is blank. |
 | `POSTHOG_ENABLED` | `true`; set `false` for an emergency stop. |
+| `POSTHOG_PERSONAL_API_KEY` | Server-only PostHog personal API key for the admin HogQL template proxy. Blank disables the proxy with a safe `503 not_configured` response. Never copy to the frontend, logs, audit rows, or responses. |
+| `POSTHOG_PROJECT_ID` | Optional fixed project id for server-side queries; defaults to the public project `756020`. Client requests never choose a project. |
+| `POSTHOG_API_HOST` | Optional API host override for the server-side query proxy; must be an `https://` URL (`http://` is rejected) and blank derives `https://us.posthog.com` or `https://eu.posthog.com` from `POSTHOG_HOST`. |
+| `POSTHOG_QUERY_TIMEOUT_SECONDS` | Per-query timeout (default `10` seconds, bounded). |
+| `POSTHOG_QUERY_MAX_RESPONSE_BYTES` | Upstream response-size cap (default `262144` bytes, bounded). |
+| `ADMIN_HOGQL_RATE_LIMIT_PER_MINUTE` | Per-actor query limit (default `20` per minute; Redis-backed with a bounded in-memory fallback). |
 
 The secret is attached through `_base_secrets` in `backend/modal_app.py`.
+`POSTHOG_PERSONAL_API_KEY` is declared with `repr=False` and must stay in the
+server-side `latexy-posthog` Modal secret or backend `.env` only. It must never
+be prefixed with `NEXT_PUBLIC_` or included in a browser bundle.
 
 ## Event taxonomy
 
@@ -269,10 +278,106 @@ descriptors without hrefs. The authoritative first-party KPI cards continue to
 load from the Latexy database; no count is zero-filled from a missing PostHog
 project.
 
-**Parity limitation.** The admin never reads counts from PostHog. PostHog-vs-DB
-parity is therefore a manual comparison in the PostHog UI; the admin panel says
-so explicitly. Programmatic parity requires the planned server-side HogQL proxy
-(X10) and a backend-only personal API key, which this deployment does not use.
+**Language of the links.** The saved-insight cards remain read-only links to the
+authenticated PostHog project. Aggregate server-side reads are available through
+the separate **PostHog HogQL templates** panel described below, which requires
+the server-only `POSTHOG_PERSONAL_API_KEY`. The first-party KPI cards above remain
+the authoritative source for billing, compile, and account counts; the proxy is
+an aggregate exploration view, not a parity authority.
+
+## Admin HogQL template proxy (X10, issues #2169 / #2182)
+
+`POST /admin/analytics/hogql` is an admin-only, backend-only proxy for audited
+PostHog queries. It accepts a **server-side allowlisted template id plus
+validated parameters only**; it does not accept raw HogQL, SQL, project ids, or
+arbitrary event names.
+
+| Template id | Category | Validated params | Bounded output |
+| --- | --- | --- | --- |
+| `activation_funnel` | Milestone counts | `days` (1–90, default 30) | Independent six-milestone distinct-user counts; this is not an ordered funnel and users may appear in multiple steps; counts 1–4 suppressed. |
+| `event_trends` | Trends | `days` (1–90), `event` from static allowlist | Up to 90 daily rows; rows below 5 events/users withheld. |
+| `weekly_retention` | Retention | `weeks` (8–12, default 8), `event` from static allowlist | Up to 12 cohorts first seen in the selected window; small cohorts/cells suppressed; immature cohorts return `null` with a `not_yet_eligible` status instead of false zeros. |
+| `replay_health` | Replay metadata | `days` (1–90) | Up to 90 daily replay/session metadata and console-error aggregates from `session_replay_events` (`start_time`); rows below 5 replays/users withheld. |
+| `replay_errors` | Replay errors | `days` (1–90) | Up to 90 daily `$exception` count aggregates; rows below 5 errors/users withheld. |
+
+**Backend-only configuration.** Set `POSTHOG_PERSONAL_API_KEY` (secret,
+`repr=False`), optional fixed `POSTHOG_PROJECT_ID` (default `756020`), and
+optional `POSTHOG_API_HOST` (must be HTTPS; `http://` is rejected; blank
+derives `https://us.posthog.com` or `https://eu.posthog.com` from
+`POSTHOG_HOST`). `docker-compose.prod.yml` passes all `POSTHOG_*` and
+`ADMIN_HOGQL_*` settings through the explicit backend (and celery-worker)
+environment list, matching `.env.production.example`. When the personal key is
+missing or the host is invalid the endpoint returns a safe `503` with
+`{"code": "not_configured", "status": "not_configured", ...}` and no PostHog
+request is made. The key is exclusive to the server; it is never returned,
+logged, included in errors/audit rows, or placed in any `NEXT_PUBLIC_*`
+browser variable.
+
+**Read-only and data boundary.** Unknown templates, extra request fields,
+non-object `params`, overlong template ids, malformed JSON, and invalid
+parameters are rejected with `422` and audited after admin auth (no raw field
+values are stored); `params` are strictly validated per template (no nested
+values, no extra keys, no SQL strings). Generated HogQL is built only from
+static `SELECT` fragments and re-checked by a guard that rejects writes/DDL,
+statements separated by `;`, comments, wildcard projections, non-allowlisted
+tables, PII tables/columns (`persons`, emails, names, résumé/document/content
+columns, etc.), and missing or excessive `LIMIT` clauses. A schema contract test
+checks every referenced template column against the PostHog `events` and
+`session_replay_events` schema (`session_replay_events` uses `start_time`;
+`min_first_timestamp` exists only on the raw replay table). Upstream rows are
+mapped strictly by returned column name (missing columns fail with
+`502 upstream_error` instead of positional fallback), dates must be valid
+`YYYY-MM-DD`, and responses contain no distinct ids, per-user rows, emails,
+names, document content, raw SQL, raw upstream error bodies, or the personal
+key.
+
+**Limits and audit.** Per-actor rate limiting uses Redis when available and a
+bounded in-memory fallback otherwise; exceeded calls return `429` with
+`Retry-After`. Queries enforce a total timeout (`504` on timeout), a streaming
+response-size cap (`502 response_too_large`), and a server row cap requested
+from PostHog as `row_limit + 1` with `truncated` set when the extra row is
+returned. Day windows align to UTC day boundaries (`toStartOfDay(now())`)
+and retention windows align to week boundaries so bucket counts match the
+requested range. Suppression hides counts 1–4, applies complementary
+suppression when a retained cell's 1–4 remainder against `cohort_users` would
+reveal a small group (for example 98 of 100), and reports suppression
+metadata. Every authenticated admin attempt — success, malformed-body or
+parameter validation denial, rate limit, not-configured, or upstream failure —
+writes an append-only `admin_audit_log` row with the actor, action
+(`admin.hogql.query`, `admin.hogql.query.denied`, `admin.hogql.query.failed`),
+template id, outcome, and SHA-256 parameters hash only (never raw parameters,
+SQL, or the key). Authenticated non-admin denials are audited as
+`admin.hogql.query.denied` with `reason=non_admin`, rate-limited to a bounded
+number of audit rows per actor per minute; unauthenticated `401` denials are
+logged with status only. The endpoint is admin-only (`401` unauthenticated,
+`403` non-admin), and releases its database transaction before the upstream
+PostHog call.
+
+**Admin UI.** `frontend/src/components/admin/AdminHogQLQuery.tsx` is imported
+directly by the admin **Analytics** tab and mounted after the PostHog
+saved-insight panel (there is no wrapper re-export). It offers only a template
+selector, allowlisted event selector, window/cohort controls, and a **Run
+template** button — there is no arbitrary SQL editor, and queries run only on
+that explicit button (not on mount, dropdown, or date changes). It renders
+explicit loading, `not_configured`, retryable error, truncated, and aggregate
+result-table states. Only the explicit `not_configured` error code/status maps
+to **Not configured**; a temporary HTTP `503` remains a retryable error. The
+table distinguishes missing/unavailable `null` cells from suppressed cells
+(`Suppressed (<5)` / `Suppressed (complementary)`) and immature retention
+cohorts (`Not yet eligible`). When PostHog is not configured the panel shows
+**Not configured** and explains that no query was sent; first-party admin KPIs
+continue to load independently.
+
+Backend coverage lives in `backend/test/test_admin_hogql.py` (admin authz
+`401/403/200`, allowlist and parameter validation, write/DDL/multi-statement/PII
+rejection, schema column contract, all five templates through a mock, date
+window alignment, `row_limit + 1` truncation, timeout/row/response caps,
+per-actor `429`, safe missing-key `503`, HTTPS host validation, key redaction
+in responses/logs/audit, audit parameters hash and malformed-body auditing,
+non-admin denial audit throttling, DB release during upstream I/O, immature
+retention, complementary suppression, missing upstream columns/date validation,
+and small-cohort/no-PII output) with PostHog HTTP mocked. Frontend coverage
+lives in `frontend/src/__tests__/admin-hogql-query.test.ts`.
 
 **Consent parity.** PostHog browser capture starts only after an explicit
 grant, and the first-party `page_view` writer now checks the same consent state.
@@ -394,6 +499,104 @@ if a notebook is recreated.
 Tests live in `frontend/src/__tests__/posthog-notebook-links.test.ts` (catalog,
 short-id validation, URL building, missing/invalid states, panel rendering, and
 admin-only wiring).
+
+## Admin PostHog surveys and experiments (L5, issue #2167)
+
+The admin **Surveys & Experiments** tab (`?tab=surveys`,
+`AdminPostHogSurveysExperiments`) exposes a server-side allowlisted proxy over
+the PostHog Surveys and Experiments HTTP APIs plus a first-party,
+consent-gated exposure/completion sample ledger. The browser never chooses a
+URL, project id, SQL/HogQL statement, or API key.
+
+### Allowlisted proxy endpoints
+
+Every admin endpoint requires `require_admin_actor` (unauthenticated `401`,
+non-admin `403`). Responses never include the personal API key, upstream error
+bodies, raw survey responses, person data, URLs or replay secrets.
+
+| Method | Path | PostHog API | Bounded behavior |
+| --- | --- | --- | --- |
+| `GET` | `/admin/posthog/status` | none | Safe configured-state metadata (`configured`, missing env var names, project links); the personal key is never returned. |
+| `GET` | `/admin/posthog/surveys` | `GET /api/projects/{id}/surveys/` | `limit` 1–100, `offset` 0–10000, allowlisted `status`, bounded `search`, plan/feature targeting filters; projected survey/question fields only. |
+| `GET` | `/admin/posthog/surveys/{id}` | `GET /api/projects/{id}/surveys/{id}/` | One safely projected survey; bounded id allowlist. |
+| `GET` | `/admin/posthog/surveys/{id}/responses` | `GET /api/projects/{id}/surveys/{id}/responses/` | Aggregate-only first page: `limit` must be exactly `50` and `offset` must be `0` (small/arbitrary drilldowns rejected); pages/questions below five respondents are suppressed whole; distinct ids, session ids, response UUIDs, extra/URL fields, free-text answers and small bucket keys are withheld; counts of 1–4 suppressed; audited read (`admin.posthog.survey.responses.read`). |
+| `POST` | `/admin/posthog/surveys/{id}/pause` | `POST /api/projects/{id}/surveys/{id}/stop/` | Surveys have no separate pause endpoint; the lifecycle `stop/` endpoint is idempotent and preserves existing end-date history. Requires running state, `reason` + `confirm: true`; audited (`admin.posthog.survey.pause`). |
+| `POST` | `/admin/posthog/surveys/{id}/stop` | `POST /api/projects/{id}/surveys/{id}/stop/` | Requires running/complete state, `reason` + `confirm: true`; audited (`admin.posthog.survey.stop`). |
+| `GET` | `/admin/posthog/experiments` | `GET /api/projects/{id}/experiments/` | Same pagination/search/status/targeting bounds; projected experiment, variant and metric fields only (no raw filters, payloads or creator data); type is bounded to `web` / `product`. |
+| `GET` | `/admin/posthog/experiments/{id}` | `GET /api/projects/{id}/experiments/{id}/` | One safely projected experiment. |
+| `POST` | `/admin/posthog/experiments/{id}/pause` | `POST /api/projects/{id}/experiments/{id}/pause/` | Deactivates the linked feature flag through PostHog's pause endpoint (no `PATCH end_date`). Requires running state, `reason` + `confirm: true`; audited (`admin.posthog.experiment.pause`). |
+| `POST` | `/admin/posthog/experiments/{id}/stop` | `POST /api/projects/{id}/experiments/{id}/end/` | Requires running/paused state, `reason` + `confirm: true`; audited (`admin.posthog.experiment.stop`). |
+| `GET` | `/admin/posthog/samples` | none (first-party) | Aggregate exposure/completion/dismissal sample sizes, completion rate, plan/feature breakdowns and numeric score average for the last 1–90 days; counts of 1–4 suppressed. Works even when PostHog is unconfigured. |
+
+**Configured-state gating.** The server requires a non-empty
+`POSTHOG_PERSONAL_API_KEY`, a digits-only `POSTHOG_PROJECT_ID`, and an HTTPS
+API host on the standard PostHog host allowlist. When any of these is missing or
+invalid, every upstream proxy endpoint fails closed with
+`503 {"detail": {"code": "not_configured", "status": "not_configured", ...}}`
+and makes no PostHog request. `GET /admin/posthog/status` still returns `200`
+with `configured: false` and the missing env var names so the admin UI can show
+a clear unavailable state; the first-party sample table continues to load.
+
+**Targeting by plan/feature.** Survey and experiment targeting is read from the
+allowlisted `plan` / `plan_family` / `feature_key` properties of the linked or
+targeting PostHog flag filters, mapped to the five plan families
+(`free`, `basic`, `pro`, `byok`, `team`) and registered feature keys. Raw flag
+filters and cohorts are never returned. The admin list accepts `plan` and
+`feature` filters and shows the parsed targeting per item; non-matching items
+are counted as `filtered_out`. No document, share, portfolio or guest-editor
+surface is a valid targeting surface.
+
+**Exposure/completion capture.** `POST /analytics/posthog/events` is
+authenticated and consent-gated: it verifies the latest first-party analytics
+decision for the supplied opaque browser id and rejects missing/denied/withdrawn
+consent with `403`. The request model forbids unknown fields and accepts only
+`item_type` (`survey`/`experiment`), bounded `item_id` validated against the
+registered survey/experiment item catalog (UUID survey ids, numeric experiment
+ids and the shipped in-app survey id), `event`
+(`exposure`/`completion`/`dismissal`, dismissal surveys only), optional
+registered `feature_key`, allowlisted non-document `surface`, and optional
+integer `score` 0–10 for survey completions. Rows live in the existing
+`usage_analytics` JSONB column (no migration), store the server-derived plan
+family, a pseudonymous one-way subject key and no raw consent id, IP address,
+user agent, email, name, document text, free text, prompt or token, and dedupe
+per subject/item/event/UTC-day.
+`frontend/src/lib/analytics/surveys-experiments.ts` is the matching
+consent-gated browser transport (`recordSurveyExperimentEvent`), which sends
+through the shared `apiClient` so the Better Auth Bearer token and auth-ready
+gate match every other API call; it blocks `/workspace*`, `/workspaces*`,
+`/try`, `/r/*`, `/u/*`, `/share/*` and `/portfolio/*`.
+`frontend/src/components/analytics/SurveyPrompt.tsx` renders the in-app survey
+prompt in the root layout and records exposure, dismissal and completion through
+those helpers. Native PostHog surveys are disabled (`disable_surveys: true`) so
+they cannot bypass the consent/surface guardrails; `before_send` drops
+`$survey_*` events on document pages and strips `$survey_response*` properties
+from every event.
+
+**Sample size and guardrails.** The admin panel shows first-party sample size,
+exposures, completions, completion rate, plan/feature breakdowns, numeric score
+average over distinct respondents, minimum-sample status and the
+compile-error-rate / checkout-abandonment guardrail policy. Every count of 1–4
+is replaced with suppression, plan/feature rows use complementary suppression so
+a hidden 1–4 group cannot be recovered by subtracting visible rows from the
+total, and a sample below five is marked **Minimum sample not met**; no
+per-user, per-response or free-text row is returned. Survey-response pages and
+questions below five respondents are suppressed whole; small score buckets are
+dropped rather than returned as null keys; rating-type numeric strings are
+parsed into score buckets only for rating/scale/NPS/CSAT questions. Sample
+reports expose `truncated`, `rows_truncated` and `window_capped` when the latest
+`MAX_EVENT_ROWS` cap is hit. Tenant isolation comes from authenticated,
+account-scoped capture and aggregate-only admin output.
+
+**Audit.** Pause/stop mutations and the aggregate survey-response read write
+append-only `admin_audit_log` rows with actor, action, target, reason (for
+mutations), outcome and non-PII counts; failed upstream mutations are audited
+with a safe error code (never the key or upstream body). Audit write failures
+are not swallowed: the route returns `503 audit_failed` instead of reporting an
+unlogged success. The database transaction is released before each upstream
+HTTP call.
+
+Tests live in `backend/test/test_admin_posthog_surveys_experiments.py` and
+`frontend/src/__tests__/admin-posthog-surveys-experiments.test.ts`.
 
 ## Replay review workflow
 

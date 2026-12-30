@@ -1,5 +1,15 @@
 # E2E Product Test — 2026-11-04 (full product sweep)
 
+> **DRAFT / UNRECONCILED — not launch or release evidence (marked 2026-12-30).**
+> The results tables and the final coverage/not-covered sections contradict each
+> other. Sections 4.2–4.5, 6.1, 7.1, 7.3, 7.4 and 8.1 record `PASS` for LLM
+> optimize, deep analysis, semantic match, change review, Dodo test checkout,
+> admin control-plane/tenant flows and the share-link positive path, while
+> "What was NOT covered" says those paths were not exercised; several summary
+> counts also mark rows blocked/not exercised despite `PASS` entries. Retain
+> this file only as raw local-run notes and reconcile against exact deployed
+> evidence before citing any row as acceptance.
+
 Environment: local Docker stack (`latexy-local`: backend :8030, worker, beat, flower :5555,
 RustFS :9000/:9091, Redis :6380, Postgres :5434) + `next dev` frontend :5180.
 Roles exercised: ANON (logged out), USER (free plan), ADMIN. Plan-tier gating checked where

@@ -3,7 +3,7 @@
 import { useEntitlements } from '@/contexts/EntitlementsContext'
 import CapabilityGate from '@/components/CapabilityGate'
 
-import { useState, useCallback, useRef, useEffect, useMemo, type MutableRefObject } from 'react'
+import { useState, useCallback, useRef, useEffect, useMemo, useId, type MutableRefObject } from 'react'
 import dynamic from 'next/dynamic'
 import { AlertTriangle, FileText, Download, Share2, ZoomIn, ZoomOut, MousePointer, Moon, Printer, Sun, Flame } from 'lucide-react'
 import 'react-pdf/dist/Page/AnnotationLayer.css'
@@ -63,6 +63,8 @@ interface PDFPreviewProps {
   /** Persistent cache/recovery error (toasts are intentionally insufficient). */
   offlineError?: string | null
   onRetryOffline?: () => void
+  /** Plain text extracted from the compiled PDF for the accessible text view. */
+  accessibleText?: string | null
   semanticGeometry?: ArtifactGeometry | null
   onSemanticSelect?: (nodeId: string) => void
   onFirstPaint?: () => void
@@ -127,6 +129,7 @@ function HeatmapCanvas({
   return (
     <canvas
       ref={canvasRef}
+      aria-hidden="true"
       style={{ position: 'absolute', top: 0, left: 0, pointerEvents: 'none', zIndex: 5 }}
     />
   )
@@ -150,6 +153,7 @@ export default function PDFPreview({
   isOfflinePreview = false,
   offlineError,
   onRetryOffline,
+  accessibleText,
   semanticGeometry,
   onSemanticSelect,
   onFirstPaint,
@@ -165,6 +169,11 @@ export default function PDFPreview({
   const syncAllowed = can('c10') && syncEnabled
   const inspectionAllowed = can('c11')
   const [numPages, setNumPages] = useState(0)
+  const [view, setView] = useState<'pdf' | 'text'>('pdf')
+  const panelIdPrefix = useId().replace(/:/g, '')
+  const pdfPanelId = `${panelIdPrefix}-pdf-panel`
+  const textPanelId = `${panelIdPrefix}-accessible-text-panel`
+  const hasAccessibleText = Boolean(accessibleText && accessibleText.trim().length > 0)
   const synctexJobId = artifactIdentity?.jobId ?? jobId
   const synctexArtifactId = artifactIdentity?.artifactId
   const synctexFingerprint = artifactIdentity?.fingerprint
@@ -337,6 +346,7 @@ export default function PDFPreview({
   // Skipped while typing in an input/textarea/contenteditable (e.g. the LaTeX editor).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (view !== 'pdf') return
       if (!e.ctrlKey && !e.metaKey) return
       const target = e.target as HTMLElement | null
       const tag = target?.tagName
@@ -354,12 +364,12 @@ export default function PDFPreview({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [view])
 
   // Track which page is most in view while scrolling, for the "Page X of N" indicator.
   useEffect(() => {
-    if (numPages <= 1) {
-      setCurrentPage(1)
+    if (view !== 'pdf' || numPages <= 1) {
+      if (numPages <= 1) setCurrentPage(1)
       return
     }
     const root = containerRef.current
@@ -380,7 +390,7 @@ export default function PDFPreview({
     )
     Object.values(pageRefs.current).forEach((el) => { if (el) observer.observe(el) })
     return () => observer.disconnect()
-  }, [containerNode, containerAttached, numPages])
+  }, [containerNode, containerAttached, numPages, view])
 
   // Base width = container minus horizontal padding (24px each side)
   const baseWidth = containerWidth > 0 ? Math.max(200, containerWidth - 48) : 520
@@ -582,11 +592,11 @@ export default function PDFPreview({
 
   if (isLoading && !pdfUrl) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-4 bg-surface-2 px-6">
+      <div role="status" aria-live="polite" className="flex h-full flex-col items-center justify-center gap-4 bg-surface-2 px-6">
         {/* a page materializing */}
-        <div className="h-44 w-[8.5rem] animate-pulse rounded-[3px] border border-line bg-surface shadow-sm" />
+        <div aria-hidden="true" className="h-44 w-[8.5rem] animate-pulse rounded-[3px] border border-line bg-surface shadow-sm" />
         <p className="flex items-center gap-2 font-ui text-xs text-fg-3">
-          <span className="h-3 w-3 animate-spin rounded-full border-2 border-line border-t-accent" />
+          <span aria-hidden="true" className="h-3 w-3 animate-spin rounded-full border-2 border-line border-t-accent" />
           Compiling…
         </p>
       </div>
@@ -597,14 +607,14 @@ export default function PDFPreview({
     return (
       <div className="flex h-full flex-col items-center justify-center gap-5 bg-surface-2 px-6">
         {offlineError && (
-          <div role="alert" className="flex max-w-sm items-center gap-2 rounded border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
-            <AlertTriangle size={14} className="shrink-0" />
-            <span className="flex-1">{offlineError}</span>
+          <div className="flex max-w-sm items-center gap-2 rounded border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+            <AlertTriangle size={14} aria-hidden="true" className="shrink-0" />
+            <span role="alert" className="flex-1">{offlineError}</span>
             {onRetryOffline && <button type="button" onClick={onRetryOffline} className="shrink-0 font-semibold underline">Retry</button>}
           </div>
         )}
         {/* faux page silhouette so the empty pane reads as "a page goes here" */}
-        <div className="relative">
+        <div className="relative" aria-hidden="true">
           <div className="h-44 w-[8.5rem] rounded-[3px] border border-line bg-surface shadow-sm">
             <div className="space-y-1.5 p-3.5">
               <div className="h-1.5 w-2/3 rounded-full bg-fg/15" />
@@ -631,77 +641,117 @@ export default function PDFPreview({
   return (
     <div className="flex h-full flex-col bg-bg">
       {/* Toolbar */}
-      <div className="flex shrink-0 items-center justify-between border-b border-line bg-surface px-2 py-1">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-line bg-surface px-2 py-1">
         {/* Zoom */}
-        <div className="flex items-center gap-0.5">
-          <button
-            onClick={handleZoomOut}
-            disabled={zoom <= 0.4}
-            aria-label="Zoom out"
-            title="Zoom out (Ctrl/Cmd -)"
-            className="rounded p-1 text-fg-3 transition hover:bg-surface-2 hover:text-fg disabled:opacity-30"
-          >
-            <ZoomOut size={13} />
-          </button>
-          <button
-            onClick={handleResetZoom}
-            disabled={zoom === 1}
-            aria-label="Reset zoom to 100%"
-            title="Reset to 100% (Ctrl/Cmd 0)"
-            className="min-w-[3rem] rounded px-1 py-1 text-center text-[12px] tabular-nums text-fg-3 transition hover:bg-surface-2 hover:text-fg disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-fg-3"
-          >
-            {Math.round(zoom * 100)}%
-          </button>
-          <button
-            onClick={handleZoomIn}
-            disabled={zoom >= 3}
-            aria-label="Zoom in"
-            title="Zoom in (Ctrl/Cmd +)"
-            className="rounded p-1 text-fg-3 transition hover:bg-surface-2 hover:text-fg disabled:opacity-30"
-          >
-            <ZoomIn size={13} />
-          </button>
-          <button
-            onClick={handleResetZoom}
-            disabled={zoom === 1}
-            aria-label="Fit to width"
-            title="Fit to width (Ctrl/Cmd 0)"
-            className="ml-0.5 rounded px-1.5 py-1 font-ui text-[11px] text-fg-3 transition hover:bg-surface-2 hover:text-fg disabled:opacity-30"
-          >
-            Fit
-          </button>
-          {numPages > 1 && (
-            <span className="ml-1.5 whitespace-nowrap font-ui text-[11px] tabular-nums text-fg-3">
-              Page {currentPage} of {numPages}
-            </span>
-          )}
-        </div>
+        {view === 'pdf' ? (
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={handleZoomOut}
+              disabled={zoom <= 0.4}
+              aria-label="Zoom out"
+              title="Zoom out (Ctrl/Cmd -)"
+              className="rounded p-1 text-fg-3 transition hover:bg-surface-2 hover:text-fg disabled:opacity-30"
+            >
+              <ZoomOut size={13} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={handleResetZoom}
+              disabled={zoom === 1}
+              aria-label="Reset zoom to 100%"
+              title="Reset to 100% (Ctrl/Cmd 0)"
+              className="min-w-[3rem] rounded px-1 py-1 text-center text-[12px] tabular-nums text-fg-3 transition hover:bg-surface-2 hover:text-fg disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-fg-3"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={handleZoomIn}
+              disabled={zoom >= 3}
+              aria-label="Zoom in"
+              title="Zoom in (Ctrl/Cmd +)"
+              className="rounded p-1 text-fg-3 transition hover:bg-surface-2 hover:text-fg disabled:opacity-30"
+            >
+              <ZoomIn size={13} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={handleResetZoom}
+              disabled={zoom === 1}
+              aria-label="Fit to width"
+              title="Fit to width (Ctrl/Cmd 0)"
+              className="ml-0.5 rounded px-1.5 py-1 font-ui text-[11px] text-fg-3 transition hover:bg-surface-2 hover:text-fg disabled:opacity-30"
+            >
+              Fit
+            </button>
+            {numPages > 1 && (
+              <span className="ml-1.5 whitespace-nowrap font-ui text-[11px] tabular-nums text-fg-3">
+                Page {currentPage} of {numPages}
+              </span>
+            )}
+          </div>
+        ) : (
+          <span className="px-1 font-ui text-[11px] font-medium text-fg-2">Accessible text</span>
+        )}
 
         {/* SyncTeX indicator */}
-        {syncAllowed && synctexReady && onSyncToSource && !isLoading && (
+        {view === 'pdf' && syncAllowed && synctexReady && onSyncToSource && !isLoading && (
           <div
             className={`flex items-center gap-1 text-[10px] transition ${
               syncHint ? 'text-warn' : 'text-fg-3'
             }`}
             title="SyncTeX enabled — Ctrl+click PDF to jump to source"
           >
-            <MousePointer size={11} />
+            <MousePointer size={11} aria-hidden="true" />
             {syncHint ? 'Jumping to source…' : 'Ctrl+click to sync'}
           </div>
         )}
 
-        {/* Heatmap + Dark preview + Download */}
+        {/* View toggle + Heatmap + Dark preview + Download */}
         <div className="flex items-center gap-0.5">
+          <div
+            role="group"
+            aria-label="Preview format"
+            className="mr-1 flex items-center gap-0.5 rounded border border-line bg-surface-2 p-0.5"
+          >
+            <button
+              type="button"
+              aria-pressed={view === 'pdf'}
+              aria-controls={pdfPanelId}
+              onClick={() => setView('pdf')}
+              className={`rounded px-2 py-0.5 font-ui text-[11px] transition ${
+                view === 'pdf' ? 'bg-surface text-fg shadow-sm' : 'text-fg-3 hover:text-fg'
+              }`}
+            >
+              PDF
+            </button>
+            <button
+              type="button"
+              aria-pressed={view === 'text'}
+              aria-controls={textPanelId}
+              onClick={() => setView('text')}
+              className={`rounded px-2 py-0.5 font-ui text-[11px] transition ${
+                view === 'text' ? 'bg-surface text-fg shadow-sm' : 'text-fg-3 hover:text-fg'
+              }`}
+            >
+              Accessible text
+            </button>
+          </div>
           <CapabilityGate feature="c11"><button
+            type="button"
+            aria-pressed={showHeatmap}
             onClick={() => setShowHeatmap((p) => !p)}
             title="Shows predicted areas recruiters focus on (based on eye-tracking research)"
             className={`flex items-center gap-1 rounded px-2 py-1 text-[11px] transition hover:bg-surface-2 ${
               showHeatmap ? 'text-accent-strong' : 'text-fg-3 hover:text-fg'
             }`}
           >
-            <Flame size={12} /> Heatmap
+            <Flame size={12} aria-hidden="true" /> Heatmap
           </button></CapabilityGate>
           <CapabilityGate feature="c11"><button
+            type="button"
+            aria-pressed={darkPdf}
             onClick={toggleDarkPdf}
             aria-label={darkPdf ? 'Light PDF preview' : 'Dark PDF preview'}
             title={darkPdf ? 'Switch to light preview' : 'Switch to dark preview'}
@@ -709,9 +759,11 @@ export default function PDFPreview({
               darkPdf ? 'text-accent-strong' : 'text-fg-3 hover:text-fg'
             }`}
           >
-            {darkPdf ? <Sun size={12} /> : <Moon size={12} />}
+            {darkPdf ? <Sun size={12} aria-hidden="true" /> : <Moon size={12} aria-hidden="true" />}
           </button></CapabilityGate>
           <CapabilityGate feature="c11"><button
+            type="button"
+            aria-pressed={printPreview}
             onClick={togglePrintPreview}
             aria-label={printPreview ? 'Exit print preview' : 'B&W print preview'}
             title={printPreview ? 'Exit B&W print preview' : 'Preview as B&W printed page'}
@@ -719,7 +771,7 @@ export default function PDFPreview({
               printPreview ? 'text-warn' : 'text-fg-3 hover:text-fg'
             }`}
           >
-            <Printer size={12} />
+            <Printer size={12} aria-hidden="true" />
             {printPreview ? 'B&W' : 'Print'}
           </button></CapabilityGate>
           {isOfflinePreview && (
@@ -732,17 +784,18 @@ export default function PDFPreview({
               onClick={() => { if (!isLoading) void onShare() }}
               className="flex items-center gap-1 rounded px-2 py-1 text-[11px] text-fg-3 transition hover:bg-surface-2 hover:text-fg"
             >
-              <Share2 size={12} />
+              <Share2 size={12} aria-hidden="true" />
               Share
             </button>
           )}
           {onDownload && (
             <button
+              type="button"
               disabled={isLoading}
               onClick={() => { if (!isLoading) onDownload() }}
               className="flex items-center gap-1 rounded px-2 py-1 text-[11px] text-fg-3 transition hover:bg-surface-2 hover:text-fg"
             >
-              <Download size={12} />
+              <Download size={12} aria-hidden="true" />
               PDF
             </button>
           )}
@@ -751,47 +804,73 @@ export default function PDFPreview({
 
       {revisionLabel && <p role="status" className="border-b border-line bg-surface-2 px-3 py-2 text-xs text-fg-2">{revisionLabel}</p>}
       {isLoading && (
-        <div role="status" className="flex shrink-0 items-center gap-2 border-b border-line bg-surface-2 px-3 py-1.5 text-[11px] text-fg-3">
-          <span className="h-3 w-3 animate-spin rounded-full border-2 border-line border-t-accent" />
+        <div role="status" aria-live="polite" className="flex shrink-0 items-center gap-2 border-b border-line bg-surface-2 px-3 py-1.5 text-[11px] text-fg-3">
+          <span aria-hidden="true" className="h-3 w-3 animate-spin rounded-full border-2 border-line border-t-accent" />
           Updating PDF — showing the previous version
         </div>
       )}
       {/* Print preview banner */}
       {printPreview && (
         <div className="flex shrink-0 items-center gap-2 border-b border-warn/30 bg-warn/10 px-3 py-1.5">
-          <Printer size={12} className="shrink-0 text-warn" />
+          <Printer size={12} aria-hidden="true" className="shrink-0 text-warn" />
           <span className="text-[11px] text-warn">
             Print Preview — showing how this looks on a B&W printer
           </span>
         </div>
       )}
+      {offlineError && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+          <AlertTriangle size={14} aria-hidden="true" className="shrink-0" />
+          <span role="alert" className="flex-1">{offlineError}</span>
+          {onRetryOffline && <button type="button" onClick={onRetryOffline} className="shrink-0 font-semibold underline">Retry</button>}
+        </div>
+      )}
+
+      <div
+        id={textPanelId}
+        hidden={view !== 'text'}
+        role="region"
+        aria-label="Accessible resume text"
+        tabIndex={0}
+        className="flex-1 overflow-auto bg-surface"
+      >
+        {view === 'text' && (hasAccessibleText ? (
+          <pre className="mx-auto max-w-3xl whitespace-pre-wrap break-words px-6 py-6 font-sans text-sm leading-relaxed text-fg">
+            {accessibleText}
+          </pre>
+        ) : (
+          <div role="status" className="mx-auto flex h-full max-w-md flex-col items-center justify-center gap-2 px-6 py-10 text-center">
+            <FileText size={24} aria-hidden="true" className="text-fg-3" />
+            <p className="font-ui text-sm font-medium text-fg-2">Accessible text is not available for this preview.</p>
+            <p className="font-ui text-xs text-fg-3">Compile the document to extract its text, or switch back to the PDF view.</p>
+          </div>
+        ))}
+      </div>
 
       {/* Pages */}
       <div
+        id={pdfPanelId}
+        hidden={view !== 'pdf'}
         ref={setContainerElement}
+        role="region"
+        aria-label="PDF document pages"
+        tabIndex={0}
         className="flex-1 overflow-auto"
         style={{
           background: darkPdf ? 'var(--bg)' : 'var(--surface-2)',
         }}
       >
-        {offlineError && (
-          <div role="alert" className="flex items-center gap-2 border-b border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
-            <AlertTriangle size={14} className="shrink-0" />
-            <span className="flex-1">{offlineError}</span>
-            {onRetryOffline && <button type="button" onClick={onRetryOffline} className="shrink-0 font-semibold underline">Retry</button>}
-          </div>
-        )}
         {renderError ? (
-          <div role="alert" className="flex h-full flex-col items-center justify-center gap-2">
-            <FileText className="h-9 w-9 text-fg-3" />
-            <p className="text-xs text-fg-3">Failed to render PDF</p>
+          <div className="flex h-full flex-col items-center justify-center gap-2">
+            <FileText aria-hidden="true" className="h-9 w-9 text-fg-3" />
+            <p role="alert" className="text-xs text-fg-3">Failed to render PDF</p>
             {onRetryOffline && (
               <button type="button" onClick={onRetryOffline} className="text-[11px] text-accent-strong hover:underline">
                 Retry
               </button>
             )}
             {onDownload && (
-              <button disabled={isLoading} onClick={() => { if (!isLoading) onDownload() }} className="text-[11px] text-accent-strong hover:underline">
+              <button type="button" disabled={isLoading} onClick={() => { if (!isLoading) onDownload() }} className="text-[11px] text-accent-strong hover:underline">
                 Download to view
               </button>
             )}
@@ -805,8 +884,8 @@ export default function PDFPreview({
               if (isCurrentPdfIdentity(renderGeneration)) setRenderError(true)
             }}
             loading={
-              <div className="flex h-32 items-center justify-center">
-                <div className="h-6 w-6 animate-spin rounded-full border-2 border-line border-t-accent" />
+              <div role="status" aria-label="Loading PDF pages" className="flex h-32 items-center justify-center">
+                <div aria-hidden="true" className="h-6 w-6 animate-spin rounded-full border-2 border-line border-t-accent" />
               </div>
             }
             className="flex min-w-max flex-col items-center gap-5 px-4 py-6"
@@ -891,7 +970,7 @@ export default function PDFPreview({
         {printPreview && colorWarnings.length > 0 && (
           <div className="shrink-0 border-t border-warn/20 bg-surface px-4 py-3">
             <div className="mb-2 flex items-center gap-2">
-              <AlertTriangle size={13} className="text-warn" />
+              <AlertTriangle size={13} aria-hidden="true" className="text-warn" />
               <span className="text-[11px] font-semibold text-warn">
                 Color-dependent elements detected — these may become invisible or lose meaning in grayscale print:
               </span>
@@ -900,6 +979,7 @@ export default function PDFPreview({
               {colorWarnings.map((w, i) => (
                 <li key={i} className="flex items-baseline gap-2 text-[11px]">
                   <button
+                    type="button"
                     onClick={() => onJumpToLine?.(w.line)}
                     className="shrink-0 rounded bg-warn/20 px-1.5 py-0.5 font-mono text-[10px] text-warn hover:bg-warn/30 transition"
                     title={`Jump to line ${w.line} in editor`}

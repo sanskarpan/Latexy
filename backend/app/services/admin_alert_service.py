@@ -389,6 +389,14 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
 
         return await ai_fallback_alert_signal(db, now)
 
+    async def credential_health() -> list[dict[str, Any]]:
+        # Read-only credential presence/validation/rotation health. Signals are
+        # gated to deployment-required credentials and carry only static
+        # provider ids and bounded counts.
+        from .credential_health_service import credential_alert_signals
+
+        return [_signal(**signal) for signal in await credential_alert_signals(db, now=now)]
+
     async def analytics_rollup_freshness() -> dict[str, Any] | None:
         # The daily rollup is read-only optimisation, but a missing/stale
         # snapshot silently forces every dashboard back to base tables. This
@@ -444,6 +452,7 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
         ("ai.fallback_rate", ai_fallback_rate),
         ("domains.unverified", unverified_domains),
         ("capacity.redis", redis_capacity),
+        ("credentials.health", credential_health),
         ("analytics.rollup_stale", analytics_rollup_freshness),
         ("synthetic.checks", synthetic_checks),
     )

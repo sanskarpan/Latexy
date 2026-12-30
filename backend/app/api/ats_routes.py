@@ -25,9 +25,14 @@ from ..middleware.auth_middleware import get_current_user_optional, get_current_
 from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..middleware.entitlements import require_feature, require_feature_optional
 from ..middleware.rate_limiting import client_ip_id
+from ..services.admin_ats_coverage_service import (
+    count_latex_profile_keyword_hits,
+    record_keyword_coverage_event,
+)
 from ..services.api_key_service import api_key_service
 from ..services.ats_locale_profiles import ATS_LOCALE_PROFILES, ATS_PASS_THRESHOLD
 from ..services.ats_quick_scorer import quick_score_latex
+from ..services.ats_score_dimensions import normalize_industry
 from ..services.ats_scoring_service import ats_scoring_service
 from ..services.ats_simulator_service import ATS_PROFILES, ats_simulator_service
 from ..services.entitlement_service import entitlement_service
@@ -330,6 +335,29 @@ async def score_resume_ats(
             )
 
             processing_time = asyncio.get_event_loop().time() - start_time
+
+            try:
+                coverage_industry = normalize_industry(getattr(result, "industry_key", None))
+                keyword_hits, keyword_total = count_latex_profile_keyword_hits(
+                    request.latex_content, coverage_industry
+                )
+                await record_keyword_coverage_event(
+                    db,
+                    user_id=str(user_id) if user_id else None,
+                    industry=coverage_industry,
+                    profile=None,
+                    keyword_hits=keyword_hits,
+                    keyword_total=keyword_total,
+                    has_job_description=bool(
+                        request.job_description and request.job_description.strip()
+                    ),
+                    source="ats_score",
+                )
+            except Exception as coverage_exc:
+                logger.warning(
+                    "ATS keyword coverage instrumentation failed (%s)",
+                    type(coverage_exc).__name__,
+                )
 
             posthog_service.capture_event(
                 user_id=str(user_id) if user_id else None,

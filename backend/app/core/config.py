@@ -50,6 +50,25 @@ class Settings(BaseSettings):
     POSTHOG_API_KEY: str = ""
     POSTHOG_HOST: str = "https://us.i.posthog.com"
     POSTHOG_ENABLED: bool = True
+    # Server-only PostHog personal API key for the admin HogQL template proxy
+    # (issues #2169/#2182). Never expose this value to the browser, logs,
+    # audit rows or API responses. Blank keeps the proxy gracefully disabled.
+    POSTHOG_PERSONAL_API_KEY: str = Field(
+        default="",
+        repr=False,
+        description="Server-only PostHog personal API key for admin HogQL templates",
+    )
+    POSTHOG_PROJECT_ID: str = Field(
+        default="756020",
+        description="Fixed PostHog project id used by the server-side admin HogQL proxy",
+    )
+    POSTHOG_API_HOST: str = Field(
+        default="",
+        description="Optional PostHog API host for server-side queries; blank derives from POSTHOG_HOST",
+    )
+    POSTHOG_QUERY_TIMEOUT_SECONDS: float = Field(default=10.0, ge=0.5, le=30.0)
+    POSTHOG_QUERY_MAX_RESPONSE_BYTES: int = Field(default=256 * 1024, ge=1024, le=2 * 1024 * 1024)
+    ADMIN_HOGQL_RATE_LIMIT_PER_MINUTE: int = Field(default=20, ge=1, le=600)
 
     # LaTeX Configuration
     COMPILE_TIMEOUT: int = 30  # seconds — fallback for unauthenticated/unknown plan
@@ -124,11 +143,28 @@ class Settings(BaseSettings):
     OTEL_EXPORTER_OTLP_ENDPOINT: str = ""
     OTEL_EXPORTER_OTLP_HEADERS: str = ""
     OTEL_RESOURCE_ATTRIBUTES: str = ""
+    # Optional operator-configured log browser URL template containing the
+    # literal placeholder ``{request_id}``. When unset the rate-limit dashboard
+    # reports log links as unavailable rather than fabricating a URL.
+    OBSERVABILITY_LOG_URL_TEMPLATE: str = ""
 
     # Rate limiting
     RATE_LIMIT_ENABLED: bool = True
     RATE_LIMIT_CALLS_PER_MINUTE: int = 60
     RATE_LIMIT_CALLS_PER_HOUR: int = 1000
+    # Bounded Redis wait for the limiter itself; timeout fails open so a slow
+    # Redis can never hang responses.
+    RATE_LIMIT_REDIS_TIMEOUT_SECONDS: float = Field(default=0.25, ge=0.05, le=5.0)
+    # Rate-limit operations dashboard metric collection. Best-effort, batched
+    # off the request path. Set to false to disable metric writes entirely.
+    RATE_LIMIT_METRICS_ENABLED: bool = True
+    # Dedicated HMAC key for client identifiers in rate-limit metrics. When
+    # empty, a domain-separated key is derived from the configured auth secret.
+    # If no server secret is configured, client hashes are omitted (fail safe).
+    RATE_LIMIT_METRICS_HMAC_KEY: str = ""
+    RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS: float = Field(default=0.5, ge=0.05, le=30.0)
+    RATE_LIMIT_METRICS_WRITE_TIMEOUT_SECONDS: float = Field(default=0.05, ge=0.01, le=5.0)
+    RATE_LIMIT_METRICS_MAX_BUFFERED_EVENTS: int = Field(default=2048, ge=16, le=100000)
     FRONTEND_TELEMETRY_ENABLED: bool = True
 
     # Aggregate-only error tracking and threshold alert delivery. Ingestion
@@ -483,6 +519,23 @@ class Settings(BaseSettings):
     BILLING_MODE: str = Field(
         default="auto",
         description="Billing mode: disabled | auto | required",
+    )
+    # Operator-maintained credential rotation/expiry metadata. JSON maps of
+    # fixed provider ids -> ISO-8601 date/timestamp used only by read-only admin
+    # credential health; never secret values, and never logged.
+    CREDENTIAL_ROTATED_AT: str = Field(
+        default="{}",
+        description="JSON map of fixed provider id to ISO-8601 credential rotation timestamp/date",
+    )
+    CREDENTIAL_EXPIRES_AT: str = Field(
+        default="{}",
+        description="JSON map of fixed provider id to ISO-8601 credential expiry timestamp/date",
+    )
+    CREDENTIAL_ROTATION_MAX_AGE_DAYS: int = Field(
+        default=90,
+        ge=1,
+        le=3650,
+        description="Maximum credential age in days before rotation is due",
     )
     TEAM_PLAN_MAX_SEATS: int = 5
     PLAN_TRIAL_DAYS: int = Field(

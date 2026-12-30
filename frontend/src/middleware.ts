@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
-import { negotiateUiLocale } from '@/lib/i18n'
+import { negotiateUiLocale } from '@/lib/ui-locale'
 import { APP_ROBOTS_DIRECTIVE, isNonIndexableAppPath } from '@/lib/search-indexing'
 
 const LATEXY_DOMAINS = new Set([

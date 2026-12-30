@@ -127,6 +127,14 @@ from .survey_routes import router as survey_router
 router.include_router(survey_router)
 router.include_router(admin_survey_router)
 
+# Admin PostHog surveys/experiments proxy and consent-gated first-party
+# exposure/completion samples (issue #2167).
+from .admin_posthog_controls_routes import admin_router as admin_posthog_controls_router
+from .admin_posthog_controls_routes import router as posthog_controls_router
+
+router.include_router(posthog_controls_router)
+router.include_router(admin_posthog_controls_router)
+
 # Privacy-safe editor mode, auto-compile and SyncTeX usage (issue #2077).
 from .editor_mode_telemetry_routes import router as editor_mode_telemetry_router
 
@@ -139,6 +147,13 @@ from .onboarding_analytics_routes import router as onboarding_analytics_router
 
 router.include_router(onboarding_analytics_router)
 router.include_router(admin_onboarding_analytics_router)
+
+# UI localization usage, missing-key/fallback errors and aggregate reporting (#2150).
+from .localization_analytics_routes import admin_router as admin_localization_analytics_router
+from .localization_analytics_routes import router as localization_analytics_router
+
+router.include_router(localization_analytics_router)
+router.include_router(admin_localization_analytics_router)
 
 # First-party UTM/referrer capture and aggregate growth reporting. Kept in a
 # dedicated module so the public capture path cannot reach document models.
@@ -229,6 +244,7 @@ router.include_router(reference_router)
 
 # Include Admin routes (feature flags + public config)
 from .admin_abuse_routes import router as admin_abuse_router
+from .admin_academic_funnel_routes import router as admin_academic_funnel_router
 from .admin_access_review_routes import router as admin_access_review_router
 from .admin_activity_routes import router as admin_activity_router
 from .admin_ai_credential_mix_routes import router as admin_ai_credential_mix_router
@@ -238,6 +254,7 @@ from .admin_ai_prompt_versions_routes import router as admin_ai_prompt_versions_
 from .admin_alert_routes import router as admin_alert_router
 from .admin_approval_routes import router as admin_approval_router
 from .admin_artifact_lifecycle_routes import router as admin_artifact_lifecycle_router
+from .admin_ats_coverage_routes import router as admin_ats_coverage_router
 from .admin_ats_score_routes import router as admin_ats_score_router
 from .admin_billing_reconciliation_routes import router as admin_billing_reconciliation_router
 from .admin_billing_revenue_breakdown_routes import router as admin_billing_revenue_breakdown_router
@@ -250,6 +267,7 @@ from .admin_collaboration_routes import router as admin_collaboration_router
 from .admin_compile_error_routes import router as admin_compile_error_router
 from .admin_content_library_routes import router as admin_content_library_router
 from .admin_control_routes import router as admin_control_router
+from .admin_credential_health_routes import router as admin_credential_health_router
 from .admin_daily_metrics_routes import router as admin_daily_metrics_router
 from .admin_document_complexity_routes import router as admin_document_complexity_router
 from .admin_dunning_routes import router as admin_dunning_router
@@ -260,6 +278,7 @@ from .admin_export_routes import router as admin_export_router
 from .admin_feature_adoption_routes import router as admin_feature_adoption_router
 from .admin_feature_requests_routes import router as admin_feature_requests_router
 from .admin_gdpr_routes import router as admin_gdpr_router
+from .admin_hogql_routes import router as admin_hogql_router
 from .admin_incident_routes import router as admin_incident_router
 from .admin_integration_routes import router as admin_integration_router
 from .admin_linter_routes import router as admin_linter_router
@@ -269,6 +288,7 @@ from .admin_path_analysis_routes import router as admin_path_analysis_router
 from .admin_pdf_accessibility_routes import router as admin_pdf_accessibility_router
 from .admin_plan_health_routes import router as admin_plan_health_router
 from .admin_privacy_breakdown_routes import router as admin_privacy_breakdown_router
+from .admin_rate_limit_routes import router as admin_rate_limit_router
 from .admin_referral_analytics_routes import router as admin_referral_analytics_router
 from .admin_release_routes import router as admin_release_router
 from .admin_retention_routes import router as admin_retention_router
@@ -305,11 +325,13 @@ router.include_router(admin_ai_credential_mix_router)
 router.include_router(admin_feature_adoption_router)
 router.include_router(admin_billing_reconciliation_router)
 router.include_router(admin_billing_revenue_breakdown_router)
+router.include_router(admin_academic_funnel_router)
 router.include_router(admin_career_adoption_router)
 router.include_router(admin_changelog_router)
 router.include_router(admin_checkout_funnel_router)
 router.include_router(admin_collaboration_router)
 router.include_router(admin_compile_error_router)
+router.include_router(admin_credential_health_router)
 router.include_router(admin_error_router)
 router.include_router(admin_document_complexity_router)
 router.include_router(admin_daily_metrics_router)
@@ -320,7 +342,9 @@ router.include_router(admin_retention_router)
 router.include_router(admin_optimization_acceptance_router)
 router.include_router(admin_path_analysis_router)
 router.include_router(admin_pdf_accessibility_router)
+router.include_router(admin_hogql_router)
 router.include_router(admin_ats_score_router)
+router.include_router(admin_ats_coverage_router)
 router.include_router(admin_plan_health_router)
 router.include_router(admin_incident_router)
 router.include_router(admin_linter_router)
@@ -350,6 +374,7 @@ router.include_router(admin_export_router)
 router.include_router(admin_trial_health_router)
 router.include_router(admin_view_as_router)
 router.include_router(admin_referral_analytics_router)
+router.include_router(admin_rate_limit_router)
 router.include_router(admin_release_router)
 
 # Signed deploy-event ingestion hook. Like provider webhooks this is outside

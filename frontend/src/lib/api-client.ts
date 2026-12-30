@@ -5,7 +5,8 @@
  */
 
 import { createTraceHeaders, trackBusinessEvent } from './telemetry'
-import { captureAnalyticsEvent } from './analytics/posthog'
+import { captureAnalyticsEvent, readAnalyticsConsent } from './analytics/posthog'
+import { currentUiLocale } from './ui-locale'
 import type { ATSDeepAnalysis, RenderArtifact } from './event-types'
 import { readEngineCapability } from './engine-capability'
 import type { AdminPlanCatalogResponse, CatalogPlanUpdate, CatalogQuotaUpdate } from './plan-catalog'
@@ -842,6 +843,50 @@ export interface AdminActivityFeedResponse {
   generated_at: string
 }
 
+export type AdminHogQLTemplateId =
+  | 'activation_funnel'
+  | 'event_trends'
+  | 'weekly_retention'
+  | 'replay_health'
+  | 'replay_errors'
+
+export interface AdminHogQLQueryRequest {
+  template: AdminHogQLTemplateId | string
+  params?: Record<string, string | number>
+}
+
+export interface AdminHogQLSuppressionMetadata {
+  min_cohort_size: number
+  suppressed_rows: number
+  suppressed_cells: number
+  primary_suppressed_cells: number
+  complementary_suppressed_cells: number
+  rule: string
+}
+
+export interface AdminHogQLQueryResponse {
+  status: 'ok'
+  template: AdminHogQLTemplateId | string
+  label: string
+  description: string
+  category: 'funnel' | 'trends' | 'retention' | 'replay' | string
+  params: Record<string, string | number>
+  params_hash: string
+  columns: string[]
+  rows: Array<Record<string, string | number | boolean | null>>
+  row_count: number
+  suppressed_count: number
+  suppressed_rows: number
+  suppressed_cells: number
+  suppression: AdminHogQLSuppressionMetadata
+  truncated: boolean
+  limit: number
+  min_cohort_size: number
+  read_only: boolean
+  aggregate_only: boolean
+  generated_at: string
+}
+
 export interface AdminOperationsSummary {
   queued_jobs: number
   processing_jobs: number
@@ -939,6 +984,199 @@ export interface AdminOperationsHealthResponse {
   status: AdminOperationsStatus
   sections: Record<string, AdminOperationsHealthSection>
   workers?: AdminWorkerHealth
+}
+
+export type AdminProviderStatusValue =
+  | 'operational'
+  | 'degraded'
+  | 'outage'
+  | 'maintenance'
+  | 'unknown'
+
+export interface AdminProviderIncident {
+  title: string
+  url: string
+  status: string
+  updated_at: string | null
+}
+
+export interface AdminProviderStatusEntry {
+  key: string
+  name: string
+  status: AdminProviderStatusValue
+  last_checked: string
+  last_success: string | null
+  source_url: string
+  incidents: AdminProviderIncident[]
+  scheduled_maintenances?: AdminProviderIncident[]
+  detail?: string | null
+}
+
+export interface AdminProviderStatusResponse {
+  generated_at: string
+  cached: boolean
+  providers: AdminProviderStatusEntry[]
+}
+
+export type AdminRateLimitWindow = 'minute' | 'hour'
+
+export type AdminRateLimitStatus = 'ok' | 'partial' | 'unavailable'
+
+export interface AdminRateLimitFreshness {
+  available: boolean
+  bucket_start: string
+  bucket_end: string
+  age_seconds: number
+  ttl_seconds: number
+  generated_at: string
+}
+
+export interface AdminRateLimitCategoryTotals {
+  allowed: number
+  blocked: number
+}
+
+export interface AdminRateLimitTotals {
+  allowed: number
+  blocked: number
+  total: number
+  rate_429: number
+  http: AdminRateLimitCategoryTotals
+  byok: AdminRateLimitCategoryTotals
+}
+
+export interface AdminRateLimitRouteRow {
+  route_bucket: string
+  category: 'http' | 'byok'
+  allowed: number
+  blocked: number
+  total: number
+  rate_429: number
+}
+
+export interface AdminRateLimitClientRow {
+  client_hash: string
+  blocked: number
+  allowed: number
+  total: number
+}
+
+export interface AdminRateLimitByokConfigured {
+  calls: number
+  window_seconds: number
+  route_bucket: string
+}
+
+export interface AdminRateLimitByokObserved {
+  allowed: number
+  blocked: number
+  total: number
+  rate_429: number
+}
+
+export interface AdminRateLimitByok {
+  configured: Record<string, AdminRateLimitByokConfigured>
+  observed: Record<string, AdminRateLimitByokObserved> | null
+  observed_available: boolean
+}
+
+export interface AdminRateLimitRecent429 {
+  request_id: string
+  log_url: string | null
+}
+
+export interface AdminRateLimitLogLinks {
+  available: boolean
+  configured: boolean
+  detail?: string | null
+}
+
+export interface AdminRateLimitSuppression {
+  applied: boolean
+  reason: string | null
+  minimum_cohort_size: number
+  distinct_clients: number | null
+  visible_clients: number
+  max_top_clients: number
+}
+
+export interface AdminRateLimitGap {
+  detected: boolean
+  reason: string | null
+  detail?: string | null
+}
+
+export interface AdminRateLimitDashboardResponse {
+  generated_at: string
+  window: AdminRateLimitWindow
+  window_seconds: number
+  bucket_start: string
+  bucket_end: string
+  status: AdminRateLimitStatus
+  fail_open: boolean
+  degraded: boolean
+  degrade_reason?: string | null
+  detail?: string | null
+  partial: boolean
+  gap: AdminRateLimitGap
+  freshness: AdminRateLimitFreshness
+  totals: AdminRateLimitTotals | null
+  by_route: AdminRateLimitRouteRow[]
+  top_clients: AdminRateLimitClientRow[]
+  byok: AdminRateLimitByok
+  recent_429: AdminRateLimitRecent429[]
+  log_links: AdminRateLimitLogLinks
+  allowed_route_buckets: string[]
+  suppression: AdminRateLimitSuppression
+  privacy?: Record<string, unknown>
+  notes?: string[]
+}
+
+export type AdminRateLimitDashboard = AdminRateLimitDashboardResponse
+
+export type AdminRateLimitReviewDecision = 'false_positive' | 'expected'
+
+export interface AdminRateLimitReview {
+  id: string
+  action: string
+  target_type: string
+  target_id: string | null
+  client_hash: string | null
+  actor_user_id: string | null
+  decision: AdminRateLimitReviewDecision | null
+  route_bucket: string | null
+  window: AdminRateLimitWindow | null
+  bucket_start: string | null
+  observed: boolean
+  observed_client: boolean
+  observed_route: boolean
+  observation: string | null
+  reason: string | null
+  request_id: string | null
+  advisory_only: boolean
+  limiter_mutated: boolean
+  created_at: string | null
+}
+
+export interface AdminRateLimitReviewList {
+  items: AdminRateLimitReview[]
+  total: number
+  limit: number
+  offset: number
+  has_more: boolean
+  action: string
+  advisory_only: boolean
+  notes: string[]
+}
+
+export interface AdminRateLimitReviewInput {
+  client_hash: string
+  route_bucket: string
+  window: AdminRateLimitWindow
+  bucket_start: string
+  decision: AdminRateLimitReviewDecision
+  reason: string
+  confirm: boolean
 }
 
 export interface AdminArtifactCountBytes {
@@ -3440,6 +3678,135 @@ export interface AdminAtsScoreDistributionResponse {
     per_user_rows: boolean
     content_fields_read: string[]
     content_fields_excluded: string[]
+  }
+  notes: string[]
+  generated_at: string
+}
+
+export interface AdminAtsCoverageCatalogEntry {
+  key: string
+  label: string
+  keyword_count: number
+  total_weight: number
+  supported: boolean
+  keyword_instrumented: boolean
+}
+
+export interface AdminAtsCoverageBucket {
+  bucket: string
+  lower_bound: number
+  upper_bound: number
+  upper_inclusive: boolean
+  count: number
+  pct: number
+}
+
+export type AdminAtsCoverageStatus =
+  | 'measured'
+  | 'insufficient_sample'
+  | 'not_instrumented'
+  | 'no_analyses'
+
+export interface AdminAtsCoverageMetrics {
+  analyses: number | null
+  distinct_users: number | null
+  mean_score: number | null
+  median_score: number | null
+  score_distribution: AdminAtsCoverageBucket[]
+  keyword_hits: number | null
+  keyword_misses: number | null
+  keyword_total: number | null
+  keyword_hit_rate_pct: number | null
+  keyword_sample_runs: number | null
+  keyword_sample_users: number | null
+  keyword_jd_runs: number | null
+  suppressed: boolean
+  suppression_reasons: string[]
+}
+
+export interface AdminAtsCoverageIndustryRow extends AdminAtsCoverageMetrics {
+  industry: string
+  label: string
+  supported: boolean
+  keyword_instrumented: boolean
+  coverage_status: AdminAtsCoverageStatus
+}
+
+export interface AdminAtsCoverageProfileRow extends AdminAtsCoverageMetrics {
+  profile: string
+  label: string
+  supported: boolean
+  keyword_instrumented: boolean
+  coverage_status: AdminAtsCoverageStatus
+}
+
+export interface AdminAtsCoverageResponse {
+  cohort?: AdminAnalyticsCohort
+  days: number
+  start_date: string
+  end_date: string
+  timezone: 'UTC'
+  date_range: { start: string; end: string; days: number; timezone: 'UTC' }
+  filters: {
+    days: number
+    start_date: string
+    end_date: string
+    industry: string[] | null
+    profile: string[] | null
+    plan: string[] | null
+    timezone: 'UTC'
+  }
+  minimum_users: number
+  minimum_keyword_runs: number
+  suppressed: boolean
+  suppression: {
+    minimum_users: number
+    minimum_keyword_runs: number
+    rule: string
+    filtered_suppressed: boolean
+    complementary_suppression: boolean
+    filter_complement_suppression: boolean
+    profile_complement_suppression: boolean
+    plan_complement_suppression: boolean
+    joint_complement_suppression: boolean
+    industry_complement_suppression: boolean
+    suppressed_industry_rows: number
+    suppressed_profile_rows: number
+  }
+  catalog: AdminAtsCoverageCatalogEntry[]
+  totals: AdminAtsCoverageMetrics
+  by_industry: AdminAtsCoverageIndustryRow[]
+  by_profile: AdminAtsCoverageProfileRow[]
+  excluded: {
+    invalid_scores: number | null
+    auto_save_rows_excluded: boolean
+    unlinked_keyword_events: number | null
+    suppressed: boolean
+  }
+  reconciliation: {
+    source: string
+    rows_scanned: number | null
+    included: number | null
+    excluded_invalid: number | null
+    excluded_filtered: number | null
+    unknown_industry: number | null
+    unknown_industry_keyword_events: number | null
+    keyword_events: number | null
+    keyword_events_scanned: number | null
+    keyword_events_unlinked: number | null
+    keyword_events_invalid: number | null
+    keyword_events_filtered: number | null
+    keyword_events_truncated: boolean
+    reconciled: boolean
+    suppressed: boolean
+  }
+  privacy: {
+    aggregate_only: boolean
+    per_user_rows: boolean
+    content_fields_read: string[]
+    content_fields_excluded: string[]
+    stored_keyword_event_fields: string[]
+    accepted_residual_risks?: string[]
   }
   notes: string[]
   generated_at: string
@@ -6503,6 +6870,90 @@ export interface AdminSurveyAnalyticsResponse {
   generated_at: string
 }
 
+export type AdminLocalizationLocale = 'en' | 'hi' | 'mr' | 'te' | 'pa' | 'bn'
+
+export interface AdminLocalizationSummary {
+  active_users: number | null
+  page_views: number | null
+  feature_events: number | null
+  locale_switches: number | null
+  missing_keys: number | null
+  fallback_en: number | null
+  suppressed_cells: string[]
+}
+
+export interface AdminLocalizationLocaleRow {
+  locale: AdminLocalizationLocale
+  ui_locale: AdminLocalizationLocale
+  label: string
+  active_users: number | null
+  page_views: number | null
+  feature_events: number | null
+  locale_switches: number | null
+  missing_keys: number | null
+  fallback_en: number | null
+  events: number | null
+  switches_per_100_active_users: number | null
+  suppressed: boolean
+  suppressed_cells: string[]
+}
+
+export interface AdminLocalizationSwitchRateRow {
+  locale: AdminLocalizationLocale
+  ui_locale: AdminLocalizationLocale
+  label: string
+  locale_switches: number | null
+  active_users: number | null
+  switches_per_100_active_users: number | null
+  suppressed: boolean
+  suppressed_cells: string[]
+}
+
+export interface AdminLocalizationMessageErrorRow {
+  locale: AdminLocalizationLocale
+  ui_locale: AdminLocalizationLocale
+  label: string
+  message_key: string
+  reason: string
+  missing_key: number | null
+  fallback_en: number | null
+  total: number | null
+  suppressed: boolean
+  suppressed_cells: string[]
+}
+
+export interface AdminLocalizationGapRow {
+  locale: AdminLocalizationLocale
+  ui_locale: AdminLocalizationLocale
+  label: string
+  message_key: string
+  missing_key: number | null
+  fallback_en: number | null
+  total: number | null
+  suppressed: boolean
+  suppressed_cells: string[]
+}
+
+export interface AdminLocalizationAnalyticsResponse {
+  days: number
+  period: { start: string; end: string; timezone: string }
+  cohort?: AdminAnalyticsCohort
+  minimum_cohort_size: number
+  supported_locales: AdminLocalizationLocale[]
+  locale_labels: Record<string, string>
+  summary: AdminLocalizationSummary
+  by_locale: AdminLocalizationLocaleRow[]
+  locale_switch_rate: AdminLocalizationSwitchRateRow[]
+  message_errors: AdminLocalizationMessageErrorRow[]
+  coverage_gaps: AdminLocalizationGapRow[]
+  suppressed_rows: number
+  suppressed_cells: number
+  truncated_events: boolean
+  definitions: Record<string, string>
+  notes: string[]
+  generated_at: string
+}
+
 export interface AdminFlagExposureMetricCell {
   numerator: number | null
   denominator: number | null
@@ -6837,6 +7288,257 @@ export interface AdminExperimentCreateInput {
   posthog_insight_url?: string | null
   minimum_sample_per_variant: number
   reason: string
+}
+
+export type AdminPostHogPlanFamily = 'free' | 'basic' | 'pro' | 'byok' | 'team'
+
+export interface AdminPostHogTargeting {
+  plans: AdminPostHogPlanFamily[]
+  features: string[]
+  source: 'posthog_flag_filters' | 'none'
+}
+
+export interface AdminPostHogGuardrailPolicy {
+  key: string
+  label: string
+  direction: 'up' | 'down'
+  definition: string
+}
+
+export interface AdminPostHogCatalog {
+  plan_families: AdminPostHogPlanFamily[]
+  guardrail_policy: AdminPostHogGuardrailPolicy[]
+  minimum_sample: number
+  minimum_group_size: number
+  pagination: {
+    default_limit: number
+    max_limit: number
+    max_offset: number
+  }
+  privacy: {
+    aggregate_only: boolean
+    free_text_withheld: boolean
+    personal_api_key_exposed: boolean
+    replay_secrets_exposed: boolean
+    pii_fields_accepted: string[]
+  }
+}
+
+export interface AdminPostHogStatus {
+  configured: boolean
+  status: 'configured' | 'not_configured'
+  personal_api_key_configured: boolean
+  project_id_configured: boolean
+  project_id: string | null
+  api_host: string | null
+  api_host_valid: boolean
+  missing: string[]
+  required_env: string[]
+  links: {
+    project: string
+    surveys: string
+    experiments: string
+  } | null
+  minimum_sample: number
+  guardrail_policy: AdminPostHogGuardrailPolicy[]
+  privacy: {
+    aggregate_only: boolean
+    free_text_withheld: boolean
+    personal_api_key_exposed: boolean
+    replay_secrets_exposed: boolean
+  }
+  generated_at: string
+}
+
+export interface AdminPostHogSurveyQuestion {
+  id: string
+  type: string
+  question: string | null
+  description: string | null
+  choices: Array<{ index: number; label: string }>
+  required: boolean
+}
+
+export interface AdminPostHogSurvey {
+  id: string | null
+  name: string
+  description: string | null
+  type: string
+  status: string
+  archived: boolean
+  start_date: string | null
+  end_date: string | null
+  created_at: string | null
+  linked_flag_key: string | null
+  targeting: AdminPostHogTargeting
+  questions: AdminPostHogSurveyQuestion[]
+  question_count: number
+  posthog_url: string | null
+}
+
+export interface AdminPostHogSurveyListResponse {
+  surveys: AdminPostHogSurvey[]
+  count: number
+  upstream_count: number | null
+  filtered_out: number
+  limit: number
+  offset: number
+  has_more: boolean
+  next_offset: number | null
+  filters: {
+    status: string | null
+    search: string | null
+    plan: string | null
+    feature: string | null
+  }
+  catalog: AdminPostHogCatalog
+  generated_at: string
+}
+
+export interface AdminPostHogSurveyResponseQuestion {
+  question_id: string
+  question_type: string
+  answered: number | null
+  answered_suppressed: boolean
+  numeric_answers: number | null
+  numeric_answers_suppressed: boolean
+  boolean_answers: number | null
+  boolean_answers_suppressed: boolean
+  text_answers_withheld: number | null
+  text_answers_withheld_suppressed: boolean
+  score_counts: Record<string, number>
+  score_counts_suppressed: boolean
+}
+
+export interface AdminPostHogSurveyResponsesSummary {
+  mode: 'aggregate_only'
+  survey_id: string
+  limit: number
+  offset: number
+  returned: number | null
+  returned_suppressed: boolean
+  respondents: number | null
+  respondents_suppressed: boolean
+  page_suppressed: boolean
+  has_more: boolean
+  questions: AdminPostHogSurveyResponseQuestion[]
+  suppressed_questions: number | null
+  suppressed_questions_suppressed: boolean
+  text_answers_withheld: number | null
+  text_answers_withheld_suppressed: boolean
+  free_text_withheld: boolean
+  row_level_fields_withheld: string[]
+  generated_at: string
+}
+
+export interface AdminPostHogExperimentVariant {
+  key: string
+  name: string | null
+  rollout_percentage: number | null
+}
+
+export interface AdminPostHogExperimentMetric {
+  name: string
+  metric_type: string
+  role: 'primary' | 'secondary'
+}
+
+export interface AdminPostHogExperiment {
+  id: string | null
+  name: string
+  description: string | null
+  status: string
+  type: string
+  archived: boolean
+  start_date: string | null
+  end_date: string | null
+  created_at: string | null
+  updated_at: string | null
+  feature_flag_key: string | null
+  targeting: AdminPostHogTargeting
+  variants: AdminPostHogExperimentVariant[]
+  metrics: AdminPostHogExperimentMetric[]
+  secondary_metrics: AdminPostHogExperimentMetric[]
+  guardrails: string[]
+  conclusion: string | null
+  posthog_url: string | null
+}
+
+export interface AdminPostHogExperimentListResponse {
+  experiments: AdminPostHogExperiment[]
+  count: number
+  upstream_count: number | null
+  filtered_out: number
+  limit: number
+  offset: number
+  has_more: boolean
+  next_offset: number | null
+  filters: {
+    status: string | null
+    search: string | null
+    plan: string | null
+    feature: string | null
+  }
+  catalog: AdminPostHogCatalog
+  generated_at: string
+}
+
+export interface AdminPostHogMutationResult {
+  item_type: 'survey' | 'experiment'
+  action: 'paused' | 'stopped'
+  item: AdminPostHogSurvey | AdminPostHogExperiment
+}
+
+export interface AdminPostHogSamplePlanRow {
+  plan_family: string
+  exposure: number | null
+  completion: number | null
+  dismissal: number | null
+  raw_present: boolean
+  suppressed: boolean
+}
+
+export interface AdminPostHogSampleFeatureRow {
+  feature_key: string
+  exposure: number | null
+  completion: number | null
+  dismissal: number | null
+  suppressed: boolean
+}
+
+export interface AdminPostHogSampleItem {
+  item_type: 'survey' | 'experiment'
+  item_id: string
+  sample_size: number | null
+  exposures: number | null
+  completions: number | null
+  dismissals: number | null
+  completion_rate_pct: number | null
+  minimum_sample: number
+  minimum_sample_met: boolean
+  suppressed: boolean
+  plans: AdminPostHogSamplePlanRow[]
+  features: AdminPostHogSampleFeatureRow[]
+  score_avg: number | null
+  scores_suppressed: boolean
+  last_recorded_at: string | null
+}
+
+export interface AdminPostHogSamplesResponse {
+  days: number
+  period: { start: string; end: string; timezone: string }
+  minimum_sample: number
+  items: AdminPostHogSampleItem[]
+  item_count: number
+  suppressed_items: number
+  items_truncated: boolean
+  rows_truncated: boolean
+  window_capped: boolean
+  latest_window_capped: boolean
+  max_event_rows: number
+  truncated: boolean
+  row_level_fields_withheld: string[]
+  generated_at: string
 }
 
 export interface AdminLinterRuleRoute {
@@ -7998,6 +8700,129 @@ export interface AdminSyntheticChecksResponse {
   read_only: boolean
 }
 
+export type AdminCredentialHealthStatus =
+  | 'ok'
+  | 'configured_unverified'
+  | 'missing'
+  | 'incomplete'
+  | 'validation_failed'
+  | 'rotation_due'
+  | 'expired'
+  | 'unknown'
+
+export type AdminCredentialMode = 'test' | 'live' | 'not_applicable'
+
+export type AdminCredentialWebhookStatus =
+  | 'configured'
+  | 'unconfigured'
+  | 'verified'
+  | 'not_applicable'
+
+export type AdminCredentialRotationStatus =
+  | 'ok'
+  | 'rotation_due'
+  | 'expired'
+  | 'unknown'
+
+export interface AdminCredentialComponent {
+  name: string
+  configured: boolean
+}
+
+export interface AdminCredentialRotation {
+  rotated_at: string | null
+  key_age_days: number | null
+  rotation_due_at: string | null
+  rotation_due: boolean
+  rotation_status: AdminCredentialRotationStatus
+  rotation_source: 'operator_metadata' | 'unknown'
+  max_age_days: number
+  expires_at: string | null
+  expired: boolean
+}
+
+export interface AdminCredentialWebhookVerification {
+  status: AdminCredentialWebhookStatus
+  configured: boolean
+  last_verified_at: string | null
+}
+
+export interface AdminCredentialFailureClass {
+  class: string
+  count: number
+}
+
+export interface AdminCredentialUsageEvidence {
+  available: boolean
+  window_days: number
+  success_count: number
+  error_count: number
+  error_classes: AdminCredentialFailureClass[]
+  note: string
+}
+
+export interface AdminCredentialProviderHealth {
+  provider: string
+  display_name: string
+  category: string
+  configured: boolean
+  mode: AdminCredentialMode
+  status: AdminCredentialHealthStatus
+  components: AdminCredentialComponent[]
+  missing_components: string[]
+  last_successful_validation: string | null
+  last_validation_source: string
+  last_validation_failure: string | null
+  recent_failure_count: number
+  failure_classes: AdminCredentialFailureClass[]
+  usage_evidence: AdminCredentialUsageEvidence
+  webhook_verification: AdminCredentialWebhookVerification
+  rotation: AdminCredentialRotation
+  invalid_rotation_metadata: boolean
+  invalid_expiry_metadata: boolean
+}
+
+export interface AdminCredentialByokProvider {
+  provider: string
+  active_keys: number
+  validated_keys: number
+  never_validated_keys: number
+  rotation_due_keys: number
+  stale_keys: number
+  users: number
+}
+
+export interface AdminCredentialHealthResponse {
+  generated_at: string
+  aggregate_only: boolean
+  minimum_cohort_size: number
+  rotation_max_age_days: number
+  invalid_rotation_metadata: boolean
+  invalid_expiry_metadata: boolean
+  summary: {
+    total_providers: number
+    configured: number
+    ok: number
+    configured_unverified: number
+    missing: number
+    incomplete: number
+    validation_failed: number
+    rotation_due: number
+    expired: number
+    unknown: number
+  }
+  providers: AdminCredentialProviderHealth[]
+  byok: {
+    minimum_cohort_size: number
+    rotation_max_age_days: number
+    suppressed_provider_groups: number
+    providers: AdminCredentialByokProvider[]
+    note: string
+  }
+  notes: string[]
+}
+
+
 export interface AdminRetentionCell {
   count: number
   eligible: number
@@ -8924,6 +9749,132 @@ export interface AdminCareerAdoptionResponse {
   generated_at: string
 }
 
+
+export interface AdminAcademicFunnelStage {
+  key:
+    | 'academic_cv_creates'
+    | 'detection_hits'
+    | 'conversions'
+    | 'orcid_imports'
+    | 'publication_inserts'
+  label: string
+  count: number | null
+  users: number | null
+  penetration: number | null
+  forced_count?: number | null
+  forced_users?: number | null
+  suppressed?: boolean
+  forced_suppressed?: boolean
+}
+
+export interface AdminAcademicFunnelOrcidMetrics {
+  imports: number | null
+  import_users: number | null
+  failed_fetches: number | null
+  failed_fetch_users: number | null
+  failure_rate: number | null
+  suppressed?: boolean
+  suppressed_fields?: string[]
+}
+
+export interface AdminAcademicFunnelPostConversion {
+  converted_variants: number | null
+  converted_users: number | null
+  variants_optimized: number | null
+  variants_optimized_users: number | null
+  variants_compiled: number | null
+  variants_compiled_users: number | null
+  variants_with_failed_compile: number | null
+  optimization_rate: number | null
+  compile_success_rate: number | null
+  suppressed?: boolean
+  suppressed_fields?: string[]
+}
+
+export interface AdminAcademicFunnelSegment {
+  dimension: 'template_category' | 'template'
+  key: string
+  label: string
+  category: string
+  users: number
+  academic_cv_creates: number | null
+  detection_hits: number | null
+  conversions: number | null
+  forced_conversions: number | null
+  suppressed_fields?: string[]
+}
+
+export interface AdminAcademicFunnelSuppression {
+  minimum_segment_size: number
+  audience_suppressed: boolean
+  suppressed_segments: Record<'template_category' | 'template', number>
+  suppressed_cells?: number
+  complementary_applied: boolean
+  rule: string
+}
+
+export interface AdminAcademicFunnelReconciliation {
+  source: string
+  suppressed: boolean
+  audience_users?: number
+  conversion_events?: number | null
+  converted_variants?: number | null
+  matched_events?: number | null
+  unmatched_events?: number | null
+  forced_events?: number | null
+  parent_linked_events?: number | null
+  template_linked_creates?: number | null
+  manual_creates?: number | null
+  unattributed_events?: number | null
+  suppressed_fields?: string[]
+}
+
+export interface AdminAcademicFunnelResponse {
+  cohort?: AdminAnalyticsCohort
+  days: number
+  start_date: string
+  end_date: string
+  timezone: string
+  date_range: {
+    start: string
+    end: string
+    days: number
+    timezone: string
+  }
+  filters: {
+    days: number
+    start_date: string
+    end_date: string
+    plan: string[] | null
+    cohort: string[] | null
+    timezone: string
+  }
+  audience_users: number
+  minimum_segment_size: number
+  suppressed: boolean
+  suppressed_segments: Record<'template_category' | 'template', number>
+  suppressed_cells?: number
+  suppression: AdminAcademicFunnelSuppression
+  funnel: AdminAcademicFunnelStage[]
+  orcid: AdminAcademicFunnelOrcidMetrics
+  post_conversion: AdminAcademicFunnelPostConversion
+  breakdowns: {
+    template_category: AdminAcademicFunnelSegment[]
+    template: AdminAcademicFunnelSegment[]
+  }
+  reconciliation: AdminAcademicFunnelReconciliation
+  definitions: Record<string, string>
+  privacy: {
+    aggregate_only: boolean
+    per_user_rows: boolean
+    content_fields_read: string[]
+    content_fields_excluded: string[]
+    publication_content_read: boolean
+    orcid_identifiers_read: boolean
+    sensitive_attributes_inferred: boolean
+  }
+  generated_at: string
+}
 
 // ------------------------------------------------------------------ //
 //  API client class                                                   //
@@ -10276,6 +11227,41 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify(body),
     })
+  }
+
+  /**
+   * Run one server-side allowlisted HogQL template. The method intentionally
+   * sends only a template id and validated params; there is no raw SQL field.
+   */
+  async queryAdminHogQL(payload: AdminHogQLQueryRequest): Promise<AdminHogQLQueryResponse> {
+    const res = await this.authedFetch(`${API_BASE}/admin/analytics/hogql`, {
+      method: 'POST',
+      body: JSON.stringify({
+        template: payload.template,
+        params: payload.params ?? {},
+      }),
+    })
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '')
+      const error = new Error(
+        `HTTP ${res.status}: ${parseApiErrorMessage(bodyText, res.statusText)}`,
+      ) as Error & { code?: string; status?: string; statusCode?: number }
+      error.statusCode = res.status
+      try {
+        const parsed = JSON.parse(bodyText) as { detail?: unknown }
+        const detail = parsed?.detail
+        if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+          const code = (detail as { code?: unknown }).code
+          const status = (detail as { status?: unknown }).status
+          if (typeof code === 'string') error.code = code
+          if (typeof status === 'string') error.status = status
+        }
+      } catch {
+        // Non-JSON error bodies keep only the generic HTTP status message.
+      }
+      throw error
+    }
+    return res.json() as Promise<AdminHogQLQueryResponse>
   }
 
   // ---------------------------------------------------------------- //
@@ -11700,9 +12686,27 @@ class ApiClient {
   }
 
   async trackFeatureUsage(feature: string): Promise<void> {
-    captureAnalyticsEvent('feature_used', { feature, surface: 'product' })
+    // Only attach locale analytics and the device fingerprint when the visitor
+    // granted analytics consent; denied/withdrawn visitors send only the base
+    // product feature label.
+    const consentGranted = readAnalyticsConsent() === 'granted'
+    const uiLocale = currentUiLocale()
+    captureAnalyticsEvent('feature_used', {
+      feature,
+      surface: 'product',
+      ...(consentGranted ? { ui_locale: uiLocale } : {}),
+    })
     try {
       const params = new URLSearchParams({ feature })
+      if (consentGranted) {
+        params.set('ui_locale', uiLocale)
+        try {
+          const fingerprint = getDeviceFingerprint()
+          if (fingerprint) params.set('device_fingerprint', fingerprint)
+        } catch {
+          // Hardened browser contexts can block storage; omit the fingerprint.
+        }
+      }
       await this.request<{ message: string }>(`/analytics/track/feature-usage?${params.toString()}`, {
         method: 'POST',
       })
@@ -12365,6 +13369,23 @@ class ApiClient {
     return this.request<AdminConsentAnalyticsResponse>(`/admin/analytics/consent${suffix}`)
   }
 
+  async getAdminAnalyticsLocalization(params?: {
+    days?: number
+    start_date?: string
+    end_date?: string
+    include_internal?: boolean
+  }): Promise<AdminLocalizationAnalyticsResponse> {
+    const qs = new URLSearchParams()
+    if (params?.days != null) qs.set('days', String(params.days))
+    if (params?.start_date) qs.set('start_date', params.start_date)
+    if (params?.end_date) qs.set('end_date', params.end_date)
+    applyCohortQuery(qs, params?.include_internal)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminLocalizationAnalyticsResponse>(
+      `/admin/analytics/localization${suffix}`,
+    )
+  }
+
   async getAdminFlagExposure(): Promise<AdminFlagExposureResponse> {
     return this.request<AdminFlagExposureResponse>('/admin/analytics/flag-exposure')
   }
@@ -12585,6 +13606,152 @@ class ApiClient {
         method: 'POST',
         body: JSON.stringify({ reason, confirm: true }),
       },
+    )
+  }
+
+  async getAdminPostHogStatus(): Promise<AdminPostHogStatus> {
+    return this.request<AdminPostHogStatus>('/admin/posthog/status')
+  }
+
+  async getAdminPostHogSamples(params?: {
+    days?: number
+    item_type?: 'survey' | 'experiment'
+    item_id?: string
+  }): Promise<AdminPostHogSamplesResponse> {
+    const qs = new URLSearchParams()
+    if (params?.days != null) qs.set('days', String(params.days))
+    if (params?.item_type) qs.set('item_type', params.item_type)
+    if (params?.item_id) qs.set('item_id', params.item_id)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminPostHogSamplesResponse>(`/admin/posthog/samples${suffix}`)
+  }
+
+  async getAdminPostHogSurveys(params?: {
+    limit?: number
+    offset?: number
+    status?: string
+    search?: string
+    plan?: string
+    feature?: string
+  }): Promise<AdminPostHogSurveyListResponse> {
+    const qs = new URLSearchParams()
+    if (params?.limit != null) qs.set('limit', String(params.limit))
+    if (params?.offset != null) qs.set('offset', String(params.offset))
+    if (params?.status) qs.set('status', params.status)
+    if (params?.search) qs.set('search', params.search)
+    if (params?.plan) qs.set('plan', params.plan)
+    if (params?.feature) qs.set('feature', params.feature)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminPostHogSurveyListResponse>(`/admin/posthog/surveys${suffix}`)
+  }
+
+  async getAdminPostHogSurvey(surveyId: string): Promise<AdminPostHogSurvey> {
+    return this.request<AdminPostHogSurvey>(
+      `/admin/posthog/surveys/${encodeURIComponent(surveyId)}`,
+    )
+  }
+
+  async getAdminPostHogSurveyResponses(
+    surveyId: string,
+    params?: { limit?: number; offset?: number },
+  ): Promise<AdminPostHogSurveyResponsesSummary> {
+    const qs = new URLSearchParams()
+    if (params?.limit != null) qs.set('limit', String(params.limit))
+    if (params?.offset != null) qs.set('offset', String(params.offset))
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminPostHogSurveyResponsesSummary>(
+      `/admin/posthog/surveys/${encodeURIComponent(surveyId)}/responses${suffix}`,
+    )
+  }
+
+  async recordPostHogSurveyExperimentEvent(payload: {
+    anonymous_id: string
+    item_type: 'survey' | 'experiment'
+    item_id: string
+    event: 'exposure' | 'completion' | 'dismissal'
+    feature_key?: string
+    surface?: string
+    score?: number
+  }): Promise<{ accepted: number; duplicate: number; window: string }> {
+    return this.request('/analytics/posthog/events', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      keepalive: true,
+    })
+  }
+
+  async pauseAdminPostHogSurvey(
+    surveyId: string,
+    reason: string,
+    confirm: boolean,
+  ): Promise<AdminPostHogMutationResult> {
+    if (confirm !== true) throw new Error('Explicit confirmation is required')
+    return this.request<AdminPostHogMutationResult>(
+      `/admin/posthog/surveys/${encodeURIComponent(surveyId)}/pause`,
+      { method: 'POST', body: JSON.stringify({ reason, confirm }) },
+    )
+  }
+
+  async stopAdminPostHogSurvey(
+    surveyId: string,
+    reason: string,
+    confirm: boolean,
+  ): Promise<AdminPostHogMutationResult> {
+    if (confirm !== true) throw new Error('Explicit confirmation is required')
+    return this.request<AdminPostHogMutationResult>(
+      `/admin/posthog/surveys/${encodeURIComponent(surveyId)}/stop`,
+      { method: 'POST', body: JSON.stringify({ reason, confirm }) },
+    )
+  }
+
+  async getAdminPostHogExperiments(params?: {
+    limit?: number
+    offset?: number
+    status?: string
+    search?: string
+    plan?: string
+    feature?: string
+  }): Promise<AdminPostHogExperimentListResponse> {
+    const qs = new URLSearchParams()
+    if (params?.limit != null) qs.set('limit', String(params.limit))
+    if (params?.offset != null) qs.set('offset', String(params.offset))
+    if (params?.status) qs.set('status', params.status)
+    if (params?.search) qs.set('search', params.search)
+    if (params?.plan) qs.set('plan', params.plan)
+    if (params?.feature) qs.set('feature', params.feature)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminPostHogExperimentListResponse>(
+      `/admin/posthog/experiments${suffix}`,
+    )
+  }
+
+  async getAdminPostHogExperiment(experimentId: string): Promise<AdminPostHogExperiment> {
+    return this.request<AdminPostHogExperiment>(
+      `/admin/posthog/experiments/${encodeURIComponent(experimentId)}`,
+    )
+  }
+
+  async pauseAdminPostHogExperiment(
+    experimentId: string,
+    reason: string,
+    confirm: boolean,
+  ): Promise<AdminPostHogMutationResult> {
+    if (confirm !== true) throw new Error('Explicit confirmation is required')
+    return this.request<AdminPostHogMutationResult>(
+      `/admin/posthog/experiments/${encodeURIComponent(experimentId)}/pause`,
+      { method: 'POST', body: JSON.stringify({ reason, confirm }) },
+    )
+  }
+
+  async stopAdminPostHogExperiment(
+    experimentId: string,
+    reason: string,
+    confirm: boolean,
+  ): Promise<AdminPostHogMutationResult> {
+    if (confirm !== true) throw new Error('Explicit confirmation is required')
+    return this.request<AdminPostHogMutationResult>(
+      `/admin/posthog/experiments/${encodeURIComponent(experimentId)}/stop`,
+      { method: 'POST', body: JSON.stringify({ reason, confirm }) },
     )
   }
 
@@ -13020,6 +14187,25 @@ class ApiClient {
     return this.request<AdminCareerAdoptionResponse>(`/admin/analytics/career-adoption${suffix}`)
   }
 
+  async getAdminAcademicFunnel(params?: {
+    days?: number
+    start_date?: string
+    end_date?: string
+    plan?: string
+    cohort?: string
+    include_internal?: boolean
+  }): Promise<AdminAcademicFunnelResponse> {
+    const qs = new URLSearchParams()
+    if (params?.days != null) qs.set('days', String(params.days))
+    if (params?.start_date) qs.set('start_date', params.start_date)
+    if (params?.end_date) qs.set('end_date', params.end_date)
+    if (params?.plan) qs.set('plan', params.plan)
+    if (params?.cohort) qs.set('cohort', params.cohort)
+    applyCohortQuery(qs, params?.include_internal)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminAcademicFunnelResponse>(`/admin/analytics/academic-funnel${suffix}`)
+  }
+
   async getAdminTemplatePerformance(params?: {
     days?: number
     start_date?: string
@@ -13274,6 +14460,29 @@ class ApiClient {
     )
   }
 
+  async getAdminAtsCoverage(params?: {
+    days?: number
+    start_date?: string
+    end_date?: string
+    industry?: string
+    profile?: string
+    plan?: string
+    include_internal?: boolean
+  }): Promise<AdminAtsCoverageResponse> {
+    const qs = new URLSearchParams()
+    if (params?.days != null) qs.set('days', String(params.days))
+    if (params?.start_date) qs.set('start_date', params.start_date)
+    if (params?.end_date) qs.set('end_date', params.end_date)
+    if (params?.industry) qs.set('industry', params.industry)
+    if (params?.profile) qs.set('profile', params.profile)
+    if (params?.plan) qs.set('plan', params.plan)
+    applyCohortQuery(qs, params?.include_internal)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminAtsCoverageResponse>(
+      `/admin/analytics/ats-coverage${suffix}`,
+    )
+  }
+
   async getAdminOptimizationAcceptance(params?: {
     days?: number
     start_date?: string
@@ -13428,6 +14637,47 @@ class ApiClient {
 
   async getAdminOperationsHealth(): Promise<AdminOperationsHealthResponse> {
     return this.request<AdminOperationsHealthResponse>('/admin/operations/health')
+  }
+
+  async getAdminProviderStatuses(): Promise<AdminProviderStatusResponse> {
+    return this.request<AdminProviderStatusResponse>('/admin/operations/providers')
+  }
+
+  async getAdminRateLimits(
+    window: AdminRateLimitWindow = 'minute',
+    options?: { signal?: AbortSignal },
+  ): Promise<AdminRateLimitDashboardResponse> {
+    const qs = new URLSearchParams({ window })
+    return this.request<AdminRateLimitDashboardResponse>(
+      `/admin/operations/rate-limits?${qs}`,
+      options?.signal ? { signal: options.signal } : undefined,
+    )
+  }
+
+  async getAdminRateLimitReviews(
+    params?: {
+      limit?: number
+      offset?: number
+    },
+    options?: { signal?: AbortSignal },
+  ): Promise<AdminRateLimitReviewList> {
+    const qs = new URLSearchParams()
+    if (params?.limit != null) qs.set('limit', String(params.limit))
+    if (params?.offset != null) qs.set('offset', String(params.offset))
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminRateLimitReviewList>(
+      `/admin/operations/rate-limits/reviews${suffix}`,
+      options?.signal ? { signal: options.signal } : undefined,
+    )
+  }
+
+  async createAdminRateLimitReview(
+    body: AdminRateLimitReviewInput,
+  ): Promise<AdminRateLimitReview> {
+    return this.request<AdminRateLimitReview>('/admin/operations/rate-limits/reviews', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
   }
 
   async getAdminOperationsQueues(): Promise<AdminQueueMetricsResponse> {
@@ -13781,6 +15031,11 @@ class ApiClient {
   async getAdminSyntheticChecks(): Promise<AdminSyntheticChecksResponse> {
     return this.request<AdminSyntheticChecksResponse>('/admin/synthetic-checks')
   }
+
+  async getAdminCredentialHealth(): Promise<AdminCredentialHealthResponse> {
+    return this.request<AdminCredentialHealthResponse>('/admin/credentials/health')
+  }
+
 
   async getAdminBillingWebhooks(params?: {
     status?: string
@@ -16402,10 +17657,15 @@ export interface MacroExecuteResponse {
 export function getDeviceFingerprint(): string {
   if (typeof window === 'undefined') return 'server'
   const key = 'latexy_device_fp'
-  let fp = localStorage.getItem(key)
+  // Resolve through `window` first so hardened/test browser stubs that only
+  // provide `window.localStorage` behave like a real browser.
+  const storage =
+    window.localStorage ??
+    (typeof localStorage !== 'undefined' ? localStorage : null)
+  let fp = storage?.getItem(key) ?? null
   if (!fp) {
     fp = `fp_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
-    localStorage.setItem(key, fp)
+    storage?.setItem(key, fp)
   }
   return fp
 }

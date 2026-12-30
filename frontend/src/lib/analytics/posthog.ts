@@ -22,6 +22,7 @@ import {
   type ConsentSurface,
 } from './consent'
 import { reportClientErrorSignal } from './error-signals'
+import { currentUiLocale, isUiLocale } from '../ui-locale'
 import {
   replayTriageLinks,
   type ReplayLinkConfig,
@@ -89,6 +90,7 @@ const SAFE_KEY_ALLOWLIST = new Set([
   'event_type',
   'surface',
   'route',
+  'ui_locale',
   // Bounded campaign labels. `utm_content` would otherwise match the generic
   // "content" guard even though it never carries document text.
   'utm_source',
@@ -393,11 +395,22 @@ export function sanitizeAnalyticsEvent<T extends AnalyticsEventLike>(event: T): 
   const isDocumentSurface =
     (currentUrl ? isBlockedAnalyticsPath(currentUrl) : false) ||
     (pathname ? isBlockedAnalyticsPath(pathname) : false)
+  const lowerEventName =
+    typeof event.event === 'string' ? event.event.toLowerCase() : ''
+  const isSurveyEvent =
+    lowerEventName.startsWith('$survey_') ||
+    lowerEventName.startsWith('survey_') ||
+    lowerEventName.startsWith('survey ')
   // Document surfaces never emit content-bearing events. Autocapture is
   // included here: even masked replay leaves the generic `$autocapture`
   // property payload able to carry clicked text from outside a
-  // `.ph-no-capture` subtree (audit AS-14).
-  if (isDocumentSurface && (isContentEvent || event.event === '$autocapture')) {
+  // `.ph-no-capture` subtree (audit AS-14). Native PostHog survey events are
+  // disabled in init, but this boundary also drops any `$survey_response*`
+  // event that could leak free text on a document page.
+  if (
+    isDocumentSurface &&
+    (isContentEvent || isSurveyEvent || event.event === '$autocapture')
+  ) {
     return null
   }
 
@@ -420,8 +433,23 @@ export function sanitizeAnalyticsEvent<T extends AnalyticsEventLike>(event: T): 
     if (!properties.$release_id) properties.$release_id = POSTHOG_RELEASE
   }
 
+  if ('ui_locale' in properties) {
+    const locale = typeof properties.ui_locale === 'string'
+      ? properties.ui_locale.trim().toLowerCase()
+      : ''
+    if (isUiLocale(locale)) properties.ui_locale = locale
+    else delete properties.ui_locale
+  }
+
   for (const key of Object.keys(properties)) {
-    if (key.startsWith('$input') || key === '$selected_content' || key === '$exception_steps') {
+    const lowerKey = key.toLowerCase()
+    if (
+      key.startsWith('$input') ||
+      key === '$selected_content' ||
+      key === '$exception_steps' ||
+      lowerKey.startsWith('$survey_response') ||
+      lowerKey.startsWith('survey_response')
+    ) {
       delete properties[key]
     }
   }
@@ -454,6 +482,14 @@ export function sanitizeAnalyticsProperties(properties?: Record<string, unknown>
     if (count >= MAX_PROPERTIES) break
     const key = rawKey.slice(0, 80)
     if (SENSITIVE_KEY.test(key) && !SAFE_KEY_ALLOWLIST.has(key)) continue
+    if (key === 'ui_locale') {
+      if (typeof value !== 'string') continue
+      const locale = value.trim().toLowerCase()
+      if (!isUiLocale(locale)) continue
+      safe[key] = locale
+      count += 1
+      continue
+    }
     if (UTM_KEYS.includes(key as UtmKey)) {
       if (typeof value !== 'string' || !UTM_PATTERN.test(value)) continue
       safe[key] = value.slice(0, 64).toLowerCase()
@@ -530,6 +566,10 @@ async function loadClient(): Promise<PostHogClient | null> {
         // a share token on public document routes.
         capture_pageview: false,
         capture_pageleave: false,
+        // Native PostHog surveys bypass the first-party consent/surface
+        // guardrails and capture $survey_response* events directly. The app
+        // renders its own consent-gated SurveyPrompt instead.
+        disable_surveys: true,
         person_profiles: 'identified_only',
         // Exception autocapture is consent-gated like every other event: this
         // init path only runs after a grant. `before_send` drops errors raised
@@ -672,7 +712,9 @@ export function captureAnalyticsEvent(event: string, properties?: AnalyticsPrope
   }
   if (!client || readAnalyticsConsent() !== 'granted') return
   try {
-    client.capture(event, sanitizeAnalyticsProperties(properties))
+    const merged: AnalyticsProperties = { ...(properties ?? {}) }
+    if (merged.ui_locale == null) merged.ui_locale = currentUiLocale()
+    client.capture(event, sanitizeAnalyticsProperties(merged))
   } catch {
     // Analytics must never break a product flow.
   }
@@ -728,6 +770,7 @@ export function capturePageview(
     // token or an arbitrary external path.
     ...(referrerHost ? { $referrer: `https://${referrerHost}` } : {}),
     path,
+    ui_locale: currentUiLocale(),
     ...utm,
     ...(referrerHost ? { referrer_host: referrerHost } : {}),
     ...(hasAttribution ? { landing_path: path } : {}),

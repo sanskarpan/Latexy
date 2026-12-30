@@ -54,15 +54,18 @@ class AuxiliaryWorkspace:
 
         # Auxiliary reuse is disposable. It never determines terminal success,
         # and a cancelled or replaced capability cannot seed a later snapshot.
+        # Lease ownership is fenced atomically with the snapshot write so a
+        # replacement or loss between checks cannot be overwritten.
         try:
-            value = self.redis.get(self.lease.key)
-            if isinstance(value, bytes):
-                value = value.decode()
-            if value != self.lease.token:
-                return
             safe = self.sanitize(read_file_bounded(self.job_dir / "resume.aux", MAX_AUX_BYTES))
             job_id = self.job_dir.name
-            write_owned_artifacts(self.redis, job_id, {self.key: safe.decode()}, 900)
+            write_owned_artifacts(
+                self.redis,
+                job_id,
+                {self.key: safe.decode()},
+                900,
+                guard_values={self.lease.key: self.lease.token},
+            )
         except (OSError, ValueError):
             pass
 

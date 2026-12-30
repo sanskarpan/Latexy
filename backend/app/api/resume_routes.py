@@ -43,6 +43,11 @@ from ..middleware.capability_router import enforce_capabilities
 from ..middleware.entitlements import require_feature
 from ..parsers.parser_factory import parser_factory
 from ..services.academic_cv_service import academic_cv_service
+from ..services.academic_funnel_events import ACADEMIC_CV_DETECTED_ACTION
+from ..services.admin_ats_coverage_service import (
+    count_latex_profile_keyword_hits,
+    record_keyword_coverage_event,
+)
 from ..services.analytics_service import analytics_service
 from ..services.ats_resume_schema import CanonicalATSResume, from_structured_resume
 from ..services.ats_score_dimensions import normalize_industry, normalize_profile
@@ -1741,6 +1746,7 @@ async def get_academic_cv_report(
     resume_id: str,
     db: AsyncSession = Depends(get_db),
     user_id: str = Depends(get_current_user_required),
+    background_tasks: BackgroundTasks = BackgroundTasks(),
 ):
     """Inspect a resume and report whether it looks like an academic CV."""
     resume = await _verify_resume_ownership(db, resume_id, user_id)
@@ -1748,6 +1754,20 @@ async def get_academic_cv_report(
         resume.latex_content or "",
         document_type=resume.document_type,
     )
+    if report.is_academic_cv:
+        # Aggregate funnel instrumentation: count the hit without persisting
+        # document content, detected section names or any identity beyond the
+        # internal resume reference needed to attribute the template category.
+        background_tasks.add_task(
+            analytics_service.track_event_in_own_session,
+            event_type=ACADEMIC_CV_DETECTED_ACTION,
+            user_id=user_id,
+            metadata={
+                "resume_id": resume.id,
+                "document_type": resume.document_type or "resume",
+                "detected_section_count": len(report.detected_sections),
+            },
+        )
     return AcademicCVReportResponse(**report.to_dict())
 
 
@@ -1822,6 +1842,7 @@ async def convert_academic_cv(
             "variant_resume_id": variant.id,
             "target_industry": body.target_industry,
             "confidence": report.confidence,
+            "forced": bool(body.force),
         },
     )
     from .job_routes import _new_finalization_row
@@ -1852,6 +1873,7 @@ async def convert_academic_cv(
             "variant_resume_id": variant.id,
             "target_industry": body.target_industry,
             "confidence": round(float(report.confidence), 4),
+            "forced": bool(body.force),
             "surface": "resume",
         },
     )
@@ -2089,6 +2111,18 @@ async def record_optimization(
         changes_made=body.changes_made or [],
     )
     db.add(opt)
+    keyword_hits, keyword_total = count_latex_profile_keyword_hits(body.optimized_latex, industry)
+    await record_keyword_coverage_event(
+        db,
+        user_id=user_id,
+        industry=industry,
+        profile=profile,
+        keyword_hits=keyword_hits,
+        keyword_total=keyword_total,
+        has_job_description=bool(body.job_description and body.job_description.strip()),
+        source="optimization",
+        commit=False,
+    )
     await db.commit()
     return {"success": True, "id": opt.id}
 

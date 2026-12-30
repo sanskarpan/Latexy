@@ -279,6 +279,9 @@ PASSTHROUGH_ENDPOINTS: dict[str, frozenset[str]] = {
         "start_admin_experiment", "revert_admin_experiment_assignments",
         "stop_admin_experiment",
     }),
+    "admin_academic_funnel_routes": frozenset({
+        "get_admin_academic_funnel",
+    }),
     "admin_career_adoption_routes": frozenset({
         "get_admin_career_adoption", "get_admin_career_feature_adoption",
     }),
@@ -309,6 +312,9 @@ PASSTHROUGH_ENDPOINTS: dict[str, frozenset[str]] = {
     }),
     "onboarding_analytics_routes": frozenset({
         "ingest_onboarding_event", "get_admin_onboarding_analytics",
+    }),
+    "localization_analytics_routes": frozenset({
+        "ingest_localization_event", "get_admin_localization_analytics",
     }),
     "application_routes": frozenset({
         "list_submissions", "get_submission",
@@ -433,6 +439,11 @@ PASSTHROUGH_ENDPOINTS: dict[str, frozenset[str]] = {
     }),
     "admin_privacy_breakdown_routes": frozenset({
         "get_admin_privacy_breakdowns",
+    }),
+    "admin_rate_limit_routes": frozenset({
+        "get_admin_rate_limits",
+        "list_admin_rate_limit_reviews",
+        "create_admin_rate_limit_review",
     }),
     "telemetry_routes": frozenset({
         "ingest_frontend_telemetry",

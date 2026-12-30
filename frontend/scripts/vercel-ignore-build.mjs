@@ -7,6 +7,7 @@
 // - Preview builds are off (they were ~85% of build cost and are not used). Set the Vercel project env
 //   var VERCEL_PREVIEW_BUILDS=all to restore them.
 import { execFileSync } from 'node:child_process'
+import { buildRelevantFiles } from './vercel-build-policy.mjs'
 
 const env = process.env.VERCEL_ENV || ''
 const previousSha = process.env.VERCEL_GIT_PREVIOUS_SHA || ''
@@ -53,36 +54,6 @@ try {
 
 if (changed.length === 0) decide(0, 'no changed files')
 
-// Paths are relative to the repository root. A file is build-relevant when it is part of the
-// frontend app (minus tests, reports and docs) or part of the pnpm workspace install.
-const frontendNonBuild = [
-    /^frontend\/(e2e|playwright-report|test-results|figma-plugin)\//,
-    /^frontend\/playwright[^/]*\.config\.ts$/,
-    /^frontend\/Dockerfile/,
-    /^frontend\/\.dockerignore$/,
-    /^frontend\/src\/(?:.*\/)?__tests__\//,
-    /^frontend\/src\/__mocks__\//,
-    /^frontend\/src\/test\//,
-    /^frontend\/src\/.*\.(?:test|spec)\.(?:ts|tsx)$/,
-    /^frontend\/src\/(?:setupTests|test-setup)\.(?:ts|tsx|js)$/,
-    /^frontend\/vitest[^/]*\.config\.(?:ts|js|mjs)$/,
-    /\.md$/i,
-]
-const workspaceInstall = [
-    /^pnpm-lock\.yaml$/,
-    /^pnpm-workspace\.yaml$/,
-    /^turbo\.json$/,
-    /^package\.json$/,
-    /^\.npmrc$/,
-    /^patches\//,
-]
-
-function isBuildRelevant(file) {
-    if (workspaceInstall.some(rx => rx.test(file))) return true
-    if (!file.startsWith('frontend/')) return false
-    return !frontendNonBuild.some(rx => rx.test(file))
-}
-
-const relevant = changed.filter(isBuildRelevant)
+const relevant = buildRelevantFiles(changed)
 if (relevant.length === 0) decide(0, `no frontend build input changed (${changed.length} files)`)
 decide(1, `${relevant.length} build-relevant file(s) changed, e.g. ${relevant[0]}`)

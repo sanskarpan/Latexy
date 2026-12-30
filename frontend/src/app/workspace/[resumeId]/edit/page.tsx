@@ -181,6 +181,22 @@ const RIGHT_TAB_CAPABILITIES: Partial<Record<RightTab, string>> = {
 type OptLevel = 'conservative' | 'balanced' | 'aggressive'
 type AIModel = 'gpt-4o-mini' | 'gpt-4o'
 
+// Canonical bounded ATS dimensions accepted by record-optimization. Free-form
+// labels are never sent; unknown values omit the field.
+const ATS_INDUSTRY_KEYS = new Set([
+  'tech_saas',
+  'finance_banking',
+  'healthcare',
+  'consulting',
+  'generic',
+])
+
+function boundedAtsKey(value: string | null | undefined, allowed: Set<string>): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const normalized = value.trim().toLowerCase()
+  return allowed.has(normalized) ? normalized : undefined
+}
+
 // ─── Outline ────────────────────────────────────────────────────────────────
 
 function OutlinePanel({
@@ -2909,6 +2925,7 @@ export default function ResumeEditPage() {
     setCompareData(null)
 
     if (record && aiJobId) {
+      const atsIndustry = boundedAtsKey(aiStream.atsDetails?.industry_key, ATS_INDUSTRY_KEYS)
       apiClient.recordOptimization(resumeId, {
         original_latex: baseline || current,
         optimized_latex: candidate,
@@ -2916,13 +2933,14 @@ export default function ResumeEditPage() {
         ats_score: aiStream.atsScore ?? undefined,
         tokens_used: aiStream.tokensUsed ?? undefined,
         job_description: jobDescription.trim() || undefined,
+        industry: atsIndustry,
       }).catch(() => {})
       apiClient.trackOptimization(aiJobId, 'openai', model, aiStream.tokensUsed ?? undefined)
       apiClient.trackFeatureUsage('ai_optimization')
     }
     aiBaselineRef.current = null
     return true
-  }, [aiJobId, aiStream.atsScore, aiStream.changesMade, aiStream.tokensUsed, jobDescription, latexContent, model, pushUndo, resumeId])
+  }, [aiJobId, aiStream.atsDetails, aiStream.atsScore, aiStream.changesMade, aiStream.tokensUsed, jobDescription, latexContent, model, pushUndo, resumeId])
 
   const handleApplyOptimization = useCallback((reviewedLatex?: string) => {
     if (!stagedAiLatex) return
@@ -4862,6 +4880,7 @@ export default function ResumeEditPage() {
               : displayedArtifact && displayedArtifact.source_sha256 !== sourceHash ? 'Previous resume version · updating your current PDF.' : null}
                 pdfUrl={pdfUrl}
                 isLoading={isAnyRunning}
+                accessibleText={extractedPdfText}
                 onDownload={handleDownload}
                 onShare={shareOrDownloadPdf}
                 isOfflinePreview={isOfflinePdf}
