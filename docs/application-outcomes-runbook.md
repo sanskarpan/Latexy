@@ -59,8 +59,10 @@ Operational properties:
   provider-mismatch rows are dropped silently. Always returns uniform
   `202 {"status":"accepted","received":N}` for valid authenticated requests and
   never mutates tracker status.
-- Admin integration management: `POST /admin/employer-integrations` returns the
-  raw `lx_emp_` bearer key **once** and stores only prefix + SHA-256 hash;
+- Admin integration management: `POST /admin/employer-integrations` requires
+  `name`, `provider` and a normalized `company_token` (the employer's Greenhouse
+  board token or Lever company slug), returns the raw `lx_emp_` bearer key
+  **once** and stores only the company token, prefix and SHA-256 hash;
   `GET /admin/employer-integrations` returns metadata only (no hash/key);
   `POST /admin/employer-integrations/{id}/revoke` deactivates with reason.
   Create/revoke audit as `employer_integration.create` /
@@ -104,10 +106,13 @@ Operational properties:
    and will drop unmatched employer events by design.
 4. **ATS provider keys/webhooks not included**: this MVP exposes a push API for
    employer/ATS integrations, not automatic Greenhouse/Lever polling or
-   webhooks. Separate provider credentials/contracts, webhook signature
-   verification, delivery retries and an operator UI for integration keys are
-   required before live employer feeds. Never paste provider secrets into chat
-   or audit logs.
+   webhooks. Each integration is bound to one `company_token`; correlation also
+   requires the submitted application URL to match that Greenhouse board token
+   (`boards.greenhouse.io/<token>/...` or `job-boards.greenhouse.io/<token>/...`)
+   or Lever company slug (`jobs.lever.co/<token>/...`). Separate provider
+   credentials/contracts, webhook signature verification, delivery retries and an
+   operator UI for integration keys are required before live employer feeds.
+   Never paste provider secrets into chat or audit logs.
 5. **Redis availability**: employer ingest rate limiting fails closed (503) if
    Redis is unavailable; confirm Redis and the `lx_emp_` key handling in the
    target environment before rollout.

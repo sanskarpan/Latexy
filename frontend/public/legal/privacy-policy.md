@@ -98,6 +98,13 @@ The web application sends first-party Web Vitals and a small allow-listed set of
 business events to the Latexy backend. Those events are recorded in service
 metrics and structured logs.
 
+Latexy also keeps aggregate daily usage counters for the public API, browser
+extension, and TUI (surface, canonical route template, HTTP status class,
+account identifier, request and quota counts, and last-request time) for admin
+capacity and product analytics. These counters contain no API key, key prefix,
+request or response body, IP address, user agent, or device identifier; they
+are included in data exports and removed during account deletion.
+
 Latexy uses PostHog for two distinct purposes. First, limited server-side
 service analytics (feature usage, compilation and job outcomes, and billing
 lifecycle events) are processed to operate, secure, and improve the service.

@@ -13,6 +13,7 @@ from ..database.connection import get_db
 from ..middleware.auth_middleware import get_current_user_required
 from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..services import application_outcome_service as outcomes
+from ..services import legal_service
 from ..services.feature_flag_service import feature_flag_service
 from ..utils.uuid_guard import ensure_uuid
 from .tracker_routes import _serialize as serialize_application
@@ -125,6 +126,7 @@ async def delete_candidate_outcome(
     ensure_uuid(app_id, "Application not found")
     ensure_uuid(event_id, "Outcome event not found")
     await _require_enabled(db, "tracker_candidate_outcomes")
+    await legal_service.assert_user_not_held(db, user_id)
     try:
         await outcomes.delete_candidate_outcome(
             db, user_id=user_id, application_id=app_id, event_id=event_id

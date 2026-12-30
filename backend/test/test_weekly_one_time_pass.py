@@ -594,6 +594,34 @@ async def test_active_weekly_pass_free_downgrade_keeps_access_and_never_calls_do
 
 
 @pytest.mark.asyncio
+async def test_lapsed_weekly_effective_plan_is_free_for_routes_and_workers(
+    db_session: AsyncSession,
+) -> None:
+    from app.api import developer_routes, job_routes, public_api_routes
+    from app.services.entitlement_service import entitlement_service
+
+    expired = await _insert_active_weekly(
+        db_session, period_end=datetime.now(timezone.utc) - timedelta(hours=1),
+    )
+    active = await _insert_active_weekly(
+        db_session, period_end=datetime.now(timezone.utc) + timedelta(days=3),
+    )
+
+    assert await entitlement_service.resolve_effective_plan_id(expired["user_id"]) == "free"
+    assert await entitlement_service.resolve_effective_plan_id(active["user_id"]) == "weekly"
+    assert await developer_routes._get_user_plan(db_session, expired["user_id"]) == "free"
+    assert await developer_routes._get_user_plan(db_session, active["user_id"]) == "weekly"
+    assert await public_api_routes._get_plan_id(db_session, expired["user_id"]) == "free"
+    assert await public_api_routes._get_plan_id(db_session, active["user_id"]) == "weekly"
+    assert await job_routes._resolve_user_plan(db_session, expired["user_id"]) == "free"
+    assert await job_routes._resolve_user_plan(db_session, active["user_id"]) == "weekly"
+
+    # Worker sync path applies the same fixed-term expiry rule.
+    assert entitlement_service.sync_has_feature("analytics", "weekly", user_id=active["user_id"]) is True
+    assert entitlement_service.sync_has_feature("analytics", "weekly", user_id=expired["user_id"]) is False
+
+
+@pytest.mark.asyncio
 async def test_weekly_cancel_explains_automatic_end_without_calling_dodo(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

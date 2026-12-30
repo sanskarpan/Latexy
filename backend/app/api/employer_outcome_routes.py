@@ -53,6 +53,7 @@ class EmployerIntegrationCreateRequest(BaseModel):
 
     name: str = Field(..., min_length=1, max_length=120)
     provider: str
+    company_token: str = Field(..., min_length=1, max_length=64)
     reason: Reason
 
 
@@ -171,6 +172,7 @@ async def create_employer_integration(
             db,
             name=body.name,
             provider=body.provider,
+            company_token=body.company_token,
             created_by=actor.user_id,
         )
     except outcomes.OutcomeValidationError as exc:
@@ -187,6 +189,7 @@ async def create_employer_integration(
             after={
                 "name": metadata["name"],
                 "provider": metadata["provider"],
+                "company": metadata["company_token"],
                 "key_prefix": metadata["key_prefix"],
                 "is_active": metadata["is_active"],
             },

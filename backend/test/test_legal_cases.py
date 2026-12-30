@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.database import models
-from app.services import admin_export_service, legal_service
+from app.services import admin_export_service, gdpr_service, legal_service
 from app.services.gdpr_service import canonical_export_bytes
 
 
@@ -905,6 +905,69 @@ async def test_export_revoke_expiry_caps_and_failed_audit(
         {"id": capped_issue["export"]["id"]},
     )
     assert failed_audit == 1
+
+
+async def test_custody_log_over_limit_fails_closed(monkeypatch):
+    calls = []
+
+    async def fake_fetch(_db, sql, params=None):
+        calls.append((sql, params))
+        return [
+            {
+                "action": "legal.case.created",
+                "target_type": "legal_case",
+                "target_id": "case-1",
+                "reason": "fixture",
+                "actor_user_id": None,
+                "actor_email": None,
+                "created_at": datetime.now(timezone.utc),
+            }
+            for _ in range(legal_service.MAX_CUSTODY_ROWS + 1)
+        ]
+
+    monkeypatch.setattr(legal_service, "_fetch_rows", fake_fetch)
+    with pytest.raises(legal_service.ExportBuildError) as exc:
+        await legal_service._chain_of_custody(
+            object(),
+            case_id=str(uuid.uuid4()),
+            export_id=str(uuid.uuid4()),
+            generated_at=datetime.now(timezone.utc),
+        )
+    assert exc.value.code == "row_cap_exceeded"
+    assert len(calls) == 1
+    assert "ORDER BY created_at DESC" in calls[0][0]
+    assert calls[0][1]["limit"] == legal_service.MAX_CUSTODY_ROWS + 1
+
+
+@pytest.mark.parametrize(
+    "collection,table",
+    [
+        ("identity_verifications", "identity_verifications"),
+        ("application_outcome_events", "application_outcome_events"),
+        ("application_candidate_signals", "application_candidate_signals"),
+        ("surface_usage", "surface_usage_daily"),
+    ],
+)
+async def test_strict_export_caps_include_new_private_collections(
+    db_session: AsyncSession, monkeypatch, collection: str, table: str
+):
+    user_id, _ = await _create_user(
+        db_session, email=f"test_legal_cap_{uuid.uuid4().hex}@example.com"
+    )
+    owner = await db_session.get(models.User, user_id)
+
+    async def fake_fetch(_db, sql, params=None):
+        if f"FROM {table}" in sql:
+            return [{}, {}]
+        return []
+
+    monkeypatch.setattr(gdpr_service, "_fetch_rows", fake_fetch)
+    monkeypatch.setattr(gdpr_service, "_MAX_EXPORT_ROWS", 0)
+    with pytest.raises(gdpr_service.ExportRowCapExceeded) as exc:
+        await gdpr_service.build_subject_export_data(
+            db_session, owner, reference_id="cap-test", strict_caps=True
+        )
+    assert exc.value.collection == collection
 
 
 # --------------------------------------------------------------------------- #

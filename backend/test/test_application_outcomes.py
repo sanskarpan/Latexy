@@ -111,12 +111,14 @@ async def _create_integration(
     *,
     provider: str = "greenhouse",
     name: str | None = None,
+    company_token: str = "acme",
 ) -> dict:
     response = await client.post(
         "/admin/employer-integrations",
         json={
             "name": name or f"ATS integration {uuid.uuid4().hex[:8]}",
             "provider": provider,
+            "company_token": company_token,
             "reason": "Connect ATS for outcome pilot",
         },
         headers=admin_headers,
@@ -135,6 +137,7 @@ async def _seed_submission(
     applicant_email_hash: str | None = None,
     status: str = "submitted",
     with_tracker: bool = True,
+    company_token: str = "acme",
 ) -> tuple[str, str]:
     now = datetime.now(timezone.utc)
     tracker = models.JobApplication(
@@ -156,7 +159,11 @@ async def _seed_submission(
         job_tracker_id=tracker.id if with_tracker else None,
         platform=platform,
         platform_job_id=platform_job_id,
-        application_url=f"https://example.test/{platform}/{platform_job_id}",
+        application_url=(
+            f"https://boards.greenhouse.io/{company_token}/jobs/{platform_job_id}"
+            if platform == "greenhouse"
+            else f"https://jobs.lever.co/{company_token}/{platform_job_id}"
+        ),
         status=status,
         submitted_at=now - timedelta(days=4),
         external_application_id=external_application_id,
@@ -507,6 +514,7 @@ async def test_candidate_cannot_delete_employer_event(
         db_session,
         provider="greenhouse",
         job_id=job_id,
+        company_token="acme",
         external_application_id=external_id,
     )
     assert correlated is not None
@@ -765,18 +773,39 @@ async def test_employer_integration_admin_key_once_hash_list_revoke_and_audit(
     # Non-admin cannot create/list/revoke.
     denied = await client.post(
         "/admin/employer-integrations",
-        json={"name": "Nope", "provider": "greenhouse", "reason": "Not admin"},
+        json={
+            "name": "Nope",
+            "provider": "greenhouse",
+            "company_token": "acme",
+            "reason": "Not admin",
+        },
         headers=auth_headers,
     )
     assert denied.status_code == 403
     admin_headers = await _admin_headers(db_session)
+    invalid_company = await client.post(
+        "/admin/employer-integrations",
+        json={
+            "name": "Bad company token",
+            "provider": "greenhouse",
+            "company_token": "Acme Inc!",
+            "reason": "Validate company binding",
+        },
+        headers=admin_headers,
+    )
+    assert invalid_company.status_code == 422
 
     created = await _create_integration(
-        client, admin_headers, provider="greenhouse", name="Greenhouse Pilot"
+        client,
+        admin_headers,
+        provider="greenhouse",
+        name="Greenhouse Pilot",
+        company_token="acme",
     )
     raw_key = created["api_key"]
     assert raw_key.startswith("lx_emp_")
     assert created["key_prefix"] == raw_key[:16]
+    assert created["company_token"] == "acme"
     assert "key_hash" not in created
     assert created["is_active"] is True
 
@@ -811,6 +840,7 @@ async def test_employer_integration_admin_key_once_hash_list_revoke_and_audit(
     assert raw_key not in serialized_audit
     assert row.key_hash not in serialized_audit
     assert audit.after_state["provider"] == "greenhouse"
+    assert audit.after_state["company"] == "acme"
 
     # Revoke requires reason and records audit; missing id 404.
     assert (
@@ -1320,6 +1350,86 @@ async def test_employer_ingest_correlation_idempotency_uniform_202_and_no_email_
     assert submission_id
 
 
+async def test_employer_integration_company_binding_blocks_cross_company_injection(
+    client: AsyncClient, db_session: AsyncSession, auth_headers: dict
+):
+    await _set_flag(db_session, "tracker_employer_outcomes", True)
+    app = await _create_app(client, auth_headers)
+    user_id = app["user_id"]
+    suffix = uuid.uuid4().hex
+    now = datetime.now(timezone.utc)
+    admin_headers = await _admin_headers(db_session)
+    integration = await _create_integration(
+        client, admin_headers, provider="greenhouse", company_token="acme"
+    )
+    key_headers = {"Authorization": f"Bearer {integration['api_key']}"}
+
+    blocked_job = f"job-otherco-{suffix}"
+    blocked_ext = f"ext-otherco-{suffix}"
+    blocked_tracker, _ = await _seed_submission(
+        db_session,
+        user_id=user_id,
+        platform="greenhouse",
+        platform_job_id=blocked_job,
+        external_application_id=blocked_ext,
+        company_token="otherco",
+    )
+    blocked = await client.post(
+        "/employer/v1/outcomes",
+        json={
+            "job_id": blocked_job,
+            "external_application_id": blocked_ext,
+            "events": [
+                {
+                    "event_id": f"evt-blocked-{suffix}",
+                    "type": "rejected",
+                    "occurred_at": now.isoformat(),
+                }
+            ],
+        },
+        headers=key_headers,
+    )
+    assert blocked.status_code == 202, blocked.text
+    assert blocked.json() == {"status": "accepted", "received": 1}
+    assert not await db_session.scalar(
+        select(models.ApplicationOutcomeEvent.id).where(
+            models.ApplicationOutcomeEvent.application_id == blocked_tracker
+        )
+    )
+
+    allowed_job = f"job-acme-{suffix}"
+    allowed_ext = f"ext-acme-{suffix}"
+    allowed_tracker, _ = await _seed_submission(
+        db_session,
+        user_id=user_id,
+        platform="greenhouse",
+        platform_job_id=allowed_job,
+        external_application_id=allowed_ext,
+        company_token="acme",
+    )
+    allowed = await client.post(
+        "/employer/v1/outcomes",
+        json={
+            "job_id": allowed_job,
+            "external_application_id": allowed_ext,
+            "events": [
+                {
+                    "event_id": f"evt-allowed-{suffix}",
+                    "type": "viewed",
+                    "occurred_at": now.isoformat(),
+                }
+            ],
+        },
+        headers=key_headers,
+    )
+    assert allowed.status_code == 202, allowed.text
+    assert await db_session.scalar(
+        select(models.ApplicationOutcomeEvent.id).where(
+            models.ApplicationOutcomeEvent.application_id == allowed_tracker
+        )
+    )
+
+
 # --------------------------------------------------------------------------- #
 #  Provider response capture on one-click apply and failure preservation      #
 # --------------------------------------------------------------------------- #
@@ -1524,6 +1634,11 @@ def test_migration_0125_chain_tables_indexes_columns_and_disabled_seeds():
         "application_outcome_events",
         "application_candidate_signals",
     ]
+    assert "company_token" in migration.op.tables["employer_integrations"]["columns"]
+    assert (
+        "ck_employer_integrations_company_token"
+        in migration.op.tables["employer_integrations"]["constraints"]
+    )
     index_names = {name for name, _, _ in created_indexes}
     assert {
         "idx_employer_integrations_active_provider",
@@ -1582,8 +1697,8 @@ def test_models_declare_migration_columns_constraints_and_indexes():
     } <= signal_constraints
 
     integrations = models.EmployerIntegration.__table__
-    assert {"id", "name", "provider", "key_prefix", "key_hash", "is_active", "created_by", "last_used_at", "request_count"} <= set(integrations.c.keys())
-    assert "uq_employer_integrations_key_hash" in {c.name for c in integrations.constraints}
+    assert {"id", "name", "provider", "company_token", "key_prefix", "key_hash", "is_active", "created_by", "last_used_at", "request_count"} <= set(integrations.c.keys())
+    assert {"uq_employer_integrations_key_hash", "ck_employer_integrations_company_token"} <= {c.name for c in integrations.constraints}
 
     submissions = models.ApplicationSubmission.__table__
     assert {"external_application_id", "applicant_email_hash"} <= set(submissions.c.keys())

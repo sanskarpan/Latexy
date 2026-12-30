@@ -49,6 +49,7 @@ SCOPE_TYPES = ("user", "resume", "payment")
 MAX_EXPORT_SCOPES = 25
 MAX_EXPORT_ROWS = 1000
 MAX_RECENT_USAGE_ROWS = 200
+MAX_CUSTODY_ROWS = 500
 TOKEN_HEADER = "X-Legal-Export-Token"
 LEGACY_CASE_NUMBER = "LEGACY-GDPR-LEGAL-HOLDS"
 
@@ -988,6 +989,10 @@ async def _build_scope_data(
             "job_applications",
             "payments",
             "subscriptions",
+            "identity_verifications",
+            "application_outcome_events",
+            "application_candidate_signals",
+            "surface_usage",
             "product_feedback",
             "feature_requests",
             "feature_request_votes",
@@ -1169,11 +1174,21 @@ async def _chain_of_custody(
                 SELECT id::text FROM legal_case_exports WHERE case_id = CAST(:case_id AS uuid)
             )
           )
-        ORDER BY created_at ASC, id ASC
-        LIMIT 500
+        ORDER BY created_at DESC, id DESC
+        LIMIT :limit
         """,
-        {"case_id": str(case_id), "export_id": str(export_id)},
+        {
+            "case_id": str(case_id),
+            "export_id": str(export_id),
+            "limit": MAX_CUSTODY_ROWS + 1,
+        },
     )
+    if len(rows) > MAX_CUSTODY_ROWS:
+        raise ExportBuildError(
+            "row_cap_exceeded",
+            f"Case chain of custody exceeds {MAX_CUSTODY_ROWS} entries",
+        )
+    rows.reverse()
     chain = [
         {
             "action": row["action"],

@@ -12,12 +12,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import models
 from app.services import (
+    feature_flag_service as feature_flag_module,
+)
+from app.services import (
     history_retention_service,
     legal_service,
     storage_service,
 )
 from app.services.render_engine import retention
 from app.services.resume_engine.pdf_imports import purge_expired_imports
+from app.workers.auto_save_worker import _do_auto_save
 from app.workers.finalization_arbiter import purge_expired_finalizations
 
 
@@ -399,6 +403,109 @@ async def test_self_service_deletes_blocked_while_credentials_remain_revocable(
         text("SELECT count(*) FROM user_api_keys WHERE id = :id"), {"id": api_key_id}
     )
     assert remaining_keys == 0
+
+
+async def test_legal_hold_blocks_outcome_delete_digilocker_unlink_and_autosave_pruning(
+    client: AsyncClient, db_session: AsyncSession, db_session_factory
+):
+    user_id = await _create_user(db_session)
+    headers = await _headers(db_session, user_id)
+    app_response = await client.post(
+        "/tracker/applications",
+        json={"company_name": "Held Co", "role_title": "Engineer"},
+        headers=headers,
+    )
+    assert app_response.status_code == 201, app_response.text
+    app_id = app_response.json()["id"]
+    event_id = str(uuid.uuid4())
+    db_session.add(
+        models.ApplicationOutcomeEvent(
+            id=event_id,
+            application_id=app_id,
+            user_id=user_id,
+            source="candidate",
+            event="rejected",
+            occurred_at=datetime.now(timezone.utc),
+        )
+    )
+    db_session.add(
+        models.IdentityVerification(
+            user_id=user_id,
+            provider="digilocker",
+            issuer="https://digilocker.meripehchaan.gov.in",
+            subject_hash=(uuid.uuid4().hex * 2)[:64],
+            assurance_level="digilocker_oidc",
+        )
+    )
+    resume_id = str(uuid.uuid4())
+    db_session.add(
+        models.Resume(
+            id=resume_id,
+            user_id=user_id,
+            title="Held auto-save resume",
+            latex_content="source",
+        )
+    )
+    now = datetime.now(timezone.utc)
+    for index in range(21):
+        db_session.add(
+            models.Optimization(
+                id=str(uuid.uuid4()),
+                user_id=user_id,
+                resume_id=resume_id,
+                job_description="",
+                original_latex=f"old-{index}",
+                optimized_latex=f"old-{index}",
+                provider="auto_save",
+                model="auto",
+                is_checkpoint=True,
+                is_auto_save=True,
+                created_at=now - timedelta(minutes=30 + index),
+            )
+        )
+    await db_session.execute(
+        text("UPDATE feature_flags SET enabled = true WHERE key = :key"),
+        {"key": "tracker_candidate_outcomes"},
+    )
+    await db_session.commit()
+    feature_flag_module._cache.pop("tracker_candidate_outcomes", None)
+    await _place_hold(db_session, user_id)
+    try:
+        blocked_outcome = await client.delete(
+            f"/tracker/applications/{app_id}/outcomes/{event_id}",
+            headers=headers,
+        )
+        assert blocked_outcome.status_code == 409, blocked_outcome.text
+        assert blocked_outcome.json()["detail"]["code"] == "legal_hold"
+        assert await db_session.get(models.ApplicationOutcomeEvent, event_id) is not None
+
+        blocked_unlink = await client.delete("/identity/digilocker", headers=headers)
+        assert blocked_unlink.status_code == 409, blocked_unlink.text
+        assert blocked_unlink.json()["detail"]["code"] == "legal_hold"
+        assert await db_session.get(models.IdentityVerification, user_id) is not None
+
+        await _do_auto_save(
+            resume_id,
+            user_id,
+            "new auto-save content",
+            session_factory=db_session_factory,
+        )
+        await db_session.rollback()
+        count = await db_session.scalar(
+            text(
+                "SELECT count(*) FROM optimizations "
+                "WHERE resume_id = :rid AND is_auto_save = true"
+            ),
+            {"rid": resume_id},
+        )
+        assert int(count or 0) == 22
+    finally:
+        await db_session.execute(
+            text("UPDATE feature_flags SET enabled = false WHERE key = :key"),
+            {"key": "tracker_candidate_outcomes"},
+        )
+        await db_session.commit()
+        feature_flag_module._cache.pop("tracker_candidate_outcomes", None)
 
 
 async def test_multi_case_holds_release_independently(

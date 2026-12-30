@@ -515,6 +515,7 @@ async def _enqueue_job(
         raise ValueError("Unsupported CDP action")
     uid = _canonical_uuid(user_id)
     digest = subject_digest(action, uid)
+    now = datetime.now(timezone.utc)
     existing = (
         await db.execute(
             select(PosthogPropagationJob).where(
@@ -524,12 +525,32 @@ async def _enqueue_job(
         )
     ).scalar_one_or_none()
     if existing is not None:
+        changed = False
         if existing.subject_id is None:
             existing.subject_id = uid
+            changed = True
+        # A new deletion request may re-drive a previously failed propagation.
+        # A fresh opt-out request must also re-drive an earlier completed or
+        # failed job (for example after the visitor opted back in, or after the
+        # worker ran while CDP was unconfigured). Completed deletions remain
+        # terminal because account erasure is one-way.
+        if existing.status == "failed" or (
+            action == CDP_ACTION_OPT_OUT and existing.status == "completed"
+        ):
+            existing.status = "pending"
+            existing.attempts = 0
+            existing.last_error_code = None
+            existing.next_attempt_at = now
+            existing.completed_at = None
+            existing.updated_at = now
+            if requested_by:
+                existing.requested_by = str(requested_by).strip()[:36] or None
+            changed = True
+        if changed:
+            existing.updated_at = now
         if commit:
             await db.commit()
         return existing
-    now = datetime.now(timezone.utc)
     job = PosthogPropagationJob(
         id=str(uuid.uuid4()),
         action=action,
@@ -655,6 +676,10 @@ async def process_due_jobs(
 
     current = now or datetime.now(timezone.utc)
     bounded_limit = max(1, min(int(limit), MAX_BATCH_LIMIT))
+    # Never claim or consume attempts while privacy writes are disabled or
+    # incompletely configured; queued jobs wait until the operator enables them.
+    if not cdp_config().write_configured:
+        return {"processed": 0, "completed": 0, "retried": 0, "failed": 0}
     stale_cutoff = current - timedelta(seconds=PROCESSING_STALE_SECONDS)
     await db.execute(
         update(PosthogPropagationJob)

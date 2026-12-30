@@ -3379,6 +3379,10 @@ class EmployerIntegration(Base):
     __tablename__ = "employer_integrations"
     __table_args__ = (
         CheckConstraint("provider IN ('greenhouse', 'lever')", name="ck_employer_integrations_provider"),
+        CheckConstraint(
+            "company_token ~ '^[a-z0-9][a-z0-9._-]{0,63}$'",
+            name="ck_employer_integrations_company_token",
+        ),
         CheckConstraint("length(trim(name)) BETWEEN 1 AND 120", name="ck_employer_integrations_name"),
         CheckConstraint(
             "key_prefix LIKE 'lx_emp_%' AND length(key_prefix) BETWEEN 7 AND 24",
@@ -3395,6 +3399,7 @@ class EmployerIntegration(Base):
     )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    company_token: Mapped[str] = mapped_column(String(64), nullable=False)
     key_prefix: Mapped[str] = mapped_column(String(24), nullable=False)
     key_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))

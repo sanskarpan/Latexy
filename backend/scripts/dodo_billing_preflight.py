@@ -554,9 +554,9 @@ CAPABILITY_SCHEMA_COLUMNS = {
     },
     "0125_application_outcome_signals": {
         "employer_integrations": {
-            "id", "name", "provider", "key_prefix", "key_hash", "is_active",
-            "created_by", "last_used_at", "request_count", "created_at",
-            "updated_at",
+            "id", "name", "provider", "company_token", "key_prefix", "key_hash",
+            "is_active", "created_by", "last_used_at", "request_count",
+            "created_at", "updated_at",
         },
         "application_outcome_events": {
             "id", "application_id", "user_id", "source", "event", "reason_code",

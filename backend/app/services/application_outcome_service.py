@@ -22,6 +22,7 @@ import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping, Optional, Sequence
+from urllib.parse import urlsplit
 
 from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -56,6 +57,7 @@ MAX_EMPLOYER_BATCH = 50
 EMAIL_HASH_DOMAIN = b"latexy.application_outcome.email.v1:"
 FALLBACK_SECRET_DOMAIN = b"latexy.application_outcome.match.v1:"
 _OPAQUE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_COMPANY_TOKEN_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _EMPLOYER_KEY_PREFIX = "lx_emp_"
 PROVIDERS = frozenset({"greenhouse", "lever"})
 
@@ -669,6 +671,50 @@ def normalize_provider(provider: Any) -> str:
     return normalized
 
 
+def normalize_company_token(value: Any) -> str:
+    if not isinstance(value, str):
+        raise OutcomeValidationError("Invalid company_token")
+    cleaned = value.strip().lower()
+    if not _COMPANY_TOKEN_RE.fullmatch(cleaned):
+        raise OutcomeValidationError(
+            "company_token must be 1-64 lowercase letters, digits, dots, underscores or hyphens"
+        )
+    return cleaned
+
+
+def _submission_company_token(provider: str, application_url: Any) -> Optional[str]:
+    """Extract the employer board/company token from a submission URL.
+
+    Greenhouse hosted boards use ``/<board_token>/jobs/...`` on
+    ``*.greenhouse.io``; Lever hosted boards use ``/<company>/<posting>`` on
+    ``*.lever.co``. Anything else fails closed so a key for one company can
+    never inject outcomes for another company's applicants.
+    """
+    if provider not in PROVIDERS or not isinstance(application_url, str):
+        return None
+    raw = application_url.strip()
+    if not raw:
+        return None
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return None
+    if parsed.scheme not in {"http", "https"}:
+        return None
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if provider == "greenhouse":
+        if host != "greenhouse.io" and not host.endswith(".greenhouse.io"):
+            return None
+    else:
+        if host != "lever.co" and not host.endswith(".lever.co"):
+            return None
+    segments = [segment for segment in parsed.path.split("/") if segment]
+    if not segments:
+        return None
+    candidate = segments[0].strip().lower()
+    return candidate if _COMPANY_TOKEN_RE.fullmatch(candidate) else None
+
+
 def generate_employer_key() -> tuple[str, str, str]:
     raw_key = f"{_EMPLOYER_KEY_PREFIX}{secrets.token_urlsafe(32)}"
     key_prefix = raw_key[:16]
@@ -680,14 +726,17 @@ async def create_employer_integration(
     *,
     name: str,
     provider: str,
+    company_token: str,
     created_by: Optional[str],
 ) -> tuple[EmployerIntegration, str]:
     canonical_name = normalize_integration_name(name)
     canonical_provider = normalize_provider(provider)
+    canonical_company = normalize_company_token(company_token)
     raw_key, key_prefix, key_hash = generate_employer_key()
     integration = EmployerIntegration(
         name=canonical_name,
         provider=canonical_provider,
+        company_token=canonical_company,
         key_prefix=key_prefix,
         key_hash=key_hash,
         is_active=True,
@@ -706,6 +755,7 @@ def serialize_integration(integration: EmployerIntegration) -> dict[str, Any]:
         "id": str(integration.id),
         "name": integration.name,
         "provider": integration.provider,
+        "company_token": integration.company_token,
         "key_prefix": integration.key_prefix,
         "is_active": bool(integration.is_active),
         "created_by": str(integration.created_by) if integration.created_by else None,
@@ -775,16 +825,20 @@ async def correlate_submission(
     *,
     provider: str,
     job_id: str,
+    company_token: str,
     external_application_id: Optional[str] = None,
     applicant_email_hash: Optional[str] = None,
 ) -> Optional[ApplicationSubmission]:
     """Return exactly one submitted, tracker-linked submission matching identifier.
 
-    Zero matches, multiple matches and ambiguous inputs are dropped silently by
-    returning ``None``. The caller must never reveal whether correlation matched.
+    The submission URL must also belong to the integration's bound employer
+    board/company token. Zero matches, multiple matches and ambiguous inputs are
+    dropped silently by returning ``None``. The caller must never reveal whether
+    correlation matched.
     """
     if not external_application_id and not applicant_email_hash:
         return None
+    canonical_company = normalize_company_token(company_token)
     clauses = []
     if external_application_id:
         clauses.append(ApplicationSubmission.external_application_id == external_application_id)
@@ -799,9 +853,14 @@ async def correlate_submission(
         or_(*clauses),
     )
     rows = (await db.execute(stmt)).scalars().all()
-    if len(rows) != 1:
+    matching = [
+        row
+        for row in rows
+        if _submission_company_token(row.platform, row.application_url) == canonical_company
+    ]
+    if len(matching) != 1:
         return None
-    return rows[0]
+    return matching[0]
 
 
 async def ingest_employer_events(
@@ -859,6 +918,7 @@ async def ingest_employer_events(
         db,
         provider=integration.provider,
         job_id=canonical_job_id,
+        company_token=integration.company_token,
         external_application_id=external_application_id,
         applicant_email_hash=applicant_email_hash,
     )

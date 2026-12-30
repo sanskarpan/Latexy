@@ -1812,11 +1812,7 @@ async def convert_academic_cv(
             detail="Resume does not strongly resemble an academic CV. Pass force=true to continue anyway.",
         )
 
-    user_plan = "free"
-    user_result = await db.execute(select(User.subscription_plan).where(User.id == user_id))
-    stored_plan = user_result.scalar_one_or_none()
-    if isinstance(stored_plan, str) and stored_plan:
-        user_plan = stored_plan
+    user_plan = await entitlement_service.resolve_effective_plan_id(user_id)
 
     job_id = str(uuid4())
 
@@ -3115,7 +3111,6 @@ async def invite_collaborator(
     """Invite a user by email to collaborate on a resume (owner only)."""
     await _verify_resume_ownership(db, resume_id, user_id)
 
-    from ..database.models import User
 
     # Look up invitee by email
     result = await db.execute(select(User).where(User.email == body.email.lower().strip()))
@@ -3168,7 +3163,6 @@ async def list_collaborators(
     """List all collaborators for a resume (owner only)."""
     await _verify_resume_ownership(db, resume_id, user_id)
 
-    from ..database.models import User
 
     result = await db.execute(
         select(ResumeCollaborator, User)
@@ -3208,7 +3202,6 @@ async def update_collaborator_role(
     """Change a collaborator's role (owner only)."""
     await _verify_resume_ownership(db, resume_id, user_id)
 
-    from ..database.models import User
 
     result = await db.execute(
         select(ResumeCollaborator).where(
@@ -3651,7 +3644,6 @@ async def generate_portfolio(
     user_id: str = Depends(get_current_user_required),
 ) -> GeneratePortfolioResponse:
     """Generate a static HTML portfolio page for a resume and store it in MinIO."""
-    from ..database.models import User
     from ..services.portfolio_generator import portfolio_generator
 
     result = await db.execute(select(Resume).where(Resume.id == resume_id, Resume.user_id == user_id))

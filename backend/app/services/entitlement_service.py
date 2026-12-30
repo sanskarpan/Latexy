@@ -780,6 +780,27 @@ class EntitlementService:
                 status=str(subscription_status or "inactive"), reason="lookup_failed",
             )
 
+    async def resolve_effective_plan_id(
+        self, user_id: str | None, plan: Optional[str] = None
+    ) -> str:
+        """Return the effective plan id for quota/priority/limit callers.
+
+        Uses the same billing authority as capability enforcement so lapsed
+        fixed-term passes can never retain paid limits through stale stored
+        plans. Lookup failures fail closed to Free.
+        """
+        if not user_id:
+            return "free"
+        try:
+            state = await self.resolve_effective_plan_state(user_id, plan)
+            return state.effective_plan or "free"
+        except Exception:
+            logger.warning(
+                "Effective plan resolution unavailable",
+                extra={"error_type": "lookup_failed"},
+            )
+            return "free"
+
     async def _effective_plan_for_billing_status(
         self,
         user_id: str,
@@ -1531,12 +1552,46 @@ class EntitlementService:
                 identity = None
                 if user_id is not None:
                     cursor.execute(
-                        "SELECT role, subscription_plan, user_metadata FROM users WHERE id = %s",
+                        "SELECT role, subscription_plan, user_metadata, subscription_id, "
+                        "subscription_status FROM users WHERE id = %s",
                         (user_id,),
                     )
-                    identity = cursor.fetchone()
-                    if identity is None:
+                    row = cursor.fetchone()
+                    if row is None:
                         raise LookupError("Entitlement owner no longer exists")
+                    padded = (tuple(row) + (None, None, None, None, None))[:5]
+                    role, stored_plan, metadata, subscription_id, _subscription_status = padded
+                    effective_plan = (stored_plan or "free").strip().lower() or "free"
+                    if is_fixed_term_plan(effective_plan):
+                        # Mirror the async resolver's fail-closed fixed-term
+                        # rule using this short-lived read-only connection.
+                        effective_plan = "free"
+                        if subscription_id:
+                            cursor.execute(
+                                "SELECT plan_id, status, current_period_end FROM subscriptions "
+                                "WHERE id = %s AND user_id = %s AND provider = 'dodo'",
+                                (subscription_id, user_id),
+                            )
+                            subscription = cursor.fetchone()
+                            if subscription is not None:
+                                provider_plan, raw_status, period_end = (
+                                    tuple(subscription) + (None, None, None)
+                                )[:3]
+                                canonical_stored = (stored_plan or "").strip().lower()
+                                canonical_provider = (provider_plan or "").strip().lower()
+                                if (
+                                    canonical_provider == canonical_stored
+                                    and str(raw_status or "").strip().lower() == "active"
+                                    and period_end is not None
+                                ):
+                                    period_end_utc = (
+                                        period_end
+                                        if getattr(period_end, "tzinfo", None) is not None
+                                        else period_end.replace(tzinfo=timezone.utc)
+                                    )
+                                    if period_end_utc > datetime.now(timezone.utc):
+                                        effective_plan = canonical_stored
+                    identity = (role, effective_plan, metadata)
                 cursor.execute(
                     "SELECT 'kill', key, '', enabled FROM feature_flags "
                     "UNION ALL SELECT 'matrix', feature_key, plan_family, enabled FROM plan_features "

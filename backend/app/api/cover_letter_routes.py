@@ -289,13 +289,11 @@ async def generate_cover_letter(
 
     # Resolve the user's subscription plan (for queue priority) and BYOK key
     # (so paid conversions spend the user's key, not the platform key).
-    user_plan = "free"
     plan_result = await db.execute(
         select(User.subscription_plan).where(User.id == user_id)
     )
     stored_plan = plan_result.scalar_one_or_none()
-    if isinstance(stored_plan, str) and stored_plan:
-        user_plan = stored_plan
+    user_plan = await entitlement_service.resolve_effective_plan_id(user_id, stored_plan)
 
     user_api_key = None
     try:

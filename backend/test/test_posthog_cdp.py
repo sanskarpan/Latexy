@@ -431,7 +431,7 @@ async def test_process_deletion_uses_bulk_delete_and_projects_bounded_counts(cdp
 
 @pytest.mark.asyncio
 async def test_enqueue_is_idempotent_and_worker_retries_then_completes(
-    db_session: AsyncSession, monkeypatch
+    db_session: AsyncSession, monkeypatch, cdp_configured
 ):
     uid = str(uuid.uuid4())
     try:
@@ -504,8 +504,78 @@ async def test_enqueue_is_idempotent_and_worker_retries_then_completes(
 
 
 @pytest.mark.asyncio
-async def test_worker_resets_stale_processing_and_alert_rule_is_pii_free(
+async def test_worker_defers_jobs_without_spending_attempts_while_cdp_disabled(
     db_session: AsyncSession, monkeypatch
+):
+    uid = str(uuid.uuid4())
+    try:
+        monkeypatch.setattr(settings, "POSTHOG_CDP_ENABLED", False)
+        job = await cdp.enqueue_deletion_job(db_session, user_id=uid, commit=True)
+        summary = await cdp.process_due_jobs(
+            db_session, now=datetime.now(timezone.utc) + timedelta(seconds=1), limit=100
+        )
+        assert summary == {"processed": 0, "completed": 0, "retried": 0, "failed": 0}
+        await db_session.refresh(job)
+        assert job.status == "pending"
+        assert job.attempts == 0
+        assert job.last_error_code is None
+    finally:
+        await _cleanup_jobs(db_session, [uid])
+
+
+@pytest.mark.asyncio
+async def test_reenqueue_resets_failed_and_completed_opt_out_jobs(db_session: AsyncSession):
+    failed_uid = str(uuid.uuid4())
+    opt_out_uid = str(uuid.uuid4())
+    deletion_uid = str(uuid.uuid4())
+    try:
+        failed = await cdp.enqueue_deletion_job(db_session, user_id=failed_uid, commit=True)
+        failed.status = "failed"
+        failed.attempts = cdp.MAX_ATTEMPTS
+        failed.last_error_code = "upstream_error"
+        failed.completed_at = datetime.now(timezone.utc)
+        await db_session.commit()
+        retry_failed = await cdp.enqueue_deletion_job(db_session, user_id=failed_uid, commit=True)
+        await db_session.refresh(retry_failed)
+        assert retry_failed.id == failed.id
+        assert retry_failed.status == "pending"
+        assert retry_failed.attempts == 0
+        assert retry_failed.last_error_code is None
+        assert retry_failed.completed_at is None
+
+        completed_opt_out = await cdp.enqueue_opt_out_job(
+            db_session, user_id=opt_out_uid, commit=True
+        )
+        completed_opt_out.status = "completed"
+        completed_opt_out.attempts = 1
+        completed_opt_out.completed_at = datetime.now(timezone.utc)
+        await db_session.commit()
+        requeued = await cdp.enqueue_opt_out_job(db_session, user_id=opt_out_uid, commit=True)
+        await db_session.refresh(requeued)
+        assert requeued.id == completed_opt_out.id
+        assert requeued.status == "pending"
+        assert requeued.attempts == 0
+        assert requeued.completed_at is None
+
+        # Completed deletion stays terminal even if a caller re-enqueues it.
+        completed_deletion = await cdp.enqueue_deletion_job(
+            db_session, user_id=deletion_uid, commit=True
+        )
+        completed_deletion.status = "completed"
+        completed_deletion.attempts = 1
+        completed_deletion.completed_at = datetime.now(timezone.utc)
+        await db_session.commit()
+        again = await cdp.enqueue_deletion_job(db_session, user_id=deletion_uid, commit=True)
+        await db_session.refresh(again)
+        assert again.id == completed_deletion.id
+        assert again.status == "completed"
+    finally:
+        await _cleanup_jobs(db_session, [failed_uid, opt_out_uid, deletion_uid])
+
+
+@pytest.mark.asyncio
+async def test_worker_resets_stale_processing_and_alert_rule_is_pii_free(
+    db_session: AsyncSession, monkeypatch, cdp_configured
 ):
     uid = str(uuid.uuid4())
     try:

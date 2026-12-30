@@ -861,9 +861,9 @@ async def import_github_projects(
         if stored_key is not None:
             raise _denied("d25")
 
-    user_plan = "free"
-    if isinstance(user.subscription_plan, str) and user.subscription_plan:
-        user_plan = user.subscription_plan
+    user_plan = await entitlement_service.resolve_effective_plan_id(
+        user_id, user.subscription_plan
+    )
 
     job_id = str(uuid.uuid4())
     finalization_record = _new_finalization_row(job_id, "github_import", user_id, {})

@@ -20,6 +20,9 @@ describe('analytics path sanitization', () => {
     expect(sanitizeAnalyticsPath('/r/abc123?token=secret#x')).toBe('/r/:token')
     expect(sanitizeAnalyticsPath('/u/sanskar')).toBe('/u/:username')
     expect(sanitizeAnalyticsPath('/share/abc123')).toBe('/share/:token')
+    expect(sanitizeAnalyticsPath('/application-signal/secret-token?utm_source=x')).toBe(
+      '/application-signal/:token',
+    )
     expect(sanitizeAnalyticsPath('/portfolio/sanskar')).toBe('/portfolio/:username')
     expect(sanitizeAnalyticsPath('/workspace/550e8400-e29b-41d4-a716-446655440000/edit')).toBe(
       '/workspace/:resumeId/edit',
@@ -37,6 +40,7 @@ describe('analytics event boundary', () => {
       '/r/secret-token',
       '/u/sanskar',
       '/share/secret-token',
+      '/application-signal/secret-token',
       '/portfolio/sanskar',
     ]) {
       expect(isBlockedAnalyticsPath(path)).toBe(true)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -870,6 +870,20 @@ async def test_outcome_metadata_export_excludes_share_token_and_deletion_runs_be
             share_token_created_at=now,
         )
     )
+    db_session.add(
+        models.SurfaceUsageDaily(
+            id=str(uuid.uuid4()),
+            day=date(2026, 12, 30),
+            surface="tui",
+            route="/api/v1/health",
+            status_class="2xx",
+            user_id=user_id,
+            requests=2,
+            quota_units=0,
+            metered_requests=0,
+            last_request_at=now,
+        )
+    )
     await db_session.commit()
 
     headers = await _session_headers(db_session, user_id)
@@ -897,13 +911,17 @@ async def test_outcome_metadata_export_excludes_share_token_and_deletion_runs_be
     assert data["application_candidate_signals"][0]["share_link_active"] is True
     assert "share_token" not in data["application_candidate_signals"][0]
     assert share_token not in downloaded.text
+    assert data["surface_usage"][0]["surface"] == "tui"
+    assert data["surface_usage"][0]["route"] == "/api/v1/health"
+    assert data["surface_usage"][0]["requests"] == 2
 
-    # Preview reports the two new erase tables without mutating them.
+    # Preview reports the new erase tables without mutating them.
     preview = await client.post("/account/gdpr/deletion/preview", headers=headers)
     assert preview.status_code == 200, preview.text
     erase = {row["table"]: row for row in preview.json()["erase"]}
     assert erase["application_outcome_events"]["rows"] == 1
     assert erase["application_candidate_signals"]["rows"] == 1
+    assert erase["surface_usage_daily"]["rows"] == 1
 
     admin_headers, _ = await _admin_headers(db_session)
     deletion = await _request_deletion(client, headers)
@@ -915,6 +933,7 @@ async def test_outcome_metadata_export_excludes_share_token_and_deletion_runs_be
     by_table = {row["table"]: row for row in body["table_results"]}
     assert by_table["application_outcome_events"]["rows_affected"] == 1
     assert by_table["application_candidate_signals"]["rows_affected"] == 1
+    assert by_table["surface_usage_daily"]["rows_affected"] == 1
     order = [row["table"] for row in body["table_results"]]
     assert order.index("application_outcome_events") < order.index("job_applications")
     assert order.index("application_candidate_signals") < order.index("job_applications")
@@ -924,6 +943,10 @@ async def test_outcome_metadata_export_excludes_share_token_and_deletion_runs_be
     ) == 0
     assert await db_session.scalar(
         text("SELECT count(*) FROM application_candidate_signals WHERE user_id = CAST(:uid AS uuid)"),
+        {"uid": user_id},
+    ) == 0
+    assert await db_session.scalar(
+        text("SELECT count(*) FROM surface_usage_daily WHERE user_id = CAST(:uid AS uuid)"),
         {"uid": user_id},
     ) == 0
 

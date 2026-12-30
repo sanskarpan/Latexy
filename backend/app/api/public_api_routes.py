@@ -138,7 +138,8 @@ class V1JobResponse(BaseModel):
 
 async def _get_plan_id(db: AsyncSession, user_id: str) -> str:
     result = await db.execute(select(User.subscription_plan).where(User.id == user_id))
-    return result.scalar_one_or_none() or "free"
+    stored_plan = result.scalar_one_or_none()
+    return await entitlement_service.resolve_effective_plan_id(user_id, stored_plan)
 
 
 # The developer API spends exactly the same resources as the first-party routes,

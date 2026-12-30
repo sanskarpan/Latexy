@@ -186,6 +186,12 @@ async def _do_auto_save(
                     )
                     return
 
+            from ..services.legal_service import is_user_held
+
+            owner_held = await is_user_held(
+                session, resume_owner_id or effective_user_id
+            )
+
             # Insert new auto-save checkpoint
             now = datetime.now(timezone.utc)
             label = f"Auto-save — {now.strftime('%b %d, %H:%M')}"
@@ -206,28 +212,35 @@ async def _do_auto_save(
             session.add(cp)
             await session.commit()
 
-            # Pruning: keep at most 20 auto-saves per resume
-            count_result = await session.execute(
-                select(Optimization.id)
-                .where(
-                    Optimization.resume_id == resume_id,
-                    Optimization.is_auto_save.is_(True),
-                )
-                .order_by(Optimization.created_at.desc())
-            )
-            all_ids = [row[0] for row in count_result.all()]
-
-            if len(all_ids) > 20:
-                ids_to_delete = all_ids[20:]
-                await session.execute(
-                    sa_delete(Optimization).where(
-                        Optimization.id.in_(ids_to_delete)
-                    )
-                )
-                await session.commit()
+            # Pruning: keep at most 20 auto-saves per resume. Active legal
+            # holds freeze deletions of the owner's retained records.
+            if owner_held:
                 logger.info(
-                    f"Pruned {len(ids_to_delete)} old auto-saves for resume {resume_id}"
+                    "Skipping auto-save pruning for legal-held resume %s",
+                    resume_id,
                 )
+            else:
+                count_result = await session.execute(
+                    select(Optimization.id)
+                    .where(
+                        Optimization.resume_id == resume_id,
+                        Optimization.is_auto_save.is_(True),
+                    )
+                    .order_by(Optimization.created_at.desc())
+                )
+                all_ids = [row[0] for row in count_result.all()]
+
+                if len(all_ids) > 20:
+                    ids_to_delete = all_ids[20:]
+                    await session.execute(
+                        sa_delete(Optimization).where(
+                            Optimization.id.in_(ids_to_delete)
+                        )
+                    )
+                    await session.commit()
+                    logger.info(
+                        f"Pruned {len(ids_to_delete)} old auto-saves for resume {resume_id}"
+                    )
 
             logger.info(f"Auto-save checkpoint created for resume {resume_id}")
     finally:

@@ -34,7 +34,7 @@ from ..core.modal_dispatch import submit_async
 from ..core.observability import record_job_submitted
 from ..core.redis import get_redis_cache_client, get_redis_client, redis_manager
 from ..database.connection import get_db
-from ..database.models import Compilation, JobFinalization, Resume, ResumeTemplate, User
+from ..database.models import Compilation, JobFinalization, Resume, ResumeTemplate
 from ..middleware.auth_middleware import (
     get_current_user_optional,
     get_current_user_required,
@@ -1719,8 +1719,7 @@ async def create_batch_tailor(
     # No fork, receipt, or paid model stage may start without a renderer.
     _require_renderer_capability(compiler)
 
-    user_result = await db.execute(sa_select(User.subscription_plan).where(User.id == user_id))
-    user_plan: str = user_result.scalar_one_or_none() or "free"
+    user_plan = await _resolve_user_plan(db, user_id)
 
     # One LLM run per job description. Keep one job-scoped ticket per item so
     # each worker carries an independent receipt and a failed/cancelled item can

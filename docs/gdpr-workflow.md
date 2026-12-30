@@ -58,7 +58,9 @@ metadata (`priority`, `visible_to_employer`, `share_link_active`, timestamps;
 **never the public `share_token`**), payment/subscription summary, product
 feedback submitted by the account (bounded message plus allowlisted
 category/status/tags, route, tenant and consent-verified session metadata only),
-usage summary and credential **metadata**. Excluded: passwords/hashes, OAuth
+usage summary, aggregate daily surface-usage counters (`surface_usage_daily`;
+no API keys, request bodies, IP address or user agent) and credential
+**metadata**. Excluded: passwords/hashes, OAuth
 access and refresh tokens, encrypted BYOK keys, developer key hashes, other
 users' data, binary PDF import content (checksum + metadata only) and application
 outcome public share tokens. Product feedback never stores IP addresses, user
@@ -113,6 +115,10 @@ agents, emails, secrets or document content.
     removes candidate/employer outcome events, notes, priority state and any
     public share token; deletion of the tracker row also cascades any residual
     signal/event rows.
+11. Aggregate daily surface-usage counters (`surface_usage_daily`) are deleted
+    with the account. They store only day, surface, canonical route template,
+    status class, account id and counters — no key material, bodies, IP address
+    or user agent.
 
 The user sees `status`, `legal_review_status`, review note, failure summary,
 failed table names and the retention exceptions through

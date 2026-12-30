@@ -599,6 +599,13 @@ DELETION_STEPS: tuple[DeletionStep, ...] = (
         "Usage analytics with IP and user-agent",
     ),
     DeletionStep(
+        "surface_usage_daily",
+        "surface_usage_daily",
+        "delete",
+        "DELETE FROM surface_usage_daily WHERE user_id = CAST(:uid AS uuid)",
+        "Aggregate daily public API, extension and TUI usage counters",
+    ),
+    DeletionStep(
         "auth_sessions",
         "session",
         "delete",
@@ -1400,6 +1407,18 @@ async def build_subject_export_data(
         """,
         {"uid": uid, "limit": recent_limit},
     )
+    surface_usage = await _fetch_rows(
+        db,
+        """
+        SELECT day, surface, route, status_class, requests, quota_units,
+               metered_requests, last_request_at
+        FROM surface_usage_daily
+        WHERE user_id = CAST(:uid AS uuid)
+        ORDER BY day, surface, route, status_class
+        LIMIT :limit
+        """,
+        {"uid": uid, "limit": limit_value},
+    )
 
     byok_keys = await _fetch_rows(
         db,
@@ -1432,7 +1451,7 @@ async def build_subject_export_data(
         ORDER BY created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
     product_feedback = await _fetch_rows(
         db,
@@ -1472,7 +1491,7 @@ async def build_subject_export_data(
         ORDER BY occurred_at, id
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
     application_candidate_signals = await _fetch_rows(
         db,
@@ -1485,7 +1504,7 @@ async def build_subject_export_data(
         ORDER BY created_at
         LIMIT :limit
         """,
-        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+        {"uid": uid, "limit": limit_value},
     )
 
     feature_request_votes = await _fetch_rows(
@@ -1522,6 +1541,10 @@ async def build_subject_export_data(
             ("recent_usage", recent_usage),
             ("byok_keys", byok_keys),
             ("developer_keys", developer_keys),
+            ("identity_verifications", identity_verifications),
+            ("application_outcome_events", application_outcome_events),
+            ("application_candidate_signals", application_candidate_signals),
+            ("surface_usage", surface_usage),
             ("product_feedback", product_feedback),
             ("feature_requests", feature_requests),
             ("feature_request_votes", feature_request_votes),
@@ -1554,6 +1577,7 @@ async def build_subject_export_data(
                 "this export to avoid leaking third-party or credential data."
             ),
         },
+        "surface_usage": surface_usage,
         "credentials": {
             "byok_keys": byok_keys,
             "developer_keys": developer_keys,

@@ -24,6 +24,7 @@ from ..database.connection import get_db
 from ..database.models import IdentityVerification
 from ..middleware.auth_middleware import get_current_user_required
 from ..middleware.capability_router import CapabilityRouter as APIRouter
+from ..services import legal_service
 from ..services.digilocker_service import (
     DigiLockerNotConfiguredError,
     DigiLockerTicketError,
@@ -232,6 +233,7 @@ async def digilocker_unlink(
     user_id: str = Depends(get_current_user_required),
 ):
     """Idempotently delete the caller's private DigiLocker verification record."""
+    await legal_service.assert_user_not_held(db, user_id)
     await db.execute(
         delete(IdentityVerification).where(IdentityVerification.user_id == user_id)
     )

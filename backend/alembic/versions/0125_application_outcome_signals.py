@@ -50,6 +50,7 @@ def upgrade() -> None:
         ),
         sa.Column("name", sa.String(length=120), nullable=False),
         sa.Column("provider", sa.String(length=20), nullable=False),
+        sa.Column("company_token", sa.String(length=64), nullable=False),
         sa.Column("key_prefix", sa.String(length=24), nullable=False),
         sa.Column("key_hash", sa.String(length=64), nullable=False),
         sa.Column(
@@ -86,6 +87,10 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "provider IN ('greenhouse', 'lever')",
             name="ck_employer_integrations_provider",
+        ),
+        sa.CheckConstraint(
+            "company_token ~ '^[a-z0-9][a-z0-9._-]{0,63}$'",
+            name="ck_employer_integrations_company_token",
         ),
         sa.CheckConstraint(
             "length(trim(name)) BETWEEN 1 AND 120",

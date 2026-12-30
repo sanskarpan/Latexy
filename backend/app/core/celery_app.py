@@ -274,6 +274,7 @@ celery_app = PrimaryAuthorityCelery(
         "app.workers.retention_worker",
         "app.workers.history_retention_worker",
         "app.workers.tracker_notification_worker",
+        "app.workers.posthog_propagation_worker",
     ],
 )
 celery_app.Task = PrimaryAuthorityTask
@@ -301,6 +302,7 @@ celery_app.conf.update(
         "app.workers.converter_worker.*": {"queue": "llm"},
         "app.workers.github_import_worker.*": {"queue": "llm"},
         "app.workers.tracker_notification_worker.*": {"queue": "email"},
+        "app.workers.posthog_propagation_worker.*": {"queue": "cleanup"},
     },
     # Task configuration
     task_always_eager=False,
@@ -387,6 +389,7 @@ celery_app.conf.update(
         "posthog-cdp-propagation": {
             "task": "app.workers.posthog_propagation_worker.run_due_posthog_propagation_jobs_task",
             "schedule": 300.0,
+            "options": {"queue": "cleanup"},
         },
         # Observability — sample pending Celery queue depths every 20s.
         # Routed to the cleanup queue since a worker always consumes it.
