@@ -21,7 +21,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_HEAD = "0127_cdp_export_propagation"
+EXPECTED_HEAD = "0129_surface_usage_daily"
 # Oldest first. Column checks use the current-head snapshot, so a revision that
 # predates a later billing-column addition must subtract that addition below.
 DODO_MAINLINE_REVISIONS_ORDERED = (
@@ -45,7 +45,9 @@ DODO_MAINLINE_REVISIONS_ORDERED = (
     "0118_in_app_surveys", "0119_product_feedback", "0120_feature_voting",
     "0121_ai_routing_prompt_telemetry", "0122_synthetic_checks",
     "0123_tenant_benchmark_opt_in", "0124_campaign_cost_reporting",
-    "0127_cdp_export_propagation",
+    "0125_application_outcome_signals", "0126_legal_cases_and_exports",
+    "0127_cdp_export_propagation", "0128_identity_verifications",
+    "0129_surface_usage_daily",
 )
 DODO_MAINLINE_REVISIONS = set(DODO_MAINLINE_REVISIONS_ORDERED)
 BILLING_COLUMNS_ADDED_BY_REVISION = {
@@ -136,7 +138,11 @@ TABLES = ("users", "subscriptions", "team_seats", "alembic_version", "resume_opt
           "tenants", "compilations", "deployment_events", "survey_definitions",
           "survey_responses", "survey_dismissals", "product_feedback",
           "feature_requests", "feature_request_votes", "synthetic_check_results",
-          "tenant_benchmark_opt_ins", "campaign_costs", "resume_optimization_stages")
+          "tenant_benchmark_opt_ins", "campaign_costs", "resume_optimization_stages",
+          "employer_integrations", "application_outcome_events",
+          "application_candidate_signals", "application_submissions",
+          "legal_cases", "legal_case_exports", "posthog_propagation_jobs",
+          "identity_verifications", "surface_usage_daily")
 CURRENT_BILLING_COLUMNS = {
     "users": {"id", "subscription_plan", "subscription_status", "subscription_id"},
     "subscriptions": {"id", "user_id", "plan_id", "status", "provider", "razorpay_subscription_id", "provider_subscription_id",
@@ -546,11 +552,56 @@ CAPABILITY_SCHEMA_COLUMNS = {
             "created_at", "updated_at",
         },
     },
+    "0125_application_outcome_signals": {
+        "employer_integrations": {
+            "id", "name", "provider", "key_prefix", "key_hash", "is_active",
+            "created_by", "last_used_at", "request_count", "created_at",
+            "updated_at",
+        },
+        "application_outcome_events": {
+            "id", "application_id", "user_id", "source", "event", "reason_code",
+            "note", "occurred_at", "received_at", "employer_integration_id",
+            "external_event_id",
+        },
+        "application_candidate_signals": {
+            "application_id", "user_id", "priority", "visible_to_employer",
+            "share_token", "share_token_created_at", "created_at", "updated_at",
+        },
+        "application_submissions": {
+            "external_application_id", "applicant_email_hash",
+        },
+    },
+    "0126_legal_cases_and_exports": {
+        "legal_cases": {
+            "id", "case_number", "title", "description", "created_by",
+            "created_by_email", "created_at",
+        },
+        "legal_case_exports": {
+            "id", "case_id", "status", "reason", "created_by", "created_by_email",
+            "created_at", "expires_at", "downloaded_at", "downloaded_by",
+            "downloaded_email", "revoked_at", "revoked_by", "revoked_email",
+            "revoke_reason", "token_hash", "payload_sha256", "bundle_sha256",
+            "size_bytes", "scope_snapshot", "row_counts", "failure_code",
+        },
+        "gdpr_legal_holds": {"case_id", "scope_type", "scope_id"},
+    },
     "0127_cdp_export_propagation": {
         "posthog_propagation_jobs": {
             "id", "action", "subject_digest", "subject_id", "status",
             "attempts", "last_error_code", "requested_by", "next_attempt_at",
             "created_at", "updated_at", "completed_at",
+        },
+    },
+    "0128_identity_verifications": {
+        "identity_verifications": {
+            "user_id", "provider", "issuer", "subject_hash", "assurance_level",
+            "verified_at", "created_at", "updated_at",
+        },
+    },
+    "0129_surface_usage_daily": {
+        "surface_usage_daily": {
+            "id", "day", "surface", "route", "status_class", "user_id",
+            "requests", "quota_units", "metered_requests", "last_request_at",
         },
     },
 }

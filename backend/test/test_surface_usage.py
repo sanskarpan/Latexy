@@ -50,7 +50,7 @@ def _load_migration(filename: str):
 def test_surface_usage_migration_and_model_boundary():
     migration = _load_migration("0129_surface_usage_daily.py")
     assert migration.revision == "0129_surface_usage_daily"
-    assert migration.down_revision == "0124_campaign_cost_reporting"
+    assert migration.down_revision == "0128_identity_verifications"
 
     from app.database.models import SurfaceUsageDaily
 

@@ -515,6 +515,16 @@ async def test_role_approvals_self_approval_and_last_legal_guard(
         text("UPDATE users SET role = 'user' WHERE role = 'legal' AND id <> :tid"),
         {"tid": target_id},
     )
+    # Legal hold rows are retained for audit and cannot be deleted, so release
+    # any active holds committed by earlier cases in the same shared test DB.
+    await db_session.execute(
+        text(
+            "UPDATE gdpr_legal_holds SET active = false, released_at = now(), "
+            "released_by = 'test-cleanup', released_email = 'test-cleanup@example.com', "
+            "release_reason = 'Test isolation' WHERE active AND id <> :hold_id"
+        ),
+        {"hold_id": hold.json()["id"]},
+    )
     await db_session.commit()
     last_legal = await client.patch(
         f"/admin/users/{target_id}/role",
@@ -915,7 +925,7 @@ def test_migration_and_models_declare_required_legal_schema():
     assert spec.loader is not None
     spec.loader.exec_module(migration)
     assert migration.revision == "0126_legal_cases_and_exports"
-    assert migration.down_revision == "0124_campaign_cost_reporting"
+    assert migration.down_revision == "0125_application_outcome_signals"
     assert migration.LEGACY_CASE_NUMBER == "LEGACY-GDPR-LEGAL-HOLDS"
     assert migration.SCOPE_TYPES == ("user", "resume", "payment")
 

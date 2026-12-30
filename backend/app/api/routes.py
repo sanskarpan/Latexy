@@ -423,11 +423,11 @@ from .legal_routes import router as legal_router
 router.include_router(legal_router)
 
 # Include Job Application Tracker routes
+from .application_signal_routes import router as application_signal_router
 from .email_status_routes import router as email_status_router
+from .employer_outcome_routes import router as employer_outcome_router
 from .outreach_routes import router as outreach_router
 from .referral_routes import router as referral_router
-from .application_signal_routes import router as application_signal_router
-from .employer_outcome_routes import router as employer_outcome_router
 from .tracker_outcome_routes import router as tracker_outcome_router
 from .tracker_routes import router as tracker_router
 from .tracker_workflow_routes import router as tracker_workflow_router

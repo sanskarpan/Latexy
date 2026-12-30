@@ -6,10 +6,7 @@ opaque subject UUID, bounded status/attempt metadata and timestamps — no email
 name, document content, provider payload or destination secret. The table is
 additive and reversible.
 
-This revision intentionally chains to the integration parent
-``0124_campaign_cost_reporting``; the intermediate parent revisions are not
-declared here as placeholders. Integration re-chains this revision if numbering
-changes.
+Chained after ``0126_legal_cases_and_exports``.
 """
 
 from __future__ import annotations
@@ -19,7 +16,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0127_cdp_export_propagation"
-down_revision = "0124_campaign_cost_reporting"
+down_revision = "0126_legal_cases_and_exports"
 branch_labels = None
 depends_on = None
 

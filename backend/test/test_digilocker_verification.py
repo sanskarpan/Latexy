@@ -802,7 +802,7 @@ class TestMigrationAndModel:
     def test_migration_is_additive_reversible_and_chains_to_0124(self):
         migration = _load_migration()
         assert migration.revision == "0128_identity_verifications"
-        assert migration.down_revision == "0124_campaign_cost_reporting"
+        assert migration.down_revision == "0127_cdp_export_propagation"
 
         created: list[str] = []
         dropped: list[str] = []

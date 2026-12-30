@@ -314,7 +314,7 @@ def test_cdp_taxonomy_docs_and_writers_contract():
 def test_cdp_migration_and_model_contract():
     migration = _load_migration()
     assert migration.revision == "0127_cdp_export_propagation"
-    assert migration.down_revision == "0124_campaign_cost_reporting"
+    assert migration.down_revision == "0126_legal_cases_and_exports"
     columns = {column.name for column in models.PosthogPropagationJob.__table__.columns}
     assert {
         "id",

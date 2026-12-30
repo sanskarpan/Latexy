@@ -5,9 +5,8 @@ records (token hashes only, never raw bundles or tokens). Extends
 ``gdpr_legal_holds`` in place with a case FK and user/resume/payment scope so
 existing holds are migrated into the legacy case.
 
-Branch-local chain: chains to the integration parent
-``0124_campaign_cost_reporting``; integration re-chains this revision if the
-numbering changes. The migration is additive and reversible.
+Chained after ``0125_application_outcome_signals``. The migration is additive
+and reversible.
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision = "0126_legal_cases_and_exports"
-down_revision = "0124_campaign_cost_reporting"
+down_revision = "0125_application_outcome_signals"
 branch_labels = None
 depends_on = None
 

@@ -6,9 +6,7 @@ API key or key prefix, request/response body, IP address, user agent, device
 id or raw route parameter. Rows are incremented in place by the surface usage
 middleware; there is no pre-instrumentation history to backfill.
 
-This revision chains to the branch-local integration parent
-``0124_campaign_cost_reporting``. Integration re-chains this revision if
-numbering changes.
+Chained after ``0128_identity_verifications``.
 """
 
 from __future__ import annotations
@@ -18,7 +16,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0129_surface_usage_daily"
-down_revision = "0124_campaign_cost_reporting"
+down_revision = "0128_identity_verifications"
 branch_labels = None
 depends_on = None
 

@@ -6,8 +6,7 @@ keyed HMAC-SHA256 digest of the DigiLocker subject and verification timestamps
 are stored — never the raw provider subject, ID token, access/refresh tokens,
 documents or other PII. A subject digest can verify at most one Latexy account.
 
-Chained to ``0124_campaign_cost_reporting`` on this branch; integration
-re-chains the revision if numbering changes. Additive and reversible.
+Chained after ``0127_cdp_export_propagation``. Additive and reversible.
 """
 
 from __future__ import annotations
