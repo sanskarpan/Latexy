@@ -36,6 +36,7 @@ import AdminGrowth from '@/components/admin/AdminGrowth'
 import AdminProduct from '@/components/admin/AdminProduct'
 import AdminCollaboration from '@/components/admin/AdminCollaboration'
 import AdminCareerAdoption from '@/components/admin/AdminCareerAdoption'
+import AdminAcademicFunnel from '@/components/admin/AdminAcademicFunnel'
 import AdminIntegrations from '@/components/admin/AdminIntegrations'
 import AdminContentLibraryQuality from '@/components/admin/AdminContentLibraryQuality'
 import AdminTemplateHealth from '@/components/admin/AdminTemplateHealth'
@@ -1230,6 +1231,7 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
           <div className="space-y-6">
             <AdminCollaboration />
             <AdminCareerAdoption />
+            <AdminAcademicFunnel />
             <AdminIntegrations />
             <AdminProduct />
           </div>

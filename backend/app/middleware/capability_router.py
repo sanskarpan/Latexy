@@ -272,6 +272,9 @@ PASSTHROUGH_ENDPOINTS: dict[str, frozenset[str]] = {
         "start_admin_experiment", "revert_admin_experiment_assignments",
         "stop_admin_experiment",
     }),
+    "admin_academic_funnel_routes": frozenset({
+        "get_admin_academic_funnel",
+    }),
     "admin_career_adoption_routes": frozenset({
         "get_admin_career_adoption", "get_admin_career_feature_adoption",
     }),

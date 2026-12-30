@@ -7720,6 +7720,122 @@ export interface AdminCareerAdoptionResponse {
 }
 
 
+export interface AdminAcademicFunnelStage {
+  key:
+    | 'academic_cv_creates'
+    | 'detection_hits'
+    | 'conversions'
+    | 'orcid_imports'
+    | 'publication_inserts'
+  label: string
+  count: number | null
+  users: number | null
+  penetration: number | null
+  forced_count?: number | null
+  forced_users?: number | null
+}
+
+export interface AdminAcademicFunnelOrcidMetrics {
+  imports: number | null
+  import_users: number | null
+  failed_fetches: number | null
+  failed_fetch_users: number | null
+  failure_rate: number | null
+}
+
+export interface AdminAcademicFunnelPostConversion {
+  converted_variants: number | null
+  converted_users: number | null
+  variants_optimized: number | null
+  variants_optimized_users: number | null
+  variants_compiled: number | null
+  variants_compiled_users: number | null
+  variants_with_failed_compile: number | null
+  optimization_rate: number | null
+  compile_success_rate: number | null
+}
+
+export interface AdminAcademicFunnelSegment {
+  dimension: 'template_category' | 'template'
+  key: string
+  label: string
+  category: string
+  users: number
+  academic_cv_creates: number
+  detection_hits: number
+  conversions: number
+  forced_conversions: number
+}
+
+export interface AdminAcademicFunnelSuppression {
+  minimum_segment_size: number
+  audience_suppressed: boolean
+  suppressed_segments: Record<'template_category' | 'template', number>
+  complementary_applied: boolean
+  rule: string
+}
+
+export interface AdminAcademicFunnelReconciliation {
+  source: string
+  suppressed: boolean
+  audience_users?: number
+  conversion_events?: number
+  converted_variants?: number
+  matched_events?: number
+  unmatched_events?: number
+  forced_events?: number
+  parent_linked_events?: number
+  template_linked_creates?: number
+  manual_creates?: number
+  unattributed_events?: number
+}
+
+export interface AdminAcademicFunnelResponse {
+  cohort?: AdminAnalyticsCohort
+  days: number
+  start_date: string
+  end_date: string
+  timezone: string
+  date_range: {
+    start: string
+    end: string
+    days: number
+    timezone: string
+  }
+  filters: {
+    days: number
+    start_date: string
+    end_date: string
+    plan: string[] | null
+    cohort: string[] | null
+    timezone: string
+  }
+  audience_users: number
+  minimum_segment_size: number
+  suppressed: boolean
+  suppressed_segments: Record<'template_category' | 'template', number>
+  suppression: AdminAcademicFunnelSuppression
+  funnel: AdminAcademicFunnelStage[]
+  orcid: AdminAcademicFunnelOrcidMetrics
+  post_conversion: AdminAcademicFunnelPostConversion
+  breakdowns: {
+    template_category: AdminAcademicFunnelSegment[]
+    template: AdminAcademicFunnelSegment[]
+  }
+  reconciliation: AdminAcademicFunnelReconciliation
+  definitions: Record<string, string>
+  privacy: {
+    aggregate_only: boolean
+    per_user_rows: boolean
+    content_fields_read: string[]
+    content_fields_excluded: string[]
+    publication_content_read: boolean
+    orcid_identifiers_read: boolean
+    sensitive_attributes_inferred: boolean
+  }
+  generated_at: string
+}
+
 // ------------------------------------------------------------------ //
 //  API client class                                                   //
 // ------------------------------------------------------------------ //
@@ -11541,6 +11657,25 @@ class ApiClient {
     applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminCareerAdoptionResponse>(`/admin/analytics/career-adoption${suffix}`)
+  }
+
+  async getAdminAcademicFunnel(params?: {
+    days?: number
+    start_date?: string
+    end_date?: string
+    plan?: string
+    cohort?: string
+    include_internal?: boolean
+  }): Promise<AdminAcademicFunnelResponse> {
+    const qs = new URLSearchParams()
+    if (params?.days != null) qs.set('days', String(params.days))
+    if (params?.start_date) qs.set('start_date', params.start_date)
+    if (params?.end_date) qs.set('end_date', params.end_date)
+    if (params?.plan) qs.set('plan', params.plan)
+    if (params?.cohort) qs.set('cohort', params.cohort)
+    applyCohortQuery(qs, params?.include_internal)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminAcademicFunnelResponse>(`/admin/analytics/academic-funnel${suffix}`)
   }
 
   async getAdminTemplatePerformance(params?: {

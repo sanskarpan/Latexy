@@ -119,6 +119,12 @@ export default function PublicationsPanel({ insertAtCursor }: PublicationsPanelP
         ? latexSection
         : buildPublicationSection(selected)
     insertAtCursor('\n' + section + '\n')
+    // First-party funnel event: counts only the insert and selected count.
+    // No ORCID iD, title, author, venue, DOI or LaTeX content leaves the client.
+    void apiClient.trackEvent('publication_inserted', {
+      surface: 'publications',
+      publication_count: selected.length,
+    })
   }
 
   const pubTypeLabel = (pub_type: string) =>
