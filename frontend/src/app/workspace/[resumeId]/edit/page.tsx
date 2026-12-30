@@ -2290,6 +2290,7 @@ export default function ResumeEditPage() {
           extra_packages: (meta?.extra_packages as string[] | undefined) ?? [],
           halt_on_error: meta?.halt_on_error !== false,
           draft_mode: meta?.draft_mode === true,
+          tagged_pdf: meta?.tagged_pdf === true,
         })
         // Load share token state
         setShareToken(data.share_token ?? null)

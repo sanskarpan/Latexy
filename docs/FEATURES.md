@@ -186,7 +186,19 @@ The selection-based writing assistant now generates exactly three distinct alter
 
 The creation and editor import flows now link to LinkedIn's user-owned archive request, explain the immediate partial PDF/DOCX option, and persist only a request timestamp so the user can close and return when the ZIP is ready. A successful ZIP import clears that marker. Storage denial or malformed state cannot block import. **No profile-URL import was added** — Teal and Kickresume achieve it via browser extension, i.e. the user's own authenticated session, which is a different mechanism and a different risk profile.
 
-### B9. Tagged / accessible PDF (PDF/UA-2) · **M** · status ❌ · **nobody has this** · [#1288](https://github.com/sanskarpan/Latexy/issues/1288)
+### B9. Tagged / accessible PDF (PDF/UA-2) · **M** · status 🟡 config-gated pilot · [#1288](https://github.com/sanskarpan/Latexy/issues/1288)
+
+**Status update:** an opt-in, server-gated pilot now exists behind
+`PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED=false` for LuaLaTeX only. It injects one
+fixed `\DocumentMetadata{lang=en-US,pdfstandard=ua-2,tagging=on}` line, runs an
+isolated preflight compile, fails closed to untagged output with an allowlisted
+reason, records `tagging_status`/`tagging_fallback_reason`/`validator_flavour`
+diagnostics, and reports `tagged_pdf_available` from `/health`. **Operator
+blockers remain:** the compile image must ship TeX Live 2025+ (Docker/Modal
+image pins were not upgraded), and UA-2 validation evidence requires veraPDF
+>= 1.28 (>= 1.30 recommended) installed and invoked with `--flavour ua2`.
+The pilot is not default-on, is not an ATS optimization, and makes no ATS or
+guaranteed PDF/UA compliance claim. Research below is retained for context.
 LaTeX ships this now: one line before `\documentclass` —
 ```latex
 \DocumentMetadata{tagging=on, tagging-setup={math/setup=mathml-SE},

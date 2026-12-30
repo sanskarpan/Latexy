@@ -290,6 +290,7 @@ class ResumeSettingsUpdate(BaseModel):
     extra_packages: Optional[List[str]] = None
     halt_on_error: Optional[StrictBool] = None
     draft_mode: Optional[StrictBool] = None
+    tagged_pdf: Optional[StrictBool] = None
     last_persona: Optional[str] = None
 
     @field_validator("texlive_version")
@@ -1254,6 +1255,8 @@ async def update_resume_settings(
         current_meta["halt_on_error"] = body.halt_on_error
     if body.draft_mode is not None:
         current_meta["draft_mode"] = body.draft_mode
+    if body.tagged_pdf is not None:
+        current_meta["tagged_pdf"] = body.tagged_pdf
     if body.last_persona is not None:
         current_meta["last_persona"] = body.last_persona
 
@@ -1703,9 +1706,12 @@ async def quick_tailor_resume(
                 "bibtex",
                 "halt_on_error",
                 "draft_mode",
+                "tagged_pdf",
             )
             if key in fork_settings and fork_settings[key] is not None
         } or None
+        if compile_settings and compile_settings.get("draft_mode") is True:
+            compile_settings["tagged_pdf"] = False
         await submit_async(
             submit_optimize_and_compile,
             latex_content=fork.latex_content,
@@ -1922,9 +1928,12 @@ async def convert_academic_cv(
                 "bibtex",
                 "halt_on_error",
                 "draft_mode",
+                "tagged_pdf",
             )
             if key in variant_settings and variant_settings[key] is not None
         } or None
+        if compile_settings and compile_settings.get("draft_mode") is True:
+            compile_settings["tagged_pdf"] = False
         await submit_async(
             submit_optimize_and_compile,
             latex_content=variant.latex_content,

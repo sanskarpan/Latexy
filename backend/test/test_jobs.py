@@ -310,7 +310,7 @@ class TestJobSubmission:
         await db_session.execute(
             update(Resume)
             .where(Resume.id == resume_id)
-            .values(resume_settings={"bibtex": bibtex, "halt_on_error": False, "draft_mode": True})
+            .values(resume_settings={"bibtex": bibtex, "halt_on_error": False, "draft_mode": True, "tagged_pdf": True})
         )
         await db_session.commit()
 
@@ -329,8 +329,11 @@ class TestJobSubmission:
         assert submit.call_args.kwargs["compile_settings"]["bibtex"] == bibtex
         assert submit.call_args.kwargs["compile_settings"]["halt_on_error"] is False
         assert submit.call_args.kwargs["compile_settings"]["draft_mode"] is True
+        assert submit.call_args.kwargs["compile_settings"]["tagged_pdf"] is False
 
-    async def test_auto_compile_preview_forces_draft_mode(self, client: AsyncClient, auth_headers: dict):
+    async def test_auto_compile_preview_forces_draft_mode(
+        self, client: AsyncClient, auth_headers: dict, db_session
+    ):
         created = await client.post(
             "/resumes/",
             json={"title": "Draft preview", "latex_content": VALID_LATEX},
@@ -338,6 +341,10 @@ class TestJobSubmission:
         )
         assert created.status_code == 201
         resume_id = created.json()["id"]
+        await db_session.execute(
+            update(Resume).where(Resume.id == resume_id).values(resume_settings={"tagged_pdf": True})
+        )
+        await db_session.commit()
 
         with patch("app.api.job_routes.submit_latex_compilation") as submit:
             response = await client.post(
@@ -352,6 +359,7 @@ class TestJobSubmission:
 
         assert response.status_code == 200, response.text
         assert submit.call_args.kwargs["compile_settings"]["draft_mode"] is True
+        assert submit.call_args.kwargs["compile_settings"]["tagged_pdf"] is False
 
     async def test_explicit_compile_keeps_stored_settings_without_preview_flag(
         self, client: AsyncClient, auth_headers: dict,

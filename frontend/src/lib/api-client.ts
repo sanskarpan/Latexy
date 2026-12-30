@@ -61,6 +61,7 @@ export interface CompileSettings {
   extra_packages?: string[]
   halt_on_error?: boolean
   draft_mode?: boolean
+  tagged_pdf?: boolean
 }
 
 // ── Collaboration (Feature 40) ─────────────────────────────────────────────
@@ -261,6 +262,8 @@ export interface HealthResponse {
   commit_sha?: string | null
   /** "modal" | "production" | "local" - descriptive observability metadata. */
   deployment_target?: string
+  /** Server rollout capability for the opt-in LuaLaTeX tagged-PDF pilot. */
+  tagged_pdf_available?: boolean
 }
 
 export interface BillingAvailability {
@@ -3889,6 +3892,12 @@ export interface AdminPdfAccessibilityFailureReason {
   count: number
 }
 
+export interface AdminPdfAccessibilityTaggingFallbackReason {
+  reason: string
+  label: string
+  count: number
+}
+
 export interface AdminPdfAccessibilityCompilerIdentity {
   compiler: string
   compiler_version: string | null
@@ -3909,6 +3918,8 @@ export interface AdminPdfAccessibilityMetrics {
     languages: Array<{ language: string; compilations: number; label?: string }>
   }
   failure_reasons: AdminPdfAccessibilityFailureReason[]
+  tagging_status: { not_requested: number; applied: number; fallback: number }
+  tagging_fallback_reasons: AdminPdfAccessibilityTaggingFallbackReason[]
   compiler_versions: AdminPdfAccessibilityCompilerIdentity[]
 }
 

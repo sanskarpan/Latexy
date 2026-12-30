@@ -36,6 +36,8 @@ class HealthResponse(BaseModel):
     commit_sha: Optional[str] = None
     redis_binding_fingerprint: Optional[str] = None
     deployment_target: str = "local"
+    # Server rollout capability for the opt-in LuaLaTeX tagged-PDF pilot.
+    tagged_pdf_available: bool = False
 
 
 class CompilationRequest(BaseModel):

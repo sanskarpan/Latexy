@@ -244,6 +244,9 @@ class TestPdfAccessibilityEndpoint:
                 "pdfua_status",
                 "language",
                 "failure_reason",
+                "tagging_status",
+                "tagging_fallback_reason",
+                "validator_flavour",
                 "compiler",
             }
             assert body["period"]["timezone"] == "UTC"
@@ -455,6 +458,90 @@ class TestPdfAccessibilityEndpoint:
                 job_ids=job_ids,
                 user_ids=user_ids,
                 template_ids=template_ids,
+            )
+
+    async def test_tagging_status_and_fallback_metrics(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        user_ids: list[str] = []
+        job_ids: list[str] = []
+        template_ids: list[str] = []
+        try:
+            user_id, _ = await _create_user(db_session, user_ids)
+            _admin_id, admin_headers = await _create_user(db_session, user_ids, role="admin")
+            template_id = await _seed_template(
+                db_session, template_ids, "test_tmpl_pdfa11y_tagging"
+            )
+            await _seed_compile(
+                db_session, user_id, job_ids=job_ids, template_id=template_id, plan="pro",
+                accessibility=_report(
+                    tagging_status="applied",
+                    validator="verapdf",
+                    validator_flavour="ua2",
+                    pdfua_status="pass",
+                ),
+            )
+            await _seed_compile(
+                db_session, user_id, job_ids=job_ids, template_id=template_id, plan="pro",
+                accessibility=_report(
+                    tagging_status="applied",
+                    validator="verapdf",
+                    validator_flavour="ua2",
+                    pdfua_status="pass",
+                ),
+            )
+            await _seed_compile(
+                db_session, user_id, job_ids=job_ids, template_id=template_id, plan="pro",
+                accessibility=_report(
+                    tagged="no",
+                    structure_tree="missing",
+                    pdfua_status="not_validated",
+                    validator="none",
+                    validator_version=None,
+                    failure_reason="untagged_pdf",
+                    tagging_status="fallback",
+                    tagging_fallback_reason="feature_disabled",
+                ),
+            )
+            await _seed_compile(
+                db_session, user_id, job_ids=job_ids, template_id=template_id, plan="pro",
+                accessibility=_report(
+                    tagged="no",
+                    structure_tree="missing",
+                    pdfua_status="not_validated",
+                    validator="none",
+                    validator_version=None,
+                    failure_reason="untagged_pdf",
+                    tagging_status="fallback",
+                    tagging_fallback_reason="untagged_output",
+                ),
+            )
+            await _seed_compile(
+                db_session, user_id, job_ids=job_ids, template_id=template_id, plan="pro",
+                accessibility=_report(),
+            )
+
+            response = await client.get(ENDPOINT, params=_params(), headers=admin_headers)
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert body["totals"]["tagging_status"] == {
+                "not_requested": 1,
+                "applied": 2,
+                "fallback": 2,
+            }
+            fallback = {
+                item["reason"]: item for item in body["totals"]["tagging_fallback_reasons"]
+            }
+            assert set(fallback) == {"feature_disabled", "untagged_output"}
+            assert fallback["feature_disabled"]["count"] == 1
+            assert fallback["untagged_output"]["count"] == 1
+            assert fallback["feature_disabled"]["label"]
+            assert body["privacy"]["aggregate_only"] is True
+            assert body["privacy"]["per_user_rows"] is False
+            assert "secret_document_marker_2149" not in response.text
+        finally:
+            await _cleanup(
+                db_session, job_ids=job_ids, user_ids=user_ids, template_ids=template_ids
             )
 
     async def test_pass_without_validator_evidence_is_downgraded(
@@ -1016,6 +1103,65 @@ class TestPdfAccessibilityPrivacyAndCounting:
             await _cleanup(
                 db_session, job_ids=job_ids, user_ids=user_ids, template_ids=template_ids
             )
+
+
+def test_accessibility_report_parser_allowlists_tagging_fields_and_4096_bound() -> None:
+    legacy = accessibility_service._parse_accessibility_report(_report())
+    assert legacy is not None
+    assert legacy["tagging_status"] == "not_requested"
+    assert legacy["tagging_fallback_reason"] is None
+    assert legacy["validator_flavour"] is None
+
+    applied = accessibility_service._parse_accessibility_report(
+        _report(
+            tagging_status="applied",
+            validator="verapdf",
+            validator_flavour="ua2",
+            pdfua_status="pass",
+        )
+    )
+    assert applied is not None
+    assert applied["tagging_status"] == "applied"
+    assert applied["validator_flavour"] == "ua2"
+    assert len(json.dumps(applied)) <= 4096
+
+    downgraded = accessibility_service._parse_accessibility_report(
+        _report(
+            tagged="no",
+            structure_tree="missing",
+            tagging_status="applied",
+            validator="none",
+            validator_flavour="ua2",
+            pdfua_status="not_validated",
+        )
+    )
+    assert downgraded is not None
+    assert downgraded["tagging_status"] == "fallback"
+    assert downgraded["tagging_fallback_reason"] == "untagged_output"
+    assert downgraded["validator_flavour"] is None
+
+    secret = "raw fallback secret document marker 2149"
+    rejected_reason = accessibility_service._parse_accessibility_report(
+        _report(
+            tagging_status="fallback",
+            tagging_fallback_reason=secret,
+            tag="secret_document_marker_2149",
+        )
+    )
+    assert rejected_reason is not None
+    assert rejected_reason["tagging_status"] == "fallback"
+    assert rejected_reason["tagging_fallback_reason"] == "verification_failed"
+    assert secret not in json.dumps(rejected_reason)
+    assert "secret_document_marker_2149" not in json.dumps(rejected_reason)
+
+    forced_not_requested = accessibility_service._parse_accessibility_report(
+        _report(tagging_status="not_requested", tagging_fallback_reason="feature_disabled")
+    )
+    assert forced_not_requested is not None
+    assert forced_not_requested["tagging_fallback_reason"] is None
+
+    oversized = json.dumps(_report(tagging_status="applied", padding="x" * 5000))
+    assert accessibility_service._parse_accessibility_report(oversized) is None
 
 
 def test_pdf_accessibility_migration_0115_is_bounded_and_links_to_0114() -> None:

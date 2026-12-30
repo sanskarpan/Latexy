@@ -132,6 +132,14 @@ class TestResumeSettingsValidation:
         with pytest.raises(Exception):
             ResumeSettingsUpdate(draft_mode="true")
 
+    def test_tagged_pdf_requires_a_real_boolean(self):
+        assert ResumeSettingsUpdate(tagged_pdf=True).tagged_pdf is True
+        assert ResumeSettingsUpdate(tagged_pdf=False).tagged_pdf is False
+        with pytest.raises(Exception):
+            ResumeSettingsUpdate(tagged_pdf="true")
+        with pytest.raises(Exception):
+            ResumeSettingsUpdate(tagged_pdf=1)
+
 
 # ── Package injection helper ──────────────────────────────────────────────────
 
@@ -340,14 +348,23 @@ class TestCompileSettingsEndpoint:
                     "extra_packages": ["xcolor"],
                     "halt_on_error": False,
                     "draft_mode": True,
+                    "tagged_pdf": True,
                 },
             )
             # Should succeed (200) — the endpoint finds the resume via mock
             assert resp.status_code == 200
             assert mock_resume.resume_settings["halt_on_error"] is False
             assert mock_resume.resume_settings["draft_mode"] is True
+            assert mock_resume.resume_settings["tagged_pdf"] is True
         finally:
             app.dependency_overrides.pop(get_db, None)
+
+    async def test_tagged_pdf_non_boolean_returns_422(self, authed_client):
+        resp = await authed_client.patch(
+            "/resumes/11111111-1111-1111-1111-111111111111/settings",
+            json={"tagged_pdf": "true"},
+        )
+        assert resp.status_code == 422
 
     async def test_extra_packages_with_special_chars_returns_422(self, authed_client):
         """Package names with special chars are rejected before hitting the DB."""

@@ -60,6 +60,10 @@ from .render_engine.quality import (
     ACCESSIBILITY_FAILURE_MESSAGES,
     normalize_language_tag,
 )
+from .render_engine.tagged_pdf import (
+    TAGGING_FALLBACK_MESSAGES,
+    TAGGING_FALLBACK_REASONS,
+)
 
 Compilation = models.Compilation
 ResumeTemplate = models.ResumeTemplate
@@ -78,6 +82,8 @@ TAGGED_VALUES: tuple[str, ...] = ("yes", "no", "unknown")
 STRUCTURE_VALUES: tuple[str, ...] = ("present", "missing", "unknown")
 PDFUA_VALUES: tuple[str, ...] = ("pass", "fail", "not_validated", "unavailable")
 VALIDATOR_VALUES: tuple[str, ...] = ("verapdf", "none")
+TAGGING_STATUS_VALUES: tuple[str, ...] = ("not_requested", "applied", "fallback")
+VALIDATOR_FLAVOUR_VALUES: tuple[str, ...] = ("ua1", "ua2")
 
 _PLAN_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,49}$")
 _COMPILER_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -200,14 +206,34 @@ def _parse_accessibility_report(raw: Any) -> dict[str, Any] | None:
         # folded into the constant "other" bucket for aggregation.
         language = normalized_language if normalized_language is not None else OTHER_BUCKET
     compiler = _normalize_compiler(raw.get("compiler"))
+    tagging_status = _reject(raw.get("tagging_status"), TAGGING_STATUS_VALUES, "not_requested")
+    raw_fallback_reason = raw.get("tagging_fallback_reason")
+    tagging_fallback_reason = (
+        raw_fallback_reason
+        if isinstance(raw_fallback_reason, str) and raw_fallback_reason in TAGGING_FALLBACK_REASONS
+        else None
+    )
+    if tagging_status == "applied" and (tagged != "yes" or structure_tree != "present"):
+        tagging_status = "fallback"
+        tagging_fallback_reason = tagging_fallback_reason or "untagged_output"
+    elif tagging_status == "fallback" and tagging_fallback_reason is None:
+        tagging_fallback_reason = "verification_failed"
+    elif tagging_status == "not_requested":
+        tagging_fallback_reason = None
+    validator_flavour = raw.get("validator_flavour")
+    if validator_flavour not in VALIDATOR_FLAVOUR_VALUES or validator != "verapdf":
+        validator_flavour = None
     return {
         "tagged": tagged,
         "structure_tree": structure_tree,
         "pdfua_status": pdfua_status,
         "validator": validator,
         "validator_version": _bounded_text(raw.get("validator_version"), 80),
+        "validator_flavour": validator_flavour,
         "language": language,
         "failure_reason": failure_reason,
+        "tagging_status": tagging_status,
+        "tagging_fallback_reason": tagging_fallback_reason,
         "compiler": compiler,
         "compiler_version": _bounded_text(raw.get("compiler_version"), 200),
         "engine_fingerprint": _bounded_text(raw.get("engine_fingerprint"), 500),
@@ -224,6 +250,8 @@ class _Counts:
     languages: Counter = field(default_factory=Counter)
     language_missing: int = 0
     failure_reasons: Counter = field(default_factory=Counter)
+    tagging_status: Counter = field(default_factory=Counter)
+    tagging_fallback_reasons: Counter = field(default_factory=Counter)
     compiler_versions: Counter = field(default_factory=Counter)
     missing_reports: int = 0
     invalid_reports: int = 0
@@ -235,6 +263,7 @@ class _Counts:
         self.validator["none"] += 1
         self.language_missing += 1
         self.failure_reasons[reason] += 1
+        self.tagging_status["not_requested"] += 1
         self.compiler_versions[(compiler_name, None, None)] += 1
 
     def add(self, raw: Any, *, compilation_compiler: Any) -> None:
@@ -261,6 +290,9 @@ class _Counts:
             self.languages[report["language"]] += 1
         if report["failure_reason"] is not None:
             self.failure_reasons[report["failure_reason"]] += 1
+        self.tagging_status[report["tagging_status"]] += 1
+        if report["tagging_fallback_reason"] is not None:
+            self.tagging_fallback_reasons[report["tagging_fallback_reason"]] += 1
         compiler_name = report["compiler"] or compiler_name
         self.compiler_versions[
             (compiler_name, report["compiler_version"], report["engine_fingerprint"])
@@ -344,6 +376,20 @@ def _metrics(counts: _Counts) -> dict[str, Any]:
             }
             for reason, count in sorted(
                 counts.failure_reasons.items(), key=lambda item: (-item[1], item[0])
+            )
+            if count > 0
+        ],
+        "tagging_status": {
+            value: int(counts.tagging_status.get(value, 0)) for value in TAGGING_STATUS_VALUES
+        },
+        "tagging_fallback_reasons": [
+            {
+                "reason": reason,
+                "label": TAGGING_FALLBACK_MESSAGES.get(reason, reason),
+                "count": int(count),
+            }
+            for reason, count in sorted(
+                counts.tagging_fallback_reasons.items(), key=lambda item: (-item[1], item[0])
             )
             if count > 0
         ],
@@ -579,6 +625,15 @@ async def pdf_accessibility_snapshot(
                 "folded into 'other'. Buckets under 5 compilations are folded into 'other'."
             ),
             "failure_reason": "Allowlisted code only; never raw validator output or document text.",
+            "tagging_status": (
+                "not_requested = pilot flag/compiler/guards did not request tagging; applied = "
+                "tagged yes and structure tree present were proven; fallback = untagged fallback "
+                "with an allowlisted reason. Diagnostic metadata only, not a compliance claim."
+            ),
+            "tagging_fallback_reason": (
+                "Allowlisted fallback reason only; never raw document or compiler output."
+            ),
+            "validator_flavour": "ua1/ua2 only when veraPDF produced validator evidence.",
             "compiler": (
                 "Persisted compile compiler, compiler version and engine fingerprint from the "
                 "compile log/probe/known profile; identity buckets under 5 fold into 'other'."
@@ -641,6 +696,7 @@ async def pdf_accessibility_snapshot(
             "Language and compiler-identity buckets under 5 compilations are folded into an explicit 'other' bucket; reconciliation counts are withheld whenever suppression applies.",
             "Accessibility status is stored durably on compilations (migration 0115); pre-migration rows report unknown/missing rather than being dropped, and query windows are capped at 366 days.",
             "Only aggregate counts are returned; no PDF bytes, extracted text, LaTeX source, per-user rows or document identifiers are stored or returned.",
+            "Tagging status reports the configured tagging path only; applied requires observed tagged yes and structure tree present and is never a PDF/UA compliance claim.",
             f"Tracking issue: {ISSUE_URL}",
         ],
         "generated_at": datetime.now(timezone.utc).isoformat(),
