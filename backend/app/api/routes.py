@@ -218,6 +218,7 @@ from .admin_artifact_lifecycle_routes import router as admin_artifact_lifecycle_
 from .admin_ats_score_routes import router as admin_ats_score_router
 from .admin_billing_reconciliation_routes import router as admin_billing_reconciliation_router
 from .admin_career_adoption_routes import router as admin_career_adoption_router
+from .admin_changelog_routes import router as admin_changelog_router
 from .admin_checkout_funnel_routes import router as admin_checkout_funnel_router
 from .admin_cohort_routes import admin_router as admin_cohort_router
 from .admin_cohort_routes import router as cohort_evaluation_router
@@ -271,6 +272,7 @@ router.include_router(admin_ai_credential_mix_router)
 router.include_router(admin_feature_adoption_router)
 router.include_router(admin_billing_reconciliation_router)
 router.include_router(admin_career_adoption_router)
+router.include_router(admin_changelog_router)
 router.include_router(admin_checkout_funnel_router)
 router.include_router(admin_collaboration_router)
 router.include_router(admin_compile_error_router)

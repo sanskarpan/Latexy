@@ -286,7 +286,10 @@ PASSTHROUGH_ENDPOINTS: dict[str, frozenset[str]] = {
         "track_event", "get_user_analytics", "get_system_analytics",
         "get_conversion_funnel", "track_compilation", "track_optimization",
         "track_page_view", "track_feature_usage", "get_analytics_dashboard",
-        "get_admin_analytics_overview",
+        "get_admin_analytics_overview", "track_changelog_event",
+    }),
+    "admin_changelog_routes": frozenset({
+        "get_admin_changelog_adoption",
     }),
     "consent_analytics_routes": frozenset({
         "record_consent_event", "get_admin_consent_analytics",

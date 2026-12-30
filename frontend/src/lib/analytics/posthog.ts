@@ -640,6 +640,34 @@ export function captureAnalyticsEvent(event: string, properties?: AnalyticsPrope
   }
 }
 
+/**
+ * Capture an event after the consent-gated PostHog client is ready.
+ *
+ * First-load and post-consent events can fire while the asynchronous SDK
+ * import/init is still in flight. `captureAnalyticsEvent` drops in that window;
+ * this helper awaits initialization and then captures exactly once. Returns
+ * true when the event was handed to the client, false when consent is missing
+ * or initialization failed.
+ */
+export async function captureAnalyticsEventWhenReady(
+  event: string,
+  properties?: AnalyticsProperties,
+): Promise<boolean> {
+  if (readAnalyticsConsent() !== 'granted') return false
+  if (!client) {
+    const initialized = await initializeAnalytics()
+    if (!initialized) return false
+  }
+  if (!client || readAnalyticsConsent() !== 'granted') return false
+  try {
+    client.capture(event, sanitizeAnalyticsProperties(properties))
+    return true
+  } catch {
+    // Analytics must never break a product flow.
+    return false
+  }
+}
+
 export function capturePageview(
   pathname: string,
   context?: {

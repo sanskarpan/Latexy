@@ -2601,6 +2601,90 @@ export interface AdminContentLibraryResponse {
   generated_at: string
 }
 
+export type AdminChangelogEntryState = 'visible' | 'suppressed' | 'no_activity'
+
+export type AdminChangelogFeatureStatus = 'instrumented' | 'not_instrumented' | 'not_mapped'
+
+export interface AdminChangelogFeatureAdoption {
+  status: AdminChangelogFeatureStatus
+  adopted_visitors: number | null
+  adoption_rate: number | null
+  suppressed: boolean
+  reason: string | null
+}
+
+export interface AdminChangelogEntryRow {
+  entry_id: string
+  title: string
+  release_date: string
+  feature_keys: string[]
+  feature_labels: string[]
+  state: AdminChangelogEntryState
+  suppressed: boolean
+  suppression_reason: string | null
+  views: number | null
+  unique_visitors: number | null
+  clicks: number | null
+  unique_clickers: number | null
+  click_through_rate: number | null
+  last_event_at: string | null
+  feature_adoption: AdminChangelogFeatureAdoption
+}
+
+export interface AdminChangelogAdoptionResponse {
+  days: number
+  start_date: string
+  end_date: string
+  timezone: 'UTC'
+  date_range: { start: string; end: string; days: number; timezone: 'UTC' }
+  filters: {
+    days: number
+    start_date: string
+    end_date: string
+    include_internal: boolean
+    timezone: 'UTC'
+  }
+  cohort: {
+    include_test_accounts: boolean
+    excluded_test_accounts: number
+    filter: string
+  }
+  minimum_cohort_size: number
+  minimum_users: number
+  suppressed: boolean
+  suppressed_entries: number
+  entries: AdminChangelogEntryRow[]
+  totals: {
+    entries: number
+    reported_entries: number
+    suppressed_entries: number
+    no_activity_entries: number
+    views: number
+    clicks: number
+  }
+  reconciliation: {
+    source: string
+    actions: string[]
+    candidate_entries: number
+    reported_entries: number
+    suppressed_entries: number
+    reported_views: number
+    reported_clicks: number
+    unmatched_views: number
+    unmatched_clicks: number
+  }
+  definitions: Record<string, string>
+  privacy: {
+    aggregate_only: boolean
+    pii_returned: boolean
+    stored_event_fields: string[]
+    stores_network_metadata: boolean
+    stores_browser_agent: boolean
+    stores_free_form_text: boolean
+  }
+  generated_at: string
+}
+
 export interface AdminReferralFunnelStage {
   key: string
   label: string
@@ -11665,6 +11749,21 @@ class ApiClient {
       throw new Error(`Content library adoption CSV failed (${response.status})`)
     }
     return response.blob()
+  }
+
+  async getAdminChangelogAdoption(params?: {
+    days?: number
+    start_date?: string
+    end_date?: string
+    include_internal?: boolean
+  }): Promise<AdminChangelogAdoptionResponse> {
+    const qs = new URLSearchParams()
+    if (params?.days != null) qs.set('days', String(params.days))
+    if (params?.start_date) qs.set('start_date', params.start_date)
+    if (params?.end_date) qs.set('end_date', params.end_date)
+    applyCohortQuery(qs, params?.include_internal)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminChangelogAdoptionResponse>(`/admin/analytics/changelog${suffix}`)
   }
 
   async getAdminReferralSummary(params?: {
