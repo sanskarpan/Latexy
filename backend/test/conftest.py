@@ -325,6 +325,7 @@ async def test_engine():
             ("user_macros", "script_hash"),
             ("job_finalizations", "owner_epoch"),
             ("job_finalizations", "job_type"),
+            ("identity_verifications", "user_id"),
         }
         for table_name, column_name in required_columns:
             result = await conn.execute(

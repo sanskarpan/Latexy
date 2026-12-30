@@ -480,6 +480,11 @@ from .dropbox_routes import router as dropbox_router
 
 router.include_router(dropbox_router)
 
+# Private DigiLocker India identity verification pilot (#1343)
+from .digilocker_routes import router as digilocker_router
+
+router.include_router(digilocker_router)
+
 # Include Portfolio routes (Feature 67)
 from .portfolio_routes import router as portfolio_router
 

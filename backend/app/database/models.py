@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from sqlalchemy import (
     ARRAY,
+    CHAR,
     BigInteger,
     Boolean,
     CheckConstraint,
@@ -5127,6 +5128,68 @@ class FeatureRequestVote(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class IdentityVerification(Base):
+    """Private DigiLocker India identity verification metadata (#1343).
+
+    Only the keyed HMAC-SHA256 digest of the provider subject is stored — never
+    the raw subject, ID token, OAuth tokens, documents or other PII. One row
+    per user; the subject digest is unique per provider/issuer across accounts.
+    """
+
+    __tablename__ = "identity_verifications"
+    __table_args__ = (
+        CheckConstraint(
+            "length(subject_hash) = 64",
+            name="ck_identity_verifications_subject_hash",
+        ),
+        CheckConstraint(
+            "length(trim(provider)) BETWEEN 1 AND 32",
+            name="ck_identity_verifications_provider",
+        ),
+        CheckConstraint(
+            "length(trim(issuer)) BETWEEN 1 AND 255",
+            name="ck_identity_verifications_issuer",
+        ),
+        CheckConstraint(
+            "length(trim(assurance_level)) BETWEEN 1 AND 32",
+            name="ck_identity_verifications_assurance_level",
+        ),
+        UniqueConstraint(
+            "provider",
+            "issuer",
+            "subject_hash",
+            name="uq_identity_verifications_subject",
+        ),
+    )
+
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    issuer: Mapped[str] = mapped_column(String(255), nullable=False)
+    subject_hash: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+    assurance_level: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="digilocker_oidc",
+        server_default="digilocker_oidc",
+    )
+    verified_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
     )
 
 

@@ -10237,6 +10237,23 @@ export interface DropboxPullResponse {
   latex_content: string
 }
 
+// DigiLocker India identity verification pilot (#1343). Private to Settings;
+// verification is server-side metadata only (no documents, raw subject/tokens).
+export interface DigiLockerStatusResponse {
+  enabled: boolean
+  verified: boolean
+  verified_at: string | null
+  assurance_level: string | null
+}
+
+export interface DigiLockerCompleteResponse {
+  success: boolean
+  verified: boolean
+  verified_at: string
+  assurance_level: string
+  provider: string
+}
+
 // Google Drive export (B50a). The server stores OAuth credentials; the client
 // only ever receives connection state and a short-lived completion ticket.
 export interface GoogleDriveStatusResponse {
@@ -16723,6 +16740,31 @@ class ApiClient {
     return this.request<DropboxPullResponse>(`/dropbox/resumes/${encodeURIComponent(resumeId)}/pull`, {
       method: 'POST',
     })
+  }
+
+  // ---------------------------------------------------------------- //
+  //  DigiLocker India identity verification pilot (#1343)           //
+  // ---------------------------------------------------------------- //
+
+  async getDigiLockerStatus(accountContext?: AccountPreferenceRequestContext): Promise<DigiLockerStatusResponse> {
+    return this.request<DigiLockerStatusResponse>('/identity/digilocker/status', {}, accountContext)
+  }
+
+  async startDigiLockerVerification(): Promise<OAuthStartResponse> {
+    return this.request<OAuthStartResponse>('/identity/digilocker/connect', { method: 'POST' })
+  }
+
+  async completeDigiLockerVerification(ticket: string): Promise<DigiLockerCompleteResponse> {
+    return this.request<DigiLockerCompleteResponse>('/identity/digilocker/complete', {
+      method: 'POST',
+      body: JSON.stringify({ ticket }),
+    })
+  }
+
+  async unlinkDigiLockerVerification(
+    accountContext?: AccountPreferenceRequestContext,
+  ): Promise<{ success: boolean; message: string }> {
+    return this.request('/identity/digilocker', { method: 'DELETE' }, accountContext)
   }
 
   // ---------------------------------------------------------------- //
