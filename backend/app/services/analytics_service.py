@@ -50,6 +50,7 @@ from .landing_conversion_service import (
     normalize_page_key,
     normalize_variant,
 )
+from .localization_analytics_service import normalize_ui_locale
 from .path_analysis_service import sanitize_path_route
 from .posthog_service import posthog_service
 from .signup_funnel_service import signup_funnel_service
@@ -2044,6 +2045,7 @@ class AnalyticsService:
         feature: Optional[str] = None,
         country: Optional[str] = None,
         route: Optional[str] = None,
+        ui_locale: Optional[str] = None,
         ip_address: Optional[str] = None,
         user_agent: Optional[str] = None
     ) -> bool:
@@ -2057,6 +2059,10 @@ class AnalyticsService:
         ``route`` is an optional, already-canonicalized page label used by the
         admin path report. It is re-sanitized here so a direct caller cannot
         persist a query string, share token, or document identifier.
+
+        ``ui_locale`` is the visitor's explicit UI-chrome language enum; only
+        canonical supported values are stored so localization reporting stays
+        low-cardinality and never infers language from other attributes.
         """
         metadata = {}
         if page:
@@ -2082,6 +2088,9 @@ class AnalyticsService:
         normalized_country = normalize_country_code(country)
         if normalized_country is not None:
             metadata["country"] = normalized_country
+        normalized_locale = normalize_ui_locale(ui_locale)
+        if normalized_locale is not None:
+            metadata["ui_locale"] = normalized_locale
 
         return await self.track_event(
             db=db,

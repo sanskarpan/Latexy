@@ -21,6 +21,7 @@ import {
 } from '@/lib/analytics/traffic-source'
 import { claimTrialAttribution } from '@/lib/analytics/trial-attribution'
 import { claimPortfolioSignup } from '@/lib/analytics/portfolio'
+import { setLocalizationAuthToken } from '@/lib/analytics/localization'
 
 export function AuthSync() {
   const { data: session, isPending, isRefetching = false, error } = useSession()
@@ -43,6 +44,7 @@ export function AuthSync() {
     // in the `session` table. FastAPI validates it by querying that table.
     const token = unauthorized ? null : session?.session?.token ?? null
     apiClient.setAuthToken(token)
+    setLocalizationAuthToken(token)
     // AuthSync is the single source of truth for "the session state is known",
     // so it is the only caller of markAuthResolved() — this is what releases
     // apiClient's auth-ready gate for anonymous visitors too.

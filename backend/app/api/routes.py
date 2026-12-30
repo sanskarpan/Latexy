@@ -140,6 +140,13 @@ from .onboarding_analytics_routes import router as onboarding_analytics_router
 router.include_router(onboarding_analytics_router)
 router.include_router(admin_onboarding_analytics_router)
 
+# UI localization usage, missing-key/fallback errors and aggregate reporting (#2150).
+from .localization_analytics_routes import admin_router as admin_localization_analytics_router
+from .localization_analytics_routes import router as localization_analytics_router
+
+router.include_router(localization_analytics_router)
+router.include_router(admin_localization_analytics_router)
+
 # First-party UTM/referrer capture and aggregate growth reporting. Kept in a
 # dedicated module so the public capture path cannot reach document models.
 from .traffic_source_routes import admin_router as admin_traffic_source_router

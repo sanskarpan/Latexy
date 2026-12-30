@@ -1,14 +1,18 @@
 'use client'
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   formatUiMessage,
   formatUiPlural,
   normalizeUiLocale,
-  UI_LOCALES,
+  readPersistedUiLocale,
+  UI_LOCALE_COOKIE,
   type UiLocale,
   type UiMessageKey,
 } from '@/lib/i18n'
+import { trackLocalizationEvent } from '@/lib/analytics/localization'
+
+export { UI_LOCALE_COOKIE }
 
 interface I18nContextValue {
   locale: UiLocale
@@ -18,41 +22,36 @@ interface I18nContextValue {
 }
 
 const I18nContext = createContext<I18nContextValue | null>(null)
-export const UI_LOCALE_COOKIE = 'latexy-ui-locale'
-
-function readPersistedLocale(): UiLocale | null {
-  if (typeof document === 'undefined') return null
-  const cookie = document.cookie.match(/(?:^|;\s*)latexy-ui-locale=([^;]+)/)?.[1]
-  if (cookie) {
-    try {
-      const value = decodeURIComponent(cookie)
-      if ((UI_LOCALES as readonly string[]).includes(value)) return value as UiLocale
-    } catch {
-      // Ignore malformed client-controlled cookie values.
-    }
-  }
-  try {
-    const stored = window.localStorage.getItem(UI_LOCALE_COOKIE)
-    return stored ? normalizeUiLocale(stored) : null
-  } catch {
-    return null
-  }
-}
 
 export function I18nProvider({ children, initialLocale = 'en' }: { children: React.ReactNode; initialLocale?: UiLocale }) {
-  const [locale, setLocaleState] = useState<UiLocale>(initialLocale)
+  const [locale, setLocaleState] = useState<UiLocale>(() => normalizeUiLocale(initialLocale))
+  const localeRef = useRef<UiLocale>(locale)
 
   useEffect(() => {
-    const persisted = readPersistedLocale()
-    if (persisted && persisted !== initialLocale) setLocaleState(persisted)
+    const persisted = readPersistedUiLocale()
+    if (persisted && persisted !== initialLocale) {
+      localeRef.current = persisted
+      setLocaleState(persisted)
+    }
   }, [initialLocale])
 
   useEffect(() => {
+    localeRef.current = locale
     document.documentElement.lang = locale
   }, [locale])
 
   const setLocale = useCallback((next: UiLocale) => {
     const safeLocale = normalizeUiLocale(next)
+    const previous = localeRef.current
+    if (previous !== safeLocale) {
+      trackLocalizationEvent({
+        action: 'locale_switch',
+        uiLocale: safeLocale,
+        fromLocale: previous,
+        reason: 'user_selected',
+      })
+    }
+    localeRef.current = safeLocale
     setLocaleState(safeLocale)
     document.cookie = `${UI_LOCALE_COOKIE}=${encodeURIComponent(safeLocale)}; Path=/; Max-Age=31536000; SameSite=Lax`
     try {

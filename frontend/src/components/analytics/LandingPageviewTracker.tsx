@@ -9,6 +9,7 @@ import {
     landingPageKey,
     trackFirstPartyPageview,
 } from '@/lib/analytics/landing'
+import { currentUiLocale } from '@/lib/ui-locale'
 
 function deviceFingerprint(): string | null {
     try {
@@ -46,6 +47,7 @@ export default function LandingPageviewTracker() {
                 pageKey,
                 pathname,
                 fingerprint: deviceFingerprint(),
+                uiLocale: currentUiLocale(),
             })
             return
         }
@@ -58,6 +60,7 @@ export default function LandingPageviewTracker() {
             page: 'app',
             pathname,
             fingerprint: deviceFingerprint(),
+            uiLocale: currentUiLocale(),
         })
     }, [pathname, session?.user?.id])
 
