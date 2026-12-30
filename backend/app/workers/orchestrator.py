@@ -1617,13 +1617,17 @@ def _run_ats_stage(
                 industry="generic" if force_generic else None,
             )
         )
+        raw_industry_key = getattr(scoring_result, "industry_key", None)
+        raw_industry_label = getattr(scoring_result, "industry_label", None)
         ats_details = {
             "category_scores": scoring_result.category_scores,
             "recommendations": scoring_result.recommendations,
             "strengths": scoring_result.strengths,
             "warnings": scoring_result.warnings,
-            "industry_key": scoring_result.industry_key,
-            "industry_label": scoring_result.industry_label,
+            "industry_key": raw_industry_key if isinstance(raw_industry_key, str) else None,
+            "industry_label": (
+                raw_industry_label if isinstance(raw_industry_label, str) else None
+            ),
         }
         return scoring_result.overall_score, ats_details
     except Exception as exc:

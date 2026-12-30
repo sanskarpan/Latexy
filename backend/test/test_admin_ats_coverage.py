@@ -1089,6 +1089,19 @@ class TestAtsCoverageEndpoint:
             hits=10,
             total=20,
         )
+        # Keep the unfiltered healthcare row publishable (>=5 users) while
+        # the hidden industry complement for the startup profile has only 1 user.
+        visible_health_users = await _seed_analysis_cohort(
+            db_session, count=5, industry="healthcare", profile="enterprise", score=66.0
+        )
+        await _seed_keyword_cohort(
+            db_session,
+            user_ids=visible_health_users,
+            industry="healthcare",
+            profile="enterprise",
+            hits=5,
+            total=20,
+        )
         hidden_users = await _seed_analysis_cohort(
             db_session, count=1, industry="healthcare", profile="startup", score=37.0
         )
@@ -1103,7 +1116,7 @@ class TestAtsCoverageEndpoint:
         admin = await _admin_headers(db_session)
         unfiltered = (await client.get(ENDPOINT, headers=admin)).json()
         assert unfiltered["suppressed"] is False
-        assert unfiltered["totals"]["analyses"] == 11
+        assert unfiltered["totals"]["analyses"] == 16
         unfiltered_startup = {
             row["profile"]: row for row in unfiltered["by_profile"]
         }["startup"]
