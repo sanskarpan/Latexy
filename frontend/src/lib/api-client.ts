@@ -974,6 +974,167 @@ export interface AdminProviderStatusResponse {
   providers: AdminProviderStatusEntry[]
 }
 
+export type AdminRateLimitWindow = 'minute' | 'hour'
+
+export type AdminRateLimitStatus = 'ok' | 'partial' | 'unavailable'
+
+export interface AdminRateLimitFreshness {
+  available: boolean
+  bucket_start: string
+  bucket_end: string
+  age_seconds: number
+  ttl_seconds: number
+  generated_at: string
+}
+
+export interface AdminRateLimitCategoryTotals {
+  allowed: number
+  blocked: number
+}
+
+export interface AdminRateLimitTotals {
+  allowed: number
+  blocked: number
+  total: number
+  rate_429: number
+  http: AdminRateLimitCategoryTotals
+  byok: AdminRateLimitCategoryTotals
+}
+
+export interface AdminRateLimitRouteRow {
+  route_bucket: string
+  category: 'http' | 'byok'
+  allowed: number
+  blocked: number
+  total: number
+  rate_429: number
+}
+
+export interface AdminRateLimitClientRow {
+  client_hash: string
+  blocked: number
+  allowed: number
+  total: number
+}
+
+export interface AdminRateLimitByokConfigured {
+  calls: number
+  window_seconds: number
+  route_bucket: string
+}
+
+export interface AdminRateLimitByokObserved {
+  allowed: number
+  blocked: number
+  total: number
+  rate_429: number
+}
+
+export interface AdminRateLimitByok {
+  configured: Record<string, AdminRateLimitByokConfigured>
+  observed: Record<string, AdminRateLimitByokObserved> | null
+  observed_available: boolean
+}
+
+export interface AdminRateLimitRecent429 {
+  request_id: string
+  log_url: string | null
+}
+
+export interface AdminRateLimitLogLinks {
+  available: boolean
+  configured: boolean
+  detail?: string | null
+}
+
+export interface AdminRateLimitSuppression {
+  applied: boolean
+  reason: string | null
+  minimum_cohort_size: number
+  distinct_clients: number | null
+  visible_clients: number
+  max_top_clients: number
+}
+
+export interface AdminRateLimitGap {
+  detected: boolean
+  reason: string | null
+  detail?: string | null
+}
+
+export interface AdminRateLimitDashboardResponse {
+  generated_at: string
+  window: AdminRateLimitWindow
+  window_seconds: number
+  bucket_start: string
+  bucket_end: string
+  status: AdminRateLimitStatus
+  fail_open: boolean
+  degraded: boolean
+  degrade_reason?: string | null
+  detail?: string | null
+  partial: boolean
+  gap: AdminRateLimitGap
+  freshness: AdminRateLimitFreshness
+  totals: AdminRateLimitTotals | null
+  by_route: AdminRateLimitRouteRow[]
+  top_clients: AdminRateLimitClientRow[]
+  byok: AdminRateLimitByok
+  recent_429: AdminRateLimitRecent429[]
+  log_links: AdminRateLimitLogLinks
+  allowed_route_buckets: string[]
+  suppression: AdminRateLimitSuppression
+  privacy?: Record<string, unknown>
+  notes?: string[]
+}
+
+export type AdminRateLimitDashboard = AdminRateLimitDashboardResponse
+
+export type AdminRateLimitReviewDecision = 'false_positive' | 'expected'
+
+export interface AdminRateLimitReview {
+  id: string
+  action: string
+  target_type: string
+  target_id: string | null
+  client_hash: string | null
+  actor_user_id: string | null
+  decision: AdminRateLimitReviewDecision | null
+  route_bucket: string | null
+  window: AdminRateLimitWindow | null
+  bucket_start: string | null
+  observed: boolean
+  observed_client: boolean
+  observed_route: boolean
+  observation: string | null
+  reason: string | null
+  request_id: string | null
+  advisory_only: boolean
+  limiter_mutated: boolean
+  created_at: string | null
+}
+
+export interface AdminRateLimitReviewList {
+  items: AdminRateLimitReview[]
+  total: number
+  limit: number
+  offset: number
+  has_more: boolean
+  action: string
+  advisory_only: boolean
+  notes: string[]
+}
+
+export interface AdminRateLimitReviewInput {
+  client_hash: string
+  route_bucket: string
+  window: AdminRateLimitWindow
+  bucket_start: string
+  decision: AdminRateLimitReviewDecision
+  reason: string
+  confirm: boolean
+}
+
 export interface AdminArtifactCountBytes {
   count: number
   bytes: number
@@ -13852,6 +14013,43 @@ class ApiClient {
 
   async getAdminProviderStatuses(): Promise<AdminProviderStatusResponse> {
     return this.request<AdminProviderStatusResponse>('/admin/operations/providers')
+  }
+
+  async getAdminRateLimits(
+    window: AdminRateLimitWindow = 'minute',
+    options?: { signal?: AbortSignal },
+  ): Promise<AdminRateLimitDashboardResponse> {
+    const qs = new URLSearchParams({ window })
+    return this.request<AdminRateLimitDashboardResponse>(
+      `/admin/operations/rate-limits?${qs}`,
+      options?.signal ? { signal: options.signal } : undefined,
+    )
+  }
+
+  async getAdminRateLimitReviews(
+    params?: {
+      limit?: number
+      offset?: number
+    },
+    options?: { signal?: AbortSignal },
+  ): Promise<AdminRateLimitReviewList> {
+    const qs = new URLSearchParams()
+    if (params?.limit != null) qs.set('limit', String(params.limit))
+    if (params?.offset != null) qs.set('offset', String(params.offset))
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminRateLimitReviewList>(
+      `/admin/operations/rate-limits/reviews${suffix}`,
+      options?.signal ? { signal: options.signal } : undefined,
+    )
+  }
+
+  async createAdminRateLimitReview(
+    body: AdminRateLimitReviewInput,
+  ): Promise<AdminRateLimitReview> {
+    return this.request<AdminRateLimitReview>('/admin/operations/rate-limits/reviews', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
   }
 
   async getAdminOperationsQueues(): Promise<AdminQueueMetricsResponse> {

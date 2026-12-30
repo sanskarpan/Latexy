@@ -103,6 +103,54 @@
 2. If memory is exhausted, raise limits or reduce noisy cache usage.
 3. Flush non-critical cache DBs only if absolutely necessary.
 
+## Rate-Limit Operations Dashboard
+
+The admin Operations tab (`GET /admin/operations/rate-limits?window=minute|hour`)
+shows aggregated 429 rates by allowlisted route/bucket, BYOK operation budgets
+and observed outcomes, small-cohort-suppressed keyed client hashes and bounded
+server-validated request ids. Each request is recorded exactly once using its
+final response status (including handler-level 429s), even when the generic and
+BYOK rate-limit middlewares are stacked. Writes are coalesced into a bounded
+in-process buffer and flushed off the request path by a single background worker
+with a short `asyncio.wait_for` budget and `transaction=False` pipeline; a slow
+or down Redis never blocks responses. Set `RATE_LIMIT_METRICS_ENABLED=false` to
+disable metric collection; tune `RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS`,
+`RATE_LIMIT_METRICS_WRITE_TIMEOUT_SECONDS` and
+`RATE_LIMIT_METRICS_MAX_BUFFERED_EVENTS` if needed.
+
+- Windows are explicitly `status: "ok"`, `"partial"` or `"unavailable"`.
+  Redis read failures and limiter fail-open paths produce
+  `status: "unavailable"`, `fail_open: true` (counts withheld, never
+  zero-filled); limiter fail-open writes a shared Redis degraded marker with a
+  60s TTL so all instances report the same degraded state until it expires.
+  Failed metric writes leave a shared gap marker for the affected minute/hour
+  buckets, persisted on recovery, and report `status: "partial"` with
+  `gap.detected: true` instead of silently showing healthy zeros.
+- The shared IP budget attributes a block to the IP hash even when a caller
+  rotates bearer tokens. Client tracking is bounded with delayed trimming so a
+  new heavy hitter is not evicted on its first event; the bounded tail can still
+  age out very long-lived sets.
+- Drill-down log links are rendered only when `OBSERVABILITY_LOG_URL_TEMPLATE`
+  is configured as an `http(s)` URL containing exactly one `{request_id}`
+  placeholder in the path/query/fragment (no hostname placeholder, no userinfo).
+  Otherwise the dashboard reports log links as unavailable and never fabricates
+  a URL; the raw template itself is not returned by the API.
+- Raw IP addresses, tokens, user agents and arbitrary `X-Request-ID` values are
+  never stored or returned. Request IDs are strict server-validated canonical
+  UUIDs (malformed client headers are replaced with a server UUID). Client
+  identifiers are keyed HMAC-SHA256 (dedicated `RATE_LIMIT_METRICS_HMAC_KEY` or
+  domain-separated derivation from `BETTER_AUTH_SECRET`; omitted if no secret is
+  configured) truncated to 12 hex characters. Route labels come from the fixed
+  allowlist returned by the API, and top clients are suppressed while fewer
+  than 5 distinct clients are observed in the window.
+- Review decisions (`POST /admin/operations/rate-limits/reviews`, `action:
+  "rate_limit.review"`) require `bucket_start` (validated, aligned to the
+  selected window bucket), a reason without IP/email/raw identifiers and
+  `confirm=true`; the API records whether the client hash and route were
+  observed in that bucket (`observed: true|false`), writes to the append-only
+  `admin_audit_log`, and remains advisory only. Decisions never mutate limiter
+  counters, configuration or allowlists.
+
 ## Redis Provider Request Capacity
 
 The optional [disposable cache backup chain](../architecture/redis-failover.md)

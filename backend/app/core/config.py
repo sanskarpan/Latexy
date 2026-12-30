@@ -124,11 +124,28 @@ class Settings(BaseSettings):
     OTEL_EXPORTER_OTLP_ENDPOINT: str = ""
     OTEL_EXPORTER_OTLP_HEADERS: str = ""
     OTEL_RESOURCE_ATTRIBUTES: str = ""
+    # Optional operator-configured log browser URL template containing the
+    # literal placeholder ``{request_id}``. When unset the rate-limit dashboard
+    # reports log links as unavailable rather than fabricating a URL.
+    OBSERVABILITY_LOG_URL_TEMPLATE: str = ""
 
     # Rate limiting
     RATE_LIMIT_ENABLED: bool = True
     RATE_LIMIT_CALLS_PER_MINUTE: int = 60
     RATE_LIMIT_CALLS_PER_HOUR: int = 1000
+    # Bounded Redis wait for the limiter itself; timeout fails open so a slow
+    # Redis can never hang responses.
+    RATE_LIMIT_REDIS_TIMEOUT_SECONDS: float = Field(default=0.25, ge=0.05, le=5.0)
+    # Rate-limit operations dashboard metric collection. Best-effort, batched
+    # off the request path. Set to false to disable metric writes entirely.
+    RATE_LIMIT_METRICS_ENABLED: bool = True
+    # Dedicated HMAC key for client identifiers in rate-limit metrics. When
+    # empty, a domain-separated key is derived from the configured auth secret.
+    # If no server secret is configured, client hashes are omitted (fail safe).
+    RATE_LIMIT_METRICS_HMAC_KEY: str = ""
+    RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS: float = Field(default=0.5, ge=0.05, le=30.0)
+    RATE_LIMIT_METRICS_WRITE_TIMEOUT_SECONDS: float = Field(default=0.05, ge=0.01, le=5.0)
+    RATE_LIMIT_METRICS_MAX_BUFFERED_EVENTS: int = Field(default=2048, ge=16, le=100000)
     FRONTEND_TELEMETRY_ENABLED: bool = True
 
     # Aggregate-only error tracking and threshold alert delivery. Ingestion

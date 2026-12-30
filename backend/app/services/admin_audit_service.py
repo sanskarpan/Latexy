@@ -23,6 +23,7 @@ from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.log_sanitize import sanitize_for_log
+from ..core.request_ids import canonical_uuid
 from ..database.models import AdminAuditLog
 
 _ACTION_RE = re.compile(r"^[a-z][a-z0-9_.-]{2,119}$")
@@ -105,10 +106,7 @@ def audit_request_context(request: Request | None) -> AuditRequestContext:
     if request is None:
         return AuditRequestContext(None, None)
     request_id = getattr(request.state, "request_id", None)
-    if not isinstance(request_id, str) or not request_id.strip():
-        request_id = None
-    else:
-        request_id = request_id.strip()[:255]
+    request_id = canonical_uuid(request_id)
     candidate = request.client.host if request.client else None
     ip_address: str | None = None
     if candidate:

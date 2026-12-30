@@ -2,6 +2,7 @@
 Rate limiting middleware for API endpoints.
 """
 
+import asyncio
 import hashlib
 import time
 from typing import Optional
@@ -14,6 +15,13 @@ from ..core.config import settings
 from ..core.errors import error_body
 from ..core.logging import get_logger
 from ..core.redis import redis_manager
+from ..services.rate_limit_metrics_service import (
+    BYOK_LIMITS,
+    enqueue_outcome,
+    mark_limiter_fail_open,
+    route_bucket_for_path,
+    sanitize_request_id,
+)
 
 logger = get_logger(__name__)
 
@@ -117,6 +125,77 @@ def _warn_fail_open(context: str) -> None:
             "Redis unavailable for %s — failing OPEN (requests allowed, not rate limited)",
             context,
         )
+
+
+async def _note_fail_open(context: str, reason: str) -> None:
+    """Log and mark limiter fail-open so the ops dashboard reports degraded."""
+    _warn_fail_open(context)
+    try:
+        await mark_limiter_fail_open(reason)
+    except Exception:
+        # Telemetry must never alter fail-open availability behaviour.
+        pass
+
+
+def _set_metric_context(
+    request: Request,
+    *,
+    client_id: str,
+    route_bucket: str,
+    category: str,
+) -> None:
+    """Attach the single metric descriptor for this request (outermost wins)."""
+    if getattr(request.state, "rate_limit_metric_recorded", False):
+        return
+    existing = getattr(request.state, "rate_limit_metric", None)
+    if existing is not None:
+        # A more specific BYOK descriptor wins over the generic limiter's
+        # descriptor regardless of middleware nesting order; otherwise keep
+        # the descriptor already attached (outermost generic wins).
+        if category == "byok" and existing.get("category") != "byok":
+            request.state.rate_limit_metric = {
+                "client_id": client_id,
+                "route_bucket": route_bucket,
+                "category": category,
+            }
+        return
+    request.state.rate_limit_metric = {
+        "client_id": client_id,
+        "route_bucket": route_bucket,
+        "category": category,
+    }
+
+
+def _finalize_metric(request: Request, response) -> None:
+    """Record exactly one outcome per request using the final response status.
+
+    Whichever limiter middleware finishes first records the metric and flags
+    the request; a stacked outer middleware then skips recording. Outcome is
+    derived from the final status code (so application-level 429s are counted
+    as blocked too) plus the explicit limiter-short-circuit flag.
+    """
+    if getattr(request.state, "rate_limit_metric_recorded", False):
+        return
+    descriptor = getattr(request.state, "rate_limit_metric", None)
+    if not isinstance(descriptor, dict):
+        return
+    request.state.rate_limit_metric_recorded = True
+    blocked = bool(getattr(request.state, "rate_limit_blocked", False))
+    if response is not None and getattr(response, "status_code", None) == 429:
+        blocked = True
+    outcome = "blocked" if blocked else "allowed"
+    request_id = sanitize_request_id(getattr(request.state, "request_id", None))
+    try:
+        enqueue_outcome(
+            client_id=descriptor.get("client_id"),
+            route_bucket=descriptor.get("route_bucket"),
+            outcome=outcome,
+            category=descriptor.get("category", "http"),
+            request_id=request_id if blocked else None,
+        )
+    except Exception:
+        # Best-effort telemetry must never affect the response.
+        pass
 
 
 
@@ -261,6 +340,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # Get client identifier (IP address or user ID)
         client_id = self.get_client_id(request)
         ip_id = client_ip_id(request)
+        byok_operation = None
+        if request.url.path.startswith("/byok/"):
+            byok_operation = APIKeyRateLimitMiddleware.get_operation_type(None, request)
+        if byok_operation:
+            metric_route = route_bucket_for_path(
+                request.url.path, category="byok", operation=byok_operation
+            )
+            metric_category = "byok"
+        else:
+            metric_route = route_bucket_for_path(request.url.path)
+            metric_category = "http"
 
         # Check rate limits. A token-based bucket alone is bypassable by sending
         # a fresh random Bearer value per request, so authenticated calls also
@@ -268,8 +358,21 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # bootstrap polling cannot starve an expensive read on the same IP.
         try:
             budget = await self.check_rate_limit(client_id, request.url.path)
-            if client_id != ip_id:
-                ip_suffix, ip_minute, ip_hour = self.ip_budget(request.url.path)
+        except HTTPException as e:
+            _set_metric_context(
+                request,
+                client_id=client_id,
+                route_bucket=metric_route,
+                category=metric_category,
+            )
+            request.state.rate_limit_blocked = True
+            response = _rate_limit_response(request, e)
+            _finalize_metric(request, response)
+            return response
+
+        if client_id != ip_id:
+            ip_suffix, ip_minute, ip_hour = self.ip_budget(request.url.path)
+            try:
                 ip_budget = await self.check_rate_limit(
                     ip_id,
                     request.url.path,
@@ -277,12 +380,41 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     per_hour=ip_hour,
                     bucket_suffix=ip_suffix,
                 )
-                if ip_budget["remaining"] < budget["remaining"]:
-                    budget = ip_budget
-        except HTTPException as e:
-            return _rate_limit_response(request, e)
+            except HTTPException as e:
+                # A shared IP-budget block must be attributed to the IP hash:
+                # rotating bearer tokens must not evade the offender view.
+                existing_descriptor = getattr(request.state, "rate_limit_metric", None)
+                if isinstance(existing_descriptor, dict):
+                    request.state.rate_limit_metric = {
+                        **existing_descriptor,
+                        "client_id": ip_id,
+                    }
+                else:
+                    _set_metric_context(
+                        request,
+                        client_id=ip_id,
+                        route_bucket=metric_route,
+                        category=metric_category,
+                    )
+                request.state.rate_limit_blocked = True
+                response = _rate_limit_response(request, e)
+                _finalize_metric(request, response)
+                return response
+            if ip_budget["remaining"] < budget["remaining"]:
+                budget = ip_budget
 
-        response = await call_next(request)
+        _set_metric_context(
+            request,
+            client_id=client_id,
+            route_bucket=metric_route,
+            category=metric_category,
+        )
+        try:
+            response = await call_next(request)
+        except Exception:
+            _finalize_metric(request, None)
+            raise
+        _finalize_metric(request, response)
         if budget["limit"] > 0:
             # Endpoint-specific budgets (for example the developer daily
             # allowance) are more precise than this generic request limiter.
@@ -343,7 +475,7 @@ return {m, h}
         """
         if not redis_manager.redis_client:
             # If Redis is not available, allow the request (fail-open).
-            _warn_fail_open("rate limiting")
+            await _note_fail_open("rate limiting", "redis_unavailable")
             return {"limit": 0, "remaining": 0, "reset": 60, "window": 60}
 
         if per_minute is not None:
@@ -369,8 +501,14 @@ return {m, h}
         hour_key = f"{bucket}:hour:{current_time // 3600}"
 
         try:
-            counts = await redis_manager.redis_client.eval(
-                self._LUA_INCR_EXPIRE_2, 2, minute_key, hour_key, 60, 3600
+            limiter_timeout = float(
+                getattr(settings, "RATE_LIMIT_REDIS_TIMEOUT_SECONDS", 0.25) or 0.25
+            )
+            counts = await asyncio.wait_for(
+                redis_manager.redis_client.eval(
+                    self._LUA_INCR_EXPIRE_2, 2, minute_key, hour_key, 60, 3600
+                ),
+                timeout=max(0.01, limiter_timeout),
             )
             minute_count, hour_count = int(counts[0]), int(counts[1])
             minute_reset = 60 - (current_time % 60)
@@ -400,7 +538,9 @@ return {m, h}
             raise
         except Exception as e:
             logger.error("Rate limiting error", extra={"error_type": type(e).__name__})
-            # If there's an error with rate limiting, allow the request
+            # If there's an error with rate limiting, allow the request but
+            # leave a shared degraded marker so the ops dashboard reflects it.
+            await _note_fail_open("rate limiting", f"limiter_fail_open:{type(e).__name__}")
             return {"limit": 0, "remaining": 0, "reset": 60, "window": 60}
 
 
@@ -410,9 +550,7 @@ class APIKeyRateLimitMiddleware(BaseHTTPMiddleware):
     def __init__(self, app):
         super().__init__(app)
         self.byok_limits = {
-            "validate": {"calls": 10, "window": 300},  # 10 validations per 5 minutes
-            "add_key": {"calls": 5, "window": 3600},   # 5 key additions per hour
-            "delete_key": {"calls": 10, "window": 3600} # 10 deletions per hour
+            operation: dict(limit) for operation, limit in BYOK_LIMITS.items()
         }
 
     async def dispatch(self, request: Request, call_next):
@@ -429,13 +567,30 @@ class APIKeyRateLimitMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         client_id = self.get_client_id(request)
+        metric_route = route_bucket_for_path(
+            request.url.path, category="byok", operation=operation
+        )
+        _set_metric_context(
+            request,
+            client_id=client_id,
+            route_bucket=metric_route,
+            category="byok",
+        )
 
         try:
             budget = await self.check_operation_limit(client_id, operation)
         except HTTPException as e:
-            return _rate_limit_response(request, e)
+            request.state.rate_limit_blocked = True
+            response = _rate_limit_response(request, e)
+            _finalize_metric(request, response)
+            return response
 
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception:
+            _finalize_metric(request, None)
+            raise
+        _finalize_metric(request, response)
         response.headers.update(
             _rate_limit_headers(
                 budget["limit"],
@@ -471,7 +626,7 @@ class APIKeyRateLimitMiddleware(BaseHTTPMiddleware):
         limit = int(limit_config["calls"])
         if not redis_manager.redis_client:
             # Fail-open when Redis is down (availability over strict limiting).
-            _warn_fail_open("operation rate limiting")
+            await _note_fail_open("operation rate limiting", "redis_unavailable")
             return {"limit": limit, "remaining": limit, "reset": window, "window": window}
 
         current_time = int(time.time())
@@ -496,7 +651,12 @@ class APIKeyRateLimitMiddleware(BaseHTTPMiddleware):
             # Set expiration
             pipe.expire(key, window)
 
-            results = await pipe.execute()
+            limiter_timeout = float(
+                getattr(settings, "RATE_LIMIT_REDIS_TIMEOUT_SECONDS", 0.25) or 0.25
+            )
+            results = await asyncio.wait_for(
+                pipe.execute(), timeout=max(0.01, limiter_timeout)
+            )
             current_count = results[1]  # Result of zcard
 
             if current_count >= limit:
@@ -520,5 +680,9 @@ class APIKeyRateLimitMiddleware(BaseHTTPMiddleware):
             raise
         except Exception as e:
             logger.error("Operation rate limiting error", extra={"error_type": type(e).__name__})
-            # If there's an error, allow the request
+            # If there's an error, allow the request but mark degraded.
+            await _note_fail_open(
+                "operation rate limiting",
+                f"limiter_fail_open:{type(e).__name__}",
+            )
             return {"limit": limit, "remaining": limit, "reset": window, "window": window}
