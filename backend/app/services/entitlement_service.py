@@ -1223,6 +1223,11 @@ class EntitlementService:
 
         allowed = limit is None or raw_used >= 0
 
+        if allowed:
+            from ..core.surface_context import record_surface_quota_units
+
+            record_surface_quota_units(cost)
+
         return QuotaTicket(
             dimension=dimension,
             user_id=user_id,

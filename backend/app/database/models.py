@@ -1374,6 +1374,81 @@ class PosthogPropagationJob(Base):
     )
 
 
+class SurfaceUsageDaily(Base):
+    """Aggregate daily usage for public API, extension and TUI surfaces (#2083).
+
+    Rows contain only a UTC day, surface, canonical route template, status
+    class, account FK and aggregate counters. No API key, key hash/prefix,
+    request body, IP address, user agent, device id or raw identifier is
+    stored here.
+    """
+
+    __tablename__ = "surface_usage_daily"
+    __table_args__ = (
+        CheckConstraint(
+            "surface IN ('public_api', 'browser_extension', 'tui')",
+            name="ck_surface_usage_daily_surface",
+        ),
+        CheckConstraint(
+            "status_class IN ('2xx', '3xx', '4xx', '5xx')",
+            name="ck_surface_usage_daily_status_class",
+        ),
+        CheckConstraint(
+            "length(btrim(route)) BETWEEN 1 AND 128",
+            name="ck_surface_usage_daily_route",
+        ),
+        CheckConstraint(
+            "requests > 0",
+            name="ck_surface_usage_daily_requests_positive",
+        ),
+        CheckConstraint(
+            "quota_units >= 0",
+            name="ck_surface_usage_daily_quota_units_nonnegative",
+        ),
+        CheckConstraint(
+            "metered_requests >= 0",
+            name="ck_surface_usage_daily_metered_requests_nonnegative",
+        ),
+        UniqueConstraint(
+            "day",
+            "surface",
+            "route",
+            "status_class",
+            "user_id",
+            name="uq_surface_usage_daily_dimension",
+        ),
+        Index("idx_surface_usage_daily_surface_day", "surface", "day"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        primary_key=True,
+        default=lambda: str(uuid4()),
+        server_default=text("gen_random_uuid()"),
+    )
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    surface: Mapped[str] = mapped_column(String(32), nullable=False)
+    route: Mapped[str] = mapped_column(String(128), nullable=False)
+    status_class: Mapped[str] = mapped_column(String(3), nullable=False)
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    requests: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=1, server_default="1"
+    )
+    quota_units: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    metered_requests: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    last_request_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class Subscription(Base):
     """Subscription management."""
 

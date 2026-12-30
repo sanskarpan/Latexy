@@ -53,7 +53,7 @@ export class ApiClient {
   }
 
   private buildHeaders(): Headers {
-    const h = new Headers({ 'Content-Type': 'application/json' })
+    const h = new Headers({ 'Content-Type': 'application/json', 'X-Latexy-Client': 'tui' })
     if (this.token) h.set('Authorization', `Bearer ${this.token}`)
     if (this.origin != null) h.set('Origin', this.origin)
     return h
@@ -157,7 +157,7 @@ export class ApiClient {
         : controller.signal
 
       try {
-        const headers = new Headers()
+        const headers = new Headers({ 'X-Latexy-Client': 'tui' })
         if (this.token) headers.set('Authorization', `Bearer ${this.token}`)
         const res = await fetch(`${this.baseUrl}${path}`, { headers, signal })
         clearTimeout(timer)
@@ -210,7 +210,7 @@ export class ApiClient {
   async postForm<T>(path: string, form: FormData, opts?: RequestOptions): Promise<T> {
     const { timeoutMs = 30_000 } = opts ?? {}
     const url = `${this.baseUrl}${path}`
-    const headers = new Headers()
+    const headers = new Headers({ 'X-Latexy-Client': 'tui' })
     if (this.token) headers.set('Authorization', `Bearer ${this.token}`)
     const res = await fetch(url, {
       method: 'POST',

@@ -8,7 +8,11 @@ export const dynamic = 'force-dynamic'
  */
 export async function GET(request: NextRequest) {
   try {
-    const options = { headers: authHeaders(request), cache: 'no-store' as const, signal: AbortSignal.timeout(8000) }
+    const options = {
+      headers: { ...authHeaders(request), 'X-Latexy-Client': 'browser_extension' },
+      cache: 'no-store' as const,
+      signal: AbortSignal.timeout(8000),
+    }
     const account = await fetch(`${BACKEND_URL}/me`, options)
     if (!account.ok) return NextResponse.json({ available: false }, { status: account.status, headers: { 'Cache-Control': 'no-store' } })
     const owner = await account.json()

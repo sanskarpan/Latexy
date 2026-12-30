@@ -287,6 +287,7 @@ from .admin_optimization_acceptance_routes import router as admin_optimization_a
 from .admin_path_analysis_routes import router as admin_path_analysis_router
 from .admin_pdf_accessibility_routes import router as admin_pdf_accessibility_router
 from .admin_plan_health_routes import router as admin_plan_health_router
+from .admin_power_churn_routes import router as admin_power_churn_router
 from .admin_privacy_breakdown_routes import router as admin_privacy_breakdown_router
 from .admin_rate_limit_routes import router as admin_rate_limit_router
 from .admin_referral_analytics_routes import router as admin_referral_analytics_router
@@ -299,6 +300,7 @@ from .admin_search_console_routes import router as admin_search_console_router
 from .admin_stuck_job_routes import router as admin_stuck_job_router
 from .admin_subscription_routes import router as admin_subscription_router
 from .admin_support_action_routes import router as admin_support_action_router
+from .admin_surface_usage_routes import router as admin_surface_usage_router
 from .admin_synthetic_checks_routes import router as admin_synthetic_checks_router
 from .admin_team_seat_routes import router as admin_team_seat_router
 from .admin_template_health_routes import router as admin_template_health_router
@@ -360,6 +362,8 @@ router.include_router(admin_feature_requests_router)
 router.include_router(feature_requests_router)
 router.include_router(admin_subscription_router)
 router.include_router(admin_support_action_router)
+router.include_router(admin_surface_usage_router)
+router.include_router(admin_power_churn_router)
 router.include_router(admin_synthetic_checks_router)
 router.include_router(admin_user_notes_router)
 router.include_router(admin_team_seat_router)
