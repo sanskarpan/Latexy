@@ -27,12 +27,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.logging import get_logger
 from ..database import models
+from . import posthog_cdp_service
 from .analytics_definitions import (
     cohort_context,
     exclude_internal_user,
     utc_day_window,
 )
-from .posthog_service import posthog_service
 
 logger = get_logger(__name__)
 
@@ -349,10 +349,12 @@ async def record_signup_milestones(db: AsyncSession, *, user_id: str) -> dict[st
     if "signup_completed" in recorded:
         # First-party activation milestone and the PostHog mirror share this
         # writer. The provider is already server-resolved and allowlisted.
-        posthog_service.capture_event(
-            user_id=str(row.id),
-            event_type="signup",
-            metadata={"provider": resolved, "surface": "auth"},
+        # Migrated from capture_event(event_type="signup") to the lifecycle-only
+        # CDP allowlist/sanitizer (issue #2172).
+        posthog_cdp_service.emit_cdp_lifecycle_event(
+            str(row.id),
+            "backend_signup",
+            {"provider": resolved, "surface": "auth"},
         )
     return {
         "provider": resolved,

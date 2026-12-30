@@ -7350,6 +7350,125 @@ export interface AdminPostHogStatus {
   generated_at: string
 }
 
+export interface AdminPostHogEmbedInsight {
+  id: string | null
+  short_id: string | null
+  name: string
+  description: string | null
+  type: string
+  updated_at: string | null
+  last_refresh: string | null
+}
+
+export interface AdminPostHogEmbedDashboard {
+  key: string
+  dashboard_id: string
+  label: string
+  description: string | null
+  name: string
+  created_at: string | null
+  updated_at: string | null
+  insights: AdminPostHogEmbedInsight[]
+  insight_count: number
+  total_insights: number
+  insights_truncated: boolean
+  posthog_url: string | null
+  fallback_url: string | null
+  native_panel: boolean
+}
+
+export interface AdminPostHogEmbedsResponse {
+  status: 'ok'
+  enabled: boolean
+  generated_at: string
+  dashboard_count: number
+  dashboards: AdminPostHogEmbedDashboard[]
+  embed_policy: {
+    native_only: boolean
+    public_sharing_used: boolean
+    iframe_allowed: boolean
+    posthog_js_used: boolean
+    personal_api_key_exposed: boolean
+    pii_fields_accepted: string[]
+    csp_frame_src_changed: boolean
+  }
+}
+
+export interface AdminPostHogCdpLifecycleEvent {
+  event: string
+  properties: string[]
+}
+
+export interface AdminPostHogCdpDeliverySeries {
+  name: string
+  points: number
+  total: number | null
+  last: number | null
+}
+
+export interface AdminPostHogCdpDelivery {
+  status: 'ok' | 'unknown'
+  series: AdminPostHogCdpDeliverySeries[]
+  total: number | null
+  points: number
+  reason_code?: string | null
+}
+
+export interface AdminPostHogCdpDestination {
+  id: string
+  name: string
+  type: string
+  enabled: boolean
+  approved: boolean
+  updated_at: string | null
+  delivery: AdminPostHogCdpDelivery
+}
+
+export interface AdminPostHogCdpQueue {
+  pending: number
+  processing: number
+  completed: number
+  failed: number
+  total: number
+  oldest_pending_age_seconds: number | null
+  oldest_processing_age_seconds: number | null
+  oldest_failed_age_seconds: number | null
+  last_error_code: string | null
+}
+
+export interface AdminPostHogCdpStatus {
+  status: 'disabled' | 'configured' | 'not_configured'
+  enabled: boolean
+  configured: boolean
+  privacy_api_key_configured: boolean
+  project_id: string | null
+  api_host: string | null
+  approved_destination_ids: string[]
+  approved_destination_count: number
+  approved_destinations_valid: boolean
+  config_error: string | null
+  missing: string[]
+  required_env: string[]
+  privacy_key_repr_hidden: boolean
+  broad_admin_key_used_for_writes: boolean
+  destinations_status: 'ok' | 'not_configured' | 'error'
+  destinations_error_code: string | null
+  destinations: AdminPostHogCdpDestination[]
+  fallback_url: string | null
+  lifecycle_events: AdminPostHogCdpLifecycleEvent[]
+  queue: AdminPostHogCdpQueue
+  generated_at: string
+  read_only: boolean
+  destination_setup: string
+  secrets_exposed: boolean
+}
+
+export interface AnalyticsOptOutResponse {
+  status: 'accepted'
+  action: 'opt_out'
+  queued: boolean
+}
+
 export interface AdminPostHogSurveyQuestion {
   id: string
   type: string
@@ -13609,8 +13728,53 @@ class ApiClient {
     )
   }
 
+  private async adminPostHogRead<T>(path: string): Promise<T> {
+    const res = await this.authedFetch(`${API_BASE}${path}`, { method: 'GET' })
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '')
+      const error = new Error(
+        `HTTP ${res.status}: ${parseApiErrorMessage(bodyText, res.statusText)}`,
+      ) as Error & { code?: string; status?: string; statusCode?: number }
+      error.statusCode = res.status
+      try {
+        const parsed = JSON.parse(bodyText) as { detail?: unknown }
+        const detail = parsed?.detail
+        if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+          const code = (detail as { code?: unknown }).code
+          const status = (detail as { status?: unknown }).status
+          if (typeof code === 'string') error.code = code
+          if (typeof status === 'string') error.status = status
+        }
+      } catch {
+        // Non-JSON error bodies keep only the generic HTTP status message.
+      }
+      throw error
+    }
+    return res.json() as Promise<T>
+  }
+
   async getAdminPostHogStatus(): Promise<AdminPostHogStatus> {
     return this.request<AdminPostHogStatus>('/admin/posthog/status')
+  }
+
+  async getAdminPostHogEmbeds(): Promise<AdminPostHogEmbedsResponse> {
+    return this.adminPostHogRead<AdminPostHogEmbedsResponse>('/admin/posthog/embeds')
+  }
+
+  async getAdminPostHogCdpStatus(): Promise<AdminPostHogCdpStatus> {
+    return this.adminPostHogRead<AdminPostHogCdpStatus>('/admin/posthog/cdp/status')
+  }
+
+  async recordAnalyticsOptOut(): Promise<AnalyticsOptOutResponse> {
+    const res = await this.authedFetch(`${API_BASE}/account/privacy/analytics-opt-out`, {
+      method: 'POST',
+      keepalive: true,
+    })
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '')
+      throw new Error(`HTTP ${res.status}: ${parseApiErrorMessage(bodyText, res.statusText)}`)
+    }
+    return res.json() as Promise<AnalyticsOptOutResponse>
   }
 
   async getAdminPostHogSamples(params?: {

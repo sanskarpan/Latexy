@@ -168,4 +168,18 @@ describe('admin consent dashboard boundary', () => {
     expect(banner).toContain("writeAnalyticsConsent(value, 'banner')")
     expect(privacyButton).toContain("writeAnalyticsConsent(null, 'privacy_choices')")
   })
+
+  it('propagates signed-in consent withdrawal once fire-and-forget and leaves anonymous unchanged', () => {
+    const providerSource = read('../components/analytics/AnalyticsProvider.tsx')
+    const apiClient = read('../lib/api-client.ts')
+    expect(apiClient).toContain('recordAnalyticsOptOut')
+    expect(apiClient).toContain('/account/privacy/analytics-opt-out')
+    expect(apiClient).toContain('keepalive: true')
+    expect(providerSource).toContain("previousConsent.current === 'granted'")
+    expect(providerSource).toContain('userId')
+    expect(providerSource).toContain('optedOutUserId.current !== userId')
+    expect(providerSource).toContain('void apiClient.recordAnalyticsOptOut().catch(() => undefined)')
+    expect(providerSource).toContain("consent === 'granted'")
+    expect(providerSource).toContain('optedOutUserId.current = null')
+  })
 })

@@ -21,7 +21,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_HEAD = "0124_campaign_cost_reporting"
+EXPECTED_HEAD = "0127_cdp_export_propagation"
 # Oldest first. Column checks use the current-head snapshot, so a revision that
 # predates a later billing-column addition must subtract that addition below.
 DODO_MAINLINE_REVISIONS_ORDERED = (
@@ -45,6 +45,7 @@ DODO_MAINLINE_REVISIONS_ORDERED = (
     "0118_in_app_surveys", "0119_product_feedback", "0120_feature_voting",
     "0121_ai_routing_prompt_telemetry", "0122_synthetic_checks",
     "0123_tenant_benchmark_opt_in", "0124_campaign_cost_reporting",
+    "0127_cdp_export_propagation",
 )
 DODO_MAINLINE_REVISIONS = set(DODO_MAINLINE_REVISIONS_ORDERED)
 BILLING_COLUMNS_ADDED_BY_REVISION = {
@@ -543,6 +544,13 @@ CAPABILITY_SCHEMA_COLUMNS = {
             "id", "campaign", "source", "period_start", "period_end",
             "spend_minor", "currency", "notes", "created_by", "updated_by",
             "created_at", "updated_at",
+        },
+    },
+    "0127_cdp_export_propagation": {
+        "posthog_propagation_jobs": {
+            "id", "action", "subject_digest", "subject_id", "status",
+            "attempts", "last_error_code", "requested_by", "next_attempt_at",
+            "created_at", "updated_at", "completed_at",
         },
     },
 }

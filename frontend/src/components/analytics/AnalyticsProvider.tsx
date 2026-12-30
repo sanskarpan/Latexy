@@ -44,6 +44,8 @@ export default function AnalyticsProvider() {
   const pathnameRef = useRef(pathname)
   const identifiedUserId = useRef<string | null>(null)
   const identifiedPerson = useRef<string | null>(null)
+  const previousConsent = useRef<AnalyticsConsent>(null)
+  const optedOutUserId = useRef<string | null>(null)
 
   useEffect(() => {
     pathnameRef.current = pathname
@@ -111,6 +113,24 @@ export default function AnalyticsProvider() {
     lastTrackedPath.current = pathname
     capturePageview(pathname, resolveLandingContext(pathname))
   }, [pathname, ready, consent, initialized])
+
+  // Signed-in consent withdrawal also enqueues PostHog server-side opt-out
+  // propagation once per withdrawal. Anonymous visitors stay unchanged.
+  useEffect(() => {
+    if (!ready) return
+    const userId = session?.user?.id ?? null
+    if (consent === 'granted') {
+      optedOutUserId.current = null
+    } else if (
+      previousConsent.current === 'granted' &&
+      userId &&
+      optedOutUserId.current !== userId
+    ) {
+      optedOutUserId.current = userId
+      void apiClient.recordAnalyticsOptOut().catch(() => undefined)
+    }
+    previousConsent.current = consent
+  }, [consent, ready, session?.user?.id])
 
   useEffect(() => {
     if (!ready || consent !== 'granted' || !initialized) return

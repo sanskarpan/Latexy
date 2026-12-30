@@ -1296,6 +1296,83 @@ Index(
 )
 
 
+class PosthogPropagationJob(Base):
+    """Durable outbox for privacy propagation to PostHog (#2172).
+
+    Stores only an action, a one-way subject digest (unique per action), an
+    optional opaque UUID, status/attempt metadata and timestamps. No email,
+    name, document content, provider payload, API key or destination
+    configuration is stored here.
+    """
+
+    __tablename__ = "posthog_propagation_jobs"
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('deletion', 'opt_out')",
+            name="ck_posthog_propagation_jobs_action",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'processing', 'completed', 'failed')",
+            name="ck_posthog_propagation_jobs_status",
+        ),
+        CheckConstraint(
+            "attempts >= 0",
+            name="ck_posthog_propagation_jobs_attempts",
+        ),
+        UniqueConstraint(
+            "action",
+            "subject_digest",
+            name="uq_posthog_propagation_jobs_action_subject_digest",
+        ),
+        Index(
+            "idx_posthog_propagation_jobs_status_next_attempt",
+            "status",
+            "next_attempt_at",
+        ),
+        Index(
+            "idx_posthog_propagation_jobs_created_at",
+            "created_at",
+        ),
+        Index(
+            "idx_posthog_propagation_jobs_action_status",
+            "action",
+            "status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4())
+    )
+    action: Mapped[str] = mapped_column(String(16), nullable=False)
+    subject_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    subject_id: Mapped[Optional[str]] = mapped_column(
+        UUID(as_uuid=False), nullable=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="pending", server_default="pending"
+    )
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    last_error_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    requested_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+    completed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
 class Subscription(Base):
     """Subscription management."""
 

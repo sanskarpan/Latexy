@@ -40,10 +40,11 @@ from ..database.models import (
     GdprLegalHold,
     GdprRequest,
     GdprRequestEvent,
+    PosthogPropagationJob,
     User,
 )
 from ..middleware.auth_middleware import extract_session_token
-from . import admin_approval_service
+from . import admin_approval_service, posthog_cdp_service
 from .admin_audit_service import AdminActor, record_admin_audit
 from .admin_user_service import mask_email
 
@@ -1141,6 +1142,7 @@ def _admin_request_payload(
     *,
     user_email: str | None,
     legal_hold_active: bool,
+    posthog_propagation: Mapping[str, Any] | None = None,
 ) -> Dict[str, Any]:
     payload = _user_request_payload(row)
     payload.update(
@@ -1152,7 +1154,34 @@ def _admin_request_payload(
             "retention_exceptions": row.retention_exceptions or _retention_exceptions(),
         }
     )
+    if row.request_type == DELETION:
+        payload["posthog_propagation"] = (
+            dict(posthog_propagation)
+            if posthog_propagation is not None
+            else {
+                "action": "deletion",
+                "status": "not_queued",
+                "queued": False,
+                "attempts": 0,
+                "last_error_code": None,
+                "created_at": None,
+                "updated_at": None,
+                "completed_at": None,
+                "completed": False,
+            }
+        )
     return payload
+
+
+async def _propagation_status_for_user(
+    db: AsyncSession, user_id: str | None
+) -> Dict[str, Any]:
+    if not user_id:
+        return posthog_cdp_service.safe_job_status(None, action="deletion")
+    job = await posthog_cdp_service.get_job_for_subject(
+        db, action="deletion", user_id=str(user_id)
+    )
+    return posthog_cdp_service.safe_job_status(job, action="deletion")
 
 
 async def _active_holds_for(db: AsyncSession, user_ids: Iterable[str]) -> set[str]:
@@ -1698,6 +1727,9 @@ async def request_deletion(
     await db.commit()
     await db.refresh(row)
     logger.info("GDPR deletion requested request_id=%s", str(row.id))
+    posthog_cdp_service.emit_cdp_lifecycle_event(
+        str(user_id), "backend_account_deletion_requested"
+    )
     return {
         "request": _user_request_payload(row),
         "created": True,
@@ -1935,14 +1967,55 @@ async def list_admin_requests(
         )
     ).all()
     hold_map = await _active_holds_for(db, [str(row[0].user_id) for row in rows if row[0].user_id])
-    items = [
-        _admin_request_payload(
-            request_row,
-            user_email=email,
-            legal_hold_active=str(request_row.user_id) in hold_map if request_row.user_id else False,
+    deletion_digests = {
+        posthog_cdp_service.subject_digest("deletion", str(request_row.user_id)): str(
+            request_row.user_id
         )
-        for request_row, email in rows
-    ]
+        for request_row, _email in rows
+        if request_row.request_type == DELETION and request_row.user_id
+    }
+    job_by_digest: Dict[str, PosthogPropagationJob] = {}
+    if deletion_digests:
+        job_rows = (
+            (
+                await db.execute(
+                    select(PosthogPropagationJob).where(
+                        PosthogPropagationJob.action == "deletion",
+                        PosthogPropagationJob.subject_digest.in_(
+                            list(deletion_digests)
+                        ),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        job_by_digest = {row.subject_digest: row for row in job_rows}
+    items = []
+    for request_row, email in rows:
+        propagation = None
+        if request_row.request_type == DELETION:
+            digest = (
+                posthog_cdp_service.subject_digest("deletion", str(request_row.user_id))
+                if request_row.user_id
+                else None
+            )
+            propagation = posthog_cdp_service.safe_job_status(
+                job_by_digest.get(digest) if digest else None,
+                action="deletion",
+            )
+        items.append(
+            _admin_request_payload(
+                request_row,
+                user_email=email,
+                legal_hold_active=(
+                    str(request_row.user_id) in hold_map
+                    if request_row.user_id
+                    else False
+                ),
+                posthog_propagation=propagation,
+            )
+        )
     return {
         "items": items,
         "total": total,
@@ -2035,10 +2108,12 @@ async def review_request(
         str(actor.user_id)[:36],
     )
     hold_map = await _active_holds_for(db, [str(row.user_id)] if row.user_id else [])
+    propagation = await _propagation_status_for_user(db, row.user_id)
     return _admin_request_payload(
         row,
         user_email=user_email,
         legal_hold_active=str(row.user_id) in hold_map if row.user_id else False,
+        posthog_propagation=propagation,
     )
 
 
@@ -2070,10 +2145,12 @@ async def execute_deletion(
     if row.status == "completed":
         # Idempotent replay: return the stored per-table report without
         # touching any data or incrementing attempts.
+        propagation = await _propagation_status_for_user(db, row.user_id)
         return _admin_request_payload(
             row,
             user_email=None,
             legal_hold_active=False,
+            posthog_propagation=propagation,
         )
     if row.legal_review_status != "approved":
         raise GdprConflict(
@@ -2370,11 +2447,43 @@ async def execute_deletion(
             note=note,
             request=request,
         )
+        # The DB erasure steps have completed and the request is transitioning
+        # to completed. Enqueue PostHog deletion propagation only now; the job
+        # row carries no PII/content and is processed asynchronously.
+        try:
+            await posthog_cdp_service.enqueue_deletion_job(
+                db,
+                user_id=str(row.user_id),
+                requested_by=str(actor.user_id),
+                commit=False,
+            )
+        except Exception as exc:  # noqa: BLE001 - propagation must not fail erasure
+            logger.warning(
+                "GDPR PostHog propagation enqueue failed request_id=%s error_type=%s",
+                str(row.id),
+                type(exc).__name__,
+            )
         await db.commit()
         await db.refresh(row)
         logger.info("GDPR deletion completed request_id=%s", str(row.id))
+        try:
+            posthog_cdp_service.emit_cdp_lifecycle_event(
+                str(row.user_id), "backend_account_deletion_completed"
+            )
+        except Exception as exc:  # noqa: BLE001 - analytics must not fail erasure
+            logger.warning(
+                "GDPR PostHog deletion event failed request_id=%s error_type=%s",
+                str(row.id),
+                type(exc).__name__,
+            )
 
-    return _admin_request_payload(row, user_email=None, legal_hold_active=False)
+    propagation = await _propagation_status_for_user(db, row.user_id)
+    return _admin_request_payload(
+        row,
+        user_email=None,
+        legal_hold_active=False,
+        posthog_propagation=propagation,
+    )
 
 
 async def place_legal_hold(
