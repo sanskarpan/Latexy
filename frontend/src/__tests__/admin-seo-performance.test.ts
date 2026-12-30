@@ -194,6 +194,14 @@ describe('admin Search Console SEO performance', () => {
     expect(ready).toContain('Daily trend')
     expect(ready).toContain('Top queries')
     expect(ready).toContain('Top pages')
+    expect(ready).toContain('data-seo-breakdown="queries"')
+    expect(ready).toContain('data-seo-breakdown="pages"')
+    expect(ready).toContain('aria-label="Sort by Query"')
+    expect(ready).toContain('aria-label="Sort by Clicks"')
+    expect(ready).toContain('aria-label="Sort by Impressions"')
+    expect(ready).toContain('aria-label="Sort by CTR"')
+    expect(ready).toContain('aria-label="Sort by Avg position"')
+    expect(ready).toContain('aria-sort="descending"')
     expect(ready).toContain(SEARCH_CONSOLE_DWELL_TIME_NOTE)
     expect(ready).toContain('href="https://latexy.xyz/pricing"')
     expect(ready).toContain('rel="noopener noreferrer"')
@@ -358,5 +366,113 @@ describe('admin Search Console SEO performance interactions', () => {
     expect(container.textContent).toContain('Search Console analytics unavailable')
     expect(container.textContent).toContain('HTTP 504: timeout')
     expect(container.textContent).toContain('Retry')
+  })
+
+  it('sorts top queries and pages by label and every metric', async () => {
+    const sortableReport: AdminSeoPerformanceReport = {
+      ...readyReport,
+      top_queries: [
+        {
+          query: 'beta query',
+          clicks: 30,
+          impressions: 100,
+          ctr: 0.1,
+          average_position: 5,
+        },
+        {
+          query: 'alpha query',
+          clicks: 10,
+          impressions: 300,
+          ctr: 0.5,
+          average_position: 1,
+        },
+      ],
+      top_pages: [
+        {
+          page: 'https://latexy.xyz/beta',
+          clicks: 2,
+          impressions: 20,
+          ctr: 0.1,
+          average_position: 6,
+        },
+        {
+          page: 'https://latexy.xyz/alpha',
+          clicks: 9,
+          impressions: 10,
+          ctr: 0.9,
+          average_position: 2,
+        },
+      ],
+    }
+    await act(async () => {
+      root.render(
+        createElement(AdminSeoPerformance, {
+          days: 30,
+          initialState: { status: 'ready', data: sortableReport },
+        }),
+      )
+    })
+    const queryTable = container.querySelector(
+      'table[data-seo-breakdown="queries"]',
+    ) as HTMLTableElement
+    const labels = (table: HTMLTableElement) =>
+      Array.from(table.querySelectorAll('tbody th')).map((node) => node.textContent?.trim())
+    const sortButton = (table: HTMLTableElement, label: string) =>
+      table.querySelector(`button[aria-label="Sort by ${label}"]`) as HTMLButtonElement
+    const headerSort = (table: HTMLTableElement, label: string) =>
+      sortButton(table, label).closest('th')?.getAttribute('aria-sort')
+
+    expect(queryTable).not.toBeNull()
+    expect(labels(queryTable)).toEqual(['beta query', 'alpha query'])
+    expect(headerSort(queryTable, 'Clicks')).toBe('descending')
+
+    await act(async () => {
+      sortButton(queryTable, 'Clicks').click()
+    })
+    expect(labels(queryTable)).toEqual(['alpha query', 'beta query'])
+    expect(headerSort(queryTable, 'Clicks')).toBe('ascending')
+
+    await act(async () => {
+      sortButton(queryTable, 'Impressions').click()
+    })
+    expect(labels(queryTable)).toEqual(['alpha query', 'beta query'])
+    expect(headerSort(queryTable, 'Impressions')).toBe('descending')
+
+    await act(async () => {
+      sortButton(queryTable, 'CTR').click()
+    })
+    expect(labels(queryTable)).toEqual(['alpha query', 'beta query'])
+
+    await act(async () => {
+      sortButton(queryTable, 'Avg position').click()
+    })
+    expect(labels(queryTable)).toEqual(['alpha query', 'beta query'])
+    expect(headerSort(queryTable, 'Avg position')).toBe('ascending')
+
+    await act(async () => {
+      sortButton(queryTable, 'Query').click()
+    })
+    expect(labels(queryTable)).toEqual(['alpha query', 'beta query'])
+    expect(headerSort(queryTable, 'Query')).toBe('ascending')
+    await act(async () => {
+      sortButton(queryTable, 'Query').click()
+    })
+    expect(labels(queryTable)).toEqual(['beta query', 'alpha query'])
+    expect(headerSort(queryTable, 'Query')).toBe('descending')
+
+    const pageTable = container.querySelector(
+      'table[data-seo-breakdown="pages"]',
+    ) as HTMLTableElement
+    expect(labels(pageTable)).toEqual([
+      'https://latexy.xyz/alpha',
+      'https://latexy.xyz/beta',
+    ])
+    await act(async () => {
+      sortButton(pageTable, 'Clicks').click()
+    })
+    expect(labels(pageTable)).toEqual([
+      'https://latexy.xyz/beta',
+      'https://latexy.xyz/alpha',
+    ])
   })
 })
