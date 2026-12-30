@@ -538,7 +538,9 @@ class Compilation(Base):
     # Bounded PDF accessibility/tagging report written at compile
     # finalization (0115). Older rows remain NULL and are reported as
     # unknown/missing rather than guessed or dropped.
-    pdf_accessibility: Mapped[Optional[Dict]] = mapped_column(JSONB, nullable=True)
+    pdf_accessibility: Mapped[Optional[Dict]] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
     # Normalized compile-error taxonomy (0083). Classified at write time from
     # bounded parser/finalization signals; raw logs and document text are never
     # copied into this column or exported to analytics.

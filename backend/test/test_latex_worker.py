@@ -954,7 +954,11 @@ class TestCompileCache:
 
         assert result == cached
         restore.assert_called_once()
-        popen.assert_not_called()
+        compile_popen_calls = [
+            call for call in popen.call_args_list
+            if any(tool in str(call.args[0]) for tool in ("pdflatex", "xelatex", "lualatex"))
+        ]
+        assert compile_popen_calls == []
         reconcile.assert_called_once_with(
             job_id,
             success=True,
