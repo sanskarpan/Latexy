@@ -950,7 +950,9 @@ class Settings(BaseSettings):
             "interval": "week",
             "billing_period": "weekly",
             "plan_family": "pro",
-            "purchase_type": "subscription",
+            # One-time 7-day Pro pass. Never a recurring Dodo subscription.
+            "purchase_type": "one_time",
+            "access_days": 7,
             "configuration_required": True,
             "features": {
                 "compilations": "unlimited",
@@ -1453,6 +1455,43 @@ def resolve_plan_family(plan_id: str | None) -> str:
     return PLAN_FAMILY_ALIASES.get(normalized, "free")
 
 
+_ONE_TIME_PLAN_IDS = frozenset({"weekly", "lifetime"})
+_FIXED_TERM_ACCESS_DAYS = {"weekly": 7}
+
+
+def is_one_time_plan(plan_id: str | None) -> bool:
+    """Whether a SKU is a one-time purchase, never a recurring subscription.
+
+    Weekly and Lifetime are canonical one-time SKUs. Binding them by ID here
+    (instead of only reading catalog copy) keeps an environment override from
+    turning Weekly back into a recurring subscription.
+    """
+    normalized = (plan_id or "").strip().lower()
+    if normalized in _ONE_TIME_PLAN_IDS:
+        return True
+    if normalized in {"", "free"}:
+        return False
+    return str(get_plan_config(normalized).get("purchase_type") or "").lower() == "one_time"
+
+
+def get_plan_access_days(plan_id: str | None) -> int | None:
+    """Return the fixed access length in days, or ``None`` for indefinite plans."""
+    normalized = (plan_id or "").strip().lower()
+    if normalized in _FIXED_TERM_ACCESS_DAYS:
+        return _FIXED_TERM_ACCESS_DAYS[normalized]
+    if normalized in _ONE_TIME_PLAN_IDS or not is_one_time_plan(normalized):
+        return None
+    raw = get_plan_config(normalized).get("access_days")
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
+        return None
+    return raw
+
+
+def is_fixed_term_plan(plan_id: str | None) -> bool:
+    """Whether a one-time purchase grants access for a finite fixed term."""
+    return get_plan_access_days(plan_id) is not None
+
+
 def get_plan_config(plan_id: str | None) -> Dict[str, Any]:
     """Return a defensive copy of plan configuration for the given plan ID."""
     normalized = (plan_id or "free").strip().lower()
@@ -1462,9 +1501,19 @@ def get_plan_config(plan_id: str | None) -> Dict[str, Any]:
         if normalized == "weekly":
             result["price"] = settings.WEEKLY_AMOUNT_MINOR
             result["currency"] = settings.BILLING_CURRENCY.upper()
+            # The approved Weekly offer is always a one-time 7-day Pro pass.
+            result["purchase_type"] = "one_time"
+            result["access_days"] = _FIXED_TERM_ACCESS_DAYS["weekly"]
+            result["interval"] = "week"
+            result["billing_period"] = "weekly"
+            result["plan_family"] = "pro"
         elif normalized == "lifetime":
             result["price"] = settings.LIFETIME_AMOUNT_MINOR
             result["currency"] = settings.BILLING_CURRENCY.upper()
+            result["purchase_type"] = "one_time"
+            result["interval"] = "lifetime"
+            result["billing_period"] = "lifetime"
+            result["plan_family"] = "pro"
         return result
 
     family = resolve_plan_family(normalized)

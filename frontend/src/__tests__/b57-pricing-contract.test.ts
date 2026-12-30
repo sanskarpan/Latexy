@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 const BILLING_SOURCE = readFileSync(new URL('../app/billing/page.tsx', import.meta.url), 'utf8')
 const CARD_SOURCE = readFileSync(new URL('../components/billing/PricingCard.tsx', import.meta.url), 'utf8')
+const CATALOG_SOURCE = readFileSync(new URL('../lib/plan-catalog.ts', import.meta.url), 'utf8')
 
 describe('B57 pricing contract', () => {
   it('opens the Dodo hosted checkout returned by the backend', () => {
@@ -17,6 +18,13 @@ describe('B57 pricing contract', () => {
     expect(CARD_SOURCE).toContain("plan.id === 'free'")
     expect(CARD_SOURCE).toContain('No payment required')
     expect(BILLING_SOURCE).toContain('catalogPlansForPeriod(plans, billingPeriod)')
+  })
+
+  it('describes the approved weekly pass as one-time with no auto-renew', () => {
+    expect(CATALOG_SOURCE).toContain('access_days?: number')
+    expect(CARD_SOURCE).toContain('plan.access_days')
+    expect(CARD_SOURCE).toContain('does not auto-renew')
+    expect(CARD_SOURCE).toContain('day Pro pass')
   })
 
   it('does not offer student checkout while the provider is unavailable', () => {

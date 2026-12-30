@@ -49,6 +49,41 @@ describe('shared plan catalog', () => {
     expect(html).toContain('Sales paused')
   })
 
+  it('renders a weekly pass as a one-time 7-day purchase with no auto-renew', () => {
+    const html = renderToStaticMarkup(createElement(PricingCard, {
+      plan: plan('weekly', {
+        name: 'Weekly',
+        price: 1300,
+        interval: 'week',
+        billing_period: 'weekly',
+        purchase_type: 'one_time',
+        access_days: 7,
+      }),
+      onSelectPlan: () => {},
+    }))
+    expect(html).toContain('₹13.00')
+    expect(html).toContain('one-time payment')
+    expect(html).toContain('7-day Pro pass')
+    expect(html).toContain('does not auto-renew')
+    expect(html).not.toContain('per week')
+  })
+
+  it('keeps one-time lifetime copy readable without a fixed access term', () => {
+    const html = renderToStaticMarkup(createElement(PricingCard, {
+      plan: plan('lifetime', {
+        name: 'Lifetime',
+        price: 14900,
+        interval: 'lifetime',
+        billing_period: 'lifetime',
+        purchase_type: 'one_time',
+      }),
+      onSelectPlan: () => {},
+    }))
+    expect(html).toContain('one-time payment')
+    expect(html).toContain('One-time purchase')
+    expect(html).toContain('does not auto-renew')
+  })
+
   it('never presents a disabled API capability as included', () => {
     const entry = plan('free')
     entry.features.apiAccess = false
