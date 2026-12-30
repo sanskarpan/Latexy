@@ -27,6 +27,7 @@ import {
   type ReplayLinkConfig,
   type ReplayTriageLinks,
 } from './replay-links'
+import type { NotebookLinkConfig } from './notebook-links'
 import type { SavedInsightLinkConfig } from './saved-insights'
 import { externalReferrerHost, readUtmParams, sanitizeLandingPath, UTM_KEYS, UTM_PATTERN, type UtmKey } from './traffic-source'
 
@@ -57,6 +58,15 @@ const POSTHOG_INSIGHT_TRENDS_ID = (typeof process === 'undefined' ? '' : process
 const POSTHOG_INSIGHT_PATHS_ID = (typeof process === 'undefined' ? '' : process.env.NEXT_PUBLIC_POSTHOG_INSIGHT_PATHS_ID)?.trim() || ''
 const POSTHOG_INSIGHT_RETENTION_ID = (typeof process === 'undefined' ? '' : process.env.NEXT_PUBLIC_POSTHOG_INSIGHT_RETENTION_ID)?.trim() || ''
 const POSTHOG_INSIGHT_STICKINESS_ID = (typeof process === 'undefined' ? '' : process.env.NEXT_PUBLIC_POSTHOG_INSIGHT_STICKINESS_ID)?.trim() || ''
+
+// Optional investigation-notebook short ids. Each is read directly from a
+// `NEXT_PUBLIC_*` member expression so Next can inline it at build time. A
+// blank value is valid: the admin panel then shows the link as unavailable and
+// offers the project notebooks home instead of fabricating an id.
+const POSTHOG_NOTEBOOK_SIGNUP_DROP_ID = (typeof process === 'undefined' ? '' : process.env.NEXT_PUBLIC_POSTHOG_NOTEBOOK_SIGNUP_DROP_ID)?.trim() || ''
+const POSTHOG_NOTEBOOK_COMPILE_FAILURE_ID = (typeof process === 'undefined' ? '' : process.env.NEXT_PUBLIC_POSTHOG_NOTEBOOK_COMPILE_FAILURE_ID)?.trim() || ''
+const POSTHOG_NOTEBOOK_CHECKOUT_FAILURE_ID = (typeof process === 'undefined' ? '' : process.env.NEXT_PUBLIC_POSTHOG_NOTEBOOK_CHECKOUT_FAILURE_ID)?.trim() || ''
+const POSTHOG_NOTEBOOK_AI_COST_SPIKE_ID = (typeof process === 'undefined' ? '' : process.env.NEXT_PUBLIC_POSTHOG_NOTEBOOK_AI_COST_SPIKE_ID)?.trim() || ''
 
 // Keys that may contain personal or document content. These are dropped even
 // when a caller accidentally passes them. A small allowlist keeps genuinely
@@ -797,6 +807,26 @@ export function analyticsSavedInsightConfig(days: number): SavedInsightLinkConfi
       paths: POSTHOG_INSIGHT_PATHS_ID,
       retention: POSTHOG_INSIGHT_RETENTION_ID,
       stickiness: POSTHOG_INSIGHT_STICKINESS_ID,
+    },
+  }
+}
+
+/**
+ * Configuration for the admin investigation-notebook catalog. Only the public
+ * project id, UI host, and optional notebook short ids are used; no write token
+ * or personal API key is read. Returns null when the project id is absent so
+ * the panel renders its explicit unavailable state and never fabricates a link.
+ */
+export function analyticsNotebookLinkConfig(): NotebookLinkConfig | null {
+  if (!POSTHOG_PROJECT_ID) return null
+  return {
+    projectId: POSTHOG_PROJECT_ID,
+    uiHost: POSTHOG_UI_HOST,
+    notebookIds: {
+      signup_drop: POSTHOG_NOTEBOOK_SIGNUP_DROP_ID,
+      compile_failure: POSTHOG_NOTEBOOK_COMPILE_FAILURE_ID,
+      checkout_failure: POSTHOG_NOTEBOOK_CHECKOUT_FAILURE_ID,
+      ai_cost_spike: POSTHOG_NOTEBOOK_AI_COST_SPIKE_ID,
     },
   }
 }
