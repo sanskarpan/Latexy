@@ -222,6 +222,16 @@ services:
       - CREDENTIAL_ROTATED_AT=${CREDENTIAL_ROTATED_AT:-}
       - CREDENTIAL_EXPIRES_AT=${CREDENTIAL_EXPIRES_AT:-}
       - CREDENTIAL_ROTATION_MAX_AGE_DAYS=${CREDENTIAL_ROTATION_MAX_AGE_DAYS:-90}
+      # Optional PostHog admin surveys/experiments proxy (see docs/POSTHOG.md).
+      # POSTHOG_PERSONAL_API_KEY is server-only; blank keeps the proxy fail-closed.
+      - POSTHOG_API_KEY=${POSTHOG_API_KEY:-}
+      - POSTHOG_HOST=${POSTHOG_HOST:-https://us.i.posthog.com}
+      - POSTHOG_ENABLED=${POSTHOG_ENABLED:-true}
+      - POSTHOG_PERSONAL_API_KEY=${POSTHOG_PERSONAL_API_KEY:-}
+      - POSTHOG_PROJECT_ID=${POSTHOG_PROJECT_ID:-756020}
+      - POSTHOG_API_HOST=${POSTHOG_API_HOST:-}
+      - POSTHOG_QUERY_TIMEOUT_SECONDS=${POSTHOG_QUERY_TIMEOUT_SECONDS:-10}
+      - POSTHOG_QUERY_MAX_RESPONSE_BYTES=${POSTHOG_QUERY_MAX_RESPONSE_BYTES:-262144}
     depends_on:
       redis:
         condition: service_healthy

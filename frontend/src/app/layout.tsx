@@ -23,6 +23,7 @@ import { normalizeUiLocale } from '@/lib/i18n'
 import ReferralCapture from '@/components/ReferralCapture'
 import AnalyticsProvider from '@/components/analytics/AnalyticsProvider'
 import LandingPageviewTracker from '@/components/analytics/LandingPageviewTracker'
+import PostHogSurveyPrompt from '@/components/analytics/SurveyPrompt'
 import PWARegistration from '@/components/PWARegistration'
 import SurveyPrompt from '@/components/SurveyPrompt'
 import FeedbackWidget from '@/components/FeedbackWidget'
@@ -119,6 +120,7 @@ export default async function RootLayout({
                 scrolling.
               */}
               <AnalyticsProvider />
+              <PostHogSurveyPrompt />
               <SurveyPrompt />
               <FeedbackWidget />
               <CapabilityStatusNotice />
