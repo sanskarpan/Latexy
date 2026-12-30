@@ -39,6 +39,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import models
 from .admin_audit_service import AdminActor, record_admin_audit
+from .user_content_safety import (
+    CONTROL_CHARS_RE,
+    TAG_RE,
+    reject_unsafe_user_content,
+)
 
 MAX_NOTE_BODY = 4000
 MAX_NOTE_TAGS = 8
@@ -81,26 +86,6 @@ _RETENTION = {
     ),
 }
 
-_EMAIL_RE = re.compile(r"\b[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}\b", re.IGNORECASE)
-_SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
-_SECRET_RE = re.compile(
-    r"(?i)(?:bearer\s+[a-z0-9._\-]{12,}|sk_(?:live|test)_[a-z0-9]{8,}|"
-    r"ghp_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|"
-    r"xox[baprs]-[a-z0-9\-]{10,}|AKIA[0-9A-Z]{16}|"
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----|"
-    r"api[_-]?key\s*[:=]\s*\S{8,}|password\s*[:=]\s*\S{4,})"
-)
-_DOCUMENT_RE = re.compile(
-    r"\\(?:documentclass|begin\s*\{\s*(?:document|resume|coverletter)|section\s*\{)",
-    re.IGNORECASE,
-)
-_HTML_TAG_RE = re.compile(
-    r"<\s*(?:script|iframe|object|embed|img|svg|style|link|meta|form|input)\b",
-    re.IGNORECASE,
-)
-_PHONE_SHAPE_RE = re.compile(r"[+\d][\d\s().-]{7,}\d")
-_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-_TAG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _SAFE_REFERENCE = re.compile(r"^[A-Za-z0-9_.:@-]{1,255}$")
 _SAFE_LABEL = re.compile(r"^[A-Za-z0-9_.:\-]{1,120}$")
 _MULTI_BLANK_LINES = re.compile(r"\n{4,}")
@@ -178,25 +163,19 @@ def _clean_reason(value: Any) -> str:
 
 
 def _reject_free_text_risks(text: str, *, field: str) -> None:
-    if _EMAIL_RE.search(text):
-        raise NotesError(f"{field} must not contain email addresses")
-    if _SSN_RE.search(text):
-        raise NotesError(f"{field} must not contain national identifiers")
-    if _SECRET_RE.search(text):
-        raise NotesError(f"{field} must not contain credentials or secrets")
-    if _DOCUMENT_RE.search(text):
-        raise NotesError(f"{field} must not contain document content")
-    if _HTML_TAG_RE.search(text):
-        raise NotesError(f"{field} must not contain executable markup")
-    if len(re.sub(r"\D", "", text)) >= 9 and _PHONE_SHAPE_RE.search(text):
-        raise NotesError(f"{field} must not contain customer phone numbers")
+    reject_unsafe_user_content(
+        text,
+        field=field,
+        reject_all_markup=False,
+        error_cls=NotesError,
+    )
 
 
 def _clean_body(value: Any) -> str:
     if not isinstance(value, str):
         raise NotesError("body must be text")
     text = value.replace("\r\n", "\n").replace("\r", "\n")
-    text = _CONTROL_RE.sub("", text)
+    text = CONTROL_CHARS_RE.sub("", text)
     text = "\n".join(line.rstrip() for line in text.split("\n")).strip()
     text = _MULTI_BLANK_LINES.sub("\n\n\n", text)
     if not 3 <= len(text) <= MAX_NOTE_BODY:
@@ -209,7 +188,7 @@ def _clean_tag(value: Any) -> str:
     if not isinstance(value, str):
         raise NotesError("tag must be text")
     tag = value.strip().lower()
-    if not 1 <= len(tag) <= MAX_TAG_LENGTH or not _TAG_RE.fullmatch(tag):
+    if not 1 <= len(tag) <= MAX_TAG_LENGTH or not TAG_RE.fullmatch(tag):
         raise NotesError(
             "tag must start with a letter or digit and contain only a-z, 0-9, _ or -"
         )

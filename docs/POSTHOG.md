@@ -460,11 +460,26 @@ range; the filter contract lives in
 `frontend/src/lib/analytics/replay-browser.ts` and is unit tested in
 `frontend/src/__tests__/replay-browser.test.ts`.
 
+### Product feedback replay and person links
+
+The admin **Feedback** tab (`?tab=feedback`) builds per-item links with
+`feedbackReplayLink` and `feedbackPersonLink` in
+`frontend/src/lib/analytics/replay-links.ts`. Both require the configured
+`NEXT_PUBLIC_POSTHOG_PROJECT_ID` and the row's recorded analytics consent. The
+replay link additionally requires the consent-verified PostHog session id
+(captured at feedback submission, separate from Latexy's first-party consent
+session id), and the person link requires a bounded submitter id. Missing configuration, missing
+consent, or a missing/invalid id renders an explicit unavailable/no-consent
+state and never fabricates a link. Links carry only those validated ids; no
+email, token, message text, or document content is embedded.
+
 Guardrails hold for these links exactly as for the rest of the analytics
 boundary:
 
-- **Admin-only.** The links render inside the admin Analytics and Replays tabs,
-  which are behind the admin role; there is no new public surface.
+- **Admin-only.** The links render inside admin-only Analytics, Replays and
+  Feedback controls; support receives a read-only Feedback inbox with replay
+  and person investigation links withheld by the API; there is no new public
+  surface.
 - **Consent-based and masked.** They only *open* the existing replay list; they
   do not change capture. Replays remain opt-in and fully text/input masked.
 - **No document surfaces.** The links do not reference `/workspace*`, `/try`,

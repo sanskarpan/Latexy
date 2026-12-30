@@ -1,6 +1,7 @@
 """Interview preparation API routes."""
 
 import json
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Dict, List, Literal, Optional
@@ -25,7 +26,14 @@ from ..services.career_feature_events import (
     record_generation_event,
 )
 from ..services.entitlement_service import entitlement_service
+from ..services.llm_attempt_recording import (
+    classify_exception,
+    provider_type_for_base_url,
+    record_llm_attempt_async_best_effort,
+    response_token_usage,
+)
 from ..services.llm_model_params import completion_parameter_kwargs
+from ..services.prompt_registry import INTERVIEW_SIMULATION
 from ..utils.uuid_guard import ensure_uuid
 from ..workers.interview_prep_worker import submit_interview_prep_generation
 from .ai_routes import _charge_ai_assist, _meter_identity, _resolve_ai_api_key
@@ -297,31 +305,69 @@ async def evaluate_interview_simulation(
     quota_ticket = await _charge_ai_assist(db, user_id, resolved)
     try:
         client = _openai_client(resolved)
-        response = await client.chat.completions.create(
-            model=settings.OPENAI_MODEL,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "Evaluate text-only interview practice answers. Be specific, constructive, and "
-                        "grounded only in the supplied question, rubric, and answer. Do not infer hiring "
-                        "outcomes or endorse unverifiable claims. Return JSON with feedback entries containing "
-                        "question_index, integer score 0-100, strengths, improvements, and suggested_outline; "
-                        "also return overall_feedback. Use one to three concise strengths/improvements and one "
-                        "to five outline points per answer."
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": json.dumps(
-                        {"mode": body.mode, "answers": evaluation_input}, ensure_ascii=False
-                    ),
-                },
-            ],
-            **completion_parameter_kwargs(
-                settings.OPENAI_MODEL, max_tokens=5000, temperature=0.2
-            ),
-            response_format={"type": "json_object"},
+        model_name = settings.OPENAI_MODEL
+        base_url = resolve_openai_base_url(resolved.key, platform_key=not resolved.byok)
+        provider = provider_type_for_base_url(base_url, default="openai")
+        attempt_identity = {
+            "provider": provider,
+            "model": model_name,
+            "feature": "interview_simulation",
+            "plan": "unknown",
+            "requested_provider": provider,
+            "requested_model": model_name,
+            "fallback_reason": "none",
+            "prompt_id": INTERVIEW_SIMULATION.prompt_id,
+            "prompt_version": INTERVIEW_SIMULATION.prompt_version,
+        }
+        attempt_started = time.perf_counter()
+        try:
+            response = await client.chat.completions.create(
+                model=model_name,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "Evaluate text-only interview practice answers. Be specific, constructive, and "
+                            "grounded only in the supplied question, rubric, and answer. Do not infer hiring "
+                            "outcomes or endorse unverifiable claims. Return JSON with feedback entries containing "
+                            "question_index, integer score 0-100, strengths, improvements, and suggested_outline; "
+                            "also return overall_feedback. Use one to three concise strengths/improvements and one "
+                            "to five outline points per answer."
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": json.dumps(
+                            {"mode": body.mode, "answers": evaluation_input}, ensure_ascii=False
+                        ),
+                    },
+                ],
+                **completion_parameter_kwargs(
+                    model_name, max_tokens=5000, temperature=0.2
+                ),
+                response_format={"type": "json_object"},
+            )
+        except BaseException as exc:
+            status, error_class, _ = classify_exception(exc)
+            await record_llm_attempt_async_best_effort(
+                **attempt_identity,
+                attempt_number=1,
+                status=status,
+                retry_reason="none",
+                error_class=error_class,
+                latency_ms=(time.perf_counter() - attempt_started) * 1000,
+                exc=exc,
+            )
+            raise
+        input_tokens, output_tokens = response_token_usage(response)
+        await record_llm_attempt_async_best_effort(
+            **attempt_identity,
+            attempt_number=1,
+            status="success",
+            retry_reason="none",
+            latency_ms=(time.perf_counter() - attempt_started) * 1000,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
         )
         parsed = json.loads(response.choices[0].message.content or "{}")
         if not isinstance(parsed, dict):

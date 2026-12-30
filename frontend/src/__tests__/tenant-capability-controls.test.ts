@@ -104,6 +104,10 @@ async function harness(configure?: (api: Record<string, ReturnType<typeof vi.fn>
     listTenantMembers: vi.fn().mockResolvedValue([{ user_id: 'member', email: 'member@example.com', name: 'Existing member', role: 'member' }]),
     getTenantStats: vi.fn().mockResolvedValue({ member_count: 1 }), listTenantCohorts: vi.fn().mockResolvedValue([]),
     getTenantDomainHealth: vi.fn().mockResolvedValue(domainHealth),
+    getTenantBenchmarkOptIn: vi.fn().mockResolvedValue({ tenant_id: 'tenant', opted_in: null, state: 'unknown', updated_at: null }),
+    updateTenantBenchmarkOptIn: vi.fn().mockImplementation(async (_id: string, optedIn: boolean) => ({
+      tenant_id: 'tenant', opted_in: optedIn, state: optedIn ? 'opted_in' : 'opted_out', updated_at: '2026-12-30T00:00:00Z',
+    })),
     updateTenant: vi.fn().mockImplementation(async (_id, patch) => ({ ...tenant, ...patch })),
     verifyTenantDomain: vi.fn().mockResolvedValue({ verified: false }), inviteTenantMember: vi.fn().mockResolvedValue({ email: 'new@example.com' }),
     createTenant: vi.fn().mockResolvedValue(tenant), createTenantCohort: vi.fn().mockResolvedValue({ id: 'cohort', name: 'New cohort' }),

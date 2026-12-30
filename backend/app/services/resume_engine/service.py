@@ -11,6 +11,7 @@ from ...core.config import settings
 from ...core.engine_observability import engine_span
 from ...database.models import Resume, ResumeOptimizationRun, ResumeRequirementContext, ResumeTemplate
 from ..credential_source import credential_source_for_api_key
+from ..llm_attempt_recording import models_match
 from .budgets import initial_budget
 from .context import build_context
 from .credential_scope import credential_scope as credential_scope_for_api_key
@@ -93,6 +94,28 @@ def plan_groups(document: dict, target_sections: list[str] | None, effort: str, 
     return result[:count]
 
 
+def _attempt_identity_for_provider(
+    spec,
+    requested_provider: str | None,
+    requested_model: str | None,
+) -> tuple[str, str, str]:
+    """Resolve requested provider/model against the configured provider spec.
+
+    When no explicit provider was requested, the configured provider derived
+    from the credential/base URL is the requested provider (not literal
+    openai), so normal platform/Gemini routing is not a fallback.
+    """
+    requested_provider_value = requested_provider or spec.provider
+    requested_model_value = requested_model if requested_model is not None else spec.model
+    fallback_reason = (
+        "model_override"
+        if requested_provider_value != spec.provider
+        or not models_match(requested_model_value, spec.model)
+        else "none"
+    )
+    return requested_provider_value, requested_model_value, fallback_reason
+
+
 def _scoped_facts(context: dict, nodes: list[dict]) -> list[dict]:
     if any(n["kind"] == "summary" and n["section"] == "summary" for n in nodes):
         return context["facts"]
@@ -132,8 +155,17 @@ def run_semantic_optimization(
     expected_revision = metadata.get("expected_content_revision")
     expected_source = metadata.get("expected_source_sha256")
     ledger = DurableOptimizationLedger(redis, job_id)
-    spec = resolve_provider(api_key, metadata.get("semantic_provider_model", model),
-                            selected_provider=metadata.get("semantic_provider"))
+    requested_semantic_provider = metadata.get("semantic_provider")
+    requested_semantic_model = metadata.get("semantic_provider_model", model)
+    spec = resolve_provider(api_key, requested_semantic_model,
+                            selected_provider=requested_semantic_provider)
+    (
+        requested_provider_value,
+        requested_model_value,
+        provider_fallback_reason,
+    ) = _attempt_identity_for_provider(
+        spec, requested_semantic_provider, requested_semantic_model
+    )
     credential_scope = credential_scope_for_api_key(api_key)
     credential_source = credential_source_for_api_key(api_key)
     extracted_requirements = extract_requirements(job_description)
@@ -290,6 +322,9 @@ def run_semantic_optimization(
         client_factory=client_factory,
         plan=str((metadata or {}).get("user_plan") or "unknown"),
         run_id=job_id,
+        requested_provider=requested_provider_value,
+        requested_model=requested_model_value,
+        fallback_reason=provider_fallback_reason,
     )
     pool = None
     try:

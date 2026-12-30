@@ -8,12 +8,15 @@
  *   --account        authenticated workspace compile/download/save/reload
  *   --deep-ats       authenticated synthetic deep ATS analysis (needs --account)
  *   --share          create/verify a public share link (needs --account)
+ *   --ingest-url     optional signed ingestion of bounded check results when
+ *                    LATEXY_SMOKE_INGEST_SECRET is also configured
  *
  * Evidence deliberately excludes cookies, bearer tokens, email addresses,
  * resume/job/share identifiers, page bodies, and LaTeX source. Only status,
  * timing, and derived summaries are written.
  */
 
+import { createHmac, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, open, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -67,12 +70,20 @@ Options:
                          3 minutes. Requires --account.
   --share                Create and verify a public share link in a fresh
                          incognito context. Requires --account.
+  --ingest-url <url>     Optional signed ingestion endpoint for bounded check
+                         results. Off by default; also configurable with
+                         LATEXY_SMOKE_INGEST_URL. Requires
+                         LATEXY_SMOKE_INGEST_SECRET. Ingestion failures warn
+                         separately and never change the smoke exit code.
   --help                 Show this help.
 
 Environment:
   LATEXY_PRODUCTION_SMOKE=1   Required opt-in gate for browser/write checks.
   LATEXY_QA_STORAGE_STATE     Playwright storage state for the dedicated QA
                               account. Keep it outside the checkout.
+  LATEXY_SMOKE_INGEST_URL     Optional signed synthetic-run ingestion URL.
+  LATEXY_SMOKE_INGEST_SECRET  Dedicated HMAC secret for ingestion. Never sent
+                              in the payload or written to evidence.
 
 Exit codes:
   0  all required checks passed and no enabled optional check failed
@@ -123,6 +134,7 @@ function parseCli() {
         account: { type: 'boolean', default: false },
         'deep-ats': { type: 'boolean', default: false },
         share: { type: 'boolean', default: false },
+        'ingest-url': { type: 'string' },
         help: { type: 'boolean', default: false },
       },
     })
@@ -168,6 +180,20 @@ function parseCli() {
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
   const out = values.out ?? join('qa-evidence', `production-smoke-${timestamp}.json`)
 
+  const ingestUrlRaw = String(
+    values['ingest-url'] ?? process.env.LATEXY_SMOKE_INGEST_URL ?? '',
+  ).trim()
+  const ingestSecret = String(process.env.LATEXY_SMOKE_INGEST_SECRET ?? '').trim()
+  let ingestUrl = null
+  if (ingestUrlRaw) {
+    ingestUrl = normalizeOrigin(ingestUrlRaw, '--ingest-url')
+    if (!ingestSecret) {
+      failUsage(
+        '--ingest-url / LATEXY_SMOKE_INGEST_URL requires LATEXY_SMOKE_INGEST_SECRET',
+      )
+    }
+  }
+
   return {
     baseUrl,
     apiUrl,
@@ -178,6 +204,8 @@ function parseCli() {
     deepAts: values['deep-ats'],
     share: values.share,
     storageStatePath,
+    ingestUrl,
+    ingestSecret: ingestUrl ? ingestSecret : null,
   }
 }
 
@@ -1139,6 +1167,141 @@ async function writeEvidence(path, evidence) {
   return absolute
 }
 
+const INGEST_FAILURE_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/
+
+function sanitizeFailureSummary(value) {
+  if (typeof value !== 'string') return null
+  let text = value
+    .replace(/\b(?:https?|ftp|file|data|javascript|mailto):\S*/gi, 'redacted')
+    .replace(/\bwww\.\S+/gi, 'redacted')
+    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, 'redacted')
+    .replace(/\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]+/gi, 'redacted')
+    .replace(
+      /(?:password|passwd|secret|token|authorization|cookie|credential|api[\s_-]?key|access[\s_-]?key|private[\s_-]?key|client[\s_-]?secret|webhook[\s_-]?secret)[A-Za-z0-9_-]*(?:\s*[:=]\s*\S+)?/gi,
+      'redacted',
+    )
+    .replace(/\b(?:sk|pk|rk)[-_][A-Za-z0-9]{8,}/g, 'redacted')
+    .replace(/\bgh[pousr]_[A-Za-z0-9]{8,}/g, 'redacted')
+    .replace(/\bxox[baprs]-[A-Za-z0-9-]{6,}/g, 'redacted')
+    .replace(/\bAKIA[0-9A-Z]{12,}/g, 'redacted')
+    .replace(/[<>{}`\\$]/g, ' ')
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+  text = text
+    .replace(/[^A-Za-z0-9 .,:;=_?()/%+-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!text) return null
+  return text.slice(0, 240)
+}
+
+function safeIngestFailureCode(check) {
+  const candidate =
+    typeof check?.error?.code === 'string'
+      ? check.error.code
+      : typeof check?.summary === 'string'
+        ? check.summary
+        : ''
+  let code = String(candidate).trim()
+  if (
+    !INGEST_FAILURE_CODE_PATTERN.test(code) ||
+    /(?:https?:|www\.|@|secret|token|password|passwd|bearer|api[_-]?key)/i.test(code)
+  ) {
+    code = 'check_failed'
+  }
+  return code.slice(0, 120)
+}
+
+function buildIngestPayload(checks, runKey) {
+  const mapped = []
+  for (const check of checks) {
+    if (typeof check?.id !== 'string') continue
+    const status =
+      check.outcome === 'passed' || check.outcome === 'failed' || check.outcome === 'skipped'
+        ? check.outcome
+        : 'failed'
+    const elapsed = Number(check.elapsedMs)
+    const latencyMs = Number.isFinite(elapsed)
+      ? Math.max(0, Math.min(3_600_000, Math.round(elapsed)))
+      : null
+    const parsedObserved = typeof check.timestamp === 'string' ? Date.parse(check.timestamp) : NaN
+    const observedAt = Number.isFinite(parsedObserved)
+      ? new Date(parsedObserved).toISOString()
+      : new Date().toISOString()
+    mapped.push({
+      check_key: check.id.slice(0, 96),
+      required: Boolean(check.required),
+      status,
+      latency_ms: latencyMs,
+      observed_at: observedAt,
+      failure_code: status === 'failed' ? safeIngestFailureCode(check) : null,
+      failure_summary:
+        status === 'failed' ? sanitizeFailureSummary(check.summary) : null,
+    })
+  }
+  return {
+    run_key: runKey,
+    tool: 'production-launch-smoke',
+    environment: 'production',
+    checks: mapped.slice(0, 100),
+  }
+}
+
+function signIngestPayload(secret, timestamp, rawBody) {
+  return createHmac('sha256', secret)
+    .update(`${timestamp}.${rawBody}`, 'utf8')
+    .digest('hex')
+}
+
+async function ingestSyntheticRun(config, checks) {
+  if (!config.ingestUrl || !config.ingestSecret) return null
+  try {
+    const runKey = `production-launch-smoke-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`
+    const payload = buildIngestPayload(checks, runKey)
+    if (payload.checks.length === 0) return null
+    const rawBody = JSON.stringify(payload)
+    const timestamp = String(Math.floor(Date.now() / 1000))
+    const signature = signIngestPayload(config.ingestSecret, timestamp, rawBody)
+    const response = await fetch(config.ingestUrl, {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        'content-type': 'application/json',
+        'x-latexy-synthetic-timestamp': timestamp,
+        'x-latexy-synthetic-signature': signature,
+      },
+      body: rawBody,
+      signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+    })
+    let body = null
+    try {
+      body = await response.json()
+    } catch {
+      body = null
+    }
+    if (!response.ok) {
+      console.warn(
+        `WARNING: synthetic check ingestion failed (HTTP ${response.status}); smoke exit code is unchanged.`,
+      )
+      return { ok: false, httpStatus: response.status }
+    }
+    const inserted = Number.isFinite(body?.inserted) ? Number(body.inserted) : 0
+    const existing = Number.isFinite(body?.existing) ? Number(body.existing) : 0
+    console.log(
+      `Ingestion: status=${safeString(body?.status) ?? 'recorded'} inserted=${inserted} existing=${existing}`,
+    )
+    return { ok: true, inserted, existing }
+  } catch (error) {
+    const code =
+      error?.name === 'TimeoutError' || error?.name === 'AbortError'
+        ? 'timeout'
+        : 'network_error'
+    console.warn(
+      `WARNING: synthetic check ingestion failed (${code}); smoke exit code is unchanged.`,
+    )
+    return { ok: false, error: code }
+  }
+}
+
 async function main() {
   const config = parseCli()
   const recorder = createRecorder()
@@ -1159,6 +1322,11 @@ async function main() {
   }
   if (config.share) {
     console.warn('WARNING: --share creates or reuses a public share link on the QA resume.')
+  }
+  if (config.ingestUrl) {
+    console.warn(
+      'WARNING: synthetic-check ingestion is enabled and will POST allowlisted, signed results (no URLs, bodies, headers, cookies or secrets).',
+    )
   }
   console.log('')
 
@@ -1248,16 +1416,34 @@ async function main() {
     `Summary: ${summary.passed} passed, ${summary.failed} failed, ${summary.skipped} skipped ` +
       `(${summary.required} required, ${summary.optionalEnabled} optional run)`,
   )
+  // Ingestion is an optional observability side channel. It never changes the
+  // smoke verdict; failures are logged separately and the exit code still
+  // reflects only the smoke checks above.
+  if (config.ingestUrl) {
+    await ingestSyntheticRun(config, recorder.checks)
+  }
   console.log(`RESULT: ${summary.ok ? 'PASS' : 'FAIL'}`)
 
   return summary.ok ? 0 : 1
 }
 
-main()
-  .then((code) => {
-    process.exitCode = code
-  })
-  .catch((error) => {
-    console.error(`production-launch-smoke: ${error instanceof SmokeFailure ? error.code : 'unexpected_error'}`)
-    process.exitCode = 1
-  })
+export {
+  buildIngestPayload,
+  safeIngestFailureCode,
+  sanitizeFailureSummary,
+  signIngestPayload,
+}
+
+if (
+  process.argv[1] &&
+  pathToFileURL(resolve(process.argv[1])).href === import.meta.url
+) {
+  main()
+    .then((code) => {
+      process.exitCode = code
+    })
+    .catch((error) => {
+      console.error(`production-launch-smoke: ${error instanceof SmokeFailure ? error.code : 'unexpected_error'}`)
+      process.exitCode = 1
+    })
+}

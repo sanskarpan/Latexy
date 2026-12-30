@@ -1,8 +1,22 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { apiClient, type AdminAnalyticsOverviewResponse, type AdminKpiTrend } from '@/lib/api-client'
+import {
+  apiClient,
+  type AdminAnalyticsOverviewResponse,
+  type AdminKpiTrend,
+  type AdminReleasesResponse,
+} from '@/lib/api-client'
 import { ActivityAreaChart, FeatureUsageBars } from '@/components/analytics/MetricCharts'
+import {
+  formatReleaseCorrelation,
+  formatReleaseUtc,
+  nearestPrecedingReleaseForDayBucket,
+  releaseDayBucketEnd,
+  releaseCommitUrl,
+  releaseDisplayLabel,
+  shortCommitSha,
+} from '@/lib/analytics/releases'
 
 import { analyticsDashboardLinks, analyticsReplayTriageLinks } from '@/lib/analytics/posthog'
 
@@ -269,6 +283,10 @@ export default function AdminAnalytics({
   const [data, setData] = useState<AdminAnalyticsOverviewResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [releaseData, setReleaseData] = useState<AdminReleasesResponse | null>(null)
+  const [releasesLoading, setReleasesLoading] = useState(true)
+  const [releasesError, setReleasesError] = useState<string | null>(null)
+  const [showReleases, setShowReleases] = useState(true)
   const requestGeneration = useRef(0)
   const posthogLinks = analyticsDashboardLinks()
   const replayTriageLinks = useMemo(() => analyticsReplayTriageLinks(days), [days])
@@ -277,15 +295,38 @@ export default function AdminAnalytics({
     const generation = ++requestGeneration.current
     setLoading(true)
     setError(null)
+    setReleasesLoading(true)
+    setReleasesError(null)
     try {
-      const next = await apiClient.getAdminAnalyticsOverview(range, withInternal)
-      if (requestGeneration.current === generation) setData(next)
-    } catch (err) {
-      if (requestGeneration.current === generation) {
-        setError(err instanceof Error ? err.message : 'Failed to load analytics')
+      const [overviewResult, releasesResult] = await Promise.allSettled([
+        (async () => await apiClient.getAdminAnalyticsOverview(range, withInternal))(),
+        apiClient.getAdminReleases(range),
+      ])
+      if (requestGeneration.current !== generation) return
+      if (overviewResult.status === 'fulfilled') {
+        setData(overviewResult.value)
+      } else {
+        setError(
+          overviewResult.reason instanceof Error
+            ? overviewResult.reason.message
+            : 'Failed to load analytics',
+        )
+      }
+      if (releasesResult.status === 'fulfilled') {
+        setReleaseData(releasesResult.value)
+      } else {
+        setReleaseData(null)
+        setReleasesError(
+          releasesResult.reason instanceof Error
+            ? releasesResult.reason.message
+            : 'Failed to load release markers',
+        )
       }
     } finally {
-      if (requestGeneration.current === generation) setLoading(false)
+      if (requestGeneration.current === generation) {
+        setLoading(false)
+        setReleasesLoading(false)
+      }
     }
   }, [])
 
@@ -307,6 +348,30 @@ export default function AdminAnalytics({
   const featureSeries = useMemo(
     () => (data?.top_features ?? []).map((feature) => ({ name: feature.feature, value: feature.count })),
     [data],
+  )
+  const releaseEvents = useMemo(
+    () => (showReleases ? releaseData?.events ?? [] : []),
+    [releaseData, showReleases],
+  )
+  const latestMetricPoint = activitySeries.length > 0 ? activitySeries[activitySeries.length - 1] : null
+  const releaseWindowEnd = releaseData?.window.end ?? null
+  const latestBucketEnd = useMemo(
+    () =>
+      latestMetricPoint
+        ? releaseDayBucketEnd(latestMetricPoint.date, releaseWindowEnd)
+        : null,
+    [latestMetricPoint, releaseWindowEnd],
+  )
+  const nearestReleaseForLatest = useMemo(
+    () =>
+      latestMetricPoint && releaseEvents.length > 0
+        ? nearestPrecedingReleaseForDayBucket(
+            releaseEvents,
+            latestMetricPoint.date,
+            releaseWindowEnd,
+          )
+        : null,
+    [latestMetricPoint, releaseEvents, releaseWindowEnd],
   )
   const trendMap = useMemo(
     () => new Map((data?.kpi_trends ?? []).map((trend) => [trend.key, trend])),
@@ -403,6 +468,18 @@ export default function AdminAnalytics({
           </label>
           <button
             type="button"
+            aria-pressed={showReleases}
+            onClick={() => setShowReleases((current) => !current)}
+            className={`rounded-[var(--radius-md)] border px-3 py-1.5 text-xs font-medium transition ${
+              showReleases
+                ? 'border-accent/30 bg-accent-soft text-accent-strong'
+                : 'border-line text-fg-3 hover:bg-surface-2 hover:text-fg'
+            }`}
+          >
+            Show releases
+          </button>
+          <button
+            type="button"
             onClick={() => void load(days, includeInternal)}
             disabled={loading}
             className="rounded-[var(--radius-md)] border border-line px-3 py-1.5 text-xs font-medium text-fg-2 hover:bg-surface-2 disabled:opacity-50"
@@ -472,17 +549,128 @@ export default function AdminAnalytics({
           <h3 className="text-sm font-semibold text-fg">Product events per day</h3>
           <p className="mt-1 text-xs text-fg-3">All first-party analytics actions in the selected period.</p>
           <div className="mt-3">
-            <ActivityAreaChart data={activitySeries} />
+            <ActivityAreaChart
+              data={activitySeries}
+              releases={releaseEvents}
+              windowStart={releaseData?.window.start ?? null}
+              windowEnd={releaseData?.window.end ?? null}
+            />
           </div>
         </div>
         <div className="rounded-[var(--radius-lg)] border border-line bg-surface p-5">
           <h3 className="text-sm font-semibold text-fg">Compilations per day</h3>
           <p className="mt-1 text-xs text-fg-3">Submitted compile jobs, including failures.</p>
           <div className="mt-3">
-            <ActivityAreaChart data={compileSeries} />
+            <ActivityAreaChart
+              data={compileSeries}
+              releases={releaseEvents}
+              windowStart={releaseData?.window.start ?? null}
+              windowEnd={releaseData?.window.end ?? null}
+            />
           </div>
         </div>
       </div>
+
+      <section
+        aria-labelledby="release-markers-heading"
+        className="rounded-[var(--radius-lg)] border border-line bg-surface p-5"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 id="release-markers-heading" className="text-sm font-semibold text-fg">
+              Release markers
+            </h3>
+            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-fg-3">
+              Recorded production deploys in the selected UTC window. Markers are never inferred from
+              traffic; each entry comes from a verified deploy hook or an audited admin write.
+            </p>
+          </div>
+          <span className="rounded-full border border-line bg-surface-2 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-fg-3">
+            {showReleases ? 'Shown' : 'Hidden'}
+          </span>
+        </div>
+
+        {releasesError ? (
+          <div
+            role="alert"
+            className="mt-4 rounded-[var(--radius-md)] border border-err/20 bg-err/[0.06] px-4 py-3 text-xs text-err"
+          >
+            <p className="font-semibold">Release markers could not be loaded</p>
+            <p className="mt-1">{releasesError}</p>
+            <button
+              type="button"
+              onClick={() => void load(days, includeInternal)}
+              className="mt-2 rounded-[var(--radius-md)] border border-line px-3 py-1.5 text-xs font-medium text-fg-2 hover:bg-surface-2"
+            >
+              Retry release markers
+            </button>
+          </div>
+        ) : releasesLoading && !releaseData ? (
+          <p role="status" className="mt-4 text-xs text-fg-3">
+            Loading release markers…
+          </p>
+        ) : !showReleases ? (
+          <p role="status" className="mt-4 text-xs text-fg-3">
+            Release markers are hidden. Use “Show releases” to display markers and the release list.
+          </p>
+        ) : releaseData && (releaseData.empty || releaseData.events.length === 0) ? (
+          <p
+            role="status"
+            className="mt-4 rounded-[var(--radius-md)] border border-warn/30 bg-warn/10 px-3 py-2 text-xs text-warn"
+          >
+            {releaseData.empty_state?.message ??
+              'No production deployment events were recorded in this window.'}
+          </p>
+        ) : releaseData ? (
+          <>
+            <p role="status" className="mt-4 text-xs text-fg-3">
+              {releaseData.count} production {releaseData.count === 1 ? 'release' : 'releases'} recorded
+              between {formatReleaseUtc(releaseData.window.start)} and{' '}
+              {formatReleaseUtc(releaseData.window.end)}.
+            </p>
+            <ul className="mt-3 divide-y divide-line border-y border-line">
+              {[...releaseData.events].reverse().map((event) => {
+                const commitUrl = releaseCommitUrl(event.commit_sha)
+                return (
+                  <li key={event.id} className="flex flex-wrap items-start justify-between gap-3 py-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-fg">{releaseDisplayLabel(event)}</p>
+                      <p className="mt-0.5 font-mono text-[11px] text-fg-2">
+                        {shortCommitSha(event.commit_sha)}
+                        <span className="ml-2 break-all text-fg-3">{event.commit_sha}</span>
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-fg-3">
+                        {formatReleaseUtc(event.deployed_at)} · {event.environment} · {event.source}
+                      </p>
+                    </div>
+                    {commitUrl ? (
+                      <a
+                        href={commitUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-[var(--radius-md)] border border-line px-3 py-1.5 text-xs font-medium text-fg-2 hover:bg-surface-2"
+                      >
+                        View commit {shortCommitSha(event.commit_sha)}
+                      </a>
+                    ) : (
+                      <span className="text-[11px] text-warn">Commit link unavailable</span>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+            <p className="mt-3 text-xs text-fg-3">
+              {nearestReleaseForLatest && latestMetricPoint && latestBucketEnd
+                ? `Nearest preceding release for the latest metric point (${latestMetricPoint.date} UTC): ${releaseDisplayLabel(nearestReleaseForLatest)} (${shortCommitSha(nearestReleaseForLatest.commit_sha)}), ${formatReleaseUtc(nearestReleaseForLatest.deployed_at)}, ${formatReleaseCorrelation(nearestReleaseForLatest, latestBucketEnd)}.`
+                : 'No recorded release precedes the latest metric point in this window.'}
+            </p>
+          </>
+        ) : (
+          <p role="alert" className="mt-4 text-xs text-err">
+            Release markers are unavailable.
+          </p>
+        )}
+      </section>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Funnel data={data.conversion_funnel} />

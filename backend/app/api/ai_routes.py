@@ -39,8 +39,30 @@ from ..services.entitlement_service import entitlement_service
 from ..services.error_explainer_service import error_explainer_service
 from ..services.latex_service import latex_service
 from ..services.latex_text_extractor import extract_prose, offset_to_latex_position
+from ..services.llm_attempt_recording import (
+    classify_exception,
+    provider_type_for_base_url,
+    record_llm_attempt_async_best_effort,
+    response_token_usage,
+)
 from ..services.llm_model_params import completion_parameter_kwargs
 from ..services.optimization_personas import PERSONAS
+from ..services.prompt_registry import (
+    AI_BULLET_VARIANTS,
+    AI_BULLETS,
+    AI_DOCUMENT_ASSISTANT,
+    AI_LATEX_GENERATION,
+    AI_MATH_GENERATION,
+    AI_MATH_TRANSCRIPTION,
+    AI_PHRASE_LIBRARY,
+    AI_REORDER_SECTIONS,
+    AI_REWRITE,
+    AI_SALARY_ESTIMATE,
+    AI_SUMMARY,
+    AI_SYNONYMS,
+    AI_TABLE_RECOGNITION,
+    AI_TRANSLATE_RESUME,
+)
 from ..services.proofreader_service import ProofreadResponse, proofread_latex
 from ..services.publications_service import OrcidNotFoundError, publications_service
 from ..utils.file_utils import read_upload_capped
@@ -131,6 +153,54 @@ def _openai_client(resolved: ResolvedAIKey):
         api_key=resolved.key,
         base_url=resolve_openai_base_url(resolved.key, platform_key=not resolved.byok),
     )
+
+
+async def _create_ai_completion(client, resolved: ResolvedAIKey, *, prompt, feature: str, **kwargs):
+    """Run one provider completion and persist a privacy-safe attempt row.
+
+    Records only bounded identifiers (prompt ID/version, provider, model,
+    latency, status and token counts), never prompt text or response content.
+    """
+    model = str(kwargs.get("model") or settings.OPENAI_MODEL)
+    base_url = resolve_openai_base_url(resolved.key, platform_key=not resolved.byok)
+    provider = provider_type_for_base_url(base_url, default="openai")
+    identity = {
+        "provider": provider,
+        "model": model,
+        "feature": feature,
+        "plan": "unknown",
+        "requested_provider": provider,
+        "requested_model": model,
+        "fallback_reason": "none",
+        "prompt_id": prompt.prompt_id,
+        "prompt_version": prompt.prompt_version,
+    }
+    started = time.perf_counter()
+    try:
+        response = await client.chat.completions.create(**kwargs)
+    except BaseException as exc:
+        status, error_class, _ = classify_exception(exc)
+        await record_llm_attempt_async_best_effort(
+            **identity,
+            attempt_number=1,
+            status=status,
+            retry_reason="none",
+            error_class=error_class,
+            latency_ms=(time.perf_counter() - started) * 1000,
+            exc=exc,
+        )
+        raise
+    input_tokens, output_tokens = response_token_usage(response)
+    await record_llm_attempt_async_best_effort(
+        **identity,
+        attempt_number=1,
+        status="success",
+        retry_reason="none",
+        latency_ms=(time.perf_counter() - started) * 1000,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+    )
+    return response
 
 
 async def _resolve_ai_api_key(
@@ -509,7 +579,11 @@ async def generate_bullets(
     try:
         start = time.monotonic()
         client = _openai_client(resolved)
-        response = await client.chat.completions.create(
+        response = await _create_ai_completion(
+            client,
+            resolved,
+            prompt=AI_BULLETS,
+            feature="ai_bullets",
             model=settings.OPENAI_MODEL,
             messages=[
                 {"role": "system", "content": system_prompt},
@@ -632,7 +706,11 @@ async def generate_phrase_library(
     quota_ticket = await _charge_ai_assist(db, user_id, resolved)
     try:
         client = _openai_client(resolved)
-        response = await client.chat.completions.create(
+        response = await _create_ai_completion(
+            client,
+            resolved,
+            prompt=AI_PHRASE_LIBRARY,
+            feature="ai_phrase_library",
             model=settings.OPENAI_MODEL,
             messages=[
                 {
@@ -739,7 +817,11 @@ async def generate_summary(
     try:
         start = time.monotonic()
         client = _openai_client(resolved)
-        response = await client.chat.completions.create(
+        response = await _create_ai_completion(
+            client,
+            resolved,
+            prompt=AI_SUMMARY,
+            feature="ai_summary",
             model=settings.OPENAI_MODEL,
             messages=[
                 {"role": "system", "content": system_prompt},
@@ -967,7 +1049,11 @@ async def generate_bullet_variants(
 
     try:
         client = _openai_client(resolved)
-        response = await client.chat.completions.create(
+        response = await _create_ai_completion(
+            client,
+            resolved,
+            prompt=AI_BULLET_VARIANTS,
+            feature="ai_bullet_variants",
             model=settings.OPENAI_MODEL,
             messages=[
                 {"role": "system", "content": _BULLET_VARIANTS_SYSTEM_PROMPT},
@@ -1293,7 +1379,11 @@ async def generate_latex(
         )
     try:
         client = _openai_client(resolved)
-        response = await client.chat.completions.create(
+        response = await _create_ai_completion(
+            client,
+            resolved,
+            prompt=AI_LATEX_GENERATION,
+            feature="ai_latex_generation",
             model=settings.OPENAI_MODEL,
             messages=[
                 {
@@ -1530,7 +1620,11 @@ async def generate_table_from_image(
     encoded = base64.b64encode(normalized).decode("ascii")
     try:
         client = _openai_client(resolved)
-        response = await client.chat.completions.create(
+        response = await _create_ai_completion(
+            client,
+            resolved,
+            prompt=AI_TABLE_RECOGNITION,
+            feature="ai_table_recognition",
             model=settings.OPENAI_MODEL,
             messages=[
                 {
@@ -1640,7 +1734,11 @@ async def _generate_math_body(
         else "Convert the user's mathematical description or expression faithfully; do not solve it unless explicitly asked."
     )
     client = _openai_client(resolved)
-    response = await client.chat.completions.create(
+    response = await _create_ai_completion(
+        client,
+        resolved,
+        prompt=AI_MATH_TRANSCRIPTION if transcription_only else AI_MATH_GENERATION,
+        feature="ai_math_transcription" if transcription_only else "ai_math_generation",
         model=settings.OPENAI_MODEL,
         messages=[
             {
@@ -1840,7 +1938,11 @@ async def rewrite_text(
 
     try:
         client = _openai_client(resolved)
-        response = await client.chat.completions.create(
+        response = await _create_ai_completion(
+            client,
+            resolved,
+            prompt=AI_REWRITE,
+            feature="ai_rewrite",
             model=settings.OPENAI_MODEL,
             messages=[
                 {"role": "system", "content": system_prompt},
@@ -1968,7 +2070,11 @@ async def document_assistant(
 
     try:
         client = _openai_client(resolved)
-        response = await client.chat.completions.create(
+        response = await _create_ai_completion(
+            client,
+            resolved,
+            prompt=AI_DOCUMENT_ASSISTANT,
+            feature="ai_document_assistant",
             model=settings.OPENAI_MODEL,
             messages=[
                 {"role": "system", "content": _DOCUMENT_ASSISTANT_SYSTEM_PROMPT},
@@ -2026,7 +2132,11 @@ async def suggest_synonyms(
     user_prompt = json.dumps({"text": request.text, "context": request.context or ""}, ensure_ascii=False)
     try:
         client = _openai_client(resolved)
-        response = await client.chat.completions.create(
+        response = await _create_ai_completion(
+            client,
+            resolved,
+            prompt=AI_SYNONYMS,
+            feature="ai_synonyms",
             model=settings.OPENAI_MODEL,
             messages=[
                 {
@@ -2482,7 +2592,11 @@ async def salary_estimate(
     try:
         start = time.monotonic()
         client = _openai_client(resolved)
-        response = await client.chat.completions.create(
+        response = await _create_ai_completion(
+            client,
+            resolved,
+            prompt=AI_SALARY_ESTIMATE,
+            feature="ai_salary_estimate",
             model="gpt-4o-mini",
             messages=[
                 {"role": "system", "content": _SALARY_SYSTEM_PROMPT},
@@ -3005,7 +3119,11 @@ async def translate_resume(
 
         try:
             llm_client = _openai_client(resolved)
-            response = await llm_client.chat.completions.create(
+            response = await _create_ai_completion(
+                llm_client,
+                resolved,
+                prompt=AI_TRANSLATE_RESUME,
+                feature="ai_translate_resume",
                 model=settings.OPENAI_MODEL,
                 messages=[
                     {"role": "system", "content": system_prompt},
@@ -3247,7 +3365,11 @@ async def reorder_sections_endpoint(
     try:
         start = time.monotonic()
         llm_client = _openai_client(resolved)
-        response = await llm_client.chat.completions.create(
+        response = await _create_ai_completion(
+            llm_client,
+            resolved,
+            prompt=AI_REORDER_SECTIONS,
+            feature="ai_reorder_sections",
             model="gpt-4o-mini",
             messages=[
                 {"role": "system", "content": _REORDER_SYSTEM_PROMPT},

@@ -552,6 +552,21 @@ DELETION_STEPS: tuple[DeletionStep, ...] = (
         "Signup milestone links",
     ),
     DeletionStep(
+        "product_feedback_submitted",
+        "product_feedback",
+        "delete",
+        "DELETE FROM product_feedback WHERE submitter_user_id = CAST(:uid AS uuid)",
+        "Product feedback submitted by the account",
+    ),
+    DeletionStep(
+        "product_feedback_staff_links",
+        "product_feedback",
+        "update",
+        "UPDATE product_feedback SET assignee_user_id = NULL, resolved_by = NULL "
+        "WHERE assignee_user_id = CAST(:uid AS uuid) OR resolved_by = CAST(:uid AS uuid)",
+        "Product feedback triage links to a departing staff account",
+    ),
+    DeletionStep(
         "usage_analytics",
         "usage_analytics",
         "delete",
@@ -611,6 +626,27 @@ DELETION_STEPS: tuple[DeletionStep, ...] = (
             "Password-reset, 2FA challenge/attempt, trust-device, passkey-challenge and "
             "email-verification rows keyed by the subject UUID or email"
         ),
+    ),
+    DeletionStep(
+        "feature_request_votes",
+        "feature_request_votes",
+        "delete",
+        "DELETE FROM feature_request_votes WHERE user_id = CAST(:uid AS uuid)",
+        "Feature request votes",
+    ),
+    DeletionStep(
+        "feature_request_author",
+        "feature_requests",
+        "update",
+        "UPDATE feature_requests SET author_user_id = NULL WHERE author_user_id = CAST(:uid AS uuid)",
+        "Feature request authorship attribution",
+    ),
+    DeletionStep(
+        "feature_request_moderator",
+        "feature_requests",
+        "update",
+        "UPDATE feature_requests SET moderated_by = NULL WHERE moderated_by = CAST(:uid AS uuid)",
+        "Feature request moderation attribution",
     ),
     DeletionStep(
         "user_profile",
@@ -777,8 +813,10 @@ def public_policy() -> Dict[str, Any]:
                 "cover_letters",
                 "job_applications",
                 "payments_and_subscription_summary",
+                "product_feedback",
                 "usage_summary",
                 "credential_metadata_without_secret_values",
+                "feature_requests_and_votes",
             ],
             "excluded": [
                 "passwords_and_password_hashes",
@@ -1230,7 +1268,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
     payments = await _fetch_rows(
         db,
         """
-        SELECT id, amount, currency, status, payment_method, provider,
+        SELECT id, amount, currency, status, payment_method, billing_country, provider,
                provider_payment_id, provider_event_at, created_at
         FROM payments
         WHERE user_id = CAST(:uid AS uuid)
@@ -1297,6 +1335,55 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         """,
         {"uid": uid},
     )
+    product_feedback = await _fetch_rows(
+        db,
+        """
+        SELECT id, category, message, status, tags, route,
+               analytics_session_id, analytics_consent_granted,
+               consent_recorded_at, version, created_at, updated_at,
+               resolved_at
+        FROM product_feedback
+        WHERE submitter_user_id = CAST(:uid AS uuid)
+        ORDER BY created_at
+        LIMIT :limit
+        """,
+        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+    )
+
+    feature_requests = await _fetch_rows(
+        db,
+        """
+        SELECT id, title, body, visibility, status, version,
+               merged_into_request_id, created_at, updated_at,
+               closed_at, moderated_at, deleted_at
+        FROM feature_requests
+        WHERE author_user_id = CAST(:uid AS uuid)
+        ORDER BY created_at
+        LIMIT :limit
+        """,
+        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+    )
+    feature_request_votes = await _fetch_rows(
+        db,
+        """
+        SELECT v.id, v.request_id,
+               CASE
+                 WHEN r.visibility = 'public' OR EXISTS (
+                   SELECT 1 FROM tenant_members tm
+                   WHERE tm.tenant_id = r.tenant_id
+                     AND tm.user_id = CAST(:uid AS uuid)
+                 ) THEN r.title
+                 ELSE NULL
+               END AS title,
+               r.status, v.created_at
+        FROM feature_request_votes v
+        JOIN feature_requests r ON r.id = v.request_id
+        WHERE v.user_id = CAST(:uid AS uuid)
+        ORDER BY v.created_at
+        LIMIT :limit
+        """,
+        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+    )
 
     return {
         "schema_version": 1,
@@ -1310,6 +1397,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         "job_applications": applications,
         "payments": payments,
         "subscriptions": subscriptions,
+        "product_feedback": product_feedback,
         "usage": {
             "summary": usage_summary,
             "recent": recent_usage,
@@ -1323,6 +1411,8 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
             "developer_keys": developer_keys,
             "note": "Secret values, hashes and encrypted material are never exported.",
         },
+        "feature_requests": feature_requests,
+        "feature_request_votes": feature_request_votes,
         "retention_exceptions": _retention_exceptions(),
         "export_scope": public_policy()["export_scope"],
     }

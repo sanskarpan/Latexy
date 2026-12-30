@@ -23,13 +23,17 @@ from app.api import (
     admin_billing_reconciliation_routes,
     admin_control_routes,
     admin_experiment_routes,
+    admin_feature_requests_routes,
     admin_incident_routes,
     admin_operations_routes,
+    admin_release_routes,
     admin_routes,
     admin_saved_views_routes,
     admin_stuck_job_routes,
     admin_support_action_routes,
     plan_catalog_routes,
+    product_feedback_routes,
+    survey_routes,
 )
 from app.database.models import AdminAuditLog
 from app.services.admin_audit_service import AdminActor, record_admin_audit
@@ -50,6 +54,9 @@ AUDITED_SERVICE_CALLS = (
     "plan_catalog_service.",
     "entitlement_service.set_",
     "support_actions.",
+    "service.update_feature_request",
+    "service.merge_feature_requests",
+    "service.delete_feature_request",
     "service.create_saved_view",
     "service.update_saved_view",
     "service.delete_saved_view",
@@ -60,6 +67,8 @@ AUDITED_SERVICE_CALLS = (
     "service.start_experiment",
     "service.stop_experiment",
     "service.revert_experiment_assignments",
+    "survey_service.",
+    "service.update_feedback",
 )
 
 # POST endpoints that are read-only previews, not mutations.
@@ -85,13 +94,24 @@ ADMIN_ROUTERS = (
     admin_alert_routes.router,
     admin_billing_reconciliation_routes.router,
     admin_experiment_routes.admin_router,
+    admin_feature_requests_routes.router,
     admin_incident_routes.router,
     admin_operations_routes.router,
+    admin_release_routes.router,
     admin_saved_views_routes.router,
+    product_feedback_routes.admin_router,
     admin_stuck_job_routes.router,
     admin_support_action_routes.router,
     plan_catalog_routes.router,
+    survey_routes.admin_router,
 )
+
+# Tenant-admin mutations that are not under /admin but still write the shared
+# append-only admin audit log. Keep this list explicit so the audit coverage
+# guard also covers tenant self-service state changes.
+AUDITED_TENANT_MUTATIONS = {
+    ("/tenants/{tenant_id}/benchmark-opt-in", "PATCH"): "tenant.benchmark_opt_in.update",
+}
 
 
 def _mutating_admin_routes() -> list[tuple[str, str, object]]:
@@ -126,6 +146,22 @@ def test_audit_helper_allowlist_has_no_stale_entries():
     routes = {(path, method) for path, method, _ in _mutating_admin_routes()}
     stale = set(AUDITED_HELPERS) - routes
     assert not stale, f"Stale audit helper entries: {sorted(stale)}"
+
+
+def test_tenant_opt_in_mutation_has_audit_evidence():
+    from app.api import tenant_routes
+
+    routes = {
+        (getattr(route, "path", ""), method): route.endpoint
+        for route in tenant_routes.router.routes
+        for method in set(getattr(route, "methods", None) or set())
+    }
+    for (path, method), action in AUDITED_TENANT_MUTATIONS.items():
+        endpoint = routes.get((path, method))
+        assert endpoint is not None, f"Missing audited tenant mutation {method} {path}"
+        source = inspect.getsource(endpoint)
+        assert "record_admin_audit" in source
+        assert action in source
 
 
 # ── Mutation history rows ────────────────────────────────────────────────────

@@ -21,7 +21,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_HEAD = "0115_pdf_accessibility_status"
+EXPECTED_HEAD = "0124_campaign_cost_reporting"
 # Oldest first. Column checks use the current-head snapshot, so a revision that
 # predates a later billing-column addition must subtract that addition below.
 DODO_MAINLINE_REVISIONS_ORDERED = (
@@ -40,8 +40,11 @@ DODO_MAINLINE_REVISIONS_ORDERED = (
     "0103_abuse_review", "0104_refund_requests", "0106_admin_experiments",
     "0108_cohort_sync", "0109_error_alerts", "0111_email_outbound_ledger",
     "0112_analytics_cohort", "0113_entitlement_matrix",
-    "0114_tenant_branding_updated_at",
-    "0115_pdf_accessibility_status",
+    "0114_tenant_branding_updated_at", "0115_pdf_accessibility_status",
+    "0116_release_events", "0117_payment_billing_country",
+    "0118_in_app_surveys", "0119_product_feedback", "0120_feature_voting",
+    "0121_ai_routing_prompt_telemetry", "0122_synthetic_checks",
+    "0123_tenant_benchmark_opt_in", "0124_campaign_cost_reporting",
 )
 DODO_MAINLINE_REVISIONS = set(DODO_MAINLINE_REVISIONS_ORDERED)
 BILLING_COLUMNS_ADDED_BY_REVISION = {
@@ -69,10 +72,16 @@ BILLING_COLUMNS_ADDED_BY_REVISION = {
     "0113_entitlement_matrix": {
         "users": {"trial_started_at", "trial_ends_at", "trial_plan", "trial_converted_at"},
     },
-    # Adds tenants.branding_updated_at only; no billing-table columns change.
-    "0114_tenant_branding_updated_at": {},
-    # Adds compilations.pdf_accessibility only; no billing-table columns change.
-    "0115_pdf_accessibility_status": {},
+    "0117_payment_billing_country": {
+        "payments": {"billing_country"},
+    },
+    "0121_ai_routing_prompt_telemetry": {
+        "llm_call_attempts": {
+            "requested_provider", "requested_model", "fallback_reason",
+            "prompt_id", "prompt_version", "input_tokens", "output_tokens",
+            "cost_usd",
+        },
+    },
 }
 # Diagnostic-only ISO 4217 current-code snapshot, published 2026-09-17 by
 # SIX (the ISO maintenance agency). This does not alter runtime sale settings.
@@ -122,14 +131,18 @@ TABLES = ("users", "subscriptions", "team_seats", "alembic_version", "resume_opt
           "admin_user_notes", "admin_user_tags", "abuse_review_items",
           "admin_experiments", "admin_experiment_assignments",
           "admin_experiment_exposures", "feature_cohorts", "feature_cohort_members",
-          "feature_cohort_flag_mappings", "admin_error_groups", "email_outbound_messages", "usage_analytics")
+          "feature_cohort_flag_mappings", "admin_error_groups", "email_outbound_messages", "usage_analytics",
+          "tenants", "compilations", "deployment_events", "survey_definitions",
+          "survey_responses", "survey_dismissals", "product_feedback",
+          "feature_requests", "feature_request_votes", "synthetic_check_results",
+          "tenant_benchmark_opt_ins", "campaign_costs", "resume_optimization_stages")
 CURRENT_BILLING_COLUMNS = {
     "users": {"id", "subscription_plan", "subscription_status", "subscription_id"},
     "subscriptions": {"id", "user_id", "plan_id", "status", "provider", "razorpay_subscription_id", "provider_subscription_id",
                       "provider_checkout_session_id", "provider_customer_id", "provider_product_id", "provider_event_at",
                       "quoted_amount", "discount_percent", "quoted_tax_inclusive", "current_period_start", "current_period_end"},
     "payments": {"id", "user_id", "subscription_id", "provider", "razorpay_payment_id", "provider_payment_id", "provider_event_at",
-                 "amount", "currency", "status"},
+                 "amount", "currency", "status", "billing_country"},
     "billing_webhook_events": {"id", "provider", "event_id", "event_type", "payload_sha256", "event_at", "status",
                                "attempts", "last_error", "received_at", "processed_at", "event_resource_id",
                                "acknowledged_at", "acknowledged_by", "acknowledgement_note", "reconcile_attempts",
@@ -138,7 +151,9 @@ CURRENT_BILLING_COLUMNS = {
     "coupon_redemptions": {"id", "coupon_id", "user_id", "subscription_id", "status", "redeemed_at"},
     "team_seats": {"owner_user_id", "member_user_id", "status"},
     "llm_call_attempts": {"id", "occurred_at", "provider", "model", "feature", "plan", "run_ref",
-                          "attempt_number", "status", "retry_reason", "error_class", "latency_ms"},
+                          "attempt_number", "status", "retry_reason", "error_class", "latency_ms",
+                          "requested_provider", "requested_model", "fallback_reason",
+                          "prompt_id", "prompt_version", "input_tokens", "output_tokens", "cost_usd"},
     "subscription_status_history": {"id", "user_id", "subscription_id", "plan_id", "status", "previous_status",
                                     "event_type", "reason", "source", "provider_event_at", "provider_event_id",
                                     "applied", "recorded_at"},
@@ -456,8 +471,80 @@ CAPABILITY_SCHEMA_COLUMNS = {
         "usage_analytics": {"is_test_event"},
     },
     "0113_entitlement_matrix": {},
-    "0114_tenant_branding_updated_at": {},
-    "0115_pdf_accessibility_status": {},
+    "0114_tenant_branding_updated_at": {
+        "tenants": {"branding_updated_at"},
+    },
+    "0115_pdf_accessibility_status": {
+        "compilations": {"pdf_accessibility"},
+    },
+    "0116_release_events": {
+        "deployment_events": {
+            "id", "commit_sha", "environment", "deployed_at", "release_label",
+            "source", "idempotency_key", "recorded_at",
+        },
+    },
+    "0117_payment_billing_country": {},
+    "0118_in_app_surveys": {
+        "survey_definitions": {
+            "id", "key", "name", "prompt", "kind", "status",
+            "target_plan_families", "target_feature_keys", "trigger_event",
+            "surface", "cooldown_days", "display_cap", "version", "created_at",
+            "updated_at", "activated_at", "archived_at", "created_by", "updated_by",
+        },
+        "survey_responses": {
+            "id", "survey_id", "respondent_key", "score", "plan_family",
+            "feature_key", "trigger_event", "surface", "consent_evidence",
+            "consent_verified_at", "created_at",
+        },
+        "survey_dismissals": {
+            "id", "survey_id", "respondent_key", "dismissed_at", "snoozed_until",
+        },
+    },
+    "0119_product_feedback": {
+        "product_feedback": {
+            "id", "submitter_user_id", "tenant_id", "category", "message",
+            "status", "assignee_user_id", "tags", "route", "analytics_session_id",
+            "analytics_consent_granted", "consent_recorded_at", "version",
+            "created_at", "updated_at", "resolved_at", "resolved_by",
+        },
+    },
+    "0120_feature_voting": {
+        "feature_requests": {
+            "id", "title", "body", "author_user_id", "visibility", "tenant_id",
+            "status", "merged_into_request_id", "version", "created_at",
+            "updated_at", "closed_at", "moderated_at", "moderated_by", "deleted_at",
+        },
+        "feature_request_votes": {
+            "id", "request_id", "user_id", "created_at",
+        },
+    },
+    "0121_ai_routing_prompt_telemetry": {
+        "llm_call_attempts": {
+            "requested_provider", "requested_model", "fallback_reason",
+            "prompt_id", "prompt_version", "input_tokens", "output_tokens",
+            "cost_usd",
+        },
+        "resume_optimization_stages": {"prompt_id", "prompt_version"},
+    },
+    "0122_synthetic_checks": {
+        "synthetic_check_results": {
+            "id", "run_key", "tool", "environment", "check_key", "required",
+            "status", "latency_ms", "observed_at", "failure_code",
+            "failure_summary", "created_at",
+        },
+    },
+    "0123_tenant_benchmark_opt_in": {
+        "tenant_benchmark_opt_ins": {
+            "tenant_id", "opted_in", "updated_at",
+        },
+    },
+    "0124_campaign_cost_reporting": {
+        "campaign_costs": {
+            "id", "campaign", "source", "period_start", "period_end",
+            "spend_minor", "currency", "notes", "created_by", "updated_by",
+            "created_at", "updated_at",
+        },
+    },
 }
 
 

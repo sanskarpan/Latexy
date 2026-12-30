@@ -1,12 +1,21 @@
 'use client'
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Group } from '@visx/group'
-import { scaleBand, scaleLinear, scaleTime } from '@visx/scale'
+import { scaleBand, scaleLinear, scaleUtc } from '@visx/scale'
 import { AreaClosed, Bar, LinePath, Pie } from '@visx/shape'
 import { GridRows } from '@visx/grid'
 import { AxisBottom, AxisLeft } from '@visx/axis'
 import { curveMonotoneX } from '@visx/curve'
+import {
+  computeChartDomain,
+  formatReleaseUtc,
+  nearestPrecedingReleaseForDayBucket,
+  parseReleaseTimestamp,
+  releaseDayBucketEnd,
+  releaseDisplayLabel,
+  shortCommitSha,
+} from '@/lib/analytics/releases'
 
 export interface ActivityPoint {
   date: string
@@ -25,8 +34,31 @@ export interface StatusPoint {
 
 const chartMargin = { top: 16, right: 16, bottom: 36, left: 46 }
 
-export function ActivityAreaChart({ data, width = 760, height = 280 }: { data: ActivityPoint[]; width?: number; height?: number }) {
+export interface ActivityReleaseMarker {
+  id: string
+  commit_sha: string
+  release_label?: string | null
+  deployed_at: string
+}
+
+export function ActivityAreaChart({
+  data,
+  width = 760,
+  height = 280,
+  releases = [],
+  windowStart = null,
+  windowEnd = null,
+}: {
+  data: ActivityPoint[]
+  width?: number
+  height?: number
+  releases?: readonly ActivityReleaseMarker[]
+  windowStart?: string | null
+  windowEnd?: string | null
+}) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
+  const [activeReleaseId, setActiveReleaseId] = useState<string | null>(null)
+  const tooltipBaseId = useId()
   if (data.length === 0) {
     return <EmptyChart label="No activity data available yet." />
   }
@@ -44,13 +76,18 @@ export function ActivityAreaChart({ data, width = 760, height = 280 }: { data: A
 
   const xMax = width - chartMargin.left - chartMargin.right
   const yMax = height - chartMargin.top - chartMargin.bottom
-  const minDate = parsed[0].date
-  const maxDate = parsed[parsed.length - 1].date
+  // Extend the x-domain across the full UTC window and every marker so a
+  // release that lands after the last daily bucket is still drawn.
+  const domain = computeChartDomain(
+    parsed.map((point) => point.date),
+    releases,
+    { start: windowStart, end: windowEnd },
+  ) ?? { start: parsed[0].date, end: parsed[parsed.length - 1].date }
   const maxValue = Math.max(...parsed.map((point) => point.value), 1)
 
-  const xScale = scaleTime<number>({
+  const xScale = scaleUtc<number>({
     range: [0, xMax],
-    domain: [minDate, maxDate],
+    domain: [domain.start, domain.end],
   })
 
   const yScale = scaleLinear<number>({
@@ -59,10 +96,35 @@ export function ActivityAreaChart({ data, width = 760, height = 280 }: { data: A
     nice: true,
   })
 
+  const releaseMarkers = releases
+    .map((release) => ({ release, date: parseReleaseTimestamp(release.deployed_at) }))
+    .filter(
+      (item): item is { release: ActivityReleaseMarker; date: Date } => item.date !== null,
+    )
+    .filter(
+      (item) =>
+        item.date.getTime() >= domain.start.getTime() &&
+        item.date.getTime() <= domain.end.getTime(),
+    )
+    .map((item) => {
+      const x = xScale(item.date) ?? 0
+      return {
+        ...item,
+        leftPercent: ((chartMargin.left + x) / width) * 100,
+        topPercent: (chartMargin.top / height) * 100,
+        heightPercent: (yMax / height) * 100,
+      }
+    })
+  const activeReleaseMarker =
+    releaseMarkers.find((item) => item.release.id === activeReleaseId) ?? null
+
   const peakPoint = parsed.reduce((best, point) => (point.value > best.value ? point : best), parsed[0])
-  const peakLabel = `${peakPoint.date.getMonth() + 1}/${peakPoint.date.getDate()}`
+  const peakLabel = `${peakPoint.date.getUTCMonth() + 1}/${peakPoint.date.getUTCDate()}`
   const totalActivity = parsed.reduce((sum, point) => sum + point.value, 0)
-  const activityLabel = `Daily activity over ${parsed.length} ${parsed.length === 1 ? 'day' : 'days'}: ${totalActivity} total, peak ${peakPoint.value} on ${peakLabel}.`
+  const baseActivityLabel = `Daily activity over ${parsed.length} ${parsed.length === 1 ? 'day' : 'days'}: ${totalActivity} total, peak ${peakPoint.value} on ${peakLabel}.`
+  const activityLabel = releaseMarkers.length > 0
+    ? `${baseActivityLabel} ${releaseMarkers.length} ${releaseMarkers.length === 1 ? 'release marker' : 'release markers'} shown.`
+    : baseActivityLabel
 
   return (
     <>
@@ -77,118 +139,203 @@ export function ActivityAreaChart({ data, width = 760, height = 280 }: { data: A
         <tbody>
           {parsed.map((point) => (
             <tr key={point.date.toISOString()}>
-              <td>{`${point.date.getMonth() + 1}/${point.date.getDate()}`}</td>
+              <td>{`${point.date.getUTCMonth() + 1}/${point.date.getUTCDate()}`}</td>
               <td>{point.value}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <svg viewBox={`0 0 ${width} ${height}`} className="h-[280px] w-full" role="img" aria-label={activityLabel}>
-      <Group left={chartMargin.left} top={chartMargin.top}>
-        <GridRows
-          scale={yScale}
-          width={xMax}
-          height={yMax}
-          stroke="var(--line)"
-          strokeDasharray="2,3"
-          pointerEvents="none"
-        />
+      <div className="relative w-full" style={{ height: `${height}px` }}>
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          preserveAspectRatio="none"
+          className="block h-full w-full"
+          role="img"
+          aria-label={activityLabel}
+        >
+          <Group left={chartMargin.left} top={chartMargin.top}>
+            <GridRows
+              scale={yScale}
+              width={xMax}
+              height={yMax}
+              stroke="var(--line)"
+              strokeDasharray="2,3"
+              pointerEvents="none"
+            />
 
-        <AreaClosed
-          data={parsed}
-          x={(point) => xScale(point.date) ?? 0}
-          y={(point) => yScale(point.value) ?? 0}
-          yScale={yScale}
-          curve={curveMonotoneX}
-          fill="url(#activityAreaGradient)"
-          stroke="var(--accent)"
-          strokeWidth={2.2}
-        />
+            <AreaClosed
+              data={parsed}
+              x={(point) => xScale(point.date) ?? 0}
+              y={(point) => yScale(point.value) ?? 0}
+              yScale={yScale}
+              curve={curveMonotoneX}
+              fill="url(#activityAreaGradient)"
+              stroke="var(--accent)"
+              strokeWidth={2.2}
+            />
 
-        <LinePath
-          data={parsed}
-          x={(point) => xScale(point.date) ?? 0}
-          y={(point) => yScale(point.value) ?? 0}
-          curve={curveMonotoneX}
-          stroke="var(--fg-3)"
-          strokeWidth={1}
-        />
+            <LinePath
+              data={parsed}
+              x={(point) => xScale(point.date) ?? 0}
+              y={(point) => yScale(point.value) ?? 0}
+              curve={curveMonotoneX}
+              stroke="var(--fg-3)"
+              strokeWidth={1}
+            />
 
-        <AxisLeft
-          scale={yScale}
-          numTicks={4}
-          tickStroke="var(--line)"
-          stroke="var(--line-2)"
-          tickLabelProps={() => ({ fill: 'var(--fg-3)', fontSize: 12, textAnchor: 'end', dx: -4, dy: 3 })}
-        />
+            <AxisLeft
+              scale={yScale}
+              numTicks={4}
+              tickStroke="var(--line)"
+              stroke="var(--line-2)"
+              tickLabelProps={() => ({ fill: 'var(--fg-3)', fontSize: 12, textAnchor: 'end', dx: -4, dy: 3 })}
+            />
 
-        <AxisBottom
-          top={yMax}
-          scale={xScale}
-          numTicks={5}
-          tickFormat={(value) => {
-            const dt = value as Date
-            return `${dt.getMonth() + 1}/${dt.getDate()}`
-          }}
-          tickStroke="var(--line)"
-          stroke="var(--line-2)"
-          tickLabelProps={() => ({ fill: 'var(--fg-3)', fontSize: 12, textAnchor: 'middle', dy: 12 })}
-        />
+            <AxisBottom
+              top={yMax}
+              scale={xScale}
+              numTicks={5}
+              tickFormat={(value) => {
+                const dt = value as Date
+                return `${dt.getUTCMonth() + 1}/${dt.getUTCDate()}`
+              }}
+              tickStroke="var(--line)"
+              stroke="var(--line-2)"
+              tickLabelProps={() => ({ fill: 'var(--fg-3)', fontSize: 12, textAnchor: 'middle', dy: 12 })}
+            />
 
-        {/* Hover read-out: guide line, point marker, and a value tooltip. */}
-        {hoverIdx != null && parsed[hoverIdx] && (() => {
-          const p = parsed[hoverIdx]
-          const cx = xScale(p.date) ?? 0
-          const cy = yScale(p.value) ?? 0
-          const label = `${p.date.getMonth() + 1}/${p.date.getDate()}`
-          const boxW = 96
-          const boxH = 34
-          const bx = Math.min(Math.max(cx - boxW / 2, 0), Math.max(0, xMax - boxW))
-          const by = Math.max(cy - boxH - 10, 0)
-          return (
-            <g pointerEvents="none">
-              <line x1={cx} y1={0} x2={cx} y2={yMax} stroke="var(--line-2)" strokeDasharray="3,3" />
-              <circle cx={cx} cy={cy} r={4} fill="var(--accent)" stroke="var(--bg)" strokeWidth={2} />
-              <rect x={bx} y={by} width={boxW} height={boxH} rx={6} fill="var(--surface)" stroke="var(--line)" />
-              <text x={bx + 9} y={by + 14} fontSize={12} fill="var(--fg-3)">{label}</text>
-              <text x={bx + 9} y={by + 27} fontSize={12} fontWeight={600} fill="var(--fg)">
-                {p.value} {p.value === 1 ? 'action' : 'actions'}
-              </text>
-            </g>
-          )
-        })()}
+            {/* Hover read-out: value plus nearest preceding release correlation. */}
+            {hoverIdx != null && parsed[hoverIdx] && (() => {
+              const p = parsed[hoverIdx]
+              const cx = xScale(p.date) ?? 0
+              const cy = yScale(p.value) ?? 0
+              const label = `${p.date.getUTCMonth() + 1}/${p.date.getUTCDate()}`
+              const bucketEnd = releaseDayBucketEnd(p.date, windowEnd)
+              const nearest =
+                releases.length > 0 && bucketEnd
+                  ? nearestPrecedingReleaseForDayBucket(
+                      releases,
+                      p.date,
+                      windowEnd,
+                    )
+                  : null
+              const boxW = nearest ? 176 : 96
+              const boxH = nearest ? 49 : 34
+              const bx = Math.min(Math.max(cx - boxW / 2, 0), Math.max(0, xMax - boxW))
+              const by = Math.max(cy - boxH - 10, 0)
+              return (
+                <g pointerEvents="none">
+                  <line x1={cx} y1={0} x2={cx} y2={yMax} stroke="var(--line-2)" strokeDasharray="3,3" />
+                  <circle cx={cx} cy={cy} r={4} fill="var(--accent)" stroke="var(--bg)" strokeWidth={2} />
+                  <rect x={bx} y={by} width={boxW} height={boxH} rx={6} fill="var(--surface)" stroke="var(--line)" />
+                  <text x={bx + 9} y={by + 14} fontSize={12} fill="var(--fg-3)">{label}</text>
+                  <text x={bx + 9} y={by + 27} fontSize={12} fontWeight={600} fill="var(--fg)">
+                    {p.value} {p.value === 1 ? 'action' : 'actions'}
+                  </text>
+                  {nearest && (
+                    <text x={bx + 9} y={by + 42} fontSize={10} fill="var(--fg-3)">
+                      Nearest release {shortCommitSha(nearest.commit_sha)}
+                    </text>
+                  )}
+                </g>
+              )
+            })()}
 
-        {/* Transparent overlay captures the pointer to drive the tooltip. */}
-        <rect
-          x={0}
-          y={0}
-          width={xMax}
-          height={yMax}
-          fill="transparent"
-          style={{ cursor: 'crosshair' }}
-          onMouseMove={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect()
-            if (rect.width === 0) return
-            const localX = ((e.clientX - rect.left) / rect.width) * xMax
-            let best = 0
-            let bestDist = Infinity
-            parsed.forEach((pt, i) => {
-              const d = Math.abs((xScale(pt.date) ?? 0) - localX)
-              if (d < bestDist) { bestDist = d; best = i }
-            })
-            setHoverIdx(best)
-          }}
-          onMouseLeave={() => setHoverIdx(null)}
-        />
-      </Group>
+            {/* Transparent overlay captures the pointer to drive the tooltip. */}
+            <rect
+              x={0}
+              y={0}
+              width={xMax}
+              height={yMax}
+              fill="transparent"
+              style={{ cursor: 'crosshair' }}
+              onMouseMove={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect()
+                if (rect.width === 0) return
+                const localX = ((e.clientX - rect.left) / rect.width) * xMax
+                let best = 0
+                let bestDist = Infinity
+                parsed.forEach((pt, i) => {
+                  const d = Math.abs((xScale(pt.date) ?? 0) - localX)
+                  if (d < bestDist) { bestDist = d; best = i }
+                })
+                setHoverIdx(best)
+              }}
+              onMouseLeave={() => setHoverIdx(null)}
+            />
+          </Group>
 
-      <defs>
-        <linearGradient id="activityAreaGradient" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.56} />
-          <stop offset="100%" stopColor="var(--accent)" stopOpacity={0.02} />
-        </linearGradient>
-      </defs>
-      </svg>
+          <defs>
+            <linearGradient id="activityAreaGradient" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.56} />
+              <stop offset="100%" stopColor="var(--accent)" stopOpacity={0.02} />
+            </linearGradient>
+          </defs>
+        </svg>
+
+        {releaseMarkers.length > 0 && (
+          <div className="pointer-events-none absolute inset-0" data-release-markers="true">
+            {releaseMarkers.map(({ release, leftPercent, topPercent, heightPercent }) => {
+              const isActive = activeReleaseId === release.id
+              return (
+                <button
+                  key={release.id}
+                  type="button"
+                  aria-label={`Release ${releaseDisplayLabel(release)} deployed ${formatReleaseUtc(release.deployed_at)}. Commit ${shortCommitSha(release.commit_sha)}.`}
+                  aria-describedby={isActive ? `${tooltipBaseId}-release-${release.id}` : undefined}
+                  onFocus={() => setActiveReleaseId(release.id)}
+                  onBlur={() =>
+                    setActiveReleaseId((current) => (current === release.id ? null : current))
+                  }
+                  onMouseEnter={() => setActiveReleaseId(release.id)}
+                  onMouseLeave={() =>
+                    setActiveReleaseId((current) => (current === release.id ? null : current))
+                  }
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      event.preventDefault()
+                      setActiveReleaseId(null)
+                      event.currentTarget.blur()
+                    }
+                  }}
+                  className="group pointer-events-auto absolute z-10 flex w-6 -translate-x-1/2 cursor-pointer items-start justify-center rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  style={{
+                    left: `${leftPercent}%`,
+                    top: `${topPercent}%`,
+                    height: `${heightPercent}%`,
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none h-full border-l border-dashed ${
+                      isActive ? 'border-warn' : 'border-warn/60'
+                    }`}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-1 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-warn/80"
+                  />
+                </button>
+              )
+            })}
+            {activeReleaseMarker && (
+              <div
+                id={`${tooltipBaseId}-release-${activeReleaseMarker.release.id}`}
+                role="tooltip"
+                className="pointer-events-none absolute z-20 w-48 -translate-x-1/2 rounded-[var(--radius-md)] border border-line bg-surface px-2.5 py-2 text-left text-[11px] shadow-sm"
+                style={{
+                  left: `${Math.min(86, Math.max(14, activeReleaseMarker.leftPercent))}%`,
+                  top: `${Math.min(82, Math.max(6, activeReleaseMarker.topPercent + 1))}%`,
+                }}
+              >
+                <p className="font-semibold text-fg">{releaseDisplayLabel(activeReleaseMarker.release)}</p>
+                <p className="font-mono text-fg-2">{shortCommitSha(activeReleaseMarker.release.commit_sha)}</p>
+                <p className="text-fg-3">{formatReleaseUtc(activeReleaseMarker.release.deployed_at)}</p>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </>
   )
 }

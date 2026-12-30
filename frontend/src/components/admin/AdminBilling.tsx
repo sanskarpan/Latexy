@@ -10,6 +10,7 @@ import {
   type AdminRefundList,
 } from '@/lib/api-client'
 import AdminRevenueBreakdown from './AdminRevenueBreakdown'
+import AdminRevenueGeoBreakdown from './AdminRevenueGeoBreakdown'
 import AdminCouponStudentPerformance from './AdminCouponStudentPerformance'
 import AdminPlanHealth from './AdminPlanHealth'
 import AdminTeamSeatUtilization from './AdminTeamSeatUtilization'
@@ -1164,6 +1165,13 @@ export default function AdminBilling() {
         summary={summary}
         granularity={granularity}
         onGranularity={setGranularity}
+      />
+
+      <AdminRevenueGeoBreakdown
+        days={days}
+        start={dateBoundary(windowStart)}
+        end={dateBoundary(windowEnd, true)}
+        refreshKey={refreshKey}
       />
 
       <AdminCouponStudentPerformance />

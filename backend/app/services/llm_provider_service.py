@@ -27,6 +27,14 @@ from ..core.logging import get_logger
 from ..core.observability import record_llm_call
 from ..core.openai_origin import resolve_openai_base_url
 from ..core.tracing import traced
+from .llm_attempt_recording import (
+    classify_exception,
+    classify_fallback_reason,
+    models_match,
+    normalize_provider_key,
+    record_llm_attempt_async_best_effort,
+)
+from .prompt_registry import BYOK_GENERATE
 
 logger = get_logger(__name__)
 
@@ -686,12 +694,61 @@ class MultiProviderLLMService:
         Fallback is OFF by default and, when enabled, is scoped to the SAME user's
         providers only (names ending in ``_{request.user_id}``). This prevents
         serving/billing a request on another tenant's API key or the platform key.
+        Every primary/fallback attempt is recorded as aggregate-only telemetry
+        using the provider TYPE (never the user-id-bearing provider key).
         """
         provider_name = provider_name or self.default_provider
 
         if not provider_name:
             raise ValueError("No provider specified and no default provider set")
 
+        requested_provider = normalize_provider_key(provider_name)
+        requested_model = request.model
+        feature = getattr(request, "feature", None) or "byok_generate"
+        plan = getattr(request, "plan", None) or "byok"
+        run_id = getattr(request, "run_id", None)
+
+        async def _record(
+            *,
+            provider_type: str,
+            model: str,
+            status: str,
+            latency_ms: float,
+            fallback_reason: str = "none",
+            retry_reason: Optional[str] = None,
+            error_class: Optional[str] = None,
+            exc: Optional[BaseException] = None,
+            response: Optional[LLMResponse] = None,
+        ) -> None:
+            usage = response.usage if response is not None and isinstance(response.usage, dict) else {}
+            prompt_tokens = usage.get("prompt_tokens")
+            completion_tokens = usage.get("completion_tokens")
+            cost_usd = None
+            if response is not None and getattr(response, "pricing_known", True):
+                cost_usd = response.cost
+            await record_llm_attempt_async_best_effort(
+                provider=provider_type,
+                model=model,
+                feature=feature,
+                plan=plan,
+                run_id=run_id,
+                attempt_number=1,
+                status=status,
+                retry_reason=retry_reason,
+                error_class=error_class,
+                latency_ms=latency_ms,
+                exc=exc,
+                requested_provider=requested_provider,
+                requested_model=requested_model,
+                fallback_reason=fallback_reason,
+                prompt_id=BYOK_GENERATE.prompt_id,
+                prompt_version=BYOK_GENERATE.prompt_version,
+                input_tokens=prompt_tokens if isinstance(prompt_tokens, int) and not isinstance(prompt_tokens, bool) else None,
+                output_tokens=completion_tokens if isinstance(completion_tokens, int) and not isinstance(completion_tokens, bool) else None,
+                cost_usd=cost_usd,
+            )
+
+        attempt_started = time.perf_counter()
         try:
             provider = self.get_provider(provider_name)
             with traced("llm.provider_call", provider=provider.provider_name, model=request.model):
@@ -699,10 +756,37 @@ class MultiProviderLLMService:
 
             # Update usage stats
             self.update_usage_stats(provider_name, response)
-
+            actual_provider = normalize_provider_key(provider_name)
+            actual_model = getattr(response, "model", None) or requested_model
+            fallback_reason = (
+                "model_override"
+                if actual_provider != requested_provider
+                or not models_match(actual_model, requested_model)
+                else "none"
+            )
+            await _record(
+                provider_type=actual_provider,
+                model=actual_model,
+                status="success",
+                latency_ms=(time.perf_counter() - attempt_started) * 1000,
+                fallback_reason=fallback_reason,
+                response=response,
+            )
             return response
 
         except Exception as e:
+            primary_failure_reason = classify_fallback_reason(e)
+            failure_status, failure_class, failure_retry_reason = classify_exception(e)
+            await _record(
+                provider_type=requested_provider,
+                model=requested_model,
+                status=failure_status,
+                latency_ms=(time.perf_counter() - attempt_started) * 1000,
+                fallback_reason="none",
+                retry_reason=failure_retry_reason,
+                error_class=failure_class,
+                exc=e,
+            )
             logger.error("Error with provider %s (%s)", sanitize_for_log(provider_name), type(e).__name__)
 
             # Update error stats
@@ -715,17 +799,38 @@ class MultiProviderLLMService:
                 suffix = f"_{request.user_id}"
                 for fallback_provider in self.providers.keys():
                     if fallback_provider != provider_name and fallback_provider.endswith(suffix):
+                        fallback_started = time.perf_counter()
+                        fallback_type = normalize_provider_key(fallback_provider)
                         try:
                             logger.info(f"Falling back to provider: {sanitize_for_log(fallback_provider)}")
                             provider = self.get_provider(fallback_provider)
                             response = await provider.generate(request)
                             self.update_usage_stats(fallback_provider, response)
+                            await _record(
+                                provider_type=fallback_type,
+                                model=getattr(response, "model", None) or requested_model,
+                                status="success",
+                                latency_ms=(time.perf_counter() - fallback_started) * 1000,
+                                fallback_reason=primary_failure_reason,
+                                response=response,
+                            )
                             return response
                         except Exception as fallback_error:
                             logger.error(
                                 "Fallback provider %s also failed (%s)",
-                                fallback_provider,
+                                sanitize_for_log(fallback_provider),
                                 type(fallback_error).__name__,
+                            )
+                            fallback_status, fallback_class, fallback_retry_reason = classify_exception(fallback_error)
+                            await _record(
+                                provider_type=fallback_type,
+                                model=requested_model,
+                                status=fallback_status,
+                                latency_ms=(time.perf_counter() - fallback_started) * 1000,
+                                fallback_reason=primary_failure_reason,
+                                retry_reason=fallback_retry_reason,
+                                error_class=fallback_class,
+                                exc=fallback_error,
                             )
                             continue
 

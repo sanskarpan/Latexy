@@ -36,6 +36,29 @@ async def test_background_dispatch_returns_before_spawn_completes(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_drain_terminates_when_discard_callback_has_not_run(monkeypatch):
+    job_routes._background_dispatch_tasks.clear()
+    task = asyncio.create_task(asyncio.sleep(0))
+    await task
+    # Finished but still tracked: the state before its discard callback runs.
+    job_routes._background_dispatch_tasks.add(task)
+
+    real_gather = asyncio.gather
+    calls = 0
+
+    def bounded_gather(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        assert calls <= 2, "drain spun without making progress"
+        return real_gather(*args, **kwargs)
+
+    monkeypatch.setattr(job_routes.asyncio, "gather", bounded_gather)
+    await job_routes.drain_background_dispatches()
+
+    assert not job_routes._background_dispatch_tasks
+
+
+@pytest.mark.asyncio
 async def test_background_dispatch_swallows_spawn_failure(monkeypatch):
     async def failing_submission(*_args, **_kwargs):
         raise RuntimeError("synthetic spawn failure")

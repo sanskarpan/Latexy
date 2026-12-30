@@ -480,6 +480,8 @@ def test_safe_downgrade_routes_do_not_gain_product_dependencies():
     ("tenant_routes", "update_tenant", {"active": True}, ("f10",)),
     ("tenant_routes", "update_tenant", {"active": False}, ()),
     ("tenant_routes", "update_tenant", {"custom_domain": None}, ()),
+    ("tenant_routes", "update_tenant_benchmark_opt_in", {"opted_in": True}, ("f10",)),
+    ("tenant_routes", "update_tenant_benchmark_opt_in", {"opted_in": False}, ()),
     ("suggestion_routes", "decide_suggestion", {"status": "rejected"}, ()),
     ("suggestion_routes", "decide_suggestion", {"status": "conflicted"}, ()),
     ("suggestion_routes", "decide_suggestion", {"status": "accepted"}, ("f07", "c01")),

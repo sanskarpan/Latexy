@@ -20,6 +20,7 @@ from ..core.logging import get_logger
 from ..core.observability import record_business_event
 from ..core.redis import get_redis_cache_client
 from ..database import models as db_models
+from .client_environment import normalize_country_code
 from .coupon_student_analytics_service import (
     record_coupon_redemption_status,
     record_coupon_reserved,
@@ -1137,6 +1138,7 @@ class PaymentService:
                     "metadata": payment["metadata"], "checkout_session_id": checkout_id,
                     "subscription_id": provider_subscription_id, "product_cart": product_cart,
                     "payment_method": payment.get("payment_method"),
+                    "billing": payment.get("billing"),
                 }
                 recovery_time = datetime.now(timezone.utc)
                 payment_result = await self._handle_payment_succeeded(
@@ -1240,6 +1242,19 @@ class PaymentService:
             )
         except (ValueError, TypeError):
             return False
+
+    @staticmethod
+    def _billing_country_from_payment_data(data: dict[str, Any]) -> str | None:
+        """Read only the provider payment billing country, normalized to ISO2.
+
+        Card-issuing country, IP address, customer name and email are never
+        consulted. Missing, malformed or non-ISO values become an explicit
+        unknown bucket downstream (stored as NULL).
+        """
+        billing = data.get("billing")
+        if not isinstance(billing, dict):
+            return None
+        return normalize_country_code(billing.get("country"))
 
     @staticmethod
     def _parse_time(value: Any) -> datetime | None:
@@ -1693,15 +1708,19 @@ class PaymentService:
             intent.quoted_tax_inclusive = tax_inclusive
         if not terminal_intent:
             await self._set_coupon_reservation_status(db, intent.id, "redeemed")
+        billing_country = self._billing_country_from_payment_data(data)
         existing = await db.scalar(select(Payment).where(Payment.provider == "dodo", Payment.provider_payment_id == payment_id))
         if existing:
             if existing.user_id != intent.user_id or existing.subscription_id != intent.id:
                 return {"success": False, "error": "Payment identifier is already attached to another checkout"}
+            if existing.billing_country is None and billing_country is not None:
+                existing.billing_country = billing_country
             payment = existing
         else:
             payment = Payment(user_id=intent.user_id, subscription_id=intent.id, provider="dodo",
                               provider_payment_id=payment_id, amount=amount, currency=currency,
                               status="paid", payment_method=str(data.get("payment_method") or "") or None,
+                              billing_country=billing_country,
                               provider_event_at=now)
             db.add(payment)
         if not terminal_intent:

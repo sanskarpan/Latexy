@@ -66,9 +66,9 @@ def _patch_infra():
     """Patch Redis writes and Celery submission so no real infra is required."""
     with (
         patch("app.api.job_routes._write_initial_redis_state", new_callable=AsyncMock),
-        # The background dispatcher acknowledges acceptance through Redis.
-        # Keep that acknowledgement local to the test: a real client bound to
-        # the session-scoped event loop can deadlock the drain in CI.
+        # The background dispatcher records acceptance through Redis. Keep
+        # that bookkeeping local so batch tests do not depend on queue state
+        # written by unrelated tests.
         patch("app.api.job_routes._mark_dispatch_accepted", new_callable=AsyncMock),
         patch("app.api.job_routes.submit_optimize_and_compile", return_value="mock-job-id") as submit,
     ):

@@ -41,6 +41,14 @@ def _is_allowlisted(scope: Scope) -> bool:
             scope.get("query_string", b"") == b"include_quotas=false"
             and not has_auth_material
         )
+    # Signed deploy workflow hook: allowed while traffic is held so a
+    # production release can record its marker after post-deploy verification.
+    if (
+        method == "POST"
+        and path == "/internal/deploy-events"
+        and scope.get("query_string", b"") == b""
+    ):
+        return True
     return False
 
 

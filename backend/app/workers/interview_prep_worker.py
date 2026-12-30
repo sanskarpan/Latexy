@@ -19,7 +19,14 @@ from ..core.celery_app import celery_app, get_task_priority
 from ..core.config import settings
 from ..core.logging import get_logger
 from ..core.openai_origin import resolve_openai_base_url
+from ..services.llm_attempt_recording import (
+    classify_exception,
+    provider_type_for_base_url,
+    record_llm_attempt_best_effort,
+    response_token_usage,
+)
 from ..services.llm_model_params import completion_parameter_kwargs
+from ..services.prompt_registry import INTERVIEW_PREP_GENERATION
 from ..workers.event_publisher import is_cancelled, publish_event, publish_job_result
 
 logger = get_logger(__name__)
@@ -232,9 +239,23 @@ def generate_interview_prep_task(
             },
         )
 
+        base_url = resolve_openai_base_url(api_key, platform_key=not user_api_key)
+        provider = provider_type_for_base_url(base_url, default="openai")
+        model_name = model or "gpt-4o-mini"
+        attempt_identity = {
+            "provider": provider,
+            "model": model_name,
+            "feature": "interview_prep_generation",
+            "plan": "unknown",
+            "requested_provider": provider,
+            "requested_model": model_name,
+            "fallback_reason": "none",
+            "prompt_id": INTERVIEW_PREP_GENERATION.prompt_id,
+            "prompt_version": INTERVIEW_PREP_GENERATION.prompt_version,
+        }
         client = openai.OpenAI(
             api_key=api_key,
-            base_url=resolve_openai_base_url(api_key, platform_key=not user_api_key),
+            base_url=base_url,
         )
         start_time = time.time()
 
@@ -242,16 +263,40 @@ def generate_interview_prep_task(
             publish_event(job_id, "job.cancelled", {})
             return {"success": False, "job_id": job_id, "cancelled": True}
 
-        response = client.chat.completions.create(
-            model=model or "gpt-4o-mini",
-            messages=[
-                {"role": "system", "content": _SYSTEM_PROMPT},
-                {"role": "user", "content": user_prompt},
-            ],
-            **completion_parameter_kwargs(
-                model or "gpt-4o-mini", max_tokens=3000, temperature=0.7
-            ),
-            response_format={"type": "json_object"},
+        attempt_started = time.perf_counter()
+        try:
+            response = client.chat.completions.create(
+                model=model_name,
+                messages=[
+                    {"role": "system", "content": _SYSTEM_PROMPT},
+                    {"role": "user", "content": user_prompt},
+                ],
+                **completion_parameter_kwargs(
+                    model_name, max_tokens=3000, temperature=0.7
+                ),
+                response_format={"type": "json_object"},
+            )
+        except BaseException as exc:
+            status, error_class, _ = classify_exception(exc)
+            record_llm_attempt_best_effort(
+                **attempt_identity,
+                attempt_number=self.request.retries + 1,
+                status=status,
+                retry_reason="none",
+                error_class=error_class,
+                latency_ms=(time.perf_counter() - attempt_started) * 1000,
+                exc=exc,
+            )
+            raise
+        input_tokens, output_tokens = response_token_usage(response)
+        record_llm_attempt_best_effort(
+            **attempt_identity,
+            attempt_number=self.request.retries + 1,
+            status="success",
+            retry_reason="none",
+            latency_ms=(time.perf_counter() - attempt_started) * 1000,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
         )
 
         generation_time = time.time() - start_time

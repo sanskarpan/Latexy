@@ -19,7 +19,11 @@ from ..core.logging import get_logger
 from ..core.observability import record_llm_call
 from ..core.openai_origin import resolve_openai_base_url
 from ..core.tracing import traced
-from ..services.llm_attempt_recording import record_llm_attempt_best_effort
+from ..services.llm_attempt_recording import (
+    models_match,
+    provider_type_for_base_url,
+    record_llm_attempt_best_effort,
+)
 from ..services.llm_error_taxonomy import (
     ERROR_OUTPUT_INVALID,
     PROVIDER_MAX_ATTEMPTS,
@@ -31,6 +35,7 @@ from ..services.llm_error_taxonomy import (
 )
 from ..services.llm_model_params import completion_parameter_kwargs
 from ..services.llm_service import llm_service, parse_delimited_optimization
+from ..services.prompt_registry import RESUME_OPTIMIZATION
 from ..workers.event_publisher import get_worker_redis, is_cancelled, publish_event, publish_job_result
 from ..workers.job_lifecycle import admit_worker
 from ..workers.quota_refund import clear_quota_refund_receipt, refund_quota_once
@@ -169,6 +174,19 @@ def optimize_resume_task(
             "retryable": False,
         })
 
+    # Resolve the configured provider from the credential-aware endpoint once.
+    # Platform keys may be routed to a configured OpenAI-compatible provider
+    # (for example Gemini via OPENAI_BASE_URL); BYOK keys stay on OpenAI.
+    resolved_base_url = resolve_openai_base_url(api_key, platform_key=not user_api_key)
+    configured_platform_base = getattr(settings, "OPENAI_BASE_URL", "")
+    if (
+        not user_api_key
+        and isinstance(configured_platform_base, str)
+        and configured_platform_base.strip()
+    ):
+        resolved_base_url = configured_platform_base.strip()
+    configured_provider = provider_type_for_base_url(resolved_base_url, default="openai")
+
     publish_event(job_id, "job.started", {
         "worker_id": worker_id,
         "stage": "llm_optimization",
@@ -176,13 +194,26 @@ def optimize_resume_task(
 
     # Provider TYPE + model for metrics/spans. This worker talks to the OpenAI
     # streaming client directly (BYOK provider routing lives elsewhere).
-    provider = "openai"
-    model_name = model or settings.OPENAI_MODEL
+    provider = configured_provider
+    requested_provider = configured_provider
+    requested_model = model or settings.OPENAI_MODEL
+    model_name = requested_model
+    attempt_provider = configured_provider
+    fallback_reason = "none"
+    attempt_identity = {
+        "provider": attempt_provider,
+        "requested_provider": requested_provider,
+        "requested_model": requested_model,
+        "fallback_reason": fallback_reason,
+        "prompt_id": RESUME_OPTIMIZATION.prompt_id,
+        "prompt_version": RESUME_OPTIMIZATION.prompt_version,
+    }
 
     prompt_build_seconds: float | None = None
     provider_call_seconds: float | None = None
     total_start = time.perf_counter()
-    current_attempt = 1
+    current_attempt_number = 1
+    provider_call_counter = 0
     current_attempt_started = total_start
 
     start_time = time.time()
@@ -197,49 +228,40 @@ def optimize_resume_task(
             effective_model = model or (
                 settings.OPENAI_MODEL if platform_base or not settings.OPENAI_BASE_URL else "gpt-4o-mini"
             )
+            compact_base_url = resolved_base_url
+            compact_provider = provider_type_for_base_url(compact_base_url, default="openai")
+            compact_fallback_reason = (
+                "model_override"
+                if compact_provider != requested_provider
+                or not models_match(effective_model, requested_model)
+                else "none"
+            )
             publish_event(job_id, "job.progress", {
                 "percent": 10, "stage": "llm_optimization", "message": "Reviewing supported resume bullets",
             })
-            compact_started = time.perf_counter()
             try:
                 compact = optimize_snapshot(
                     snapshot, client_factory=openai.OpenAI, api_key=api_key, model=effective_model,
-                    base_url=resolve_openai_base_url(api_key, platform_key=not user_api_key),
+                    base_url=compact_base_url,
                     count_tokens=llm_service.count_tokens, cancelled=lambda: is_cancelled(job_id),
                     job_description=job_description, direction={"style": optimization_level},
+                    telemetry_provider=compact_provider,
+                    requested_provider=requested_provider,
+                    requested_model=requested_model,
+                    fallback_reason=compact_fallback_reason,
+                    feature="resume_optimization",
+                    plan=user_plan,
+                    run_id=job_id,
                 )
                 if is_cancelled(job_id):
                     raise CompactOptimizationCancelled("Optimization cancelled")
             except CompactOptimizationError as exc:
-                record_llm_attempt_best_effort(
-                    provider=provider,
-                    model=effective_model,
-                    feature="resume_optimization",
-                    plan=user_plan,
-                    run_id=job_id,
-                    attempt_number=1,
-                    status="cancelled" if isinstance(exc, CompactOptimizationCancelled) else "error",
-                    retry_reason="none",
-                    latency_ms=(time.perf_counter() - compact_started) * 1000,
-                    exc=exc,
-                )
                 result = {"success": False, "job_id": job_id, "error": str(exc),
                           "cancelled": isinstance(exc, CompactOptimizationCancelled)}
                 return _terminal_failure(result, {
                     "stage": "llm_optimization", "error_code": "compact_optimization_error",
                     "error_message": str(exc), "retryable": False,
                 })
-            record_llm_attempt_best_effort(
-                provider=provider,
-                model=effective_model,
-                feature="resume_optimization",
-                plan=user_plan,
-                run_id=job_id,
-                attempt_number=1,
-                status="success",
-                retry_reason="none",
-                latency_ms=(time.perf_counter() - compact_started) * 1000,
-            )
             publish_event(job_id, "llm.complete", {
                 "full_content": compact.latex, "tokens_total": compact.tokens,
                 "optimization_engine": "literal_patch_v1", "source_revision": compact.source_revision,
@@ -296,14 +318,30 @@ def optimize_resume_task(
         # never inherits the platform proxy from the process environment.
         # ``max_retries=0`` keeps the SDK from silently multiplying the
         # bounded retry policy below; every provider attempt is intentional.
+        base_url = resolved_base_url
         client = openai.OpenAI(
             api_key=api_key,
-            base_url=resolve_openai_base_url(api_key, platform_key=not user_api_key),
+            base_url=base_url,
             timeout=60.0,
             max_retries=0,
         )
         if _use_platform_base:
             model_name = settings.OPENAI_MODEL
+        attempt_provider = provider_type_for_base_url(base_url, default="openai")
+        fallback_reason = (
+            "model_override"
+            if attempt_provider != requested_provider
+            or not models_match(model_name, requested_model)
+            else "none"
+        )
+        attempt_identity = {
+            "provider": attempt_provider,
+            "requested_provider": requested_provider,
+            "requested_model": requested_model,
+            "fallback_reason": fallback_reason,
+            "prompt_id": RESUME_OPTIMIZATION.prompt_id,
+            "prompt_version": RESUME_OPTIMIZATION.prompt_version,
+        }
 
         # Gemini's OpenAI-compat models "think" by default, consuming the token
         # budget before ever emitting the closing <<<END_LATEX>>> delimiter —
@@ -318,11 +356,9 @@ def optimize_resume_task(
         MAX_ATTEMPTS = 2
         optimized_latex = latex_content
         changes_made: list[Dict] = []
-        current_attempt = 1
         current_attempt_started = provider_call_start
         provider_retry_deadline = time.monotonic() + PROVIDER_RETRY_BUDGET_SECONDS
         for attempt in range(1, MAX_ATTEMPTS + 1):
-            current_attempt = attempt
             current_attempt_started = time.perf_counter()
             accumulated = ""
             token_count = 0
@@ -333,6 +369,8 @@ def optimize_resume_task(
             # transient provider failures consume this bounded retry budget;
             # a deterministic 4xx fails immediately on the first attempt.
             for provider_attempt in range(1, PROVIDER_MAX_ATTEMPTS + 1):
+                provider_call_counter += 1
+                current_attempt_number = provider_call_counter
                 current_attempt_started = time.perf_counter()
                 accumulated = ""
                 token_count = 0
@@ -399,15 +437,17 @@ def optimize_resume_task(
                                 # Check cancellation every 20 tokens to avoid hammering Redis
                                 if token_count % 20 == 0 and is_cancelled(job_id):
                                     record_llm_attempt_best_effort(
-                                        provider=provider,
+                                        **attempt_identity,
                                         model=model_name,
                                         feature="resume_optimization",
                                         plan=user_plan,
                                         run_id=job_id,
-                                        attempt_number=provider_attempt,
+                                        attempt_number=current_attempt_number,
                                         status="cancelled",
                                         retry_reason="none",
                                         latency_ms=(time.perf_counter() - current_attempt_started) * 1000,
+                                        input_tokens=prompt_tokens or None,
+                                        output_tokens=completion_tokens or None,
                                     )
                                     content_events.flush()
                                     return _terminal_failure(
@@ -421,6 +461,27 @@ def optimize_resume_task(
                         # the delimited document reliably, so fall back once per
                         # provider attempt instead of burning the output retry.
                         if not accumulated and _use_platform_base:
+                            # This is a second provider request, not a silent
+                            # continuation of the first. Record the empty
+                            # streaming attempt, then account for the
+                            # non-stream call as its own numbered attempt.
+                            record_llm_attempt_best_effort(
+                                **attempt_identity,
+                                model=model_name,
+                                feature="resume_optimization",
+                                plan=user_plan,
+                                run_id=job_id,
+                                attempt_number=current_attempt_number,
+                                status="error",
+                                retry_reason="empty_output",
+                                error_class="invalid_response",
+                                latency_ms=(time.perf_counter() - current_attempt_started) * 1000,
+                                input_tokens=prompt_tokens or None,
+                                output_tokens=completion_tokens or None,
+                            )
+                            provider_call_counter += 1
+                            current_attempt_number = provider_call_counter
+                            current_attempt_started = time.perf_counter()
                             fallback_kwargs = {
                                 key: value
                                 for key, value in create_kwargs.items()
@@ -467,12 +528,12 @@ def optimize_resume_task(
                         and not is_cancelled(job_id)
                     )
                     record_llm_attempt_best_effort(
-                        provider=provider,
+                        **attempt_identity,
                         model=model_name,
                         feature="resume_optimization",
                         plan=user_plan,
                         run_id=job_id,
-                        attempt_number=provider_attempt,
+                        attempt_number=current_attempt_number,
                         status="timeout" if failure.error_class == "timeout" else "error",
                         retry_reason=failure.error_class if will_retry else "none",
                         error_class=telemetry_error_class(failure.error_class),
@@ -509,16 +570,18 @@ def optimize_resume_task(
 
             if finish_reason == "length":
                 record_llm_attempt_best_effort(
-                    provider=provider,
+                    **attempt_identity,
                     model=model_name,
                     feature="resume_optimization",
                     plan=user_plan,
                     run_id=job_id,
-                    attempt_number=attempt,
+                    attempt_number=current_attempt_number,
                     status="error",
                     retry_reason="truncated" if attempt < MAX_ATTEMPTS else "none",
                     error_class="invalid_response",
                     latency_ms=(time.perf_counter() - current_attempt_started) * 1000,
+                    input_tokens=prompt_tokens or None,
+                    output_tokens=completion_tokens or None,
                 )
                 logger.warning(
                     "[%s] attempt %s/%s: LLM output reached the token limit",
@@ -550,29 +613,33 @@ def optimize_resume_task(
 
             if "<<<LATEX>>>" in accumulated:
                 record_llm_attempt_best_effort(
-                    provider=provider,
+                    **attempt_identity,
                     model=model_name,
                     feature="resume_optimization",
                     plan=user_plan,
                     run_id=job_id,
-                    attempt_number=attempt,
+                    attempt_number=current_attempt_number,
                     status="success",
                     retry_reason="none",
                     latency_ms=(time.perf_counter() - current_attempt_started) * 1000,
+                    input_tokens=prompt_tokens or None,
+                    output_tokens=completion_tokens or None,
                 )
                 break  # got real delimited output — done
 
             record_llm_attempt_best_effort(
-                provider=provider,
+                **attempt_identity,
                 model=model_name,
                 feature="resume_optimization",
                 plan=user_plan,
                 run_id=job_id,
-                attempt_number=attempt,
+                attempt_number=current_attempt_number,
                 status="error",
                 retry_reason="empty_output" if attempt < MAX_ATTEMPTS else "none",
                 error_class="invalid_response",
                 latency_ms=(time.perf_counter() - current_attempt_started) * 1000,
+                input_tokens=prompt_tokens or None,
+                output_tokens=completion_tokens or None,
             )
             logger.warning(
                 f"[{job_id}] attempt {attempt}/{MAX_ATTEMPTS}: LLM output missing "
@@ -671,12 +738,12 @@ def optimize_resume_task(
     except SoftTimeLimitExceeded:
         elapsed = time.time() - start_time
         record_llm_attempt_best_effort(
-            provider=provider,
+            **attempt_identity,
             model=model_name,
             feature="resume_optimization",
             plan=user_plan,
             run_id=job_id,
-            attempt_number=current_attempt,
+            attempt_number=current_attempt_number,
             status="timeout",
             retry_reason="none",
             latency_ms=(time.perf_counter() - current_attempt_started) * 1000,
@@ -710,12 +777,12 @@ def optimize_resume_task(
         logger.error("LLM task %s raised", task_id, extra={"error_type": type(exc).__name__})
         failure = classify_provider_exception(exc)
         record_llm_attempt_best_effort(
-            provider=provider,
+            **attempt_identity,
             model=model_name,
             feature="resume_optimization",
             plan=user_plan,
             run_id=job_id,
-            attempt_number=current_attempt,
+            attempt_number=current_attempt_number,
             status="timeout" if failure.error_class == "timeout" else "error",
             retry_reason="none",
             error_class=telemetry_error_class(failure.error_class),

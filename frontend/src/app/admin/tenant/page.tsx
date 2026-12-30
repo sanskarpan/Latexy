@@ -19,6 +19,7 @@ import {
   type CohortSubmission,
   type DomainVerifyResponse,
   type MemberResponse,
+  type TenantBenchmarkOptInResponse,
   type TenantCohort,
   type TenantCohortEngagement,
   type TenantDomainHealthHistoryEntry,
@@ -35,6 +36,7 @@ import { useRequireAuth } from '@/hooks/useRequireAuth'
 import SessionLoadError from '@/components/SessionLoadError'
 import TenantBillingPanel from '@/components/admin/TenantBillingPanel'
 import { BrandingCompletionChecklist } from '@/components/admin/BrandingCompletionChecklist'
+import TenantBenchmarkOptInSection from '@/components/admin/TenantBenchmarkOptInSection'
 import { useEntitlements } from '@/contexts/EntitlementsContext'
 import { useAccountContentScope, type AccountContentScope } from '@/contexts/AccountContentScope'
 import { isConfirmedSessionUnauthorized } from '@/lib/session-authority'
@@ -166,6 +168,10 @@ function TenantAdminContent({ ownerId, ownerGeneration, ownerScopeRef, admission
   const [dnsInfo, setDnsInfo] = useState<DomainVerifyResponse | null>(null)
   const [domainHealth, setDomainHealth] = useState<TenantDomainHealthResponse | null>(null)
   const [domainHealthError, setDomainHealthError] = useState<string | null>(null)
+  const [benchmarkOptIn, setBenchmarkOptIn] = useState<TenantBenchmarkOptInResponse | null>(null)
+  const [benchmarkOptInLoading, setBenchmarkOptInLoading] = useState(false)
+  const [benchmarkOptInError, setBenchmarkOptInError] = useState<string | null>(null)
+  const [savingBenchmarkOptIn, setSavingBenchmarkOptIn] = useState(false)
   const [loading, setLoading] = useState(true)
   const [tenantListError, setTenantListError] = useState<string | null>(null)
   const [membersLoading, setMembersLoading] = useState(false)
@@ -209,6 +215,10 @@ function TenantAdminContent({ ownerId, ownerGeneration, ownerScopeRef, admission
     setDnsInfo(null)
     setDomainHealth(null)
     setDomainHealthError(null)
+    setBenchmarkOptIn(null)
+    setBenchmarkOptInError(null)
+    setBenchmarkOptInLoading(true)
+    setSavingBenchmarkOptIn(false)
     setMembers([])
     setStats(null)
     setCohorts([])
@@ -224,11 +234,12 @@ function TenantAdminContent({ ownerId, ownerGeneration, ownerScopeRef, admission
 
     const context = requestContext(() => canActForOwner() && requestId === detailRequestRef.current
       && selectedTenantIdRef.current === tenant.id)
-    const [membersResult, statsResult, cohortsResult, healthResult] = await Promise.allSettled([
+    const [membersResult, statsResult, cohortsResult, healthResult, benchmarkOptInResult] = await Promise.allSettled([
       apiClient.listTenantMembers(tenant.id, context),
       apiClient.getTenantStats(tenant.id, context),
       apiClient.listTenantCohorts(tenant.id, context),
       apiClient.getTenantDomainHealth(tenant.id, context),
+      apiClient.getTenantBenchmarkOptIn(tenant.id, context),
     ])
     if (!isCurrentOwner() || requestId !== detailRequestRef.current) return
 
@@ -248,6 +259,12 @@ function TenantAdminContent({ ownerId, ownerGeneration, ownerScopeRef, admission
     } else {
       setDomainHealthError(healthResult.reason instanceof Error ? healthResult.reason.message : 'Failed to load domain health')
     }
+    if (benchmarkOptInResult.status === 'fulfilled') {
+      setBenchmarkOptIn(benchmarkOptInResult.value)
+    } else {
+      setBenchmarkOptInError(benchmarkOptInResult.reason instanceof Error ? benchmarkOptInResult.reason.message : 'Failed to load benchmark participation')
+    }
+    setBenchmarkOptInLoading(false)
     setMembersLoading(false)
     setStatsLoading(false)
   }, [canActForOwner, isCurrentOwner, requestContext])
@@ -265,6 +282,26 @@ function TenantAdminContent({ ownerId, ownerGeneration, ownerScopeRef, admission
     } catch (error) {
       if (!isCurrentOwner() || requestId !== detailRequestRef.current) return
       setDomainHealthError(error instanceof Error ? error.message : 'Failed to load domain health')
+    }
+  }, [canActForOwner, isCurrentOwner, requestContext])
+
+  const refreshBenchmarkOptIn = useCallback(async (tenantId: string, requestId: number) => {
+    if (!canActForOwner() || requestId !== detailRequestRef.current || selectedTenantIdRef.current !== tenantId) return
+    setBenchmarkOptInLoading(true)
+    setBenchmarkOptInError(null)
+    try {
+      const optIn = await apiClient.getTenantBenchmarkOptIn(
+        tenantId,
+        requestContext(() => canActForOwner() && requestId === detailRequestRef.current
+          && selectedTenantIdRef.current === tenantId),
+      )
+      if (!isCurrentOwner() || requestId !== detailRequestRef.current) return
+      setBenchmarkOptIn(optIn)
+    } catch (error) {
+      if (!isCurrentOwner() || requestId !== detailRequestRef.current) return
+      setBenchmarkOptInError(error instanceof Error ? error.message : 'Failed to load benchmark participation')
+    } finally {
+      if (isCurrentOwner() && requestId === detailRequestRef.current) setBenchmarkOptInLoading(false)
     }
   }, [canActForOwner, isCurrentOwner, requestContext])
 
@@ -396,6 +433,37 @@ function TenantAdminContent({ ownerId, ownerGeneration, ownerScopeRef, admission
     } finally {
       tenantPatchPendingRef.current = false
       if (isCurrentOwner()) setSavingDomain(false)
+    }
+  }
+
+  const toggleBenchmarkOptIn = async (next: boolean) => {
+    if (!canActForOwner() || !isCurrentSelection() || !selected || savingBenchmarkOptIn) return
+    if (next && !canRef.current('f10')) {
+      setBenchmarkOptInError('Opting in requires tenant administration access.')
+      return
+    }
+    const tenantId = selected.id
+    const requestId = detailRequestRef.current
+    if (selectedTenantIdRef.current !== tenantId) return
+    const isCurrent = () => isCurrentOwner() && requestId === detailRequestRef.current && selectedTenantIdRef.current === tenantId
+    setSavingBenchmarkOptIn(true)
+    setBenchmarkOptInError(null)
+    try {
+      const updated = await apiClient.updateTenantBenchmarkOptIn(
+        tenantId,
+        next,
+        requestContext(() => canActForOwner() && requestId === detailRequestRef.current && selectedTenantIdRef.current === tenantId),
+      )
+      if (!isCurrent()) return
+      setBenchmarkOptIn(updated)
+      toast.success(updated.opted_in ? 'Benchmark participation enabled' : 'Benchmark participation disabled')
+    } catch (error) {
+      if (!isCurrent()) return
+      const message = error instanceof Error ? error.message : 'Failed to save benchmark participation'
+      setBenchmarkOptInError(message)
+      toast.error(message)
+    } finally {
+      if (isCurrent()) setSavingBenchmarkOptIn(false)
     }
   }
 
@@ -777,6 +845,16 @@ function TenantAdminContent({ ownerId, ownerGeneration, ownerScopeRef, admission
                 </button>
               </div>
             </section>}
+
+            <TenantBenchmarkOptInSection
+              optIn={benchmarkOptIn}
+              loading={benchmarkOptInLoading}
+              error={benchmarkOptInError}
+              saving={savingBenchmarkOptIn}
+              canOptIn={canSetup}
+              onToggle={toggleBenchmarkOptIn}
+              onRetry={selected ? () => void refreshBenchmarkOptIn(selected.id, detailRequestRef.current) : undefined}
+            />
 
             {/* Custom domain */}
             <section className="rounded-[var(--radius-lg)] border border-line bg-surface p-5">

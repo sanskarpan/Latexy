@@ -12,6 +12,7 @@ Provides:
 from __future__ import annotations
 
 import re
+import time
 from collections import deque
 from typing import Optional
 from uuid import uuid4
@@ -22,6 +23,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.logging import get_logger
 from ..database.models import CareerAnalysis, CareerRole, CareerTransition
 from .esco_service import ESCO_VERSION, esco_service
+from .llm_attempt_recording import (
+    classify_exception,
+    provider_type_for_base_url,
+    record_llm_attempt_async_best_effort,
+    response_token_usage,
+)
+from .prompt_registry import CAREER_PATH_ANALYSIS
 
 logger = get_logger(__name__)
 
@@ -514,18 +522,56 @@ Write a concise (3–5 paragraphs) career development plan in Markdown. Cover:
 
         from openai import AsyncOpenAI
 
+        base_url = resolve_openai_base_url(resolved_key, platform_key=not api_key)
+        provider = provider_type_for_base_url(base_url, default="openai")
         client = AsyncOpenAI(
             api_key=resolved_key,
-            base_url=resolve_openai_base_url(resolved_key, platform_key=not api_key),
+            base_url=base_url,
         )
-        response = await client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-            max_tokens=max_tokens,
-            temperature=0.3,
+        model_name = "gpt-4o-mini"
+        attempt_identity = {
+            "provider": provider,
+            "model": model_name,
+            "feature": "career_path_analysis",
+            "plan": "unknown",
+            "requested_provider": provider,
+            "requested_model": model_name,
+            "fallback_reason": "none",
+            "prompt_id": CAREER_PATH_ANALYSIS.prompt_id,
+            "prompt_version": CAREER_PATH_ANALYSIS.prompt_version,
+        }
+        attempt_started = time.perf_counter()
+        try:
+            response = await client.chat.completions.create(
+                model=model_name,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+                max_tokens=max_tokens,
+                temperature=0.3,
+            )
+        except BaseException as exc:
+            status, error_class, _ = classify_exception(exc)
+            await record_llm_attempt_async_best_effort(
+                **attempt_identity,
+                attempt_number=1,
+                status=status,
+                retry_reason="none",
+                error_class=error_class,
+                latency_ms=(time.perf_counter() - attempt_started) * 1000,
+                exc=exc,
+            )
+            raise
+        input_tokens, output_tokens = response_token_usage(response)
+        await record_llm_attempt_async_best_effort(
+            **attempt_identity,
+            attempt_number=1,
+            status="success",
+            retry_reason="none",
+            latency_ms=(time.perf_counter() - attempt_started) * 1000,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
         )
         return response.choices[0].message.content or ""
 

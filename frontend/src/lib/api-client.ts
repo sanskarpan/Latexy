@@ -10,6 +10,7 @@ import type { ATSDeepAnalysis, RenderArtifact } from './event-types'
 import { readEngineCapability } from './engine-capability'
 import type { AdminPlanCatalogResponse, CatalogPlanUpdate, CatalogQuotaUpdate } from './plan-catalog'
 import { fetchAcceptedArtifact } from './accepted-artifact-recovery'
+import { buildAdminFeedbackQuery } from './admin-feedback'
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8030'
@@ -1675,6 +1676,43 @@ export interface AdminAnalyticsCohort {
   filter: string
 }
 
+export interface AdminReleaseEvent {
+  id: string
+  commit_sha: string
+  environment: string
+  deployed_at: string
+  release_label: string | null
+  source: 'deploy_hook' | 'admin_manual'
+  idempotency_key: string
+  recorded_at: string
+}
+
+export interface AdminReleaseWindow {
+  start: string
+  end: string
+  timezone: 'UTC'
+}
+
+export interface AdminReleasesResponse {
+  days: number
+  window: AdminReleaseWindow
+  events: AdminReleaseEvent[]
+  count: number
+  empty: boolean
+  empty_state: { code: string; message: string } | null
+  read_only: boolean
+  generated_at: string
+}
+
+export interface AdminReleaseCreateInput {
+  commit_sha: string
+  environment: 'production'
+  deployed_at: string
+  release_label?: string | null
+  idempotency_key?: string
+  reason: string
+}
+
 export interface AdminAnalyticsOverviewResponse {
   period_days: number
   system: {
@@ -1867,6 +1905,262 @@ export interface AdminAiLatencyRetryResponse {
     aggregate_only: boolean
     per_user_rows: boolean
     per_row_records: boolean
+    content_fields_read: string[]
+    fields_excluded: string[]
+  }
+  generated_at: string
+}
+
+export interface AdminAiFallbacksSummary {
+  attempts: number
+  runs: number
+  successes: number
+  errors: number
+  timeouts: number
+  cancelled: number
+  attributed_attempts: number
+  legacy_unattributed_attempts: number
+  fallback_attempts: number
+  attributed_fallback_attempts: number
+  fallback_rate: number
+  fallback_rate_pct: number
+  success_rate: number
+  success_rate_pct: number
+  error_rate: number
+  error_rate_pct: number
+  timeout_rate: number
+  timeout_rate_pct: number
+  failure_rate: number
+  failure_rate_pct: number
+  sparse: boolean
+  sample_status: 'ok' | 'insufficient_samples'
+}
+
+export interface AdminAiFallbacksBucket extends AdminAiFallbacksSummary {
+  dimension: 'provider' | 'model' | 'feature' | 'requested_model' | 'route'
+  value: string
+  label: string
+  provider?: string
+  model?: string
+  requested_provider?: string
+  route_kind?: 'legacy_unattributed' | 'direct' | 'provider_fallback'
+}
+
+export interface AdminAiFallbacksResponse {
+  days: number
+  window: { start: string; end: string }
+  filters: {
+    plan: string | null
+    feature: string | null
+    provider: string | null
+    model: string | null
+  }
+  duration_unit: 'milliseconds'
+  sparse_threshold: number
+  max_groups: number
+  overall: AdminAiFallbacksSummary & { legacy_unattributed?: number }
+  by_provider: AdminAiFallbacksBucket[]
+  by_model: AdminAiFallbacksBucket[]
+  by_feature: AdminAiFallbacksBucket[]
+  by_requested_model: AdminAiFallbacksBucket[]
+  by_route: AdminAiFallbacksBucket[]
+  fallback_reasons: Array<{
+    reason: string
+    label: string
+    attempts: number
+    runs: number
+    share_pct: number
+    share_of_attempts_pct?: number
+  }>
+  missing_dimensions: {
+    provider: number
+    model: number
+    feature: number
+    plan: number
+    requested_provider: number
+    requested_model: number
+    legacy_unattributed: number
+  }
+  cardinality: Record<
+    'provider' | 'model' | 'feature' | 'requested_model' | 'route',
+    AdminAiLatencyRetryDimensionCardinality
+  >
+  totals: {
+    attempts: number
+    runs: number
+    attributed_attempts: number
+    legacy_unattributed_attempts: number
+    fallback_attempts: number
+    attributed_fallback_attempts: number
+    successes: number
+    errors: number
+    timeouts: number
+    cancelled: number
+  }
+  reconciliation: {
+    total_attempts: number
+    attributed_attempts: number
+    legacy_unattributed_attempts: number
+    attributed_reconcile: boolean
+    fallback_attempts: number
+    attributed_fallback_attempts: number
+    fallback_reason_attempts: number
+    fallback_reasons_reconcile: boolean
+    dimension_attempts: Record<string, number>
+    dimension_reconciled: Record<string, boolean>
+    all_dimensions_reconcile: boolean
+    note: string
+  }
+  suppression: {
+    minimum_group_size: number
+    user_dimension_included: boolean
+    user_suppression_applicable: boolean
+    suppressed_groups: number
+    rule: string
+  }
+  privacy: {
+    aggregate_only: boolean
+    per_user_rows: boolean
+    per_row_records: boolean
+    content_fields_read: string[]
+    fields_excluded: string[]
+  }
+  alert: {
+    kind: string
+    signal: string
+    owner: string
+    dedupe_key: string
+    threshold_pct: number
+    min_attempts: number
+    window_hours: number
+    schedule_minutes: number
+    uses_existing_alert_schedule: boolean
+    auto_disable: boolean
+    auto_disable_providers: boolean
+  }
+  alert_metadata: {
+    kind: string
+    signal: string
+    owner: string
+    dedupe_key: string
+    threshold_pct: number
+    min_attempts: number
+    window_hours: number
+    schedule_minutes: number
+    uses_existing_alert_schedule: boolean
+    auto_disable: boolean
+    auto_disable_providers: boolean
+  }
+  generated_at: string
+}
+
+export interface AdminAiPromptVersionSummary {
+  attempts: number
+  volume: number
+  runs: number
+  successes: number
+  errors: number
+  timeouts: number
+  cancelled: number
+  success_rate: number
+  success_rate_pct: number
+  error_rate: number
+  error_rate_pct: number
+  timeout_rate: number
+  timeout_rate_pct: number
+  failure_rate: number
+  failure_rate_pct: number
+  latency_samples: number
+  p50_ms: number | null
+  p95_ms: number | null
+  mean_ms: number | null
+  input_tokens: number
+  output_tokens: number
+  tokens: number
+  cost_usd: number
+  recorded_cost_usd: number
+  estimated_cost_usd: number
+  recorded_cost_attempts: number
+  estimated_cost_attempts: number
+  unknown_pricing_attempts: number
+  estimated: boolean
+  unknown_pricing: boolean
+  pricing_status: string
+  sparse: boolean
+  sample_status: 'ok' | 'insufficient_samples'
+  prompt_id?: string
+  prompt_version?: string
+  found?: boolean
+}
+
+export interface AdminAiPromptVersionRollup extends AdminAiPromptVersionSummary {
+  prompt_id: string
+  prompt_version: string
+}
+
+export interface AdminAiPromptVersionComparison {
+  version_a: string
+  version_b: string
+  a: AdminAiPromptVersionSummary
+  b: AdminAiPromptVersionSummary
+  deltas: Record<string, number | null>
+  comparable: boolean
+}
+
+export interface AdminAiPromptVersionsResponse {
+  days: number
+  window: { start: string; end: string }
+  filters: {
+    prompt_id: string | null
+    version: string | null
+    feature: string | null
+    provider: string | null
+    model: string | null
+    plan: string | null
+    version_a: string | null
+    version_b: string | null
+  }
+  duration_unit: 'milliseconds'
+  sparse_threshold: number
+  overall: AdminAiPromptVersionSummary
+  by_version: AdminAiPromptVersionRollup[]
+  versions: AdminAiPromptVersionRollup[]
+  prompt_ids: string[]
+  ab_comparison: AdminAiPromptVersionComparison | null
+  comparison: AdminAiPromptVersionComparison | null
+  missing_versions: {
+    prompt_id: number
+    prompt_version: number
+    total: number
+    unknown_bucket_attempts: number
+    has_unknown_bucket: boolean
+    unknown_bucket: { prompt_id: string; prompt_version: string }
+  }
+  totals: {
+    attempts: number
+    versions: number
+    missing_version_attempts: number
+    tokens: number
+    cost_usd: number
+    unknown_pricing_attempts: number
+  }
+  reconciliation: {
+    total_attempts: number
+    version_attempts: number
+    versions_reconcile: boolean
+    latency_samples: number
+    overall_latency_samples: number
+    latency_samples_reconcile: boolean
+    missing_versions: number
+    unknown_bucket_attempts: number
+    sparse_groups: number
+    note: string
+  }
+  privacy: {
+    aggregate_only: boolean
+    per_user_rows: boolean
+    per_row_records: boolean
+    prompt_text_stored: boolean
     content_fields_read: string[]
     fields_excluded: string[]
   }
@@ -3625,6 +3919,112 @@ export interface AdminBillingSummary {
   recent_refund_requests: AdminRefundRequest[]
 }
 
+export interface AdminRevenueGeoBreakdownFilters {
+  days: number
+  start: string
+  end: string
+  currency: string | null
+  country: string | null
+  payment_method: string | null
+  include_internal: boolean
+}
+
+export interface AdminRevenueGeoSlice {
+  country?: string
+  country_label?: string
+  currency: string
+  payment_method?: string
+  payment_method_label?: string
+  gross_minor: number | null
+  refunds_minor: number | null
+  net_minor: number | null
+  payments_count: number | null
+  refunds_count: number | null
+  distinct_payers: number | null
+  suppressed: boolean
+}
+
+export interface AdminRevenueGeoCurrencySummary {
+  currency: string
+  gross_minor: number | null
+  refunds_minor: number | null
+  net_minor: number | null
+  payments_count: number | null
+  refunds_count: number | null
+  distinct_payers: number | null
+  visible_gross_minor: number | null
+  visible_refunds_minor: number | null
+  visible_net_minor: number | null
+  suppressed_rows: number
+  suppressed_gross_minor: number | null
+  suppressed_refunds_minor: number | null
+  suppressed_net_minor: number | null
+  suppressed_payments_count: number | null
+  suppressed_refunds_count: number | null
+  totals_suppressed?: boolean
+  residual_suppressed?: boolean
+  suppressed?: boolean
+}
+
+export interface AdminRevenueGeoSuppressionResidual {
+  currency: string
+  suppressed_rows: number
+  suppressed_gross_minor: number | null
+  suppressed_refunds_minor: number | null
+  suppressed_net_minor: number | null
+  suppressed_payments_count: number | null
+  suppressed_refunds_count: number | null
+  residual_suppressed?: boolean
+}
+
+export interface AdminRevenueGeoReconciliationCurrency {
+  currency: string
+  summary_supported: boolean
+  matched: boolean | null
+  summary_gross_minor: number | null
+  summary_refunds_minor: number | null
+  summary_net_minor: number | null
+  breakdown_gross_minor: number | null
+  breakdown_refunds_minor: number | null
+  breakdown_net_minor: number | null
+  gross_difference_minor: number | null
+  refunds_difference_minor: number | null
+  net_difference_minor: number | null
+  suppressed?: boolean
+  note: string | null
+}
+
+export interface AdminRevenueGeoBreakdown {
+  generated_at: string
+  period_start: string
+  period_end: string
+  filters: AdminRevenueGeoBreakdownFilters
+  minimum_cohort: number
+  suppressed: boolean
+  suppression: {
+    minimum_cohort: number
+    applied: boolean
+    suppressed_rows: number
+    suppressed_currencies?: string[]
+    rule: string
+    residuals: AdminRevenueGeoSuppressionResidual[]
+  }
+  by_currency: AdminRevenueGeoCurrencySummary[]
+  by_country: AdminRevenueGeoSlice[]
+  by_payment_method: AdminRevenueGeoSlice[]
+  rows: AdminRevenueGeoSlice[]
+  reconciliation: {
+    balanced: boolean
+    dimension_filtered: boolean
+    basis: string
+    supported_currencies: string[]
+    unsupported_currencies: string[]
+    suppressed_currencies?: string[]
+    currencies: AdminRevenueGeoReconciliationCurrency[]
+  }
+  caveats: string[]
+}
+
 export interface AdminCheckoutFunnelStep {
   key: 'checkout_started' | 'checkout_completed' | 'checkout_paid'
   label: string
@@ -4751,6 +5151,94 @@ export interface AdminUserNoteRetention {
   policy: string
 }
 
+export type FeedbackCategory =
+  | 'bug'
+  | 'feature_request'
+  | 'ux'
+  | 'performance'
+  | 'billing'
+  | 'other'
+
+export type FeedbackStatus =
+  | 'new'
+  | 'triaged'
+  | 'in_progress'
+  | 'resolved'
+  | 'closed'
+  | 'duplicate'
+
+export interface FeedbackCreateInput {
+  category: FeedbackCategory
+  message: string
+  route?: string | null
+  analytics_session_id?: string | null
+  consent_anonymous_id?: string | null
+  consent_session_id?: string | null
+}
+
+export interface FeedbackCreateResponse {
+  id: string
+  category: FeedbackCategory
+  status: FeedbackStatus
+  version: number
+  created_at: string | null
+}
+
+export interface AdminFeedbackItem {
+  id: string
+  submitter_user_id: string | null
+  tenant_id: string | null
+  category: FeedbackCategory
+  message: string
+  status: FeedbackStatus
+  assignee_user_id: string | null
+  tags: string[]
+  route: string | null
+  analytics_session_id: string | null
+  analytics_consent_granted: boolean
+  consent_recorded_at: string | null
+  replay_available: boolean
+  replay_unavailable_reason: 'no_consent' | 'no_session' | null
+  version: number
+  created_at: string | null
+  updated_at: string | null
+  resolved_at: string | null
+  resolved_by: string | null
+}
+
+export interface AdminFeedbackListResponse {
+  items: AdminFeedbackItem[]
+  total: number
+  limit: number
+  offset: number
+  has_more: boolean
+  next_offset: number | null
+  filters: Record<string, unknown>
+  generated_at: string
+}
+
+export interface AdminFeedbackFilters {
+  status?: FeedbackStatus | 'all'
+  assignee?: string
+  tag?: string
+  category?: FeedbackCategory | 'all'
+  tenant_id?: string
+  start_date?: string
+  end_date?: string
+  search?: string
+  limit?: number
+  offset?: number
+}
+
+export interface AdminFeedbackUpdateInput {
+  expected_version: number
+  status?: FeedbackStatus
+  assignee_user_id?: string | null
+  tags?: string[]
+  reason: string
+  confirm?: boolean
+}
+
 export interface AdminUserTag {
   id: string
   target_user_id: string
@@ -5810,6 +6298,211 @@ export interface AdminConsentAnalyticsResponse {
   generated_at: string
 }
 
+export type SurveyKind = 'nps' | 'csat'
+
+export type SurveyStatus = 'draft' | 'active' | 'paused' | 'archived'
+
+export interface EligibleSurvey {
+  id: string
+  key: string
+  name: string
+  prompt: string
+  kind: SurveyKind
+  trigger_event: string
+  surface: string
+  cooldown_days: number
+  display_cap: number
+  version: number
+  score_min: number
+  score_max: number
+}
+
+export interface EligibleSurveysResponse {
+  surveys: EligibleSurvey[]
+  total: number
+  minimum_sample: number
+  generated_at: string
+}
+
+export interface SurveyResponseInput {
+  survey_key?: string
+  score: number
+  trigger_event?: string
+  surface?: string
+  consent_anonymous_id?: string | null
+  consent_session_id?: string | null
+}
+
+export interface SurveyResponseResult {
+  accepted: boolean
+  survey_id: string
+  survey_key: string
+  kind: SurveyKind
+  score: number
+  created_at: string
+}
+
+export interface SurveyDismissInput {
+  snooze_days?: number
+}
+
+export interface SurveyDismissResult {
+  dismissed: boolean
+  survey_id: string
+  dismissed_at: string
+  snoozed_until: string | null
+}
+
+export interface AdminSurveyDefinition {
+  id: string
+  key: string
+  name: string
+  prompt: string
+  kind: SurveyKind
+  status: SurveyStatus
+  target_plan_families: string[]
+  target_feature_keys: string[]
+  trigger_event: string
+  surface: string
+  cooldown_days: number
+  display_cap: number
+  version: number
+  created_by: string | null
+  updated_by: string | null
+  created_at: string | null
+  updated_at: string | null
+  activated_at: string | null
+  archived_at: string | null
+}
+
+export interface AdminSurveyCatalog {
+  kinds: SurveyKind[]
+  statuses: SurveyStatus[]
+  plan_families: string[]
+  feature_keys: string[]
+  trigger_events: string[]
+  surfaces: string[]
+  minimum_sample: number
+  limits: Record<string, [number, number]>
+}
+
+export interface AdminSurveyListResponse {
+  surveys: AdminSurveyDefinition[]
+  total: number
+  limit: number
+  offset: number
+  catalog: AdminSurveyCatalog
+  generated_at: string
+}
+
+export interface AdminSurveyCreateInput {
+  key: string
+  name: string
+  prompt: string
+  kind: SurveyKind
+  status?: 'draft' | 'active' | 'paused'
+  target_plan_families?: string[]
+  target_feature_keys?: string[]
+  trigger_event?: string
+  surface?: string
+  cooldown_days?: number
+  display_cap?: number
+  reason: string
+}
+
+export interface AdminSurveyUpdateInput {
+  expected_version: number
+  reason: string
+  key?: string
+  name?: string
+  prompt?: string
+  kind?: SurveyKind
+  status?: SurveyStatus
+  target_plan_families?: string[]
+  target_feature_keys?: string[]
+  trigger_event?: string
+  surface?: string
+  cooldown_days?: number
+  display_cap?: number
+}
+
+export interface AdminSurveyArchiveInput {
+  expected_version: number
+  reason: string
+}
+
+export interface AdminSurveyAggregateRow {
+  kind: SurveyKind
+  sample_size: number | null
+  suppressed: boolean
+  suppressed_cells: string[]
+  empty?: boolean
+  promoters?: number | null
+  passives?: number | null
+  detractors?: number | null
+  promoter_pct?: number | null
+  passive_pct?: number | null
+  detractor_pct?: number | null
+  nps_score?: number | null
+  score_1?: number | null
+  score_2?: number | null
+  score_3?: number | null
+  score_4?: number | null
+  score_5?: number | null
+  score_counts?: Record<string, number | null>
+  average_score?: number | null
+  average?: number | null
+  top2_box_pct?: number | null
+  top2_box?: number | null
+  top2_box_count?: number | null
+  date?: string
+  plan_family?: string
+  feature_key?: string | null
+  feature_label?: string
+  survey_id?: string
+  survey_key?: string
+  survey_name?: string
+}
+
+export interface AdminSurveyAnalyticsResponse {
+  days: number
+  period: { start: string; end: string; timezone: string; half_open: boolean }
+  filters: {
+    survey_id: string | null
+    kind: SurveyKind | null
+    plan_family: string | null
+    feature_key: string | null
+  }
+  minimum_sample: number
+  minimum_cohort_size: number
+  summary: {
+    nps: AdminSurveyAggregateRow
+    csat: AdminSurveyAggregateRow
+    total_responses: number | null
+    sample_size: number | null
+  }
+  nps: AdminSurveyAggregateRow
+  csat: AdminSurveyAggregateRow
+  total_responses: number | null
+  trends: {
+    nps: AdminSurveyAggregateRow[]
+    csat: AdminSurveyAggregateRow[]
+  }
+  by_day: AdminSurveyAggregateRow[]
+  by_plan: AdminSurveyAggregateRow[]
+  plan_breakdown: AdminSurveyAggregateRow[]
+  by_feature: AdminSurveyAggregateRow[]
+  feature_breakdown: AdminSurveyAggregateRow[]
+  by_survey: AdminSurveyAggregateRow[]
+  suppressed: boolean
+  suppressed_cells: number
+  suppressed_rows: number
+  truncated_responses: boolean
+  definitions: { nps: string; csat: string }
+  notes: string[]
+  generated_at: string
+}
+
 export interface AdminFlagExposureMetricCell {
   numerator: number | null
   denominator: number | null
@@ -6553,6 +7246,158 @@ export interface AdminTrialAttributionResponse {
   generated_at: string
 }
 
+export interface AdminCampaignCostEntry {
+  id: string
+  campaign: string
+  source: string | null
+  period_start: string
+  period_end: string
+  spend_minor: number
+  currency: string
+  currency_exponent: number
+  notes: string | null
+  created_by: string | null
+  updated_by: string | null
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface AdminCampaignCostListResponse {
+  items: AdminCampaignCostEntry[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface AdminCampaignCostCreateInput {
+  campaign: string
+  source?: string | null
+  period_start: string
+  period_end: string
+  spend_minor: number
+  currency?: string
+  notes?: string | null
+  reason?: string | null
+}
+
+export interface AdminCampaignCostUpdateInput {
+  campaign?: string
+  source?: string | null
+  period_start?: string
+  period_end?: string
+  spend_minor?: number
+  currency?: string
+  notes?: string | null
+  reason: string
+}
+
+export interface AdminCampaignCostImportRow {
+  campaign: string
+  source?: string | null
+  period_start: string
+  period_end: string
+  spend_minor: number
+  currency?: string
+  notes?: string | null
+}
+
+export interface AdminCampaignCostImportInput {
+  rows: AdminCampaignCostImportRow[]
+  reason?: string | null
+}
+
+export interface AdminCampaignCostImportResponse {
+  batch_id: string
+  created: number
+  items: AdminCampaignCostEntry[]
+}
+
+export interface AdminCampaignCostReportRow {
+  campaign: string
+  is_unattributed: boolean
+  label: string
+  attribution_model: string
+  reason?: string
+  cost_sources: string[]
+  acquisition_sources: string[]
+  cost_entry_count: number
+  spend_minor: number
+  currency: string
+  attributed_signups: number | null
+  paid_conversions: number | null
+  revenue_minor: number | null
+  cac_minor: number | null
+  roas: number | null
+  payback_months: number | null
+  suppressed: boolean
+  suppressed_cells: string[]
+  cost_entries_extending_outside_range: number
+  spend_minor_entries_extending_outside_range: number
+  cost_period_extends_outside_range: boolean
+}
+
+export interface AdminCampaignCostReportTotals {
+  spend_minor: number
+  currency: string
+  cost_entries_extending_outside_range: number
+  spend_minor_entries_extending_outside_range: number
+  attributed_signups: number | null
+  paid_conversions: number | null
+  revenue_minor: number | null
+  cac_minor: number | null
+  roas: number | null
+  payback_months: number | null
+  suppressed: boolean
+  suppressed_cells: string[]
+}
+
+export interface AdminCampaignCostReport {
+  period: {
+    start: string
+    end: string
+    start_date: string
+    end_date: string
+    days: number
+  }
+  currency: string
+  currency_exponent: number
+  currency_exponents: Record<string, number>
+  available_currencies: string[]
+  minimum_cohort_size: number
+  cohort?: AdminAnalyticsCohort
+  range_overlap: {
+    cost_entries_extending_outside_range: number
+    spend_minor_entries_extending_outside_range: number
+    note: string
+  }
+  cost_entries_extending_outside_range: number
+  spend_minor_entries_extending_outside_range: number
+  attribution: {
+    model: string
+    multi_touch: string
+    label: string
+    bases: string[]
+    note: string
+  }
+  definitions: Record<string, string>
+  caveats: string[]
+  totals: AdminCampaignCostReportTotals
+  rows: AdminCampaignCostReportRow[]
+  unattributed: AdminCampaignCostReportRow
+  suppressed: {
+    campaigns: number
+    unattributed: number
+    total: number
+    totals_hidden: boolean
+  }
+  truncated: {
+    campaigns: number
+    cohort_users: boolean
+    cost_entries: boolean
+  }
+  generated_at: string
+}
+
 export interface AdminTrialHealthBucket {
   label: string
   min: number
@@ -7070,6 +7915,87 @@ export interface AdminEmailHealthResponse {
   }
   notes: string[]
   generated_at: string
+}
+
+export type AdminSyntheticCheckStatus =
+  | 'passed'
+  | 'failed'
+  | 'skipped'
+  | 'never_run'
+
+export interface AdminSyntheticCheckPolicy {
+  stale_after_seconds: number
+  minimum_expected_checks: number
+  minimum_required_checks: number
+  history_limit: number
+  timezone: string
+}
+
+export interface AdminSyntheticCheckCatalog {
+  total: number
+  required: number
+  optional: number
+  check_keys: string[]
+}
+
+export interface AdminSyntheticCheckSummary {
+  expected: number
+  required: number
+  optional: number
+  passed: number
+  failed: number
+  skipped: number
+  missing: number
+  stale: number
+  required_passed: number
+  required_failed: number
+  required_skipped: number
+  required_missing: number
+  required_stale: number
+  healthy: boolean
+  ok: boolean
+  status: string
+  last_run_at: string | null
+}
+
+export interface AdminSyntheticCheck {
+  check_key: string
+  label: string
+  required: boolean
+  status: AdminSyntheticCheckStatus
+  missing: boolean
+  stale: boolean
+  last_run_at: string | null
+  age_seconds: number | null
+  latency_ms: number | null
+  failure_code: string | null
+  failure_summary: string | null
+  run_key: string | null
+  runbook_url: string
+}
+
+export interface AdminSyntheticCheckHistoryItem {
+  run_key: string
+  check_key: string
+  required: boolean
+  status: Exclude<AdminSyntheticCheckStatus, 'never_run'>
+  latency_ms: number | null
+  observed_at: string
+  created_at: string
+  failure_code: string | null
+  failure_summary: string | null
+}
+
+export interface AdminSyntheticChecksResponse {
+  generated_at: string
+  environment: string
+  stale_after_seconds: number
+  policy: AdminSyntheticCheckPolicy
+  catalog: AdminSyntheticCheckCatalog
+  summary: AdminSyntheticCheckSummary
+  checks: AdminSyntheticCheck[]
+  recent_history: AdminSyntheticCheckHistoryItem[]
+  read_only: boolean
 }
 
 export interface AdminRetentionCell {
@@ -9339,6 +10265,19 @@ class ApiClient {
     return this.request<AdminActivityFeedResponse>(`/admin/analytics/activity${suffix}`)
   }
 
+  async getAdminReleases(days: number = 30): Promise<AdminReleasesResponse> {
+    return this.request<AdminReleasesResponse>(
+      `/admin/releases?days=${encodeURIComponent(String(days))}`,
+    )
+  }
+
+  async createAdminRelease(body: AdminReleaseCreateInput): Promise<AdminReleaseEvent> {
+    return this.request<AdminReleaseEvent>('/admin/releases', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  }
+
   // ---------------------------------------------------------------- //
   //  Job cancellation                                                 //
   // ---------------------------------------------------------------- //
@@ -11293,6 +12232,85 @@ class ApiClient {
     return this.request<AdminTrafficSourcesResponse>(`/admin/analytics/traffic-sources${suffix}`)
   }
 
+  async getAdminCampaignCosts(params?: {
+    campaign?: string
+    currency?: string
+    start_date?: string
+    end_date?: string
+    limit?: number
+    offset?: number
+  }): Promise<AdminCampaignCostListResponse> {
+    const qs = new URLSearchParams()
+    if (params?.campaign) qs.set('campaign', params.campaign)
+    if (params?.currency) qs.set('currency', params.currency)
+    if (params?.start_date) qs.set('start_date', params.start_date)
+    if (params?.end_date) qs.set('end_date', params.end_date)
+    if (params?.limit != null) qs.set('limit', String(params.limit))
+    if (params?.offset != null) qs.set('offset', String(params.offset))
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminCampaignCostListResponse>(
+      `/admin/analytics/campaign-costs${suffix}`,
+    )
+  }
+
+  async createAdminCampaignCost(
+    body: AdminCampaignCostCreateInput,
+  ): Promise<AdminCampaignCostEntry> {
+    return this.request<AdminCampaignCostEntry>('/admin/analytics/campaign-costs', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  }
+
+  async updateAdminCampaignCost(
+    id: string,
+    body: AdminCampaignCostUpdateInput,
+  ): Promise<AdminCampaignCostEntry> {
+    return this.request<AdminCampaignCostEntry>(
+      `/admin/analytics/campaign-costs/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(body) },
+    )
+  }
+
+  async deleteAdminCampaignCost(
+    id: string,
+    reason: string,
+  ): Promise<{ id: string; deleted: boolean }> {
+    const qs = new URLSearchParams({ reason })
+    return this.request<{ id: string; deleted: boolean }>(
+      `/admin/analytics/campaign-costs/${encodeURIComponent(id)}?${qs}`,
+      { method: 'DELETE' },
+    )
+  }
+
+  async importAdminCampaignCosts(
+    body: AdminCampaignCostImportInput,
+  ): Promise<AdminCampaignCostImportResponse> {
+    return this.request<AdminCampaignCostImportResponse>(
+      '/admin/analytics/campaign-costs/import',
+      { method: 'POST', body: JSON.stringify(body) },
+    )
+  }
+
+  async getAdminCampaignRoi(params?: {
+    days?: number
+    start_date?: string
+    end_date?: string
+    currency?: string
+    include_internal?: boolean
+  }): Promise<AdminCampaignCostReport> {
+    const qs = new URLSearchParams()
+    if (params?.days != null) qs.set('days', String(params.days))
+    if (params?.start_date) qs.set('start_date', params.start_date)
+    if (params?.end_date) qs.set('end_date', params.end_date)
+    if (params?.currency) qs.set('currency', params.currency)
+    applyCohortQuery(qs, params?.include_internal)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminCampaignCostReport>(
+      `/admin/analytics/campaign-roi${suffix}`,
+    )
+  }
+
   async getAdminLandingConversion(days = 30): Promise<AdminLandingConversionResponse> {
     const qs = new URLSearchParams({ days: String(days) })
     return this.request<AdminLandingConversionResponse>(`/admin/analytics/landing-conversion?${qs}`)
@@ -11349,6 +12367,110 @@ class ApiClient {
 
   async getAdminFlagExposure(): Promise<AdminFlagExposureResponse> {
     return this.request<AdminFlagExposureResponse>('/admin/analytics/flag-exposure')
+  }
+
+  async getEligibleSurveys(params?: {
+    surface?: string
+    trigger_event?: string
+  }): Promise<EligibleSurveysResponse> {
+    const qs = new URLSearchParams()
+    if (params?.surface) qs.set('surface', params.surface)
+    if (params?.trigger_event) qs.set('trigger_event', params.trigger_event)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<EligibleSurveysResponse>(`/surveys/eligible${suffix}`)
+  }
+
+  async submitSurveyResponse(
+    surveyId: string,
+    payload: SurveyResponseInput,
+  ): Promise<SurveyResponseResult> {
+    return this.request<SurveyResponseResult>(
+      `/surveys/${encodeURIComponent(surveyId)}/responses`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    )
+  }
+
+  async dismissSurvey(
+    surveyId: string,
+    payload?: SurveyDismissInput,
+  ): Promise<SurveyDismissResult> {
+    return this.request<SurveyDismissResult>(
+      `/surveys/${encodeURIComponent(surveyId)}/dismiss`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload ?? {}),
+      },
+    )
+  }
+
+  async getAdminSurveys(params?: {
+    status?: SurveyStatus
+    limit?: number
+    offset?: number
+  }): Promise<AdminSurveyListResponse> {
+    const qs = new URLSearchParams()
+    if (params?.status) qs.set('status', params.status)
+    if (params?.limit != null) qs.set('limit', String(params.limit))
+    if (params?.offset != null) qs.set('offset', String(params.offset))
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminSurveyListResponse>(`/admin/surveys${suffix}`)
+  }
+
+  async createAdminSurvey(
+    payload: AdminSurveyCreateInput,
+  ): Promise<AdminSurveyDefinition> {
+    return this.request<AdminSurveyDefinition>('/admin/surveys', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  }
+
+  async updateAdminSurvey(
+    surveyId: string,
+    payload: AdminSurveyUpdateInput,
+  ): Promise<AdminSurveyDefinition> {
+    return this.request<AdminSurveyDefinition>(
+      `/admin/surveys/${encodeURIComponent(surveyId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    )
+  }
+
+  async archiveAdminSurvey(
+    surveyId: string,
+    payload: AdminSurveyArchiveInput,
+  ): Promise<AdminSurveyDefinition> {
+    return this.request<AdminSurveyDefinition>(
+      `/admin/surveys/${encodeURIComponent(surveyId)}/archive`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    )
+  }
+
+  async getAdminSurveyAnalytics(params?: {
+    days?: number
+    survey_id?: string
+    kind?: SurveyKind
+    plan_family?: string
+    feature_key?: string
+  }): Promise<AdminSurveyAnalyticsResponse> {
+    const qs = new URLSearchParams()
+    if (params?.days != null) qs.set('days', String(params.days))
+    if (params?.survey_id) qs.set('survey_id', params.survey_id)
+    if (params?.kind) qs.set('kind', params.kind)
+    if (params?.plan_family) qs.set('plan_family', params.plan_family)
+    if (params?.feature_key) qs.set('feature_key', params.feature_key)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminSurveyAnalyticsResponse>(
+      `/admin/analytics/surveys${suffix}`,
+    )
   }
 
   async getAdminCohorts(tenantId?: string): Promise<AdminCohortListResponse> {
@@ -11658,6 +12780,52 @@ class ApiClient {
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminAiLatencyRetryResponse>(
       `/admin/analytics/ai-latency-retry${suffix}`,
+    )
+  }
+
+  async getAdminAiFallbacks(params?: {
+    days?: number
+    plan?: string
+    feature?: string
+    provider?: string
+    model?: string
+  }): Promise<AdminAiFallbacksResponse> {
+    const qs = new URLSearchParams()
+    if (params?.days != null) qs.set('days', String(params.days))
+    if (params?.plan) qs.set('plan', params.plan)
+    if (params?.feature) qs.set('feature', params.feature)
+    if (params?.provider) qs.set('provider', params.provider)
+    if (params?.model) qs.set('model', params.model)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminAiFallbacksResponse>(
+      `/admin/analytics/ai-fallbacks${suffix}`,
+    )
+  }
+
+  async getAdminAiPromptVersions(params?: {
+    days?: number
+    prompt_id?: string
+    version?: string
+    feature?: string
+    provider?: string
+    model?: string
+    plan?: string
+    version_a?: string
+    version_b?: string
+  }): Promise<AdminAiPromptVersionsResponse> {
+    const qs = new URLSearchParams()
+    if (params?.days != null) qs.set('days', String(params.days))
+    if (params?.prompt_id) qs.set('prompt_id', params.prompt_id)
+    if (params?.version) qs.set('version', params.version)
+    if (params?.feature) qs.set('feature', params.feature)
+    if (params?.provider) qs.set('provider', params.provider)
+    if (params?.model) qs.set('model', params.model)
+    if (params?.plan) qs.set('plan', params.plan)
+    if (params?.version_a) qs.set('version_a', params.version_a)
+    if (params?.version_b) qs.set('version_b', params.version_b)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminAiPromptVersionsResponse>(
+      `/admin/analytics/prompt-versions${suffix}`,
     )
   }
 
@@ -12400,6 +13568,52 @@ class ApiClient {
     return this.request<AdminBillingSummary>(`/admin/billing/summary?${qs}`)
   }
 
+  async getAdminRevenueGeoBreakdown(params?: {
+    days?: number
+    start?: string
+    end?: string
+    currency?: string
+    country?: string
+    payment_method?: string
+    include_internal?: boolean
+  }): Promise<AdminRevenueGeoBreakdown> {
+    const qs = new URLSearchParams({ days: String(params?.days ?? 30) })
+    if (params?.start) qs.set('start', params.start)
+    if (params?.end) qs.set('end', params.end)
+    if (params?.currency) qs.set('currency', params.currency)
+    if (params?.country) qs.set('country', params.country)
+    if (params?.payment_method) qs.set('payment_method', params.payment_method)
+    if (params?.include_internal) qs.set('include_internal', 'true')
+    return this.request<AdminRevenueGeoBreakdown>(
+      `/admin/billing/revenue-breakdown?${qs}`,
+    )
+  }
+
+  async downloadAdminRevenueGeoBreakdownCsv(params?: {
+    days?: number
+    start?: string
+    end?: string
+    currency?: string
+    country?: string
+    payment_method?: string
+    include_internal?: boolean
+  }): Promise<Blob> {
+    const qs = new URLSearchParams({ days: String(params?.days ?? 30) })
+    if (params?.start) qs.set('start', params.start)
+    if (params?.end) qs.set('end', params.end)
+    if (params?.currency) qs.set('currency', params.currency)
+    if (params?.country) qs.set('country', params.country)
+    if (params?.payment_method) qs.set('payment_method', params.payment_method)
+    if (params?.include_internal) qs.set('include_internal', 'true')
+    const response = await this.authedFetch(
+      `${this.baseUrl}/admin/billing/revenue-breakdown/export.csv?${qs}`,
+    )
+    if (!response.ok) {
+      throw new Error(`Revenue breakdown CSV failed (${response.status})`)
+    }
+    return response.blob()
+  }
+
   async getAdminCheckoutFunnel(days = 30): Promise<AdminCheckoutFunnel> {
     const qs = new URLSearchParams({ days: String(days) })
     return this.request<AdminCheckoutFunnel>(`/admin/billing/checkout-funnel?${qs}`)
@@ -12562,6 +13776,10 @@ class ApiClient {
     return this.request<AdminEmailHealthResponse>(
       `/admin/email/health?days=${encodeURIComponent(String(days))}`,
     )
+  }
+
+  async getAdminSyntheticChecks(): Promise<AdminSyntheticChecksResponse> {
+    return this.request<AdminSyntheticChecksResponse>('/admin/synthetic-checks')
   }
 
   async getAdminBillingWebhooks(params?: {
@@ -12896,6 +14114,49 @@ class ApiClient {
     if (params?.timelineOffset != null) query.set('timeline_offset', String(params.timelineOffset))
     const suffix = query.toString() ? `?${query.toString()}` : ''
     return this.request<AdminUser360>(`/admin/users/${encodeURIComponent(id)}/360${suffix}`)
+  }
+
+  async createFeedback(body: FeedbackCreateInput): Promise<FeedbackCreateResponse> {
+    return this.request<FeedbackCreateResponse>('/feedback', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  }
+
+  async getAdminFeedback(params?: AdminFeedbackFilters): Promise<AdminFeedbackListResponse> {
+    const query = buildAdminFeedbackQuery(params ?? {}, {
+      limit: params?.limit ?? 25,
+      offset: params?.offset ?? 0,
+    })
+    const suffix = query ? `?${query}` : ''
+    return this.request<AdminFeedbackListResponse>(`/admin/feedback${suffix}`)
+  }
+
+  async getAdminFeedbackItem(id: string): Promise<AdminFeedbackItem> {
+    return this.request<AdminFeedbackItem>(`/admin/feedback/${encodeURIComponent(id)}`)
+  }
+
+  async updateAdminFeedback(
+    id: string,
+    body: AdminFeedbackUpdateInput,
+  ): Promise<AdminFeedbackItem> {
+    return this.request<AdminFeedbackItem>(`/admin/feedback/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    })
+  }
+
+  async downloadAdminFeedbackCsv(params?: AdminFeedbackFilters): Promise<Blob> {
+    const query = buildAdminFeedbackQuery(params ?? {})
+    const suffix = query ? `?${query}` : ''
+    const res = await this.authedFetch(`${API_BASE}/admin/feedback/export.csv${suffix}`, {
+      cache: 'no-store',
+    })
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '')
+      throw new Error(`HTTP ${res.status}: ${parseApiErrorMessage(bodyText, res.statusText)}`)
+    }
+    return res.blob()
   }
 
   async getAdminUserNotes(
@@ -14696,6 +15957,49 @@ class ApiClient {
     return this.request<TenantDomainHealthResponse>(`/tenants/${tenantId}/domain/health`, {}, accountContext)
   }
 
+  async getTenantBenchmarkOptIn(
+    tenantId: string,
+    accountContext?: AccountPreferenceRequestContext,
+  ): Promise<TenantBenchmarkOptInResponse> {
+    return this.request<TenantBenchmarkOptInResponse>(
+      `/tenants/${tenantId}/benchmark-opt-in`,
+      {},
+      accountContext,
+    )
+  }
+
+  async updateTenantBenchmarkOptIn(
+    tenantId: string,
+    optedIn: boolean,
+    accountContext?: AccountPreferenceRequestContext,
+    reason?: string,
+  ): Promise<TenantBenchmarkOptInResponse> {
+    return this.request<TenantBenchmarkOptInResponse>(
+      `/tenants/${tenantId}/benchmark-opt-in`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(reason ? { opted_in: optedIn, reason } : { opted_in: optedIn }),
+      },
+      accountContext,
+    )
+  }
+
+  // Platform-admin cross-tenant overview and opt-in aggregate benchmark.
+
+  async getAdminTenantsOverview(
+    params?: { limit?: number; offset?: number },
+  ): Promise<AdminTenantOverviewResponse> {
+    const query = new URLSearchParams()
+    if (params?.limit !== undefined) query.set('limit', String(params.limit))
+    if (params?.offset !== undefined) query.set('offset', String(params.offset))
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return this.request<AdminTenantOverviewResponse>(`/admin/tenants/overview${suffix}`)
+  }
+
+  async getAdminTenantsBenchmark(): Promise<AdminTenantBenchmarkResponse> {
+    return this.request<AdminTenantBenchmarkResponse>('/admin/tenants/benchmark')
+  }
+
   // ── Feature 87 — One-Click Job Applications ──────────────────────────────
 
   async detectJobPlatform(jobUrl: string): Promise<DetectPlatformResponse> {
@@ -14765,6 +16069,255 @@ class ApiClient {
     const prefix = guidedBuilder ? '/export/builder/v1' : '/export'
     return this.request<FigmaResumeExport>(`${prefix}/${encodeURIComponent(resumeId)}/figma`)
   }
+
+  // ---------------------------------------------------------------- //
+  //  Feature requests and voting board                                //
+  // ---------------------------------------------------------------- //
+
+  async getFeatureRequests(params?: {
+    status?: FeatureRequestStatus
+    sort?: FeatureRequestSort
+    limit?: number
+    offset?: number
+  }): Promise<FeatureRequestListResponse> {
+    const query = new URLSearchParams()
+    if (params?.status) query.set('status', params.status)
+    if (params?.sort) query.set('sort', params.sort)
+    if (params?.limit != null) query.set('limit', String(params.limit))
+    if (params?.offset != null) query.set('offset', String(params.offset))
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return this.request<FeatureRequestListResponse>(`/feature-requests${suffix}`)
+  }
+
+  async getTenantFeatureRequests(params?: {
+    status?: FeatureRequestStatus
+    sort?: FeatureRequestSort
+    limit?: number
+    offset?: number
+  }): Promise<FeatureRequestListResponse> {
+    const query = new URLSearchParams()
+    if (params?.status) query.set('status', params.status)
+    if (params?.sort) query.set('sort', params.sort)
+    if (params?.limit != null) query.set('limit', String(params.limit))
+    if (params?.offset != null) query.set('offset', String(params.offset))
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return this.request<FeatureRequestListResponse>(`/feature-requests/tenant${suffix}`)
+  }
+
+  async getFeatureRequest(id: string): Promise<PublicFeatureRequest> {
+    return this.request<PublicFeatureRequest>(`/feature-requests/${encodeURIComponent(id)}`)
+  }
+
+  async createFeatureRequest(body: FeatureRequestCreateInput): Promise<PublicFeatureRequest> {
+    return this.request<PublicFeatureRequest>('/feature-requests', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  }
+
+  async voteFeatureRequest(id: string): Promise<FeatureRequestVoteResponse> {
+    return this.request<FeatureRequestVoteResponse>(
+      `/feature-requests/${encodeURIComponent(id)}/vote`,
+      { method: 'POST' },
+    )
+  }
+
+  async getAdminFeatureRequests(params?: {
+    status?: FeatureRequestStatus
+    visibility?: FeatureRequestVisibility
+    tenantId?: string
+    authorUserId?: string
+    search?: string
+    sort?: AdminFeatureRequestSort
+    includeDeleted?: boolean
+    limit?: number
+    offset?: number
+  }): Promise<AdminFeatureRequestListResponse> {
+    const query = new URLSearchParams()
+    if (params?.status) query.set('status', params.status)
+    if (params?.visibility) query.set('visibility', params.visibility)
+    if (params?.tenantId) query.set('tenant_id', params.tenantId)
+    if (params?.authorUserId) query.set('author_user_id', params.authorUserId)
+    if (params?.search) query.set('search', params.search)
+    if (params?.sort) query.set('sort', params.sort)
+    if (params?.includeDeleted) query.set('include_deleted', 'true')
+    if (params?.limit != null) query.set('limit', String(params.limit))
+    if (params?.offset != null) query.set('offset', String(params.offset))
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return this.request<AdminFeatureRequestListResponse>(`/admin/feature-requests${suffix}`)
+  }
+
+  async getAdminFeatureRequestMergeTargets(
+    sourceRequestId: string,
+    params?: { search?: string; limit?: number },
+  ): Promise<AdminFeatureRequestMergeTargetListResponse> {
+    const query = new URLSearchParams()
+    query.set('source_request_id', sourceRequestId)
+    if (params?.search) query.set('search', params.search)
+    if (params?.limit != null) query.set('limit', String(params.limit))
+    return this.request<AdminFeatureRequestMergeTargetListResponse>(
+      `/admin/feature-requests/merge-targets?${query.toString()}`,
+    )
+  }
+
+  async updateAdminFeatureRequest(
+    id: string,
+    body: AdminFeatureRequestUpdateInput,
+  ): Promise<AdminFeatureRequest> {
+    return this.request<AdminFeatureRequest>(
+      `/admin/feature-requests/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(body) },
+    )
+  }
+
+  async mergeAdminFeatureRequest(
+    id: string,
+    body: AdminFeatureRequestMergeInput,
+  ): Promise<AdminFeatureRequestMergeResponse> {
+    return this.request<AdminFeatureRequestMergeResponse>(
+      `/admin/feature-requests/${encodeURIComponent(id)}/merge`,
+      { method: 'POST', body: JSON.stringify(body) },
+    )
+  }
+
+  async deleteAdminFeatureRequest(
+    id: string,
+    body: AdminFeatureRequestDeleteInput,
+  ): Promise<AdminFeatureRequest & { deleted: boolean }> {
+    return this.request<AdminFeatureRequest & { deleted: boolean }>(
+      `/admin/feature-requests/${encodeURIComponent(id)}`,
+      { method: 'DELETE', body: JSON.stringify(body) },
+    )
+  }
+}
+
+export type FeatureRequestStatus =
+  | 'open'
+  | 'under_review'
+  | 'planned'
+  | 'in_progress'
+  | 'completed'
+  | 'declined'
+  | 'duplicate'
+
+export type FeatureRequestVisibility = 'public' | 'tenant'
+export type FeatureRequestSort = 'top' | 'new'
+export type AdminFeatureRequestSort = 'new' | 'top' | 'updated' | 'status'
+
+export interface PublicFeatureRequest {
+  id: string
+  title: string
+  body: string
+  visibility: FeatureRequestVisibility
+  status: FeatureRequestStatus
+  vote_count: number
+  viewer_has_voted: boolean
+  merged_into_request_id: string | null
+  created_at: string
+  updated_at: string
+  closed_at: string | null
+  requested_id?: string
+  canonical_request_id?: string
+}
+
+export interface FeatureRequestListResponse {
+  items: PublicFeatureRequest[]
+  total: number
+  limit: number
+  offset: number
+  has_more: boolean
+  next_offset: number | null
+  sort: FeatureRequestSort
+  status: FeatureRequestStatus | null
+}
+
+export interface FeatureRequestCreateInput {
+  title: string
+  body: string
+  visibility: FeatureRequestVisibility
+  tenant_id?: string | null
+}
+
+export interface FeatureRequestVoteResponse {
+  request_id: string
+  status: FeatureRequestStatus
+  vote_count: number
+  viewer_has_voted: boolean
+  already_voted: boolean
+}
+
+export interface AdminFeatureRequest {
+  id: string
+  title: string
+  body: string
+  visibility: FeatureRequestVisibility
+  tenant_id: string | null
+  author_user_id: string | null
+  status: FeatureRequestStatus
+  merged_into_request_id: string | null
+  version: number
+  vote_count: number
+  created_at: string
+  updated_at: string
+  closed_at: string | null
+  moderated_at: string | null
+  moderated_by: string | null
+  deleted_at: string | null
+}
+
+export interface AdminFeatureRequestListResponse {
+  items: AdminFeatureRequest[]
+  total: number
+  limit: number
+  offset: number
+  has_more: boolean
+  next_offset: number | null
+  sort: AdminFeatureRequestSort
+  include_deleted: boolean
+}
+
+export interface AdminFeatureRequestMergeTargetListResponse {
+  items: AdminFeatureRequest[]
+  total: number
+  limit: number
+  source_visibility: FeatureRequestVisibility
+  source_tenant_id: string | null
+}
+
+export interface AdminFeatureRequestUpdateInput {
+  expected_version: number
+  status?: FeatureRequestStatus
+  title?: string
+  body?: string
+  visibility?: FeatureRequestVisibility
+  tenant_id?: string | null
+  reason: string
+  confirm?: boolean
+}
+
+export interface AdminFeatureRequestMergeInput {
+  target_request_id: string
+  expected_version: number
+  reason: string
+  confirm: true
+}
+
+export interface AdminFeatureRequestMergeResponse extends AdminFeatureRequest {
+  source: AdminFeatureRequest
+  target: AdminFeatureRequest
+  target_request_id: string
+  transferred_votes: number
+  deduped_votes: number
+  transferred_vote_count: number
+  deduped_vote_count: number
+  source_vote_count: number
+  target_vote_count: number
+}
+
+export interface AdminFeatureRequestDeleteInput {
+  expected_version: number
+  reason: string
+  confirm?: boolean
 }
 
 // Singleton
@@ -15965,6 +17518,133 @@ export interface TenantDomainHealthResponse {
   warnings: TenantDomainHealthWarning[]
   expiry: TenantDomainExpiryHealth
   generated_at: string
+}
+
+export type TenantBenchmarkOptInState = 'opted_in' | 'opted_out' | 'unknown'
+
+export interface TenantBenchmarkOptInResponse {
+  tenant_id: string
+  opted_in: boolean | null
+  state: TenantBenchmarkOptInState
+  updated_at: string | null
+}
+
+export interface AdminTenantDomainHealthSummary {
+  status: TenantDomainHealthStatus
+  verified: boolean
+  last_checked_at: string | null
+  verified_at: string | null
+  last_success_at: string | null
+}
+
+export interface AdminTenantOverviewItem {
+  tenant_id: string
+  slug: string
+  name: string
+  plan_id: string
+  active: boolean
+  accepted_members: number
+  active_members: number
+  active_members_window_days: number
+  cohort_count: number
+  workspace_count: number
+  cohort_member_count: number
+  cohorts_with_submissions: number
+  submission_count: number
+  resume_count: number
+  seats_used: number
+  seat_limit: number
+  seats_available: number
+  seat_utilization: number
+  activation: TenantActivationStats
+  domain_health: AdminTenantDomainHealthSummary
+}
+
+export interface AdminTenantOverviewResponse {
+  generated_at: string
+  items: AdminTenantOverviewItem[]
+  total: number
+  limit: number
+  offset: number
+  has_more: boolean
+}
+
+export interface AdminTenantBenchmarkTotals {
+  seats_used: number
+  seat_limit: number
+  seats_available: number
+  accepted_members: number
+  active_members: number
+  cohort_count: number
+  cohort_member_count: number
+  cohorts_with_submissions: number
+  submission_count: number
+  resume_count: number
+  submitted: number
+  opened: number
+  downloaded: number
+  submitting_members: number
+}
+
+export interface AdminTenantBenchmarkAverages {
+  seats_used: number
+  seat_limit: number
+  seats_available: number
+  seat_utilization: number
+  accepted_members: number
+  active_members: number
+  cohort_count: number
+  submission_count: number
+  activation_rate: number
+}
+
+export interface AdminTenantBenchmarkRates {
+  seat_utilization: number
+  activation_rate: number
+}
+
+export interface AdminTenantBenchmarkPercentiles {
+  seat_utilization: { p50: number; p90: number }
+  submission_count: { p50: number; p90: number }
+  accepted_members: { p50: number; p90: number }
+}
+
+export interface AdminTenantBenchmarkMetrics {
+  tenant_count: number
+  distinct_user_count: number
+  totals: AdminTenantBenchmarkTotals
+  averages: AdminTenantBenchmarkAverages
+  rates: AdminTenantBenchmarkRates
+  percentiles: AdminTenantBenchmarkPercentiles
+}
+
+export interface AdminTenantBenchmarkGroup extends AdminTenantBenchmarkMetrics {
+  plan_id: string
+}
+
+export interface AdminTenantBenchmarkSuppression {
+  suppressed: boolean
+  reason: string | null
+  minimum_tenants: number
+  minimum_distinct_users: number
+  suppressed_groups: number
+  groups_suppressed: number
+  complementary_suppressed_groups: number
+  note: string
+}
+
+export interface AdminTenantBenchmarkResponse {
+  generated_at: string
+  read_only: boolean
+  group_by: 'plan_id'
+  minimum_cohort: {
+    tenants: number
+    distinct_users: number
+  }
+  suppressed: boolean
+  suppression: AdminTenantBenchmarkSuppression
+  summary: AdminTenantBenchmarkMetrics | null
+  groups: AdminTenantBenchmarkGroup[]
 }
 
 export interface CurrentContextResponse {

@@ -9,4 +9,10 @@ describe('admin money formatting', () => {
     expect(formatMoney(1234, 'usd')).toContain('1,234')
     expect(formatMoney(null, null)).toContain('0')
   })
+
+  it('uses currency exponent for maximum fraction digits', () => {
+    expect(formatMoney(1200, 'JPY')).not.toContain('.00')
+    expect(formatMoney(4.5, 'KWD')).toContain('4.500')
+    expect(formatMoney(1.5, 'BHD')).toContain('1.500')
+  })
 })

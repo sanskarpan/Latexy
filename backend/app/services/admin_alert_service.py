@@ -381,6 +381,14 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
             },
         )
 
+    async def ai_fallback_rate() -> dict[str, Any] | None:
+        # Aggregate-only routing signal evaluated on the existing five-minute
+        # schedule. It never disables providers or includes per-user rows,
+        # prompts or raw provider error text.
+        from .admin_ai_fallbacks_service import ai_fallback_alert_signal
+
+        return await ai_fallback_alert_signal(db, now)
+
     async def analytics_rollup_freshness() -> dict[str, Any] | None:
         # The daily rollup is read-only optimisation, but a missing/stale
         # snapshot silently forces every dashboard back to base tables. This
@@ -413,6 +421,15 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
             },
         )
 
+    async def synthetic_checks() -> list[dict[str, Any]]:
+        # Required production smoke checks missing, never run, failed or stale.
+        # Payloads are aggregate-safe: no failure summary, endpoint URL, run key
+        # or credential ever enters an alert. Evaluated on the existing
+        # five-minute maintenance schedule; no new Modal schedule is added.
+        from .synthetic_check_service import collect_synthetic_alert_signals
+
+        return await collect_synthetic_alert_signals(db, now)
+
     rules = (
         ("billing.webhook_failures", webhook_failures),
         ("billing.failed_payments", failed_payments),
@@ -424,9 +441,11 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
         ("queue.dead_letters", dead_letters),
         ("queue.backlog", queue_backlog),
         ("spend.caps", spend_signals),
+        ("ai.fallback_rate", ai_fallback_rate),
         ("domains.unverified", unverified_domains),
         ("capacity.redis", redis_capacity),
         ("analytics.rollup_stale", analytics_rollup_freshness),
+        ("synthetic.checks", synthetic_checks),
     )
     for rule_name, rule in rules:
         try:

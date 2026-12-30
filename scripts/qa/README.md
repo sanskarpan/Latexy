@@ -252,6 +252,7 @@ The read-only run checks:
 | `--account` | Opens `/workspace` with the QA storage state, opens or creates a resume, compiles, downloads and verifies the PDF signature, saves, hard-reloads, and verifies the editor loads. | `LATEXY_PRODUCTION_SMOKE=1` and `LATEXY_QA_STORAGE_STATE` |
 | `--deep-ats` | Submits a synthetic small LaTeX resume to `/ats/deep-analyze` and polls `/jobs/{id}/state` to a terminal state, bounded to 3 minutes. | `--account` |
 | `--share` | Creates or reuses a share link, then loads it in a fresh incognito context and verifies the public PDF frame. | `--account` |
+| `--ingest-url <url>` | Posts a signed, bounded, allowlisted summary of the run's checks to `POST /internal/synthetic-runs`. Off unless explicitly configured. | `LATEXY_SMOKE_INGEST_SECRET` |
 | `--help` | Prints usage and exits without running checks. | None |
 
 `--guest-compile` calls a real anonymous compile and consumes one anonymous
@@ -265,6 +266,32 @@ Required environment variables:
 | --- | --- | --- |
 | `LATEXY_PRODUCTION_SMOKE` | `--guest-compile`, `--account`, and their dependants | Exactly `1`; any other value fails the opt-in gate. |
 | `LATEXY_QA_STORAGE_STATE` | `--account`, `--deep-ats`, `--share` | Absolute or working-directory-relative path to a Playwright storage state file outside the repository. |
+| `LATEXY_SMOKE_INGEST_URL` | Optional check-result ingestion (unless `--ingest-url` is passed) | Full absolute URL of the signed ingestion endpoint. Ingestion is disabled when unset. |
+| `LATEXY_SMOKE_INGEST_SECRET` | Optional check-result ingestion | Dedicated HMAC-SHA256 secret matching the backend `SYNTHETIC_CHECK_INGEST_SECRET`. Never printed, logged or placed in evidence. |
+
+### Optional synthetic check ingestion
+
+The default smoke run remains read-only and performs no HTTP writes. When
+`--ingest-url` (or `LATEXY_SMOKE_INGEST_URL`) and
+`LATEXY_SMOKE_INGEST_SECRET` are explicitly provided, the script POSTs one
+signed JSON payload to the backend **after** the evidence file is written:
+
+- Top-level fields are limited to `run_key`, `tool`
+  (`production-launch-smoke`), `environment` (`production`), and `checks`.
+- Each check sends only `check_key`, `required`, `status`
+  (`passed`/`failed`/`skipped`), `latency_ms`, `observed_at`, and sanitized,
+  bounded `failure_code`/`failure_summary`. Endpoint URLs, request/response
+  bodies, headers, cookies, credentials, email addresses and raw error details
+  are never included.
+- Headers `X-Latexy-Synthetic-Timestamp` (Unix seconds) and
+  `X-Latexy-Synthetic-Signature` (lowercase hex HMAC-SHA256 over
+  `<timestamp>.<raw body>`) authenticate the request. The backend rejects
+  timestamps outside its replay window and fails closed with 503 when its
+  secret is unset.
+- Ingestion is an optional observability side channel. A failed ingestion logs
+  a warning separately (without URL/secret/body details) and does not alter the
+  smoke exit code or mask a smoke failure. The backend stores rows
+  append-only; there is no update/delete API.
 
 Example opt-in run:
 
@@ -331,7 +358,9 @@ The JSON file contains one record per check:
 
 Each check records its timestamp, URL, HTTP status where applicable, elapsed
 milliseconds, outcome (`passed`, `failed`, or `skipped`), and a redacted
-summary. Evidence never contains response bodies, cookies, bearer tokens, email
+summary. Evidence is local-only and is not uploaded by ingestion; only the
+allowlisted check fields above are sent to `/internal/synthetic-runs`.
+Evidence never contains response bodies, cookies, bearer tokens, email
 addresses, resume/job/share identifiers, resume titles, or LaTeX source. The
 frontend commit SHA is public deployment identity and is recorded. Raw browser
 downloads are read only for the `%PDF-` signature and byte count; their contents

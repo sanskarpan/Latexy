@@ -569,6 +569,13 @@ async def test_fast_reaper_terminalizes_and_refunds_exactly_once(
     monkeypatch.setattr(
         cleanup_worker, "_cancel_stuck_job_modal_call", lambda *_a, **_k: True
     )
+    # Tests share Redis DB 15; scope the sweep so stale sandbox jobs from
+    # earlier modules cannot change this test's exact-once counters.
+    monkeypatch.setattr(
+        cleanup_worker,
+        "_scan_job_state_keys",
+        lambda *_a, **_k: [f"latexy:job:{job_id}:state"],
+    )
     monkeypatch.setattr(
         "app.workers.quota_refund.get_worker_redis", lambda: cache_redis
     )

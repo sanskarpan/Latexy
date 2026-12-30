@@ -203,6 +203,71 @@ Upstash, Modal, and GitHub Production access executes and verifies rotation.
    elapsed when the provider plan permits it. Record the rotation, reason,
    deployment SHA, workflow run, and production evidence in the GitHub issue.
 
+## Synthetic production checks
+
+### Trigger
+
+- An admin alert `synthetic.check.<check_key>` with kind `synthetic.check`,
+  owner `Platform`, and severity `high` (failed/skipped/never run/missing) or
+  `medium` (stale),
+  or one combined `synthetic.check.never_run` alert when no required check has
+  ever run. Unconfigured ingestion suppresses these alerts.
+- `GET /admin/synthetic-checks` shows a required or optional check as
+  `never_run`/missing, `stale`, `failed`, or `skipped`.
+- The signed production launch smoke (`POST /internal/synthetic-runs`) stops
+  arriving or its checks fail. During a deployment traffic hold, ingestion is
+  held with other non-probe writes and returns 503.
+
+### Immediate Checks
+
+1. Check the latest run in the admin Synthetic Checks tab or
+   `GET /admin/synthetic-checks`. The server-maintained catalog explicitly
+   lists every expected probe from `scripts/qa/production-launch-smoke.mjs`
+   even when no rows exist.
+2. Confirm `SYNTHETIC_STALE_AFTER_SECONDS` (default 86400) and compare
+   the check's `age_seconds`; missing rows report `status: never_run` and
+   `missing: true`.
+3. An operator runs the read-only production launch smoke after deployment
+   verification; it is not scheduled automatically. Run locally:
+   `node scripts/qa/production-launch-smoke.mjs`.
+   For an operator-approved production write, configure
+   `LATEXY_SMOKE_INGEST_URL` and `LATEXY_SMOKE_INGEST_SECRET` and pass
+   `--ingest-url` or use the environment URL. Never paste the secret into
+   commands, evidence or tickets.
+4. Inspect `synthetic_check_results` in Postgres only for bounded metadata
+   (`run_key`, `tool`, `environment`, `check_key`, `required`, `status`,
+   `latency_ms`, `observed_at`, sanitized `failure_code`/`failure_summary`,
+   `created_at`). There is no update/delete API and migration 0122's trigger
+   rejects UPDATE/DELETE.
+
+### Likely Causes
+
+- The smoke runner is not scheduled/executed or cannot reach the public
+  frontend/backend.
+- A required probe failed (backend health/readiness/jobs/entitlements/templates/
+  plans/protected 401s, frontend deployment identity/pages/robots/sitemap/llms).
+- The last result is older than the staleness threshold.
+- `SYNTHETIC_CHECK_INGEST_SECRET` is unset/mismatched (ingestion returns 503 or
+  401; no rows arrive).
+- Optional checks (`optional.*`) are skipped unless their opt-in flags and
+  prerequisites are configured; optional checks never open required alerts.
+
+### Response
+
+1. If the failure follows a deploy, roll back or fix the affected service and
+   verify `/health`, `/readyz`, `/jobs/health`, and the failing smoke probe.
+2. If ingestion is unconfigured, set the same dedicated secret on the backend
+   (`SYNTHETIC_CHECK_INGEST_SECRET` / compose env) and the smoke environment;
+   the endpoint intentionally fails closed with 503 until configured.
+3. Re-run the smoke with bounded ingestion enabled; confirm `inserted`/`existing`
+   counts and that `GET /admin/synthetic-checks` shows a fresh pass.
+4. Existing alert evaluation auto-resolves each `synthetic.check.*` alert on the
+   next five-minute run after a fresh required pass. No new Modal schedule is
+   added; alerts ride the existing five-minute maintenance fan-out.
+5. Never store or request endpoint URLs, request/response bodies, headers,
+   cookies, raw payloads or credentials in check results. Alert payloads carry
+   only check key/status/age/threshold/counts.
+
 ## PostgresDown / PostgresTooManyConnections / PostgresDeadlocks
 
 ### Immediate Checks

@@ -58,8 +58,10 @@ Status: Phase 1 implementation (billing/webhook control room, User 360, audit).
   (`plan_family`, `compiler`, `template_id`) and duration on completed
   compilations. It never reads résumé source, document content, or compile
   error text.
-- Support can open only the Customers surface. Support sees masked email/name,
-  no admin actions, and cannot reveal PII or perform mutations.
+- Support can open the Customers and read-only Feedback surfaces. Support sees
+  masked email/name, no admin actions, cannot reveal PII or perform feedback
+  mutations/export, and admin-only replay/person investigation links are
+  withheld from support responses.
 - Refunds use separation of duties: one admin requests, a different admin
   approves/rejects, and execution is never automatic.
 - Billing webhook acknowledgement is independent of provider status. A failed

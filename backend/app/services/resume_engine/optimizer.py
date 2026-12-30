@@ -11,6 +11,8 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from ..llm_attempt_recording import classify_exception, record_llm_attempt_best_effort
+from ..prompt_registry import COMPACT_OPTIMIZER
 from ..render_engine.cancellation import CancellationPoll
 from .document import ResumeSnapshot
 from .patches import CompactOptimizationCancelled, CompactOptimizationError, apply_patches
@@ -46,6 +48,13 @@ def optimize_snapshot(
     instructions: str | None = None,
     direction: dict | None = None,
     budget: CompactBudget = CompactBudget(),
+    telemetry_provider: str | None = None,
+    requested_provider: str | None = None,
+    requested_model: str | None = None,
+    fallback_reason: str = "none",
+    feature: str = "resume_optimization",
+    plan: str = "unknown",
+    run_id: str | None = None,
 ) -> CompactResult:
     started = time.monotonic()
     if not snapshot.nodes or len(snapshot.nodes) > 24:
@@ -95,7 +104,52 @@ def optimize_snapshot(
     resources_lock = threading.Lock()
     raw_parts: list[str] = []
     tokens = 0
+    reported_input_tokens: int | None = None
+    reported_output_tokens: int | None = None
     finish = None
+    attempt_started: float | None = None
+    recorded = False
+
+    def record_telemetry(status: str, *, exc: BaseException | None = None) -> None:
+        nonlocal recorded
+        if telemetry_provider is None or attempt_started is None or recorded:
+            return
+        recorded = True
+        error_class = None
+        if exc is not None:
+            if isinstance(exc, CompactOptimizationCancelled):
+                status = "cancelled"
+                error_class = "cancelled"
+            elif isinstance(exc, CompactOptimizationError):
+                _, inferred_class, _ = classify_exception(exc)
+                if inferred_class == "timeout":
+                    status = "timeout"
+                    error_class = "timeout"
+                else:
+                    status = "error"
+                    error_class = "invalid_response"
+            else:
+                status, error_class, _ = classify_exception(exc)
+        record_llm_attempt_best_effort(
+            provider=telemetry_provider,
+            model=model,
+            feature=feature,
+            plan=plan,
+            run_id=run_id,
+            attempt_number=1,
+            status=status,
+            retry_reason="none",
+            error_class=error_class,
+            latency_ms=(time.perf_counter() - attempt_started) * 1000,
+            exc=exc,
+            requested_provider=requested_provider or telemetry_provider,
+            requested_model=requested_model or model,
+            fallback_reason=fallback_reason,
+            prompt_id=COMPACT_OPTIMIZER.prompt_id,
+            prompt_version=COMPACT_OPTIMIZER.prompt_version,
+            input_tokens=reported_input_tokens,
+            output_tokens=reported_output_tokens,
+        )
     def close_safely(resource) -> None:
         closer = getattr(resource, "close", None)
         if callable(closer):
@@ -121,6 +175,7 @@ def optimize_snapshot(
     timer.daemon = True
     timer.start()
     try:
+        attempt_started = time.perf_counter()
         new_client = client_factory(**kwargs)
         with resources_lock:
             client = new_client
@@ -145,6 +200,12 @@ def optimize_snapshot(
                 raise CompactOptimizationError("Compact run deadline exceeded")
             if chunk.usage is not None:
                 tokens = chunk.usage.total_tokens
+                reported_in = getattr(chunk.usage, "prompt_tokens", None)
+                reported_out = getattr(chunk.usage, "completion_tokens", None)
+                if isinstance(reported_in, int) and not isinstance(reported_in, bool) and reported_in >= 0:
+                    reported_input_tokens = reported_in
+                if isinstance(reported_out, int) and not isinstance(reported_out, bool) and reported_out >= 0:
+                    reported_output_tokens = reported_out
             if not chunk.choices:
                 continue
             choice = chunk.choices[0]
@@ -176,12 +237,19 @@ def optimize_snapshot(
         latex, changes = apply_patches(snapshot, raw)
         if cancelled():
             raise CompactOptimizationCancelled("Optimization cancelled")
+        record_telemetry("success")
         return CompactResult(latex, changes, tokens or input_tokens + output_tokens,
                              time.monotonic() - started, snapshot.revision)
-    except CompactOptimizationError:
+    except CompactOptimizationCancelled as exc:
+        record_telemetry("cancelled", exc=exc)
+        raise
+    except CompactOptimizationError as exc:
+        record_telemetry("error", exc=exc)
         raise
     except Exception as exc:
-        raise CompactOptimizationError("Compact provider call failed; no paid retry was attempted") from exc
+        record_telemetry("error", exc=exc)
+        wrapped = CompactOptimizationError("Compact provider call failed; no paid retry was attempted")
+        raise wrapped from exc
     finally:
         timer.cancel()
         timer.join(timeout=0.1)

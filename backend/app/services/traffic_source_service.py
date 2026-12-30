@@ -314,7 +314,13 @@ async def claim_signup(
             user_id=user_id,
             action=SIGNUP_ACTION,
             resource_type=RESOURCE_TYPE,
-            event_metadata=attribution,
+            # The stored landing is the first touch; later touches are not
+            # linked to accounts, so multi-touch is explicitly not inferred.
+            event_metadata={
+                **attribution,
+                "attribution_model": "first_touch",
+                "multi_touch": "not_inferred",
+            },
             ip_address=None,
             user_agent=None,
         )
@@ -341,13 +347,34 @@ def resolve_period(
         )
         return start_at, end_at
     if end_date is not None:
-        end_at = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=timezone.utc)
+        if end_date >= date.max:
+            raise ValueError("end_date is out of range")
+        try:
+            next_end_day = end_date + timedelta(days=1)
+        except OverflowError as exc:
+            raise ValueError("end_date is out of range") from exc
     else:
-        end_at = current
+        # Default the end date to today (UTC), inclusive, so an explicit
+        # start_date without end_date does not report yesterday as its last day.
+        current_day = (
+            current.replace(tzinfo=timezone.utc)
+            if current.tzinfo is None
+            else current.astimezone(timezone.utc)
+        ).date()
+        if current_day >= date.max:
+            raise ValueError("end_date is out of range")
+        try:
+            next_end_day = current_day + timedelta(days=1)
+        except OverflowError as exc:
+            raise ValueError("end_date is out of range") from exc
+    end_at = datetime.combine(next_end_day, time.min, tzinfo=timezone.utc)
     if start_date is not None:
         start_at = datetime.combine(start_date, time.min, tzinfo=timezone.utc)
     else:
-        start_at = end_at - timedelta(days=days)
+        try:
+            start_at = end_at - timedelta(days=days)
+        except OverflowError as exc:
+            raise ValueError("date range is out of range") from exc
     if start_at >= end_at:
         raise ValueError("start_date must be before end_date")
     if end_at - start_at > timedelta(days=366):

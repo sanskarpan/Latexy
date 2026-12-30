@@ -17,6 +17,7 @@ from ...database.models import JobFinalization, ResumeOptimizationRun, ResumeOpt
 from ...utils.db_url import normalize_database_url
 from ...workers.job_lifecycle import current_owner, current_owner_epoch, lifecycle_key
 from ..credential_source import normalize_credential_source
+from ..prompt_registry import prompt_for_stage
 from .budgets import BudgetExceeded, reconcile, reserve
 from .stages import (
     StageCheckpointError,
@@ -213,10 +214,13 @@ class DurableOptimizationLedger:
             if time.time() >= run.budget["deadline_at"]:
                 raise BudgetExceeded("Optimization deadline reached")
             run.budget = reserve(run.budget, **reservation)
+            prompt = prompt_for_stage(stage_key)
             session.add(
                 ResumeOptimizationStage(
                     run_id=self.job_id,
                     stage_key=stage_key,
+                    prompt_id=prompt.prompt_id,
+                    prompt_version=prompt.prompt_version,
                     input_hash=input_hash,
                     status="requesting",
                     owner_token=self.owner,

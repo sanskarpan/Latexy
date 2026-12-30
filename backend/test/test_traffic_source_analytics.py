@@ -351,6 +351,8 @@ class TestSignupAttribution:
         assert metadata["utm_medium"] == "cpc"
         assert metadata["utm_campaign"] == "brand"
         assert metadata["referrer_host"] == "www.google.com"
+        assert metadata["attribution_model"] == "first_touch"
+        assert metadata["multi_touch"] == "not_inferred"
         assert rows[0].ip_address is None
         assert rows[0].user_agent is None
 

@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, Field, HttpUrl, TypeAdapter, field_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StrictBool, TypeAdapter, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +30,7 @@ from ..database.connection import get_db
 from ..database.models import (
     Resume,
     Tenant,
+    TenantBenchmarkOptIn,
     TenantMember,
     User,
     Workspace,
@@ -43,6 +44,7 @@ from ..middleware.tenant_middleware import (
     invalidate_tenant_cache,
     resolve_tenant_origin_hostname,
 )
+from ..services.admin_audit_service import AdminActor, record_admin_audit
 from ..services.email_service import email_service
 from ..services.tenant_branding_service import branding_summary
 from ..services.tenant_cohort_progress_service import build_cohort_progress
@@ -329,6 +331,20 @@ class TenantStats(BaseModel):
     generated_at: datetime
 
 
+class TenantBenchmarkOptInResponse(BaseModel):
+    tenant_id: str
+    opted_in: Optional[bool]
+    state: Literal["opted_in", "opted_out", "unknown"]
+    updated_at: Optional[datetime]
+
+
+class TenantBenchmarkOptInUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    opted_in: StrictBool
+    reason: Optional[str] = Field(None, max_length=1000)
+
+
 class CurrentContextResponse(BaseModel):
     tenant: Optional[dict[str, Any]]
 
@@ -439,6 +455,25 @@ def _tenant_access_denied() -> HTTPException:
     without membership cannot use 404-vs-403 as an existence oracle.
     """
     return HTTPException(status_code=403, detail="Access denied: owner or admin required")
+
+
+def _benchmark_opt_in_response(
+    tenant_id: str, row: Optional[TenantBenchmarkOptIn]
+) -> TenantBenchmarkOptInResponse:
+    opted_in = None if row is None else bool(row.opted_in)
+    state = (
+        "unknown"
+        if opted_in is None
+        else "opted_in"
+        if opted_in
+        else "opted_out"
+    )
+    return TenantBenchmarkOptInResponse(
+        tenant_id=tenant_id,
+        opted_in=opted_in,
+        state=state,
+        updated_at=None if row is None else row.updated_at,
+    )
 
 
 async def _require_tenant_owner_or_admin(
@@ -1201,6 +1236,118 @@ async def tenant_stats(
     )
     payload = await build_tenant_overview(db, tenant)
     return TenantStats(**payload)
+
+
+@router.get(
+    "/{tenant_id}/benchmark-opt-in",
+    response_model=TenantBenchmarkOptInResponse,
+)
+async def get_tenant_benchmark_opt_in(
+    tenant_id: str,
+    db: AsyncSession = Depends(get_db),
+    user_id: str = Depends(get_current_user_required),
+) -> TenantBenchmarkOptInResponse:
+    """Owner/admin read of the tenant's explicit benchmark opt-in state.
+
+    A missing row is returned as ``state = "unknown"`` (``opted_in = null``)
+    rather than being coerced to false; both unknown and false are excluded from
+    cross-tenant benchmark aggregates.
+    """
+    tenant = await _require_tenant_owner_or_admin(
+        tenant_id, user_id, db, lock=False
+    )
+    result = await db.execute(
+        select(TenantBenchmarkOptIn).where(
+            TenantBenchmarkOptIn.tenant_id == tenant.id
+        )
+    )
+    return _benchmark_opt_in_response(tenant.id, result.scalar_one_or_none())
+
+
+@router.patch(
+    "/{tenant_id}/benchmark-opt-in",
+    response_model=TenantBenchmarkOptInResponse,
+)
+async def update_tenant_benchmark_opt_in(
+    tenant_id: str,
+    body: TenantBenchmarkOptInUpdate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user_id: str = Depends(get_current_user_required),
+) -> TenantBenchmarkOptInResponse:
+    """Owner/admin explicit benchmark opt-in/opt-out with atomic audit.
+
+    Setting the stored value to its current value is an explicit no-op: no row
+    update, no audit row and no cache invalidation. Missing -> bool counts as a
+    real state change because unknown and opt-out are distinct states.
+    """
+    tenant = await _require_tenant_owner_or_admin(
+        tenant_id, user_id, db, lock=True
+    )
+    tenant_id_value = tenant.id
+    tenant_slug = tenant.slug
+    tenant_domain = tenant.custom_domain
+    result = await db.execute(
+        select(TenantBenchmarkOptIn)
+        .where(TenantBenchmarkOptIn.tenant_id == tenant_id_value)
+        .with_for_update()
+    )
+    row = result.scalar_one_or_none()
+    previous = None if row is None else bool(row.opted_in)
+    requested = bool(body.opted_in)
+    if previous == requested:
+        response = _benchmark_opt_in_response(tenant_id_value, row)
+        # Release the tenant lock without writing a row, audit entry or cache
+        # invalidation.
+        await db.commit()
+        return response
+
+    actor_row = (
+        await db.execute(
+            select(User.email, User.role).where(User.id == user_id)
+        )
+    ).one_or_none()
+    actor = AdminActor(
+        user_id=user_id,
+        email=actor_row[0] if actor_row else None,
+        role=str((actor_row[1] if actor_row else None) or "user"),
+    )
+    now = datetime.now(timezone.utc)
+    if row is None:
+        row = TenantBenchmarkOptIn(
+            tenant_id=tenant_id_value,
+            opted_in=requested,
+            updated_at=now,
+        )
+        db.add(row)
+    else:
+        row.opted_in = requested
+        row.updated_at = now
+    try:
+        await record_admin_audit(
+            db,
+            actor=actor,
+            action="tenant.benchmark_opt_in.update",
+            target_type="tenant",
+            target_id=tenant_id_value,
+            reason=body.reason,
+            before={"opted_in": previous},
+            after={"opted_in": requested},
+            request=request,
+            commit=False,
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="The change could not be audited, so it was not applied",
+        )
+    await db.refresh(row)
+    await invalidate_tenant_cache(
+        slug=tenant_slug, current_domain=tenant_domain
+    )
+    return _benchmark_opt_in_response(tenant_id_value, row)
 
 
 @router.post("/{tenant_id}/domain/verify", status_code=200)

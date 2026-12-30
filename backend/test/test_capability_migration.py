@@ -83,7 +83,7 @@ def test_alembic_revision_chain_follows_main_and_has_one_head():
     config = Config()
     config.set_main_option("script_location", str(backend / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["0115_pdf_accessibility_status"]
+    assert scripts.get_heads() == ["0124_campaign_cost_reporting"]
     expected = {
         "0069_capability_catalog": "0068",
         "0070_plan_catalog": "0069_capability_catalog",
@@ -127,6 +127,15 @@ def test_alembic_revision_chain_follows_main_and_has_one_head():
         "0113_entitlement_matrix": "0112_analytics_cohort",
         "0114_tenant_branding_updated_at": "0113_entitlement_matrix",
         "0115_pdf_accessibility_status": "0114_tenant_branding_updated_at",
+        "0116_release_events": "0115_pdf_accessibility_status",
+        "0117_payment_billing_country": "0116_release_events",
+        "0118_in_app_surveys": "0117_payment_billing_country",
+        "0119_product_feedback": "0118_in_app_surveys",
+        "0120_feature_voting": "0119_product_feedback",
+        "0121_ai_routing_prompt_telemetry": "0120_feature_voting",
+        "0122_synthetic_checks": "0121_ai_routing_prompt_telemetry",
+        "0123_tenant_benchmark_opt_in": "0122_synthetic_checks",
+        "0124_campaign_cost_reporting": "0123_tenant_benchmark_opt_in",
     }
     for revision, parent in expected.items():
         assert scripts.get_revision(revision).down_revision == parent
