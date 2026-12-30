@@ -1358,6 +1358,7 @@ export default function TryPage() {
               : displayedArtifact && displayedArtifact.source_sha256 !== sourceHash ? 'Previous resume version · updating your current PDF.' : null}
           pdfUrl={pdfUrl}
           isLoading={isProcessing}
+          accessibleText={stream.extractedPdfText}
           onDownload={handleDownload}
           syncEnabled={syncAllowed}
           jobId={syncAllowed ? renderedPdfJobId : undefined}

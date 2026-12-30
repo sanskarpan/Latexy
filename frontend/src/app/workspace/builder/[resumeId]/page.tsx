@@ -552,7 +552,7 @@ function BuilderResumeForm({
   }, [resumeId, ensureCompatible, isCompatible])
 
   const isCurrentPdfRequest = useCallback(() => mountedRef.current && authVerifiedRef.current && isCompatible(), [isCompatible])
-  const { previewPdf, downloadPdf, pdfUrl, isGenerating, error: pdfError, clearPreview } = useBuilderPdf({
+  const { previewPdf, downloadPdf, pdfUrl, extractedText, isGenerating, error: pdfError, clearPreview } = useBuilderPdf({
     resumeId,
     prepareResume: flushSave,
     isCurrent: isCurrentPdfRequest,
@@ -777,7 +777,7 @@ function BuilderResumeForm({
           <button type="button" onClick={() => { void downloadPdf().catch(() => {}) }} disabled={isGenerating || dirty} className="rounded-[var(--radius-md)] bg-accent px-4 py-2 text-sm font-semibold text-accent-fg disabled:opacity-50">Download PDF</button>
         </div>
         <div data-testid="builder-pdf-preview" className="h-[min(72vh,800px)] min-h-[360px] w-full min-w-0 overflow-hidden rounded-[var(--radius-md)] border border-line">
-          <PDFPreview pdfUrl={pdfUrl} isLoading={isGenerating} onDownload={() => { void downloadPdf().catch(() => {}) }} />
+          <PDFPreview pdfUrl={pdfUrl} isLoading={isGenerating} accessibleText={extractedText ?? null} onDownload={() => { void downloadPdf().catch(() => {}) }} />
         </div>
       </section>}
 
