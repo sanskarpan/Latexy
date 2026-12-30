@@ -663,6 +663,22 @@ async def _insert_tenant(
     return tenant_id
 
 
+async def _seed_sacrificial_visible_plan(db: AsyncSession) -> str:
+    """Keep target plans visible if shared CI data already has hidden groups.
+
+    Top-level totals include any pre-existing active plan groups below the
+    minimum size, which triggers complementary suppression of the smallest
+    visible plan. A lexicographically first five-tenant plan absorbs that
+    suppression instead of the unique plan under test.
+    """
+
+    owner_id = await _create_user(db)
+    plan_id = f"000000-branding-helper-{uuid.uuid4().hex[:8]}"
+    for _ in range(5):
+        await _insert_tenant(db, owner_id=owner_id, plan_id=plan_id)
+    return owner_id
+
+
 async def _cleanup_users(db: AsyncSession, user_ids: list[str]) -> None:
     for user_id in user_ids:
         await db.execute(
@@ -721,6 +737,7 @@ async def test_tenant_checklist_and_aggregate_update_after_saves(
 ):
     owner_id = await _create_user(db_session)
     admin_id = await _create_user(db_session, role="admin")
+    helper_owner_id = await _seed_sacrificial_visible_plan(db_session)
     plan_id = f"branding_plan_{uuid.uuid4().hex[:10]}"
     tenant_ids: list[str] = []
     try:
@@ -884,7 +901,7 @@ async def test_tenant_checklist_and_aggregate_update_after_saves(
         assert plan_after_verify["fully_complete"] == 1
         assert plan_after_verify["fully_complete_percent"] == 20.0
     finally:
-        await _cleanup_users(db_session, [owner_id, admin_id])
+        await _cleanup_users(db_session, [owner_id, admin_id, helper_owner_id])
 
 
 async def test_active_only_patch_does_not_rewrite_branding_timestamp(
@@ -926,6 +943,7 @@ async def test_aggregate_payload_excludes_tenant_identifiers_and_branding_values
 ):
     owner_id = await _create_user(db_session)
     admin_id = await _create_user(db_session, role="admin")
+    helper_owner_id = await _seed_sacrificial_visible_plan(db_session)
     plan_id = f"branding_privacy_{uuid.uuid4().hex[:10]}"
     secret = f"secretmarker{uuid.uuid4().hex[:10]}"
     tenant_ids: list[str] = []
@@ -966,4 +984,4 @@ async def test_aggregate_payload_excludes_tenant_identifiers_and_branding_values
         )
         assert owner_row.scalar_one() not in text_body
     finally:
-        await _cleanup_users(db_session, [owner_id, admin_id])
+        await _cleanup_users(db_session, [owner_id, admin_id, helper_owner_id])
