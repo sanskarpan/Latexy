@@ -260,6 +260,7 @@ from .admin_export_routes import router as admin_export_router
 from .admin_feature_adoption_routes import router as admin_feature_adoption_router
 from .admin_feature_requests_routes import router as admin_feature_requests_router
 from .admin_gdpr_routes import router as admin_gdpr_router
+from .admin_hogql_routes import router as admin_hogql_router
 from .admin_incident_routes import router as admin_incident_router
 from .admin_integration_routes import router as admin_integration_router
 from .admin_linter_routes import router as admin_linter_router
@@ -320,6 +321,7 @@ router.include_router(admin_retention_router)
 router.include_router(admin_optimization_acceptance_router)
 router.include_router(admin_path_analysis_router)
 router.include_router(admin_pdf_accessibility_router)
+router.include_router(admin_hogql_router)
 router.include_router(admin_ats_score_router)
 router.include_router(admin_plan_health_router)
 router.include_router(admin_incident_router)

@@ -425,7 +425,8 @@ _base_secrets = [
     modal.Secret.from_name("latexy-backend-secrets"),
     modal.Secret.from_name("latexy-storage"),
     # Dedicated, opt-in analytics secret so rotating the PostHog project token
-    # never requires rewriting the opaque backend secret.
+    # or the server-only admin HogQL personal API key never requires rewriting
+    # the opaque backend secret.
     modal.Secret.from_name("latexy-posthog"),
     # Resend (Svix) webhook signing secret. Kept separate so rotating it never
     # requires rewriting the opaque backend secret.
