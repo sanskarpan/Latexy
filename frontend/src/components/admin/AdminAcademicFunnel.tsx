@@ -21,6 +21,11 @@ function formatPercent(value: number | null | undefined): string {
     return `${value.toFixed(1)}%`
 }
 
+function formatMetric(value: number | null | undefined): string {
+    if (value == null) return 'Withheld'
+    return formatNumber(value)
+}
+
 function MetricCard({ label, value, detail }: { label: string; value: string; detail: string }) {
     return (
         <div className="rounded-[var(--radius-md)] border border-line bg-surface-2/40 px-3 py-2.5">
@@ -43,7 +48,7 @@ function StageCard({ stage }: { stage: AdminAcademicFunnelStage }) {
             </div>
             {withheld ? (
                 <p className="mt-3 rounded border border-dashed border-line px-3 py-4 text-xs text-fg-3">
-                    This filtered audience is below the five-user floor, so funnel counts are
+                    This stage has fewer than five users or events, so its funnel counts are
                     withheld.
                 </p>
             ) : (
@@ -62,8 +67,10 @@ function StageCard({ stage }: { stage: AdminAcademicFunnelStage }) {
             )}
             {stage.key === 'conversions' && !withheld && (
                 <p className="mt-2 text-[10px] text-fg-3">
-                    Forced conversions: {formatNumber(stage.forced_count ?? 0)} events ·{' '}
-                    {formatNumber(stage.forced_users ?? 0)} users
+                    Forced conversions:{' '}
+                    {stage.forced_suppressed
+                        ? 'withheld (fewer than five users or events)'
+                        : `${formatMetric(stage.forced_count)} events & ${formatMetric(stage.forced_users)} users`}
                 </p>
             )}
         </article>
@@ -120,19 +127,19 @@ function BreakdownTable({
                         <tr key={`${row.dimension}:${row.key}`} className="border-t border-line/70">
                             <td className="px-3 py-2 font-medium text-fg">{row.label}</td>
                             <td className="px-3 py-2 text-right tabular-nums text-fg-2">
-                                {formatNumber(row.users)}
+                                {formatMetric(row.users)}
                             </td>
                             <td className="px-3 py-2 text-right tabular-nums text-fg">
-                                {formatNumber(row.academic_cv_creates)}
+                                {formatMetric(row.academic_cv_creates)}
                             </td>
                             <td className="px-3 py-2 text-right tabular-nums text-fg-2">
-                                {formatNumber(row.detection_hits)}
+                                {formatMetric(row.detection_hits)}
                             </td>
                             <td className="px-3 py-2 text-right tabular-nums text-fg-2">
-                                {formatNumber(row.conversions)}
+                                {formatMetric(row.conversions)}
                             </td>
                             <td className="px-3 py-2 text-right tabular-nums text-fg-2">
-                                {formatNumber(row.forced_conversions)}
+                                {formatMetric(row.forced_conversions)}
                             </td>
                         </tr>
                     ))}
@@ -324,20 +331,12 @@ export default function AdminAcademicFunnel() {
                         />
                         <MetricCard
                             label="Forced conversions"
-                            value={
-                                conversionStage?.forced_count == null
-                                    ? '—'
-                                    : formatNumber(conversionStage.forced_count)
-                            }
+                            value={formatMetric(conversionStage?.forced_count)}
                             detail="included in conversion total"
                         />
                         <MetricCard
                             label="Failed ORCID fetches"
-                            value={
-                                data.orcid.failed_fetches == null
-                                    ? '—'
-                                    : formatNumber(data.orcid.failed_fetches)
-                            }
+                            value={formatMetric(data.orcid.failed_fetches)}
                             detail={`${formatPercent(data.orcid.failure_rate)} failure rate`}
                         />
                         <MetricCard
@@ -357,7 +356,7 @@ export default function AdminAcademicFunnel() {
                         <MetricCard
                             label="Hidden segments"
                             value={formatNumber(suppressedTotal)}
-                            detail={`below ${data.minimum_segment_size} users`}
+                            detail={`${formatNumber(data.suppressed_cells ?? 0)} cells below ${data.minimum_segment_size}`}
                         />
                     </div>
 
@@ -382,13 +381,13 @@ export default function AdminAcademicFunnel() {
                                     <div className="mt-3 grid grid-cols-2 gap-2">
                                         <MetricCard
                                             label="ORCID imports"
-                                            value={formatNumber(data.orcid.imports ?? 0)}
-                                            detail={`${formatNumber(data.orcid.import_users ?? 0)} distinct users`}
+                                            value={formatMetric(data.orcid.imports)}
+                                            detail={`${formatMetric(data.orcid.import_users)} distinct users`}
                                         />
                                         <MetricCard
                                             label="Failed ORCID fetches"
-                                            value={formatNumber(data.orcid.failed_fetches ?? 0)}
-                                            detail={`${formatNumber(data.orcid.failed_fetch_users ?? 0)} distinct users`}
+                                            value={formatMetric(data.orcid.failed_fetches)}
+                                            detail={`${formatMetric(data.orcid.failed_fetch_users)} distinct users`}
                                         />
                                     </div>
                                     <p className="mt-2 text-[10px] text-fg-3">
@@ -404,30 +403,29 @@ export default function AdminAcademicFunnel() {
                                     <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
                                         <MetricCard
                                             label="Variants"
-                                            value={formatNumber(
-                                                data.post_conversion.converted_variants ?? 0
+                                            value={formatMetric(
+                                                data.post_conversion.converted_variants
                                             )}
-                                            detail={`${formatNumber(data.post_conversion.converted_users ?? 0)} users`}
+                                            detail={`${formatMetric(data.post_conversion.converted_users)} users`}
                                         />
                                         <MetricCard
                                             label="Optimized"
-                                            value={formatNumber(
-                                                data.post_conversion.variants_optimized ?? 0
+                                            value={formatMetric(
+                                                data.post_conversion.variants_optimized
                                             )}
                                             detail={`${formatPercent(data.post_conversion.optimization_rate)} of variants`}
                                         />
                                         <MetricCard
                                             label="Compiled"
-                                            value={formatNumber(
-                                                data.post_conversion.variants_compiled ?? 0
+                                            value={formatMetric(
+                                                data.post_conversion.variants_compiled
                                             )}
                                             detail={`${formatPercent(data.post_conversion.compile_success_rate)} success`}
                                         />
                                         <MetricCard
                                             label="Compile failed"
-                                            value={formatNumber(
-                                                data.post_conversion.variants_with_failed_compile ??
-                                                    0
+                                            value={formatMetric(
+                                                data.post_conversion.variants_with_failed_compile
                                             )}
                                             detail="variants with a failed compile"
                                         />
@@ -478,21 +476,21 @@ export default function AdminAcademicFunnel() {
                             <div className="grid gap-2 border-t border-line px-5 py-3 text-[10px] text-fg-3 sm:grid-cols-2 lg:grid-cols-3">
                                 <p>
                                     <span className="font-semibold text-fg-2">Conversions:</span>{' '}
-                                    {formatNumber(data.reconciliation.conversion_events ?? 0)}{' '}
+                                    {formatMetric(data.reconciliation.conversion_events)}{' '}
                                     records ·{' '}
-                                    {formatNumber(data.reconciliation.matched_events ?? 0)} matched
+                                    {formatMetric(data.reconciliation.matched_events)} matched
                                     to created variants ·{' '}
-                                    {formatNumber(data.reconciliation.forced_events ?? 0)} forced
+                                    {formatMetric(data.reconciliation.forced_events)} forced
                                 </p>
                                 <p>
                                     <span className="font-semibold text-fg-2">CV creates:</span>{' '}
-                                    {formatNumber(data.reconciliation.template_linked_creates ?? 0)}{' '}
+                                    {formatMetric(data.reconciliation.template_linked_creates)}{' '}
                                     template-linked ·{' '}
-                                    {formatNumber(data.reconciliation.manual_creates ?? 0)} manual
+                                    {formatMetric(data.reconciliation.manual_creates)} manual
                                 </p>
                                 <p>
                                     <span className="font-semibold text-fg-2">Unattributed:</span>{' '}
-                                    {formatNumber(data.reconciliation.unattributed_events ?? 0)}{' '}
+                                    {formatMetric(data.reconciliation.unattributed_events)}{' '}
                                     events without an account
                                 </p>
                             </div>
@@ -501,9 +499,10 @@ export default function AdminAcademicFunnel() {
 
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-3 text-[10px] text-fg-3">
                         <span>
-                            Five-user suppression applies to template and category rows; whenever a
-                            row is withheld, the smallest visible row in the same dimension is also
-                            withheld. Small cohorts return no metrics.
+                            Five-user suppression applies to funnel, ORCID, post-conversion and
+                            breakdown cells; template rows below the floor are withheld with
+                            complementary suppression, and categories containing a withheld
+                            template are withheld too.
                         </span>
                         <span>
                             Source: resumes, conversions, usage_analytics, optimizations and

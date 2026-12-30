@@ -66,6 +66,20 @@ async def _enforce_reference_budget(request: Request, cost: int) -> None:
     )
 
 
+async def _enforce_orcid_budget(
+    request: Request, cost: int, *, user_id: Optional[str]
+) -> None:
+    try:
+        await _enforce_reference_budget(request, cost)
+    except HTTPException:
+        await record_academic_event(
+            ORCID_IMPORT_FAILED_ACTION,
+            user_id=user_id,
+            metadata={"surface": "references", "reason": "budget"},
+        )
+        raise
+
+
 # ── Schemas ──────────────────────────────────────────────────────────────────
 
 
@@ -514,7 +528,7 @@ async def fetch_orcid_publications(
 
     # Reserve the ORCID profile request first; DOI enrichment is charged below
     # only after the returned work list tells us how many Crossref calls exist.
-    await _enforce_reference_budget(http_request, 1)
+    await _enforce_orcid_budget(http_request, 1, user_id=user_id)
 
     try:
         works = await reference_service.fetch_orcid_works(normalized, request.max_results)
@@ -551,7 +565,9 @@ async def fetch_orcid_publications(
 
     # Concurrent Crossref fetches for works with DOI
     if doi_indices:
-        await _enforce_reference_budget(http_request, len(doi_indices))
+        await _enforce_orcid_budget(
+            http_request, len(doi_indices), user_id=user_id
+        )
         doi_tasks = [asyncio.create_task(_fetch_one(works[i]["doi"])) for i in doi_indices]
         done, pending = await asyncio.wait(doi_tasks, timeout=25.0)
         await _cancel_and_wait(pending)

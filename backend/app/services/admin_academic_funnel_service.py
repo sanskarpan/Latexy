@@ -248,43 +248,149 @@ def _segment_bump(
     row[field] += amount
 
 
-def _render_breakdown(
+def _render_breakdowns(
     segments: dict[str, dict[str, dict[str, Any]]],
-    dimension: str,
-) -> tuple[list[dict[str, Any]], int, bool]:
-    rows = segments[dimension]
-    if not rows:
-        return [], 0, False
-    primary_suppressed = {key for key, row in rows.items() if len(row["user_ids"]) < MIN_SEGMENT_SIZE}
-    visible_candidates = [key for key in rows if key not in primary_suppressed]
-    complementary: set[str] = set()
-    if primary_suppressed and visible_candidates:
-        complementary.add(
-            min(
-                visible_candidates,
-                key=lambda key: (len(rows[key]["user_ids"]), key),
+) -> tuple[
+    dict[str, list[dict[str, Any]]],
+    dict[str, int],
+    bool,
+    int,
+    list[str],
+]:
+    """Render template and category rows without enabling subtraction leaks.
+
+    Templates are suppressed independently below the floor, then the smallest
+    visible template in each affected category is withheld (and, matching the
+    existing rule, the smallest visible template overall). Any category that
+    contains a withheld template is withheld too, so category totals cannot be
+    subtracted from visible template rows to recover a hidden template. Finally
+    the original category-dimension complementary rule is applied.
+    """
+
+    categories = segments["template_category"]
+    templates = segments["template"]
+
+    primary_hidden_templates = {
+        key for key, row in templates.items() if len(row["user_ids"]) < MIN_SEGMENT_SIZE
+    }
+    primary_hidden_categories = {
+        key for key, row in categories.items() if len(row["user_ids"]) < MIN_SEGMENT_SIZE
+    }
+
+    hidden_templates = set(primary_hidden_templates)
+    complementary_templates: set[str] = set()
+
+    templates_by_category: dict[str, list[str]] = {}
+    for key, row in templates.items():
+        templates_by_category.setdefault(row["category"], []).append(key)
+
+    for category_keys in templates_by_category.values():
+        hidden_in_category = [
+            key for key in category_keys if key in primary_hidden_templates
+        ]
+        visible_in_category = [
+            key for key in category_keys if key not in primary_hidden_templates
+        ]
+        if hidden_in_category and visible_in_category:
+            smallest = min(
+                visible_in_category,
+                key=lambda key: (len(templates[key]["user_ids"]), key),
             )
-        )
-    hidden = primary_suppressed | complementary
-    emitted = []
-    for key, row in rows.items():
-        if key in hidden:
-            continue
-        emitted.append(
-            {
+            hidden_templates.add(smallest)
+            complementary_templates.add(smallest)
+
+    if primary_hidden_templates:
+        visible_templates = [
+            key for key in templates if key not in hidden_templates
+        ]
+        if visible_templates:
+            smallest = min(
+                visible_templates,
+                key=lambda key: (len(templates[key]["user_ids"]), key),
+            )
+            hidden_templates.add(smallest)
+            complementary_templates.add(smallest)
+
+    hidden_categories = set(primary_hidden_categories)
+    complementary_categories: set[str] = set()
+    if primary_hidden_categories:
+        original_visible_categories = [
+            key for key in categories if key not in primary_hidden_categories
+        ]
+        if original_visible_categories:
+            smallest = min(
+                original_visible_categories,
+                key=lambda key: (len(categories[key]["user_ids"]), key),
+            )
+            hidden_categories.add(smallest)
+            complementary_categories.add(smallest)
+
+    for category_key, template_keys in templates_by_category.items():
+        if category_key in categories and any(
+            key in hidden_templates for key in template_keys
+        ):
+            if category_key not in hidden_categories:
+                hidden_categories.add(category_key)
+                complementary_categories.add(category_key)
+
+    suppressed_cells = 0
+    suppressed_cell_fields: list[str] = []
+
+    def _emit(
+        dimension: str,
+        rows: dict[str, dict[str, Any]],
+        hidden: set[str],
+    ) -> list[dict[str, Any]]:
+        nonlocal suppressed_cells
+        emitted: list[dict[str, Any]] = []
+        for key, row in rows.items():
+            if key in hidden:
+                continue
+            emitted_row: dict[str, Any] = {
                 "dimension": dimension,
                 "key": key,
                 "label": row["label"],
                 "category": row["category"],
                 "users": len(row["user_ids"]),
-                "academic_cv_creates": row["academic_cv_creates"],
-                "detection_hits": row["detection_hits"],
-                "conversions": row["conversions"],
-                "forced_conversions": row["forced_conversions"],
             }
-        )
-    emitted.sort(key=lambda item: (-item["users"], item["key"]))
-    return emitted, len(hidden), bool(complementary)
+            suppressed_fields: list[str] = []
+            for field in (
+                "academic_cv_creates",
+                "detection_hits",
+                "conversions",
+                "forced_conversions",
+            ):
+                value = row[field]
+                if (
+                    type(value) is int
+                    and 0 < value < MIN_SEGMENT_SIZE
+                ):
+                    value = None
+                    suppressed_fields.append(field)
+                    suppressed_cells += 1
+                    suppressed_cell_fields.append(f"{dimension}:{key}:{field}")
+                emitted_row[field] = value
+            emitted_row["suppressed_fields"] = suppressed_fields
+            emitted.append(emitted_row)
+        emitted.sort(key=lambda item: (-item["users"], item["key"]))
+        return emitted
+
+    breakdowns = {
+        "template_category": _emit(
+            "template_category", categories, hidden_categories
+        ),
+        "template": _emit("template", templates, hidden_templates),
+    }
+    return (
+        breakdowns,
+        {
+            "template_category": len(hidden_categories),
+            "template": len(hidden_templates),
+        },
+        bool(complementary_categories or complementary_templates),
+        suppressed_cells,
+        suppressed_cell_fields,
+    )
 
 
 class AdminAcademicFunnelService:
@@ -393,16 +499,22 @@ class AdminAcademicFunnelService:
             "minimum_segment_size": MIN_SEGMENT_SIZE,
             "suppressed": False,
             "suppressed_segments": {dimension: 0 for dimension in DIMENSIONS},
+            "suppressed_cells": 0,
             "suppression": {
                 "minimum_segment_size": MIN_SEGMENT_SIZE,
                 "audience_suppressed": False,
                 "suppressed_segments": {dimension: 0 for dimension in DIMENSIONS},
+                "suppressed_cells": 0,
                 "complementary_applied": False,
                 "rule": (
-                    f"Template and template-category rows below {MIN_SEGMENT_SIZE} "
-                    "distinct users are withheld; when another row is visible in the "
-                    "same dimension, the smallest visible row is withheld as well. "
-                    "A filtered audience below the floor withholds every metric."
+                    f"Funnel, ORCID, post-conversion and breakdown values with "
+                    f"1-{MIN_SEGMENT_SIZE - 1} users (or events for a cell) are "
+                    "withheld. Template rows below the floor are withheld; the "
+                    "smallest visible template in the same category and overall "
+                    "is also withheld, and any category containing a withheld "
+                    "template is withheld as well. Small category cohorts use the "
+                    "same complementary rule. A filtered audience below the floor "
+                    "withholds every metric."
                 ),
             },
             "funnel": [],
@@ -533,15 +645,16 @@ class AdminAcademicFunnelService:
             )
 
         resume_id_expr = UsageAnalytics.event_metadata["resume_id"].as_string()
+        # Deduplicate repeated report fetches per resume/user within the
+        # period; page loads must not inflate the detection-hit count.
         detection_rows = (
             await db.execute(
                 select(
                     resume_id_expr.label("resume_id"),
                     UsageAnalytics.user_id.label("user_id"),
-                    func.count(UsageAnalytics.id).label("events"),
                 )
                 .where(*_event_conditions((ACADEMIC_CV_DETECTED_ACTION,)))
-                .group_by(resume_id_expr, UsageAnalytics.user_id)
+                .distinct()
             )
         ).all()
 
@@ -633,8 +746,7 @@ class AdminAcademicFunnelService:
         detection_users: set[str] = set()
         for row in detection_rows:
             user_id = str(row.user_id)
-            events = int(row.events or 0)
-            detection_count += events
+            detection_count += 1
             detection_users.add(user_id)
             resume_id = _uuid_or_none(row.resume_id)
             meta = resume_lookup.get(resume_id) if resume_id else None
@@ -649,7 +761,7 @@ class AdminAcademicFunnelService:
                 category=category,
                 user_id=user_id,
                 field="detection_hits",
-                amount=events,
+                amount=1,
             )
             _segment_bump(
                 segments,
@@ -659,7 +771,7 @@ class AdminAcademicFunnelService:
                 category=category,
                 user_id=user_id,
                 field="detection_hits",
-                amount=events,
+                amount=1,
             )
 
         conversion_count = 0
@@ -801,87 +913,173 @@ class AdminAcademicFunnelService:
         def _users_for_variants(variant_ids: set[str]) -> set[str]:
             return {variant_owner_map[variant_id] for variant_id in variant_ids if variant_id in variant_owner_map}
 
-        breakdowns: dict[str, list[dict[str, Any]]] = {}
-        suppressed_segments: dict[str, int] = {}
-        complementary_applied = False
-        for dimension in DIMENSIONS:
-            rows, hidden_count, complementary = _render_breakdown(segments, dimension)
-            breakdowns[dimension] = rows
-            suppressed_segments[dimension] = hidden_count
-            complementary_applied = complementary_applied or complementary
+        (
+            breakdowns,
+            suppressed_segments,
+            complementary_applied,
+            suppressed_cells,
+            suppressed_cell_fields,
+        ) = _render_breakdowns(segments)
 
         audience = audience_users
-        funnel = [
-            {
-                "key": "academic_cv_creates",
-                "label": "Academic CV creates",
-                "count": creates_count,
-                "users": len(creates_users),
-                "penetration": _pct(len(creates_users), audience),
-            },
-            {
-                "key": "detection_hits",
-                "label": "Detection hits",
-                "count": detection_count,
-                "users": len(detection_users),
-                "penetration": _pct(len(detection_users), audience),
-            },
-            {
-                "key": "conversions",
-                "label": "Conversions to industry",
-                "count": conversion_count,
-                "users": len(conversion_users),
-                "forced_count": forced_count,
-                "forced_users": len(forced_users),
-                "penetration": _pct(len(conversion_users), audience),
-            },
-            {
-                "key": "orcid_imports",
-                "label": "ORCID imports",
-                "count": orcid_success_count,
-                "users": len(orcid_success_users),
-                "penetration": _pct(len(orcid_success_users), audience),
-            },
-            {
-                "key": "publication_inserts",
-                "label": "Publication inserts",
-                "count": insert_count,
-                "users": len(insert_users),
-                "penetration": _pct(len(insert_users), audience),
-            },
-        ]
 
+        def _stage(
+            key: str,
+            label: str,
+            count: int,
+            users: set[str],
+        ) -> dict[str, Any]:
+            user_count = len(users)
+            suppressed = 0 < user_count < MIN_SEGMENT_SIZE
+            return {
+                "key": key,
+                "label": label,
+                "count": None if suppressed else count,
+                "users": None if suppressed else user_count,
+                "penetration": None if suppressed else _pct(user_count, audience),
+                "suppressed": suppressed,
+            }
+
+        creates_stage = _stage(
+            "academic_cv_creates", "Academic CV creates", creates_count, creates_users
+        )
+        detection_stage = _stage(
+            "detection_hits", "Detection hits", detection_count, detection_users
+        )
+        conversions_stage = _stage(
+            "conversions",
+            "Conversions to industry",
+            conversion_count,
+            conversion_users,
+        )
+        forced_users_count = len(forced_users)
+        forced_suppressed = conversions_stage["suppressed"] or (
+            0 < forced_users_count < MIN_SEGMENT_SIZE
+        )
+        conversions_stage["forced_count"] = (
+            None if forced_suppressed else forced_count
+        )
+        conversions_stage["forced_users"] = (
+            None if forced_suppressed else forced_users_count
+        )
+        conversions_stage["forced_suppressed"] = forced_suppressed
+        orcid_stage = _stage(
+            "orcid_imports", "ORCID imports", orcid_success_count, orcid_success_users
+        )
+        inserts_stage = _stage(
+            "publication_inserts",
+            "Publication inserts",
+            insert_count,
+            insert_users,
+        )
+        funnel = [
+            creates_stage,
+            detection_stage,
+            conversions_stage,
+            orcid_stage,
+            inserts_stage,
+        ]
         response["funnel"] = funnel
+
+        orcid_imports_suppressed = 0 < len(orcid_success_users) < MIN_SEGMENT_SIZE
+        orcid_failures_suppressed = 0 < len(orcid_failure_users) < MIN_SEGMENT_SIZE
+        orcid_rate_suppressed = orcid_imports_suppressed or orcid_failures_suppressed
+        orcid_suppressed_fields: list[str] = []
+        if orcid_imports_suppressed:
+            orcid_suppressed_fields.extend(["imports", "import_users"])
+        if orcid_failures_suppressed:
+            orcid_suppressed_fields.extend(["failed_fetches", "failed_fetch_users"])
+        if orcid_rate_suppressed:
+            orcid_suppressed_fields.append("failure_rate")
         response["orcid"] = {
-            "imports": orcid_success_count,
-            "import_users": len(orcid_success_users),
-            "failed_fetches": orcid_failure_count,
-            "failed_fetch_users": len(orcid_failure_users),
-            "failure_rate": _pct(
-                orcid_failure_count,
-                orcid_success_count + orcid_failure_count,
+            "imports": None if orcid_imports_suppressed else orcid_success_count,
+            "import_users": None if orcid_imports_suppressed else len(orcid_success_users),
+            "failed_fetches": None if orcid_failures_suppressed else orcid_failure_count,
+            "failed_fetch_users": (
+                None if orcid_failures_suppressed else len(orcid_failure_users)
             ),
+            "failure_rate": (
+                None
+                if orcid_rate_suppressed
+                else _pct(
+                    orcid_failure_count,
+                    orcid_success_count + orcid_failure_count,
+                )
+            ),
+            "suppressed": bool(orcid_suppressed_fields),
+            "suppressed_fields": orcid_suppressed_fields,
         }
+
         converted_users = _users_for_variants(matched_variant_ids)
+        converted_user_count = len(converted_users)
+        converted_suppressed = 0 < converted_user_count < MIN_SEGMENT_SIZE
+        optimized_users = _users_for_variants(optimized_variant_ids)
+        compiled_users = _users_for_variants(completed_variant_ids)
+        optimized_suppressed = (
+            converted_suppressed or 0 < len(optimized_users) < MIN_SEGMENT_SIZE
+        )
+        compiled_suppressed = (
+            converted_suppressed or 0 < len(compiled_users) < MIN_SEGMENT_SIZE
+        )
+        failed_compile_suppressed = converted_suppressed or (
+            0 < len(failed_compile_variant_ids) < MIN_SEGMENT_SIZE
+        )
+        post_suppressed_fields: list[str] = []
+        if converted_suppressed:
+            post_suppressed_fields.extend(["converted_variants", "converted_users"])
+        if optimized_suppressed:
+            post_suppressed_fields.extend(
+                ["variants_optimized", "variants_optimized_users", "optimization_rate"]
+            )
+        if compiled_suppressed:
+            post_suppressed_fields.extend(
+                ["variants_compiled", "variants_compiled_users", "compile_success_rate"]
+            )
+        if failed_compile_suppressed:
+            post_suppressed_fields.append("variants_with_failed_compile")
         response["post_conversion"] = {
-            "converted_variants": len(matched_variant_ids),
-            "converted_users": len(converted_users),
-            "variants_optimized": len(optimized_variant_ids),
-            "variants_optimized_users": len(_users_for_variants(optimized_variant_ids)),
-            "variants_compiled": len(completed_variant_ids),
-            "variants_compiled_users": len(_users_for_variants(completed_variant_ids)),
-            "variants_with_failed_compile": len(failed_compile_variant_ids),
-            "optimization_rate": _pct(len(optimized_variant_ids), len(matched_variant_ids)),
-            "compile_success_rate": _pct(len(completed_variant_ids), len(matched_variant_ids)),
+            "converted_variants": (
+                None if converted_suppressed else len(matched_variant_ids)
+            ),
+            "converted_users": (
+                None if converted_suppressed else converted_user_count
+            ),
+            "variants_optimized": (
+                None if optimized_suppressed else len(optimized_variant_ids)
+            ),
+            "variants_optimized_users": (
+                None if optimized_suppressed else len(optimized_users)
+            ),
+            "variants_compiled": (
+                None if compiled_suppressed else len(completed_variant_ids)
+            ),
+            "variants_compiled_users": (
+                None if compiled_suppressed else len(compiled_users)
+            ),
+            "variants_with_failed_compile": (
+                None if failed_compile_suppressed else len(failed_compile_variant_ids)
+            ),
+            "optimization_rate": (
+                None
+                if optimized_suppressed
+                else _pct(len(optimized_variant_ids), len(matched_variant_ids))
+            ),
+            "compile_success_rate": (
+                None
+                if compiled_suppressed
+                else _pct(len(completed_variant_ids), len(matched_variant_ids))
+            ),
+            "suppressed": bool(post_suppressed_fields),
+            "suppressed_fields": post_suppressed_fields,
         }
         response["breakdowns"] = breakdowns
         response["suppressed_segments"] = suppressed_segments
+        response["suppressed_cells"] = suppressed_cells
         response["suppression"]["suppressed_segments"] = suppressed_segments
+        response["suppression"]["suppressed_cells"] = suppressed_cells
         response["suppression"]["complementary_applied"] = complementary_applied
-        response["reconciliation"] = {
-            "source": "resumes + resume_templates + usage_analytics + optimizations + compilations",
-            "suppressed": False,
-            "audience_users": audience_users,
+
+        reconciliation_raw: dict[str, Any] = {
             "conversion_events": conversion_count,
             "converted_variants": len(matched_variant_ids),
             "matched_events": matched_events,
@@ -892,6 +1090,20 @@ class AdminAcademicFunnelService:
             "manual_creates": max(0, creates_count - template_linked_creates),
             "unattributed_events": unattributed_events,
         }
+        suppressed_reconciliation_fields: list[str] = []
+        reconciliation: dict[str, Any] = {
+            "source": "resumes + resume_templates + usage_analytics + optimizations + compilations",
+            "suppressed": False,
+            "audience_users": audience_users,
+        }
+        for key, value in reconciliation_raw.items():
+            if type(value) is int and 0 < value < MIN_SEGMENT_SIZE:
+                reconciliation[key] = None
+                suppressed_reconciliation_fields.append(key)
+            else:
+                reconciliation[key] = value
+        reconciliation["suppressed_fields"] = suppressed_reconciliation_fields
+        response["reconciliation"] = reconciliation
         return response
 
     @staticmethod
@@ -904,7 +1116,16 @@ class AdminAcademicFunnelService:
                     "count": 0,
                     "users": 0,
                     "penetration": 0.0,
-                    **({"forced_count": 0, "forced_users": 0} if key == "conversions" else {}),
+                    "suppressed": False,
+                    **(
+                        {
+                            "forced_count": 0,
+                            "forced_users": 0,
+                            "forced_suppressed": False,
+                        }
+                        if key == "conversions"
+                        else {}
+                    ),
                 }
                 for key, label in (
                     ("academic_cv_creates", "Academic CV creates"),
@@ -920,6 +1141,8 @@ class AdminAcademicFunnelService:
                 "failed_fetches": 0,
                 "failed_fetch_users": 0,
                 "failure_rate": 0.0,
+                "suppressed": False,
+                "suppressed_fields": [],
             },
             "post_conversion": {
                 "converted_variants": 0,
@@ -931,6 +1154,8 @@ class AdminAcademicFunnelService:
                 "variants_with_failed_compile": 0,
                 "optimization_rate": 0.0,
                 "compile_success_rate": 0.0,
+                "suppressed": False,
+                "suppressed_fields": [],
             },
         }
 
@@ -944,7 +1169,16 @@ class AdminAcademicFunnelService:
                     "count": None,
                     "users": None,
                     "penetration": None,
-                    **({"forced_count": None, "forced_users": None} if key == "conversions" else {}),
+                    "suppressed": True,
+                    **(
+                        {
+                            "forced_count": None,
+                            "forced_users": None,
+                            "forced_suppressed": True,
+                        }
+                        if key == "conversions"
+                        else {}
+                    ),
                 }
                 for key, label in (
                     ("academic_cv_creates", "Academic CV creates"),
@@ -960,6 +1194,14 @@ class AdminAcademicFunnelService:
                 "failed_fetches": None,
                 "failed_fetch_users": None,
                 "failure_rate": None,
+                "suppressed": True,
+                "suppressed_fields": [
+                    "imports",
+                    "import_users",
+                    "failed_fetches",
+                    "failed_fetch_users",
+                    "failure_rate",
+                ],
             },
             "post_conversion": {
                 "converted_variants": None,
@@ -971,6 +1213,18 @@ class AdminAcademicFunnelService:
                 "variants_with_failed_compile": None,
                 "optimization_rate": None,
                 "compile_success_rate": None,
+                "suppressed": True,
+                "suppressed_fields": [
+                    "converted_variants",
+                    "converted_users",
+                    "variants_optimized",
+                    "variants_optimized_users",
+                    "variants_compiled",
+                    "variants_compiled_users",
+                    "variants_with_failed_compile",
+                    "optimization_rate",
+                    "compile_success_rate",
+                ],
             },
         }
 
@@ -982,7 +1236,8 @@ class AdminAcademicFunnelService:
                 "Template category comes from the selected template."
             ),
             "detection_hits": (
-                "Server-recorded academic CV detection events emitted when the detector matched during the period."
+                "Unique academic CV detections per resume and user in the period; "
+                "repeated report page fetches for the same resume are deduplicated."
             ),
             "conversions": (
                 "Recorded academic-CV-to-industry conversion events in the period, "
@@ -1006,11 +1261,13 @@ class AdminAcademicFunnelService:
                 "or a completed/failed compilation row up to the end of the period."
             ),
             "suppression": (
-                f"Template and template-category rows below {MIN_SEGMENT_SIZE} "
-                "distinct users are withheld. When at least one row is withheld while "
-                "another row remains visible in the same dimension, the smallest "
-                "visible row is also withheld (complementary suppression). A filtered "
-                "audience below the floor withholds every metric."
+                f"Funnel, ORCID, post-conversion and breakdown cells with "
+                f"1-{MIN_SEGMENT_SIZE - 1} users or events are withheld. Template "
+                "and category rows below five distinct users are withheld. Within "
+                "an affected category and across the template dimension, the "
+                "smallest visible row is also withheld; any category containing a "
+                "withheld template is withheld too. A filtered audience below the "
+                "floor withholds every metric."
             ),
         }
 

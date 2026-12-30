@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from fastapi import HTTPException
 from httpx import AsyncClient
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -389,6 +390,16 @@ class TestAcademicFunnelReport:
                     created_at=now - timedelta(minutes=35 - index),
                 )
 
+            # Repeated page fetches for the same resume/user must not inflate
+            # the deduplicated detection-hit count.
+            await _seed_event(
+                db_session,
+                academic_users[0],
+                action="academic_cv_detected",
+                metadata={"resume_id": academic_parents[0]},
+                created_at=now,
+            )
+
             for index, user_id in enumerate(academic_users[:5]):
                 await _seed_event(
                     db_session,
@@ -494,8 +505,9 @@ class TestAcademicFunnelReport:
             assert _stage(body, "detection_hits")["users"] == 6
             assert _stage(body, "conversions")["count"] == 6
             assert _stage(body, "conversions")["users"] == 6
-            assert _stage(body, "conversions")["forced_count"] == 2
-            assert _stage(body, "conversions")["forced_users"] == 2
+            assert _stage(body, "conversions")["forced_count"] is None
+            assert _stage(body, "conversions")["forced_users"] is None
+            assert _stage(body, "conversions")["forced_suppressed"] is True
             assert _stage(body, "orcid_imports")["count"] == 5
             assert _stage(body, "orcid_imports")["users"] == 5
             assert _stage(body, "publication_inserts")["count"] == 5
@@ -503,47 +515,70 @@ class TestAcademicFunnelReport:
 
             assert body["orcid"]["imports"] == 5
             assert body["orcid"]["import_users"] == 5
-            assert body["orcid"]["failed_fetches"] == 3
-            assert body["orcid"]["failed_fetch_users"] == 3
-            assert body["orcid"]["failure_rate"] == 37.5
+            assert body["orcid"]["failed_fetches"] is None
+            assert body["orcid"]["failed_fetch_users"] is None
+            assert body["orcid"]["failure_rate"] is None
+            assert body["orcid"]["suppressed"] is True
+            assert set(body["orcid"]["suppressed_fields"]) == {
+                "failed_fetches",
+                "failed_fetch_users",
+                "failure_rate",
+            }
 
             post = body["post_conversion"]
             assert post["converted_variants"] == 6
             assert post["converted_users"] == 6
-            assert post["variants_optimized"] == 3
-            assert post["variants_optimized_users"] == 3
-            assert post["variants_compiled"] == 2
-            assert post["variants_compiled_users"] == 2
-            assert post["variants_with_failed_compile"] == 1
-            assert post["optimization_rate"] == 50.0
-            assert post["compile_success_rate"] == 33.33
+            assert post["variants_optimized"] is None
+            assert post["variants_optimized_users"] is None
+            assert post["variants_compiled"] is None
+            assert post["variants_compiled_users"] is None
+            assert post["variants_with_failed_compile"] is None
+            assert post["optimization_rate"] is None
+            assert post["compile_success_rate"] is None
+            assert post["suppressed"] is True
+            assert set(post["suppressed_fields"]) == {
+                "variants_optimized",
+                "variants_optimized_users",
+                "variants_compiled",
+                "variants_compiled_users",
+                "variants_with_failed_compile",
+                "optimization_rate",
+                "compile_success_rate",
+            }
 
             # 1 creative user is below floor; 5 software users are the smallest
             # visible row and are withheld as complementary suppression.
             assert body["suppressed_segments"]["template_category"] == 2
             assert body["suppressed_segments"]["template"] == 2
             assert body["suppression"]["complementary_applied"] is True
+            assert body["suppression"]["suppressed_cells"] == 2
             category_rows = body["breakdowns"]["template_category"]
             assert [row["key"] for row in category_rows] == ["academic"]
             assert category_rows[0]["users"] == 6
             assert category_rows[0]["academic_cv_creates"] == 6
             assert category_rows[0]["detection_hits"] == 6
             assert category_rows[0]["conversions"] == 6
-            assert category_rows[0]["forced_conversions"] == 2
+            assert category_rows[0]["forced_conversions"] is None
+            assert category_rows[0]["suppressed_fields"] == ["forced_conversions"]
             template_rows = body["breakdowns"]["template"]
             assert [row["key"] for row in template_rows] == [academic_template]
             assert template_rows[0]["users"] == 6
+            assert template_rows[0]["forced_conversions"] is None
 
             reconciliation = body["reconciliation"]
             assert reconciliation["conversion_events"] == 6
             assert reconciliation["converted_variants"] == 6
             assert reconciliation["matched_events"] == 6
             assert reconciliation["unmatched_events"] == 0
-            assert reconciliation["forced_events"] == 2
+            assert reconciliation["forced_events"] is None
             assert reconciliation["parent_linked_events"] == 6
             assert reconciliation["template_linked_creates"] == 12
             assert reconciliation["manual_creates"] == 0
-            assert reconciliation["unattributed_events"] == 1
+            assert reconciliation["unattributed_events"] is None
+            assert set(reconciliation["suppressed_fields"]) == {
+                "forced_events",
+                "unattributed_events",
+            }
 
             # Explicit UTC day period including today returns the same counts;
             # a range that ends before the events excludes them.
@@ -638,6 +673,8 @@ class TestAcademicFunnelReport:
                 "template_category": 0,
                 "template": 0,
             }
+            assert body["suppression"]["suppressed_cells"] == 0
+            assert body["suppressed_cells"] == 0
             assert all(stage["count"] is None for stage in body["funnel"])
             assert all(stage["users"] is None for stage in body["funnel"])
             assert body["orcid"]["imports"] is None
@@ -738,13 +775,16 @@ class TestAcademicFunnelReport:
             assert body["audience_users"] == 5
             assert body["suppressed"] is False
             conversions = _stage(body, "conversions")
-            assert conversions["count"] == 1
-            assert conversions["users"] == 1
-            assert conversions["forced_count"] == 1
-            assert conversions["forced_users"] == 1
-            assert body["post_conversion"]["converted_variants"] == 1
-            assert body["reconciliation"]["matched_events"] == 1
-            assert body["reconciliation"]["forced_events"] == 1
+            assert conversions["count"] is None
+            assert conversions["users"] is None
+            assert conversions["forced_count"] is None
+            assert conversions["forced_users"] is None
+            assert conversions["suppressed"] is True
+            assert conversions["forced_suppressed"] is True
+            assert body["post_conversion"]["converted_variants"] is None
+            assert body["post_conversion"]["suppressed"] is True
+            assert body["reconciliation"]["matched_events"] is None
+            assert body["reconciliation"]["forced_events"] is None
             assert SECRET_RESUME_TITLE not in report_response.text
             assert SECRET_RESUME_LATEX not in report_response.text
             assert parent_id not in report_response.text
@@ -872,6 +912,33 @@ class TestAcademicFunnelReport:
                 assert SECRET_PUBLICATION_AUTHOR not in serialized
                 assert "orcid" not in metadata
 
+            # Reference budget rejection is recorded as a failed ORCID fetch.
+            with patch(
+                "app.api.reference_routes._enforce_reference_budget",
+                new=AsyncMock(
+                    side_effect=HTTPException(status_code=429, detail="budget")
+                ),
+            ):
+                budget_failed = await client.post(
+                    "/references/fetch-orcid",
+                    headers=headers,
+                    json={"orcid_id": orcid_id},
+                )
+            assert budget_failed.status_code == 429, budget_failed.text
+            budget_row = (
+                await db_session.execute(
+                    select(UsageAnalytics).where(
+                        UsageAnalytics.user_id == users[0],
+                        UsageAnalytics.action == "orcid_import_failed",
+                    )
+                )
+            ).scalars().all()
+            assert any(
+                (row.event_metadata or {}).get("reason") == "budget"
+                and (row.event_metadata or {}).get("surface") == "references"
+                for row in budget_row
+            )
+
             headers_admin = await _admin_headers(db_session)
             report_response = await client.get(
                 f"/admin/analytics/academic-funnel?days=30&plan={plan}",
@@ -879,10 +946,13 @@ class TestAcademicFunnelReport:
             )
             assert report_response.status_code == 200, report_response.text
             body = report_response.json()
-            assert body["orcid"]["imports"] == 1
-            assert body["orcid"]["failed_fetches"] == 2
-            assert body["orcid"]["failed_fetch_users"] == 1
-            assert _stage(body, "orcid_imports")["count"] == 1
+            assert body["orcid"]["imports"] is None
+            assert body["orcid"]["failed_fetches"] is None
+            assert body["orcid"]["failed_fetch_users"] is None
+            assert body["orcid"]["failure_rate"] is None
+            assert body["orcid"]["suppressed"] is True
+            assert _stage(body, "orcid_imports")["count"] is None
+            assert _stage(body, "orcid_imports")["suppressed"] is True
             for secret in (
                 orcid_id,
                 SECRET_PUBLICATION_TITLE,
@@ -992,6 +1062,67 @@ class TestAcademicFunnelReport:
             }
         finally:
             await _cleanup(db_session, user_ids=user_ids, template_ids=[])
+
+    async def test_suppressed_template_withholds_category_and_complements_siblings(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        plan = f"acad_hier_{uuid.uuid4().hex[:6]}"
+        now = datetime.now(timezone.utc)
+        user_ids: list[str] = []
+        template_ids: list[str] = []
+        try:
+            academic_big = await _create_template(
+                db_session, category="academic", name="Hierarchy Academic Big"
+            )
+            academic_small = await _create_template(
+                db_session, category="academic", name="Hierarchy Academic Small"
+            )
+            software_template = await _create_template(
+                db_session, category="software_engineering", name="Hierarchy Software"
+            )
+            template_ids = [academic_big, academic_small, software_template]
+            users = [
+                await _create_user(db_session, plan=plan, created_at=now)
+                for _ in range(15)
+            ]
+            user_ids = users
+            for index, user_id in enumerate(users):
+                if index < 8:
+                    template_id = academic_big
+                elif index == 8:
+                    template_id = academic_small
+                else:
+                    template_id = software_template
+                await _create_resume(
+                    db_session,
+                    user_id=user_id,
+                    document_type="academic_cv",
+                    selected_template_id=template_id,
+                    created_at=now,
+                )
+
+            headers = await _admin_headers(db_session)
+            response = await client.get(
+                f"/admin/analytics/academic-funnel?days=30&plan={plan}",
+                headers=headers,
+            )
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert body["audience_users"] == 15
+            assert body["breakdowns"]["template_category"] == []
+            assert body["breakdowns"]["template"] == []
+            assert body["suppressed_segments"]["template_category"] == 2
+            assert body["suppressed_segments"]["template"] == 3
+            assert body["suppression"]["complementary_applied"] is True
+            serialized = response.text
+            for label in (
+                "Hierarchy Academic Big",
+                "Hierarchy Academic Small",
+                "Hierarchy Software",
+            ):
+                assert label not in serialized
+        finally:
+            await _cleanup(db_session, user_ids=user_ids, template_ids=template_ids)
 
     async def test_endpoint_is_admin_only(self, client: AsyncClient, db_session: AsyncSession):
         plan = f"acad_access_{uuid.uuid4().hex[:6]}"
