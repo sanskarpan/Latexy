@@ -15,6 +15,7 @@ describe('accessibility statement', () => {
     expect(statement).toContain('not a claim of WCAG conformance')
     expect(statement).toContain('Generated PDFs are not yet guaranteed to be tagged PDF/UA')
     expect(statement).toContain('do not yet claim verified')
+    expect(statement).toContain('accessible text view in app PDF previews')
   })
 
   it('provides a prioritized support path and is linked publicly', () => {
