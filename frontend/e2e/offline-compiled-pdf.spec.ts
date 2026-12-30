@@ -264,12 +264,20 @@ test.describe('offline compiled PDF reader', () => {
   })
 
   test('logout clears the owner marker and cached PDFs', async ({ page }) => {
+    let signedOut = false
     await page.route('**/api/auth/get-session', (route) => route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ session: { token: 'offline-token' }, user: { id: 'offline-owner', email: 'offline@example.com', name: 'Offline User' } }),
+      body: JSON.stringify(
+        signedOut
+          ? { session: null, user: null }
+          : { session: { token: 'offline-token' }, user: { id: 'offline-owner', email: 'offline@example.com', name: 'Offline User' } },
+      ),
     }))
-    await page.route('**/api/auth/sign-out**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }))
+    await page.route('**/api/auth/sign-out**', (route) => {
+      signedOut = true
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
+    })
     await page.goto('/platform', { waitUntil: 'domcontentloaded' })
     await page.evaluate(() => {
       localStorage.setItem('latexy:last-authenticated-owner', 'offline-owner')
