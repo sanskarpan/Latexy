@@ -242,8 +242,8 @@ from .admin_optimization_acceptance_routes import router as admin_optimization_a
 from .admin_path_analysis_routes import router as admin_path_analysis_router
 from .admin_plan_health_routes import router as admin_plan_health_router
 from .admin_privacy_breakdown_routes import router as admin_privacy_breakdown_router
-from .admin_referral_analytics_routes import router as admin_referral_analytics_router
 from .admin_rate_limit_routes import router as admin_rate_limit_router
+from .admin_referral_analytics_routes import router as admin_referral_analytics_router
 from .admin_retention_routes import router as admin_retention_router
 from .admin_revenue_lifecycle_routes import router as admin_revenue_lifecycle_router
 from .admin_routes import router as admin_router
