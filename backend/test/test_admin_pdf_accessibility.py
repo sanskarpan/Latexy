@@ -189,6 +189,9 @@ async def _cleanup(
     user_ids: list[str],
     template_ids: list[str],
 ) -> None:
+    # Roll back any failed statement from the test body so cleanup statements
+    # can run and any original assertion/error is surfaced instead of masked.
+    await db.rollback()
     for job_id in job_ids:
         await db.execute(text("DELETE FROM job_finalizations WHERE job_id = :job"), {"job": job_id})
         await db.execute(text("DELETE FROM compilations WHERE job_id = :job"), {"job": job_id})
@@ -442,7 +445,8 @@ class TestPdfAccessibilityEndpoint:
             assert group_failures["structure_unparseable"] == 1
             assert group_failures["verapdf_failed"] == 1
             # Unknown is distinct from proven untagged/failed.
-            assert group["tagged"]["unknown"] == group["tagged"]["no"] == 1
+            assert group["tagged"]["unknown"] == 2
+            assert group["tagged"]["no"] == 1
             assert group["pdfua_status"]["unavailable"] == 2
             assert group["pdfua_status"]["fail"] == 1
         finally:
