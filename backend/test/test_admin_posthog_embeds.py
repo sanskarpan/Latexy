@@ -277,7 +277,25 @@ async def test_embeds_route_projects_native_dashboard_and_audits(configured):
                     }
                 ],
             },
-        )
+        ),
+        _FakeResponse(
+            200,
+            {
+                "id": 99,
+                "type": "trends",
+                "result": [
+                    {
+                        "label": "person@example.com",
+                        "data": [3, 5, 8],
+                        "days": ["2026-12-01", "2026-12-02", "2026-12-03"],
+                        "query": "SELECT person@example.com",
+                        "breakdown_value": "secret-breakdown",
+                    }
+                ],
+                "filters": {"properties": [{"key": "email", "value": "person@example.com"}]},
+                "persons": [{"email": "person@example.com"}],
+            },
+        ),
     ]
     actor = AdminActor(user_id="admin-1", email="admin@example.com", role="admin")
     app = _app(fake_db, actor)
@@ -290,11 +308,18 @@ async def test_embeds_route_projects_native_dashboard_and_audits(configured):
     assert body["dashboard_count"] == 1
     assert body["embed_policy"]["public_sharing_used"] is False
     assert body["embed_policy"]["iframe_allowed"] is False
+    assert body["embed_policy"]["charts_native"] is True
+    assert body["embed_policy"]["chart_data_projected_server_side"] is True
+    assert body["embed_policy"]["chart_raw_labels_included"] is False
+    assert body["embed_policy"]["chart_queries_included"] is False
+    assert body["embed_policy"]["chart_insights_limit"] == embeds.MAX_CHART_INSIGHTS_PER_DASHBOARD
     dashboard = body["dashboards"][0]
     assert dashboard["key"] == "activation"
     assert dashboard["dashboard_id"] == "12345"
     assert dashboard["label"] == "Activation overview"
     assert dashboard["posthog_url"] == "https://us.posthog.com/project/756020/dashboard/12345"
+    assert dashboard["chart_insights_limit"] == embeds.MAX_CHART_INSIGHTS_PER_DASHBOARD
+    assert dashboard["chart_insights_truncated"] is False
     assert dashboard["insights"] == [
         {
             "id": "99",
@@ -304,6 +329,23 @@ async def test_embeds_route_projects_native_dashboard_and_audits(configured):
             "type": "trends",
             "updated_at": "2026-12-02T00:00:00Z",
             "last_refresh": None,
+            "chart": {
+                "status": "ok",
+                "kind": "series",
+                "series": [
+                    {
+                        "name": "Series 1",
+                        "points": [
+                            {"label": "2026-12-01", "value": 3},
+                            {"label": "2026-12-02", "value": 5},
+                            {"label": "2026-12-03", "value": 8},
+                        ],
+                        "last": 8,
+                        "total": 16,
+                    }
+                ],
+                "truncated": False,
+            },
         }
     ]
     serialized = response.text
@@ -317,17 +359,23 @@ async def test_embeds_route_projects_native_dashboard_and_audits(configured):
         "share_token",
         "embed_url",
         "result",
+        "SELECT",
+        "secret-breakdown",
     ):
         assert forbidden not in serialized
     assert "input" not in serialized.lower()
-    # DB transaction was released before the upstream HTTP call.
-    assert release_commits_before_upstream == [1]
+    # DB transaction was released before every upstream HTTP call.
+    assert len(_FakeHttp.calls) == 2
+    assert release_commits_before_upstream == [1, 1]
     audit_actions = [getattr(row, "action", None) for row in fake_db.added]
     assert "admin.posthog.embeds.read" in audit_actions
     audit = next(row for row in fake_db.added if row.action == "admin.posthog.embeds.read")
     assert audit.event_metadata["outcome"] == "ok"
     assert SECRET not in json.dumps(audit.event_metadata, default=str)
     assert _FakeHttp.calls[0]["url"] == "https://us.posthog.com/api/projects/756020/dashboards/12345/"
+    assert _FakeHttp.calls[1]["url"] == "https://us.posthog.com/api/projects/756020/insights/99/"
+    assert _FakeHttp.calls[1]["params"] == {"refresh": "force_cache"}
+    assert _FakeHttp.calls[1]["headers"]["Authorization"] == f"Bearer {SECRET}"
 
 
 @pytest.mark.asyncio
@@ -357,6 +405,315 @@ async def test_embeds_route_upstream_error_is_safe_and_audited(configured):
     audit = fake_db.added[-1]
     assert audit.event_metadata["outcome"] == "failed"
     assert audit.event_metadata["code"] == "upstream_error"
+
+
+@pytest.mark.asyncio
+async def test_embeds_route_projects_metric_bar_and_short_id_charts(configured):
+    insights = [
+        {"id": 10, "short_id": "trend_short", "name": "Signups", "type": "number"},
+        {"id": 11, "short_id": "bar_short", "name": "Plans", "type": "pie"},
+        {"short_id": "short_id_only", "name": "Weekly", "type": "trends"},
+    ]
+    _FakeHttp.responses = [
+        _FakeResponse(200, {"id": "12345", "tiles": [{"insight": item} for item in insights]}),
+        _FakeResponse(
+            200,
+            {"result": {"aggregated_value": 42.5, "label": "person@example.com"}},
+        ),
+        _FakeResponse(
+            200,
+            {
+                "result": [
+                    {
+                        "label": "person@example.com",
+                        "count": 7,
+                        "breakdown_value": "secret-breakdown",
+                    },
+                    {"label": "billing", "count": 2},
+                ]
+            },
+        ),
+        _FakeResponse(
+            200,
+            {
+                "result": [
+                    {
+                        "label": "person@example.com",
+                        "data": [1, 2],
+                        "days": ["2026-12-01", "2026-12-02"],
+                        "count": 3,
+                    }
+                ]
+            },
+        ),
+    ]
+    fake_db = _FakeDb()
+    app = _app(fake_db, AdminActor(user_id="admin-1", email="admin@example.com", role="admin"))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/admin/posthog/embeds")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    dashboard = body["dashboards"][0]
+    assert dashboard["chart_insights_truncated"] is False
+    charts = [item["chart"] for item in dashboard["insights"]]
+    assert charts[0] == {"status": "ok", "kind": "metric", "value": 42.5}
+    assert charts[1] == {
+        "status": "ok",
+        "kind": "bar",
+        "items": [
+            {"label": "Item 1", "value": 7},
+            {"label": "Item 2", "value": 2},
+        ],
+        "truncated": False,
+    }
+    assert charts[2]["status"] == "ok"
+    assert charts[2]["kind"] == "series"
+    assert charts[2]["series"][0]["points"] == [
+        {"label": "2026-12-01", "value": 1},
+        {"label": "2026-12-02", "value": 2},
+    ]
+    assert [call["url"] for call in _FakeHttp.calls] == [
+        "https://us.posthog.com/api/projects/756020/dashboards/12345/",
+        "https://us.posthog.com/api/projects/756020/insights/10/",
+        "https://us.posthog.com/api/projects/756020/insights/11/",
+        "https://us.posthog.com/api/projects/756020/insights/short_id_only/",
+    ]
+    assert all(call["params"] == {"refresh": "force_cache"} for call in _FakeHttp.calls[1:])
+    serialized = response.text
+    for forbidden in (
+        "person@example.com",
+        "secret-breakdown",
+        "billing",
+        "breakdown_value",
+        "SELECT",
+    ):
+        assert forbidden not in serialized
+
+
+@pytest.mark.asyncio
+async def test_per_insight_failure_degrades_only_that_chart(configured):
+    insights = [
+        {"id": 1, "name": "Failing", "type": "trends"},
+        {"id": 2, "name": "Missing", "type": "trends"},
+        {"id": 3, "name": "Healthy", "type": "trends"},
+    ]
+    _FakeHttp.responses = [
+        _FakeResponse(200, {"id": "12345", "tiles": [{"insight": item} for item in insights]}),
+        _FakeResponse(500, body='{"detail":"secret upstream body person@example.com"}'),
+        _FakeResponse(404, body='{"detail":"not found person@example.com"}'),
+        _FakeResponse(
+            200,
+            {
+                "result": [
+                    {
+                        "label": "person@example.com",
+                        "data": [4],
+                        "days": ["2026-12-01"],
+                    }
+                ]
+            },
+        ),
+    ]
+    fake_db = _FakeDb()
+    app = _app(fake_db, AdminActor(user_id="admin-1", email="admin@example.com", role="admin"))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/admin/posthog/embeds")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    charts = [item["chart"] for item in body["dashboards"][0]["insights"]]
+    assert charts[0] == {"status": "unavailable", "error_code": "upstream_error"}
+    assert charts[1] == {"status": "unavailable", "error_code": "not_found"}
+    assert charts[2]["status"] == "ok"
+    assert charts[2]["series"][0]["points"] == [{"label": "2026-12-01", "value": 4}]
+    for forbidden in ("secret upstream body", "not found person@example.com", "person@example.com"):
+        assert forbidden not in response.text
+
+
+@pytest.mark.asyncio
+async def test_chart_fetch_cap_truncates_and_marks_unsupported_or_invalid(configured):
+    insights = [
+        {"id": 1, "name": "Funnel", "type": "funnels"},
+        {"id": 2, "name": "Trend A", "type": "trends"},
+        {"id": 3, "name": "Number", "type": "number"},
+        {"id": 4, "name": "Bar", "type": "bar"},
+        {"id": "notnumeric", "name": "Bad ID", "type": "trends"},
+        {"id": 5, "name": "Trend B", "type": "trends"},
+        {"id": 6, "name": "Beyond A", "type": "trends"},
+        {"id": 7, "name": "Beyond B", "type": "number"},
+    ]
+    _FakeHttp.responses = [
+        _FakeResponse(200, {"id": "12345", "tiles": [{"insight": item} for item in insights]}),
+        _FakeResponse(200, {"result": [{"data": [1, 2]}]}),
+        _FakeResponse(200, {"result": {"aggregated_value": 9}}),
+        _FakeResponse(200, {"result": [{"count": 4}]}),
+        _FakeResponse(200, {"result": [{"data": [3]}]}),
+    ]
+    fake_db = _FakeDb()
+    app = _app(fake_db, AdminActor(user_id="admin-1", email="admin@example.com", role="admin"))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/admin/posthog/embeds")
+    assert response.status_code == 200, response.text
+    dashboard = response.json()["dashboards"][0]
+    assert dashboard["chart_insights_limit"] == embeds.MAX_CHART_INSIGHTS_PER_DASHBOARD
+    assert dashboard["chart_insights_truncated"] is True
+    charts = [item["chart"] for item in dashboard["insights"]]
+    assert charts[0] == {"status": "unsupported_type"}
+    assert charts[1]["status"] == "ok"
+    assert charts[2] == {"status": "ok", "kind": "metric", "value": 9}
+    assert charts[3] == {
+        "status": "ok",
+        "kind": "bar",
+        "items": [{"label": "Item 1", "value": 4}],
+        "truncated": False,
+    }
+    assert charts[4] == {"status": "unavailable", "error_code": "invalid_insight_id"}
+    assert charts[5]["status"] == "ok"
+    assert charts[6] == {"status": "not_fetched"}
+    assert charts[7] == {"status": "not_fetched"}
+    insight_urls = [call["url"] for call in _FakeHttp.calls[1:]]
+    assert insight_urls == [
+        "https://us.posthog.com/api/projects/756020/insights/2/",
+        "https://us.posthog.com/api/projects/756020/insights/3/",
+        "https://us.posthog.com/api/projects/756020/insights/4/",
+        "https://us.posthog.com/api/projects/756020/insights/5/",
+    ]
+
+
+def test_chart_projection_bounds_series_points_values_and_drops_upstream_labels():
+    from datetime import date, timedelta
+
+    dates = [(date(2025, 1, 1) + timedelta(days=index)).isoformat() for index in range(120)]
+    raw_result = [
+        {
+            "label": "person@example.com",
+            "breakdown_value": "secret-breakdown",
+            "data": [1] * 120,
+            "days": dates,
+            "query": "SELECT secret",
+            "persons": [{"email": "person@example.com"}],
+            "url": "https://evil.example/secret",
+            "token": "phx_secret_token",
+        },
+        {
+            "label": "phx_secret",
+            "data": [1, 2, 3],
+            "days": ["2026-12-01", "person@example.com", "2026-13-99"],
+        },
+        {"data": [1, -5, 10**18, 3], "label": "secret-label"},
+        {"data": [5]},
+        {"data": [6]},
+        {"data": [7]},
+        {"data": [8]},
+        {"data": [9]},
+    ]
+    chart = embeds._project_chart(
+        "trends",
+        {
+            "result": raw_result,
+            "query": "SELECT person@example.com",
+            "filters": {"properties": [{"key": "email", "value": "person@example.com"}]},
+            "persons": [{"email": "person@example.com"}],
+        },
+    )
+    assert chart["status"] == "ok"
+    assert chart["kind"] == "series"
+    assert chart["truncated"] is True
+    assert len(chart["series"]) == embeds.MAX_CHART_SERIES
+    assert [series["name"] for series in chart["series"]] == [
+        f"Series {index}" for index in range(1, embeds.MAX_CHART_SERIES + 1)
+    ]
+    first = chart["series"][0]
+    assert len(first["points"]) == embeds.MAX_CHART_POINTS
+    assert first["points"][0] == {"label": dates[30], "value": 1}
+    assert first["points"][-1] == {"label": dates[119], "value": 1}
+    assert first["last"] == 1
+    assert first["total"] <= embeds.MAX_CHART_VALUE
+    assert chart["series"][1]["points"] == [{"label": "2026-12-01", "value": 1}]
+    assert chart["series"][2]["points"] == [
+        {"label": "Point 1", "value": 1},
+        {"label": "Point 2", "value": 3},
+    ]
+    import re
+
+    for series in chart["series"]:
+        assert len(series["points"]) <= embeds.MAX_CHART_POINTS
+        assert series["last"] <= embeds.MAX_CHART_VALUE
+        assert series["total"] <= embeds.MAX_CHART_VALUE
+        for point in series["points"]:
+            assert 0 <= point["value"] <= embeds.MAX_CHART_VALUE
+            assert re.fullmatch(r"^\d{4}-\d{2}-\d{2}$", point["label"]) or re.fullmatch(
+                r"^Point [1-9][0-9]*$", point["label"]
+            )
+    serialized = json.dumps(chart)
+    for forbidden in (
+        "person@example.com",
+        "secret-breakdown",
+        "secret-label",
+        "SELECT",
+        "phx_secret",
+        "evil.example",
+        "breakdown_value",
+        "distinct_id",
+        "query",
+        "filter",
+        "person",
+        "token",
+    ):
+        assert forbidden not in serialized
+
+    clamped = embeds._project_chart(
+        "trends",
+        {"result": [{"data": [embeds.MAX_CHART_VALUE, embeds.MAX_CHART_VALUE]}]},
+    )
+    assert clamped["series"][0]["last"] == embeds.MAX_CHART_VALUE
+    assert clamped["series"][0]["total"] == embeds.MAX_CHART_VALUE
+
+    invalid = embeds._project_chart(
+        "trends",
+        {
+            "result": [
+                {
+                    "data": [-1, embeds.MAX_CHART_VALUE + 1, float("nan"), float("inf"), "1", True]
+                }
+            ]
+        },
+    )
+    assert invalid == {"status": "unavailable", "error_code": "invalid_numeric_data"}
+
+    bar = embeds._project_chart(
+        "pie",
+        {
+            "result": [
+                {"label": f"person{index}@example.com", "count": index + 1, "breakdown": "secret"}
+                for index in range(20)
+            ]
+        },
+    )
+    assert bar["status"] == "ok"
+    assert bar["kind"] == "bar"
+    assert bar["truncated"] is True
+    assert len(bar["items"]) == embeds.MAX_CHART_ITEMS
+    assert bar["items"][0] == {"label": "Item 1", "value": 1}
+    assert "person" not in json.dumps(bar)
+    assert "secret" not in json.dumps(bar)
+
+    assert embeds._project_chart("number", {"result": {"aggregated_value": 12}}) == {
+        "status": "ok",
+        "kind": "metric",
+        "value": 12,
+    }
+    assert embeds._project_chart("number", {"result": 7}) == {
+        "status": "ok",
+        "kind": "metric",
+        "value": 7,
+    }
+    assert embeds._project_chart("number", {"result": {"aggregated_value": -1}}) == {
+        "status": "unavailable",
+        "error_code": "invalid_numeric_data",
+    }
+    assert embeds._project_chart("funnels", {"result": [{"count": 1}]}) == {
+        "status": "unsupported_type"
+    }
 
 
 def test_embed_panel_has_no_iframe_public_token_or_csp_broadening():

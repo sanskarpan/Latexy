@@ -4,14 +4,16 @@ PostHog's public sharing / embed URLs are bearer capabilities and are forbidden
 by the analytics privacy guardrail. This service therefore never accepts a
 share/embed URL or token. Instead it parses a bounded server-only JSON
 allowlist of dashboard ids, fetches each dashboard through the existing
-server-side PostHog admin API helper, and projects only safe metadata and
-insight descriptors. The browser renders native panels and links out to the
-authenticated PostHog project; no iframe or public token is used.
+server-side PostHog admin API helper, and projects only safe metadata, insight
+descriptors and bounded numeric chart aggregates. The browser renders native
+panels/charts and links out to the authenticated PostHog project; no iframe or
+public token is used.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -24,6 +26,11 @@ from . import posthog_admin_service as admin
 MAX_CONFIG_BYTES = 16 * 1024
 MAX_DASHBOARDS = 20
 MAX_INSIGHTS_PER_DASHBOARD = 50
+MAX_CHART_INSIGHTS_PER_DASHBOARD = 6
+MAX_CHART_SERIES = 6
+MAX_CHART_POINTS = 90
+MAX_CHART_ITEMS = 12
+MAX_CHART_VALUE = 1_000_000_000
 
 _KEY_RE = re.compile(r"^[a-z][a-z0-9_-]{0,48}$")
 _DASHBOARD_ID_RE = re.compile(r"^[0-9]{1,20}$")
@@ -54,6 +61,25 @@ _INSIGHT_TYPE_VALUES = frozenset(
     }
 )
 _INSIGHT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_NUMERIC_ID_RE = re.compile(r"^[0-9]{1,20}$")
+_CHART_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_CHART_SERIES_TYPES = frozenset({"trends", "line", "sparkline"})
+_CHART_BAR_TYPES = frozenset({"bar", "pie"})
+_CHART_METRIC_TYPES = frozenset({"number", "bold_number"})
+_CHART_TYPES = _CHART_SERIES_TYPES | _CHART_BAR_TYPES | _CHART_METRIC_TYPES
+_CHART_ERROR_CODES = frozenset(
+    {
+        "invalid_request",
+        "not_configured",
+        "not_found",
+        "upstream_error",
+        "upstream_timeout",
+        "response_too_large",
+        "invalid_insight_id",
+        "invalid_numeric_data",
+        "unrecognized_data",
+    }
+)
 
 
 class EmbedConfigError(ValueError):
@@ -208,6 +234,8 @@ def embed_status_metadata() -> dict[str, Any]:
         "public_sharing_used": False,
         "iframe_allowed": False,
         "native_only": True,
+        "charts_native": True,
+        "chart_insights_limit": MAX_CHART_INSIGHTS_PER_DASHBOARD,
     }
 
 
@@ -266,7 +294,220 @@ def _normalize_insight(raw: Mapping[str, Any]) -> dict[str, Any] | None:
         "type": _normalize_insight_type(raw),
         "updated_at": _safe_iso(raw.get("updated_at")),
         "last_refresh": _safe_iso(raw.get("last_refresh")),
+        "chart": _chart_without_data("not_fetched"),
     }
+
+
+def _chart_without_data(status: str, *, error_code: str | None = None) -> dict[str, Any]:
+    chart: dict[str, Any] = {"status": status}
+    if error_code:
+        chart["error_code"] = error_code
+    return chart
+
+
+def _chart_error_code(exc: admin.PostHogAdminError) -> str:
+    code = getattr(exc, "code", None)
+    if isinstance(code, str) and code in _CHART_ERROR_CODES:
+        return code
+    return "upstream_error"
+
+
+def _chart_number(value: Any) -> int | float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if value < 0 or value > MAX_CHART_VALUE:
+        return None
+    return value
+
+
+def _bounded_sum(values: list[int | float]) -> int | float:
+    total: int | float = 0
+    for value in values:
+        total += value
+        if total >= MAX_CHART_VALUE:
+            return MAX_CHART_VALUE
+    return total
+
+
+def _safe_chart_date(value: Any) -> str | None:
+    if not isinstance(value, str) or not _CHART_DATE_RE.fullmatch(value):
+        return None
+    try:
+        datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        return None
+    return value
+
+
+def _project_series_chart(result: Any) -> dict[str, Any]:
+    if isinstance(result, Mapping):
+        raw_series: list[Any] = [result] if isinstance(result.get("data"), list) else []
+    elif isinstance(result, list):
+        raw_series = result
+    else:
+        return _chart_without_data("unavailable", error_code="unrecognized_data")
+    series_out: list[dict[str, Any]] = []
+    truncated = len(raw_series) > MAX_CHART_SERIES
+    for raw in raw_series:
+        if len(series_out) >= MAX_CHART_SERIES:
+            break
+        if not isinstance(raw, Mapping):
+            continue
+        data = raw.get("data")
+        if not isinstance(data, list):
+            continue
+        if len(data) > MAX_CHART_POINTS:
+            truncated = True
+        days = raw.get("days")
+        days_list = days if isinstance(days, list) else None
+        start = max(0, len(data) - MAX_CHART_POINTS)
+        points: list[dict[str, Any]] = []
+        for index in range(start, len(data)):
+            value = _chart_number(data[index])
+            if value is None:
+                continue
+            if days_list is not None and index < len(days_list):
+                label = _safe_chart_date(days_list[index])
+                if label is None:
+                    continue
+            else:
+                label = f"Point {len(points) + 1}"
+            points.append({"label": label, "value": value})
+        if not points:
+            continue
+        values = [point["value"] for point in points]
+        series_out.append(
+            {
+                "name": f"Series {len(series_out) + 1}",
+                "points": points,
+                "last": values[-1],
+                "total": _bounded_sum(values),
+            }
+        )
+    if not series_out:
+        return _chart_without_data("unavailable", error_code="invalid_numeric_data")
+    return {
+        "status": "ok",
+        "kind": "series",
+        "series": series_out,
+        "truncated": truncated,
+    }
+
+
+def _project_bar_chart(result: Any) -> dict[str, Any]:
+    if isinstance(result, Mapping):
+        nested = result.get("results")
+        raw_items = nested if isinstance(nested, list) else []
+    elif isinstance(result, list):
+        raw_items = result
+    else:
+        return _chart_without_data("unavailable", error_code="unrecognized_data")
+    items: list[dict[str, Any]] = []
+    truncated = len(raw_items) > MAX_CHART_ITEMS
+    for raw in raw_items:
+        if len(items) >= MAX_CHART_ITEMS:
+            break
+        if not isinstance(raw, Mapping):
+            continue
+        value: int | float | None = None
+        for key in ("count", "value", "aggregated_value"):
+            candidate = raw.get(key)
+            if candidate is not None:
+                value = _chart_number(candidate)
+                if value is not None:
+                    break
+        if value is None:
+            continue
+        items.append({"label": f"Item {len(items) + 1}", "value": value})
+    if not items:
+        return _chart_without_data("unavailable", error_code="invalid_numeric_data")
+    return {
+        "status": "ok",
+        "kind": "bar",
+        "items": items,
+        "truncated": truncated,
+    }
+
+
+def _metric_number(result: Any) -> int | float | None:
+    if isinstance(result, bool):
+        return None
+    if isinstance(result, (int, float)):
+        return _chart_number(result)
+    if isinstance(result, Mapping):
+        for key in ("aggregated_value", "value", "number", "count"):
+            if key in result:
+                value = _chart_number(result.get(key))
+                if value is not None:
+                    return value
+        return None
+    if isinstance(result, list) and len(result) == 1:
+        return _metric_number(result[0])
+    return None
+
+
+def _project_metric_chart(result: Any) -> dict[str, Any]:
+    value = _metric_number(result)
+    if value is None:
+        return _chart_without_data("unavailable", error_code="invalid_numeric_data")
+    return {"status": "ok", "kind": "metric", "value": value}
+
+
+def _project_chart(insight_type: str, upstream: Mapping[str, Any]) -> dict[str, Any]:
+    if insight_type in _CHART_SERIES_TYPES:
+        return _project_series_chart(upstream.get("result"))
+    if insight_type in _CHART_BAR_TYPES:
+        return _project_bar_chart(upstream.get("result"))
+    if insight_type in _CHART_METRIC_TYPES:
+        return _project_metric_chart(upstream.get("result"))
+    return _chart_without_data("unsupported_type")
+
+
+def _chart_fetch_id(insight: Mapping[str, Any]) -> str | None:
+    insight_id = insight.get("id")
+    if isinstance(insight_id, str) and _NUMERIC_ID_RE.fullmatch(insight_id):
+        return insight_id
+    short_id = insight.get("short_id")
+    if isinstance(short_id, str) and _INSIGHT_ID_RE.fullmatch(short_id):
+        return short_id
+    return None
+
+
+async def _fetch_insight_chart(
+    insight: Mapping[str, Any], cfg: admin.PostHogAdminConfig
+) -> dict[str, Any]:
+    insight_type = insight.get("type")
+    if not isinstance(insight_type, str) or insight_type not in _CHART_TYPES:
+        return _chart_without_data("unsupported_type")
+    fetch_id = _chart_fetch_id(insight)
+    if not fetch_id:
+        return _chart_without_data("unavailable", error_code="invalid_insight_id")
+    try:
+        upstream = await admin._posthog_request(
+            "GET",
+            f"/api/projects/{cfg.project_id}/insights/{fetch_id}/",
+            params={"refresh": "force_cache"},
+        )
+    except admin.PostHogAdminError as exc:
+        return _chart_without_data("unavailable", error_code=_chart_error_code(exc))
+    except Exception:
+        return _chart_without_data("unavailable", error_code="upstream_error")
+    try:
+        return _project_chart(insight_type, upstream)
+    except Exception:
+        return _chart_without_data("unavailable", error_code="unrecognized_data")
+
+
+async def _attach_native_charts(
+    dashboard: dict[str, Any], cfg: admin.PostHogAdminConfig
+) -> None:
+    for index, insight in enumerate(dashboard["insights"]):
+        if index >= MAX_CHART_INSIGHTS_PER_DASHBOARD:
+            insight["chart"] = _chart_without_data("not_fetched")
+            continue
+        insight["chart"] = await _fetch_insight_chart(insight, cfg)
 
 
 def _project_dashboard(
@@ -318,6 +559,8 @@ def _project_dashboard(
         "insight_count": len(insights),
         "total_insights": min(total_insights, 500),
         "insights_truncated": len(insights) >= MAX_INSIGHTS_PER_DASHBOARD,
+        "chart_insights_limit": MAX_CHART_INSIGHTS_PER_DASHBOARD,
+        "chart_insights_truncated": len(insights) > MAX_CHART_INSIGHTS_PER_DASHBOARD,
         "posthog_url": fallback_url,
         "fallback_url": fallback_url,
         "native_panel": True,
@@ -337,7 +580,9 @@ async def list_embeddable_dashboards() -> dict[str, Any]:
             "GET",
             f"/api/projects/{admin_cfg.project_id}/dashboards/{entry.dashboard_id}/",
         )
-        dashboards.append(_project_dashboard(upstream, entry, admin_cfg))
+        dashboard = _project_dashboard(upstream, entry, admin_cfg)
+        await _attach_native_charts(dashboard, admin_cfg)
+        dashboards.append(dashboard)
     return {
         "status": "ok",
         "enabled": True,
@@ -352,6 +597,11 @@ async def list_embeddable_dashboards() -> dict[str, Any]:
             "personal_api_key_exposed": False,
             "pii_fields_accepted": [],
             "csp_frame_src_changed": False,
+            "charts_native": True,
+            "chart_data_projected_server_side": True,
+            "chart_raw_labels_included": False,
+            "chart_queries_included": False,
+            "chart_insights_limit": MAX_CHART_INSIGHTS_PER_DASHBOARD,
         },
     }
 
