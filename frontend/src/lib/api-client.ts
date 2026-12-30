@@ -8938,6 +8938,8 @@ export interface AdminAcademicFunnelStage {
   penetration: number | null
   forced_count?: number | null
   forced_users?: number | null
+  suppressed?: boolean
+  forced_suppressed?: boolean
 }
 
 export interface AdminAcademicFunnelOrcidMetrics {
@@ -8946,6 +8948,8 @@ export interface AdminAcademicFunnelOrcidMetrics {
   failed_fetches: number | null
   failed_fetch_users: number | null
   failure_rate: number | null
+  suppressed?: boolean
+  suppressed_fields?: string[]
 }
 
 export interface AdminAcademicFunnelPostConversion {
@@ -8958,6 +8962,8 @@ export interface AdminAcademicFunnelPostConversion {
   variants_with_failed_compile: number | null
   optimization_rate: number | null
   compile_success_rate: number | null
+  suppressed?: boolean
+  suppressed_fields?: string[]
 }
 
 export interface AdminAcademicFunnelSegment {
@@ -8966,16 +8972,18 @@ export interface AdminAcademicFunnelSegment {
   label: string
   category: string
   users: number
-  academic_cv_creates: number
-  detection_hits: number
-  conversions: number
-  forced_conversions: number
+  academic_cv_creates: number | null
+  detection_hits: number | null
+  conversions: number | null
+  forced_conversions: number | null
+  suppressed_fields?: string[]
 }
 
 export interface AdminAcademicFunnelSuppression {
   minimum_segment_size: number
   audience_suppressed: boolean
   suppressed_segments: Record<'template_category' | 'template', number>
+  suppressed_cells?: number
   complementary_applied: boolean
   rule: string
 }
@@ -8984,15 +8992,16 @@ export interface AdminAcademicFunnelReconciliation {
   source: string
   suppressed: boolean
   audience_users?: number
-  conversion_events?: number
-  converted_variants?: number
-  matched_events?: number
-  unmatched_events?: number
-  forced_events?: number
-  parent_linked_events?: number
-  template_linked_creates?: number
-  manual_creates?: number
-  unattributed_events?: number
+  conversion_events?: number | null
+  converted_variants?: number | null
+  matched_events?: number | null
+  unmatched_events?: number | null
+  forced_events?: number | null
+  parent_linked_events?: number | null
+  template_linked_creates?: number | null
+  manual_creates?: number | null
+  unattributed_events?: number | null
+  suppressed_fields?: string[]
 }
 
 export interface AdminAcademicFunnelResponse {
@@ -9019,6 +9028,7 @@ export interface AdminAcademicFunnelResponse {
   minimum_segment_size: number
   suppressed: boolean
   suppressed_segments: Record<'template_category' | 'template', number>
+  suppressed_cells?: number
   suppression: AdminAcademicFunnelSuppression
   funnel: AdminAcademicFunnelStage[]
   orcid: AdminAcademicFunnelOrcidMetrics

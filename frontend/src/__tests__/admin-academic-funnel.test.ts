@@ -41,7 +41,7 @@ describe('admin academic CV and publication funnel surface', () => {
     it('documents period filters, template/category breakdowns, suppression and privacy', () => {
         expect(component).toContain('Template category')
         expect(component).toContain('BreakdownTable')
-        expect(component).toContain('five-user')
+        expect(component).toContain('Five-user')
         expect(component).toContain('complementary suppression')
         expect(component).toContain('suppressed_segments')
         expect(component).toContain('aggregate counts only')
