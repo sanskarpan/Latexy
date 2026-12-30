@@ -941,6 +941,38 @@ export interface AdminOperationsHealthResponse {
   workers?: AdminWorkerHealth
 }
 
+export type AdminProviderStatusValue =
+  | 'operational'
+  | 'degraded'
+  | 'outage'
+  | 'maintenance'
+  | 'unknown'
+
+export interface AdminProviderIncident {
+  title: string
+  url: string
+  status: string
+  updated_at: string | null
+}
+
+export interface AdminProviderStatusEntry {
+  key: string
+  name: string
+  status: AdminProviderStatusValue
+  last_checked: string
+  last_success: string | null
+  source_url: string
+  incidents: AdminProviderIncident[]
+  scheduled_maintenances?: AdminProviderIncident[]
+  detail?: string | null
+}
+
+export interface AdminProviderStatusResponse {
+  generated_at: string
+  cached: boolean
+  providers: AdminProviderStatusEntry[]
+}
+
 export interface AdminArtifactCountBytes {
   count: number
   bytes: number
@@ -13428,6 +13460,10 @@ class ApiClient {
 
   async getAdminOperationsHealth(): Promise<AdminOperationsHealthResponse> {
     return this.request<AdminOperationsHealthResponse>('/admin/operations/health')
+  }
+
+  async getAdminProviderStatuses(): Promise<AdminProviderStatusResponse> {
+    return this.request<AdminProviderStatusResponse>('/admin/operations/providers')
   }
 
   async getAdminOperationsQueues(): Promise<AdminQueueMetricsResponse> {
