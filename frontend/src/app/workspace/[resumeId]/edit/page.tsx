@@ -4862,6 +4862,7 @@ export default function ResumeEditPage() {
               : displayedArtifact && displayedArtifact.source_sha256 !== sourceHash ? 'Previous resume version · updating your current PDF.' : null}
                 pdfUrl={pdfUrl}
                 isLoading={isAnyRunning}
+                accessibleText={extractedPdfText}
                 onDownload={handleDownload}
                 onShare={shareOrDownloadPdf}
                 isOfflinePreview={isOfflinePdf}
