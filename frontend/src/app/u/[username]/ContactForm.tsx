@@ -24,8 +24,8 @@ export default function ContactForm({ username, theme = 'default' }: { username:
     isDark
       ? 'border-gray-500 placeholder:text-gray-400 focus-visible:ring-offset-gray-950'
       : isProfessional
-        ? 'border-slate-400 placeholder:text-slate-500 focus-visible:ring-offset-slate-50'
-        : 'border-gray-400 placeholder:text-gray-500 focus-visible:ring-offset-white'
+        ? 'border-slate-500 placeholder:text-slate-500 focus-visible:ring-offset-slate-50'
+        : 'border-gray-500 placeholder:text-gray-500 focus-visible:ring-offset-white'
   }`
   const buttonRingClass = isDark
     ? 'focus-visible:ring-offset-gray-950'

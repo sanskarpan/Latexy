@@ -78,7 +78,8 @@ describe('public portfolio accessibility semantics', () => {
     const { document } = await renderPortfolio('dark')
 
     expect(document.querySelector('nav[aria-label="Portfolio sections"]')).not.toBeNull()
-    expect(document.querySelector('nav[aria-label="Footer"]')).not.toBeNull()
+    expect(document.querySelector('nav[aria-label="Footer"]')).toBeNull()
+    expect(document.querySelector('footer')?.textContent).toContain('Powered by')
 
     const pre = document.querySelector('pre')
     expect(pre?.getAttribute('tabindex')).toBe('0')

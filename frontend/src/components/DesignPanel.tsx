@@ -236,7 +236,7 @@ export default function DesignPanel({
             {/* Custom color picker */}
             <label
               title="Custom color"
-              className="relative flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-line bg-surface-2 transition hover:brightness-110"
+              className="relative flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-line bg-surface-2 transition hover:brightness-110 focus-within:ring-2 focus-within:ring-accent focus-within:ring-offset-2 focus-within:ring-offset-bg"
             >
               <span aria-hidden="true" className="text-[10px] text-fg-3">+</span>
               <input

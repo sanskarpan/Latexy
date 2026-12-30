@@ -141,7 +141,7 @@ export default async function PortfolioPage({ params }: PageProps) {
 
       {/* Footer */}
       <footer className={`text-center py-8 text-sm ${mutedClass}`}>
-        <nav aria-label="Footer" className="inline">
+        <p className="inline">
           Powered by{' '}
           <a
             href="https://latexy.xyz"
@@ -151,7 +151,7 @@ export default async function PortfolioPage({ params }: PageProps) {
           >
             Latexy
           </a>
-        </nav>
+        </p>
       </footer>
     </div>
   )

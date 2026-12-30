@@ -69,7 +69,8 @@ describe('screen-reader-friendly public portfolio', () => {
 
   it('labels navigation and makes the resume text scroll region focusable', () => {
     expect(PORTFOLIO_PAGE).toContain('<nav aria-label="Portfolio sections"')
-    expect(PORTFOLIO_PAGE).toContain('<nav aria-label="Footer"')
+    expect(PORTFOLIO_PAGE).not.toContain('<nav aria-label="Footer"')
+    expect(PORTFOLIO_PAGE).toContain('Powered by')
     expect(PORTFOLIO_PAGE).toContain('tabIndex={0}')
     expect(PORTFOLIO_PAGE).toContain('role="region"')
     expect(PORTFOLIO_PAGE).toContain('aria-label={`${r.title} accessible resume text`}')

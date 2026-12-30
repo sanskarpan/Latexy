@@ -346,6 +346,7 @@ export default function PDFPreview({
   // Skipped while typing in an input/textarea/contenteditable (e.g. the LaTeX editor).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (view !== 'pdf') return
       if (!e.ctrlKey && !e.metaKey) return
       const target = e.target as HTMLElement | null
       const tag = target?.tagName
@@ -363,12 +364,12 @@ export default function PDFPreview({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [view])
 
   // Track which page is most in view while scrolling, for the "Page X of N" indicator.
   useEffect(() => {
-    if (numPages <= 1) {
-      setCurrentPage(1)
+    if (view !== 'pdf' || numPages <= 1) {
+      if (numPages <= 1) setCurrentPage(1)
       return
     }
     const root = containerRef.current
@@ -389,7 +390,7 @@ export default function PDFPreview({
     )
     Object.values(pageRefs.current).forEach((el) => { if (el) observer.observe(el) })
     return () => observer.disconnect()
-  }, [containerNode, containerAttached, numPages])
+  }, [containerNode, containerAttached, numPages, view])
 
   // Base width = container minus horizontal padding (24px each side)
   const baseWidth = containerWidth > 0 ? Math.max(200, containerWidth - 48) : 520
@@ -859,7 +860,7 @@ export default function PDFPreview({
           background: darkPdf ? 'var(--bg)' : 'var(--surface-2)',
         }}
       >
-        {view === 'pdf' && (renderError ? (
+        {renderError ? (
           <div className="flex h-full flex-col items-center justify-center gap-2">
             <FileText aria-hidden="true" className="h-9 w-9 text-fg-3" />
             <p role="alert" className="text-xs text-fg-3">Failed to render PDF</p>
@@ -963,7 +964,7 @@ export default function PDFPreview({
               </div>
             ))}
           </Document>
-        ))}
+        )}
 
         {/* Color-dependency warnings (Feature 89B) */}
         {printPreview && colorWarnings.length > 0 && (
