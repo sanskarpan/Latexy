@@ -7493,6 +7493,9 @@ export interface AdminPostHogCdpDelivery {
   series: AdminPostHogCdpDeliverySeries[]
   total: number | null
   points: number
+  succeeded?: number | null
+  failed?: number | null
+  filtered?: number | null
   reason_code?: string | null
 }
 
@@ -7542,6 +7545,7 @@ export interface AdminPostHogCdpStatus {
   generated_at: string
   read_only: boolean
   destination_setup: string
+  destination_control?: string
   secrets_exposed: boolean
 }
 

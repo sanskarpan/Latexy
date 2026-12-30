@@ -781,8 +781,11 @@ database transaction before upstream PostHog calls, sets
 (`admin.posthog.cdp.status`). It returns config state, the lifecycle event
 allowlist, local queue counts/ages/failure codes without ids or digests, and a
 projection of PostHog `hog_functions` with only `id`, `name`, `type`,
-`enabled`, `approved`, `updated_at` and safe delivery metrics from
-`/hog_functions/{id}/metrics/` (or `unknown` if unavailable). Destination
+`enabled`, `approved`, `updated_at` and bounded delivery metrics from
+`/hog_functions/{id}/metrics/?after=-7d&interval=day&breakdown_by=name`
+(`succeeded`, `failed`, `filtered` totals when reported, plus safe per-series
+names/totals; unknown metrics return `failed: null` with a safe `reason_code`
+instead of a misleading zero). Destination
 `inputs`, URLs, filters, secrets, raw upstream bodies and keys are never
 returned. It includes an operator fallback link to the PostHog pipeline
 destinations page built from the allowlisted host and project id.

@@ -333,8 +333,9 @@ async def get_admin_posthog_cdp_status(
         ],
         "queue": queue,
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "read_only": True,
+        "read_only": False,
         "destination_setup": "operator_only",
+        "destination_control": "approved_disable",
         "secrets_exposed": False,
     }
     outcome = "ok" if upstream.get("destinations_status") == "ok" else "degraded"
@@ -387,7 +388,7 @@ async def disable_admin_posthog_cdp_destination(
             target_type="posthog_cdp_destination",
             target_id=target_id,
             reason=payload.reason,
-            metadata={"outcome": "failed", "code": exc.code, "changed": False},
+            metadata={"outcome": "failed", "code": exc.code, "changed": None},
             request=request,
         )
         raise _http(exc) from None
@@ -400,7 +401,7 @@ async def disable_admin_posthog_cdp_destination(
             target_type="posthog_cdp_destination",
             target_id=target_id,
             reason=payload.reason,
-            metadata={"outcome": "failed", "code": "upstream_error", "changed": False},
+            metadata={"outcome": "failed", "code": "upstream_error", "changed": None},
             request=request,
         )
         raise HTTPException(

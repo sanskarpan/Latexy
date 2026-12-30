@@ -58,9 +58,15 @@ const readyResult: AdminPostHogCdpStatus = {
             updated_at: '2026-12-02T00:00:00Z',
             delivery: {
                 status: 'ok',
-                series: [{ name: 'success', points: 2, total: 7, last: 4 }],
-                total: 7,
-                points: 2,
+                series: [
+                    { name: 'succeeded', points: 2, total: 7, last: 4 },
+                    { name: 'failed', points: 1, total: 2, last: 2 },
+                ],
+                total: 9,
+                points: 3,
+                succeeded: 7,
+                failed: 2,
+                filtered: 0,
             },
         },
         {
@@ -70,7 +76,16 @@ const readyResult: AdminPostHogCdpStatus = {
             enabled: false,
             approved: false,
             updated_at: null,
-            delivery: { status: 'unknown', series: [], total: null, points: 0 },
+            delivery: {
+                status: 'unknown',
+                series: [],
+                total: null,
+                points: 0,
+                succeeded: null,
+                failed: null,
+                filtered: null,
+                reason_code: 'metrics_unavailable',
+            },
         },
     ],
     fallback_url: 'https://us.posthog.com/project/756020/pipeline/destinations',
@@ -94,8 +109,9 @@ const readyResult: AdminPostHogCdpStatus = {
         last_error_code: 'upstream_error',
     },
     generated_at: '2026-12-30T00:00:00+00:00',
-    read_only: true,
+    read_only: false,
     destination_setup: 'operator_only',
+    destination_control: 'approved_disable',
     secrets_exposed: false,
 }
 
@@ -145,7 +161,15 @@ describe('admin PostHog CDP status panel (#2172)', () => {
         expect(html).toContain('Approved')
         expect(html).toContain('Unreviewed CRM')
         expect(html).toContain('Unapproved')
-        expect(html).toContain('2 points')
+        expect(html).toContain('3 points')
+        expect(html).toContain('7d failed: 2')
+        expect(html).toContain('review destination')
+        expect(html).toContain('7d succeeded: 7')
+        expect(html).toContain('succeeded 7')
+        expect(html).toContain('failed 2')
+        expect(html).toContain('Unavailable')
+        expect(html).toContain('Reason: metrics_unavailable')
+        expect(html).not.toContain('7d failed: 0')
         expect(html).toContain('Unknown')
         expect(html).toContain('backend_signup')
         expect(html).toContain('upstream_error')
@@ -453,7 +477,7 @@ describe('admin PostHog CDP destination disable interactions', () => {
         await flushAsync()
         expect(api.getAdminPostHogCdpStatus).toHaveBeenCalledTimes(1)
         expect(container.textContent).toContain('was already disabled')
-        expect(container.textContent).toContain('Status refreshed')
+        expect(container.textContent).not.toContain('Status refreshed')
     })
 
     it('keeps the confirmation open and shows an alert when disable fails', async () => {

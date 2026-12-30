@@ -110,11 +110,44 @@ function DestinationRow({
         </td>
         <td className="px-3 py-2 align-top text-fg-3">
           {delivery.status === 'ok' ? (
-            <span>
-              {delivery.points} points · total {delivery.total ?? 'unknown'}
-            </span>
+            <div className="space-y-0.5">
+              <span>
+                {delivery.points} points · total {delivery.total ?? 'unknown'}
+              </span>
+              {typeof delivery.failed === 'number' ? (
+                <span
+                  className={
+                    delivery.failed > 0
+                      ? 'block font-medium text-err'
+                      : 'block'
+                  }
+                >
+                  7d failed: {delivery.failed}
+                  {delivery.failed > 0 ? ' · review destination' : ''}
+                </span>
+              ) : (
+                <span className="block">7d failed: unavailable</span>
+              )}
+              {typeof delivery.succeeded === 'number' && (
+                <span className="block">7d succeeded: {delivery.succeeded}</span>
+              )}
+              {delivery.series.length > 0 && (
+                <span className="block font-mono text-[10px] text-fg-3">
+                  {delivery.series
+                    .map((series) => `${series.name} ${series.total ?? 'unknown'}`)
+                    .join(' · ')}
+                </span>
+              )}
+            </div>
           ) : (
-            <span>Unknown</span>
+            <div>
+              <span>Unavailable</span>
+              {delivery.reason_code && (
+                <span className="block font-mono text-[10px] text-fg-3">
+                  Reason: {delivery.reason_code}
+                </span>
+              )}
+            </div>
           )}
         </td>
         <td className="px-3 py-2 align-top font-mono text-[10px] text-fg-3">
@@ -349,8 +382,8 @@ export default function AdminPostHogCdp({
       setActionState('success')
       setActionSuccess(
         outcome.changed
-          ? `Disabled PostHog destination ${label}. The change was audited and status refreshed.`
-          : `PostHog destination ${label} was already disabled. Status refreshed.`,
+          ? `Disabled PostHog destination ${label}. The change was audited.`
+          : `PostHog destination ${label} was already disabled.`,
       )
       setConfirmingId(null)
       setReason('')
@@ -362,6 +395,7 @@ export default function AdminPostHogCdp({
           ? err.message
           : 'Failed to disable PostHog destination.',
       )
+      confirmInputRef.current?.focus()
     }
   }
 

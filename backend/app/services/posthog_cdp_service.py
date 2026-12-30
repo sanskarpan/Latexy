@@ -891,15 +891,54 @@ async def queue_status(
     }
 
 
+_DELIVERY_SUCCESS_NAMES = frozenset({"succeeded", "success", "successes"})
+_DELIVERY_FAILURE_NAMES = frozenset(
+    {
+        "failed",
+        "failure",
+        "failures",
+        "inputs_failed",
+        "input_failed",
+        "error",
+        "errors",
+        "disabled_permanently",
+        "quota_limited",
+    }
+)
+_DELIVERY_FILTERED_NAMES = frozenset({"filtered", "dropped", "budget_skipped"})
+
+
 def _project_metrics(payload: Mapping[str, Any] | None) -> dict[str, Any]:
     if not isinstance(payload, Mapping):
-        return {"status": "unknown", "series": [], "total": None, "points": 0}
+        return {
+            "status": "unknown",
+            "series": [],
+            "total": None,
+            "points": 0,
+            "succeeded": None,
+            "failed": None,
+            "filtered": None,
+        }
     raw_series = payload.get("series")
     if not isinstance(raw_series, list):
-        return {"status": "unknown", "series": [], "total": None, "points": 0}
+        return {
+            "status": "unknown",
+            "series": [],
+            "total": None,
+            "points": 0,
+            "succeeded": None,
+            "failed": None,
+            "filtered": None,
+        }
     series: list[dict[str, Any]] = []
     total = 0
     points = 0
+    succeeded_total = 0
+    failed_total = 0
+    filtered_total = 0
+    succeeded_seen = False
+    failed_seen = False
+    filtered_seen = False
     for item in raw_series[:20]:
         if not isinstance(item, Mapping):
             continue
@@ -918,13 +957,24 @@ def _project_metrics(payload: Mapping[str, Any] | None) -> dict[str, Any]:
                 if bounded is not None:
                     values.append(bounded)
         series_total = sum(values)
-        total += series_total
+        bounded_total = min(series_total, MAX_COUNTER_VALUE)
+        total += bounded_total
         points += len(values)
+        normalized = name.lower()
+        if normalized in _DELIVERY_SUCCESS_NAMES:
+            succeeded_seen = True
+            succeeded_total = min(MAX_COUNTER_VALUE, succeeded_total + bounded_total)
+        elif normalized in _DELIVERY_FAILURE_NAMES:
+            failed_seen = True
+            failed_total = min(MAX_COUNTER_VALUE, failed_total + bounded_total)
+        elif normalized in _DELIVERY_FILTERED_NAMES:
+            filtered_seen = True
+            filtered_total = min(MAX_COUNTER_VALUE, filtered_total + bounded_total)
         series.append(
             {
                 "name": name,
                 "points": len(values),
-                "total": min(series_total, MAX_COUNTER_VALUE),
+                "total": bounded_total,
                 "last": values[-1] if values else None,
             }
         )
@@ -933,6 +983,9 @@ def _project_metrics(payload: Mapping[str, Any] | None) -> dict[str, Any]:
         "series": series,
         "total": min(total, MAX_COUNTER_VALUE),
         "points": points,
+        "succeeded": succeeded_total if succeeded_seen else None,
+        "failed": failed_total if failed_seen else None,
+        "filtered": filtered_total if filtered_seen else None,
     }
 
 
@@ -943,7 +996,7 @@ async def _destination_metrics(
         payload = await admin._posthog_request(
             "GET",
             f"/api/projects/{project_id}/hog_functions/{destination_id}/metrics/",
-            params={"after": "-7d", "interval": "day"},
+            params={"after": "-7d", "interval": "day", "breakdown_by": "name"},
         )
     except Exception as exc:  # noqa: BLE001 - metrics are optional/unknown
         code = _safe_error_code(exc)
@@ -954,6 +1007,9 @@ async def _destination_metrics(
             "series": [],
             "total": None,
             "points": 0,
+            "succeeded": None,
+            "failed": None,
+            "filtered": None,
             "reason_code": code,
         }
     return _project_metrics(payload)
@@ -1049,8 +1105,9 @@ async def admin_status(db: AsyncSession, *, now: datetime | None = None) -> dict
         ],
         "queue": queue,
         "generated_at": current.isoformat(),
-        "read_only": True,
+        "read_only": False,
         "destination_setup": "operator_only",
+        "destination_control": "approved_disable",
         "secrets_exposed": False,
     }
 

@@ -779,7 +779,11 @@ async def test_admin_cdp_status_projects_destinations_metrics_and_queue_without_
                 200,
                 {
                     "labels": ["2026-12-01"],
-                    "series": [{"name": "success", "values": [3, 4]}],
+                    "series": [
+                        {"name": "succeeded", "values": [3, 4]},
+                        {"name": "failed", "values": [1, 0]},
+                        {"name": "filtered", "values": [2]},
+                    ],
                 },
             ),
             _FakeResponse(404, {"detail": "no metrics"}),
@@ -808,9 +812,19 @@ async def test_admin_cdp_status_projects_destinations_metrics_and_queue_without_
         assert destinations[OTHER_DEST]["enabled"] is False
         assert destinations[VALID_DEST]["delivery"]["status"] == "ok"
         assert destinations[VALID_DEST]["delivery"]["series"] == [
-            {"name": "success", "points": 2, "total": 7, "last": 4}
+            {"name": "succeeded", "points": 2, "total": 7, "last": 4},
+            {"name": "failed", "points": 2, "total": 1, "last": 0},
+            {"name": "filtered", "points": 1, "total": 2, "last": 2},
         ]
+        assert destinations[VALID_DEST]["delivery"]["succeeded"] == 7
+        assert destinations[VALID_DEST]["delivery"]["failed"] == 1
+        assert destinations[VALID_DEST]["delivery"]["filtered"] == 2
         assert destinations[OTHER_DEST]["delivery"]["status"] == "unknown"
+        assert destinations[OTHER_DEST]["delivery"]["failed"] is None
+        metrics_call = [
+            call for call in _FakeHttp.calls if call["url"].endswith("/metrics/")
+        ][0]
+        assert metrics_call["params"]["breakdown_by"] == "name"
         assert set(destinations[VALID_DEST]) == {
             "id",
             "name",
