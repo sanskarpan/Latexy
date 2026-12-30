@@ -199,6 +199,27 @@ class Settings(BaseSettings):
     POSTHOG_QUERY_TIMEOUT_SECONDS: float = Field(default=10.0, ge=0.5, le=30.0)
     POSTHOG_QUERY_MAX_RESPONSE_BYTES: int = Field(default=256 * 1024, ge=1024, le=2 * 1024 * 1024)
     ADMIN_HOGQL_RATE_LIMIT_PER_MINUTE: int = Field(default=20, ge=1, le=600)
+    # Native admin dashboards (#2171). No PostHog public sharing token or embed
+    # URL is accepted: the server allowlist names dashboard ids and projects
+    # their metadata through the existing server-side PostHog API helper.
+    POSTHOG_EMBED_ENABLED: bool = False
+    POSTHOG_EMBED_DASHBOARDS: str = Field(
+        default="",
+        description="Bounded JSON allowlist for native admin dashboards",
+    )
+    # Lifecycle-only CDP export propagation (#2172). Destination setup remains
+    # operator-only; this deployment only propagates allowlisted lifecycle
+    # events and privacy actions through the bounded outbox below.
+    POSTHOG_CDP_ENABLED: bool = False
+    POSTHOG_CDP_APPROVED_DESTINATION_IDS: str = Field(
+        default="",
+        description="Bounded comma-separated PostHog CDP destination UUIDs",
+    )
+    POSTHOG_PRIVACY_API_KEY: str = Field(
+        default="",
+        repr=False,
+        description="Dedicated server-only PostHog privacy key for CDP writes",
+    )
 
     # LaTeX Configuration
     COMPILE_TIMEOUT: int = 30  # seconds — fallback for unauthenticated/unknown plan

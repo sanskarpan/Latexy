@@ -30,6 +30,8 @@ import AdminFeedbackInbox from '@/components/admin/AdminFeedbackInbox'
 import AdminLocalization from '@/components/admin/AdminLocalization'
 import AdminPathAnalysis from '@/components/admin/AdminPathAnalysis'
 import AdminHogQLQuery from '@/components/admin/AdminHogQLQuery'
+import AdminPostHogEmbeds from '@/components/admin/AdminPostHogEmbeds'
+import AdminPostHogCdp from '@/components/admin/AdminPostHogCdp'
 import AdminPostHogInsights from '@/components/admin/AdminPostHogInsights'
 import AdminNotebookLinks from '@/components/admin/AdminNotebookLinks'
 import AdminQualityTriage from '@/components/admin/AdminQualityTriage'
@@ -1216,6 +1218,7 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
             <AdminPostHogInsights days={analyticsDays} />
             <AdminNotebookLinks />
             <AdminHogQLQuery days={analyticsDays} />
+            <AdminPostHogEmbeds />
             <AdminCompileLatency days={analyticsDays} />
             <AdminAiLatencyRetry days={analyticsDays} />
             <AdminAiFallbacks days={analyticsDays} />
@@ -1227,6 +1230,7 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
         {tab === 'operations' && <AdminIncidentTimeline />}
         {tab === 'operations' && (
           <div className="mt-6 space-y-6">
+            {canAdmin && <AdminPostHogCdp />}
             <AdminProviderStatus />
             <AdminCredentialHealth />
             <AdminRateLimitDashboard />

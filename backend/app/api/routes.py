@@ -405,6 +405,11 @@ from .account_gdpr_routes import router as account_gdpr_router
 
 router.include_router(account_gdpr_router)
 
+# Account-scoped analytics opt-out propagation outbox (issue #2172).
+from .account_privacy_routes import router as account_privacy_router
+
+router.include_router(account_privacy_router)
+
 # Include Job Application Tracker routes
 from .email_status_routes import router as email_status_router
 from .outreach_routes import router as outreach_router

@@ -383,6 +383,11 @@ celery_app.conf.update(
             "task": "app.workers.tracker_notification_worker.send_tracker_notifications",
             "schedule": 300.0,
         },
+        # PostHog CDP privacy propagation outbox (opt-out / account deletion).
+        "posthog-cdp-propagation": {
+            "task": "app.workers.posthog_propagation_worker.run_due_posthog_propagation_jobs_task",
+            "schedule": 300.0,
+        },
         # Observability — sample pending Celery queue depths every 20s.
         # Routed to the cleanup queue since a worker always consumes it.
         "sample-queue-depths": {

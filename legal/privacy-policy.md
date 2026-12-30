@@ -75,7 +75,10 @@ cross-context behavioral advertising, or keystroke-capture SDKs on
 document-editing surfaces. The PostHog project is configured to discard client
 IP addresses. You can withdraw browser analytics consent at any time through
 “Privacy choices” in the footer; withdrawing consent stops future browser
-capture and replay.
+capture and replay. When you are signed in, that withdrawal also records an
+analytics opt-out signal in PostHog; if your account is deleted, Latexy requests
+deletion of your PostHog person data, events and recordings as part of the
+deletion workflow.
 
 To honour and evidence that choice, Latexy records the consent decision
 (granted, denied, or withdrawn), the surface where you made it, a server

@@ -29,6 +29,7 @@ from ..core.logging import get_logger
 from ..core.observability import record_business_event
 from ..core.redis import get_redis_cache_client
 from ..database import models as db_models
+from . import posthog_cdp_service
 from .client_environment import normalize_country_code
 from .coupon_student_analytics_service import (
     record_coupon_redemption_status,
@@ -622,7 +623,7 @@ class PaymentService:
             ))
             await db.commit()
             record_business_event("subscription", "checkout_created")
-            posthog_service.capture(
+            posthog_cdp_service.emit_cdp_lifecycle_event(
                 str(user_id),
                 "backend_checkout_created",
                 {"plan_key": concrete, "billing_period": billing_period, "surface": "billing", "provider": "dodo"},
@@ -637,7 +638,7 @@ class PaymentService:
                     "short_url": checkout_url, "checkout_type": "hosted"}
         except DodoAPIError as exc:
             logger.warning("Dodo checkout creation failed", extra={"status": exc.status_code, "code": exc.code})
-            posthog_service.capture(
+            posthog_cdp_service.emit_cdp_lifecycle_event(
                 str(user_id),
                 "backend_checkout_failed",
                 {"plan_key": concrete, "billing_period": billing_period, "surface": "billing", "provider": "dodo",
@@ -1896,7 +1897,7 @@ class PaymentService:
             await record_student_paid(db, user_id=str(intent.user_id))
         record_business_event("payment", "success")
         if not was_duplicate:
-            posthog_service.capture(
+            posthog_cdp_service.emit_cdp_lifecycle_event(
                 str(intent.user_id),
                 "backend_payment_succeeded",
                 {"plan_key": intent.plan_id, "amount": amount, "currency": currency,
@@ -2166,7 +2167,7 @@ class PaymentService:
             provider_event_id=provider_event_id,
         )
         await db.commit()
-        posthog_service.capture(
+        posthog_cdp_service.emit_cdp_lifecycle_event(
             str(intent.user_id),
             "backend_subscription_status_changed",
             {"plan_key": intent.plan_id, "status": intent.status, "provider": "dodo", "surface": "billing"},
@@ -2312,7 +2313,7 @@ class PaymentService:
                 admin_request.status = "executing"
                 admin_request.last_error = None
         await db.commit()
-        posthog_service.capture(
+        posthog_cdp_service.emit_cdp_lifecycle_event(
             str(payment.user_id),
             "backend_refund_status_changed",
             {"status": status, "amount": raw_amount, "currency": currency,

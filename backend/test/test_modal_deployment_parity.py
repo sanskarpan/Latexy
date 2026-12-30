@@ -1091,6 +1091,7 @@ def test_health_runner_is_unscheduled_and_all_maintenance_runners_are_registered
         "scheduled_comment_mention_recovery",
         "scheduled_document_email_recovery",
         "run_scheduled_daily_metrics_refresh",
+        "run_scheduled_posthog_propagation",
     }
     assert maintenance_runners <= set(functions)
 
@@ -1198,6 +1199,7 @@ def test_modal_scheduled_fanouts_attempt_both_children_and_signal_spawn_failures
             "run_scheduled_daily_metrics_refresh",
             "scheduled_tracker_notifications",
             "run_scheduled_admin_alert_evaluation",
+            "run_scheduled_posthog_propagation",
         ),
         "scheduled_minute_recovery": (
             "run_scheduled_job_reaper",
@@ -1237,6 +1239,7 @@ def test_modal_scheduled_fanouts_isolate_each_child_spawn():
             "run_scheduled_daily_metrics_refresh",
             "scheduled_tracker_notifications",
             "run_scheduled_admin_alert_evaluation",
+            "run_scheduled_posthog_propagation",
         ),
         "scheduled_minute_recovery": (
             "run_scheduled_job_reaper",
@@ -1245,7 +1248,7 @@ def test_modal_scheduled_fanouts_isolate_each_child_spawn():
         ),
     }
     expected_try_counts = {
-        "scheduled_five_minute_maintenance": 4,
+        "scheduled_five_minute_maintenance": 5,
         "scheduled_minute_recovery": 4,  # reaper + three recovery/sampling branches
     }
     for wrapper_name, children in expected.items():
@@ -1292,6 +1295,7 @@ def test_modal_scheduled_fanouts_isolate_each_child_spawn():
     # retains its own 300-second deadline and worker image.
     for child in {
         "run_scheduled_health_check",
+        "run_scheduled_posthog_propagation",
         "scheduled_tracker_notifications",
         "scheduled_comment_mention_recovery",
         "scheduled_document_email_recovery",
