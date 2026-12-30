@@ -20,7 +20,6 @@ revision, production probes, and the linked GitHub issue take precedence.
 | [prd/2026-08-02-external-sources-to-resume.md](prd/2026-08-02-external-sources-to-resume.md) | External-source import specification and shipped-status reconciliation |
 | [prd/2026-08-02-input-driven-optimization.md](prd/2026-08-02-input-driven-optimization.md) | Collaborative optimization specification and shipped-status reconciliation |
 | [qa/issues.md](qa/issues.md) | Historical August QA register with explicit current-resolution notes |
-| [qa/local-remediation-2026-08-31.md](qa/local-remediation-2026-08-31.md) | Working evidence ledger for the current local QA pass; reconcile with GitHub before publication |
 
 The active senior-QA remediation tracker is GitHub issue
 [#1621](https://github.com/sanskarpan/Latexy/issues/1621). Each unresolved
@@ -38,6 +37,12 @@ as current without revalidation:
 - `audit-f*.md`, `mobile-responsive-audit-2026-07.md`, `audit-artifacts/`, and
   `qa/ux-improvements.md`
 - dated handoffs such as `HANDOFF-2026-08-22.md`
+- `qa/local-remediation-2026-08-31.md` (historical local QA ledger; payment
+  references predate Dodo)
+- `qa/COVERAGE-TRACEABILITY-2026-12-30.md` (dated #1621 test-coverage map;
+  revalidate paths and CI selection before reuse)
+- `qa/E2E-PRODUCT-TEST-2026-11-04.md` (draft/unreconciled local sweep; not
+  release evidence)
 - `superpowers/plans/`, `superpowers/specs/`, and dated design proposals
 - `FEATURES-2026-07-legacy.md`, retained for feature-catalog reconciliation
 
