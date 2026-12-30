@@ -937,7 +937,7 @@ async def test_incomplete_and_expired_provider_are_both_visible_and_alerted(
     )
     _, body = await _get_health(client, db_session)
     resend = _provider(body, "resend")
-    assert resend["configured"] is False
+    assert resend["configured"] is True
     assert resend["status"] == "expired"
     assert "resend_webhook_secret" in resend["missing_components"]
     assert resend["rotation"]["expired"] is True
@@ -953,6 +953,12 @@ async def test_incomplete_and_expired_provider_are_both_visible_and_alerted(
     )
     assert expired["severity"] == "critical"
     assert "resend" in expired["payload"]["providers"]
+    missing = next(
+        signal
+        for signal in signals
+        if signal["dedupe_key"] == "credentials.missing"
+    )
+    assert "resend" in missing["payload"]["providers"]
 
 
 async def test_byok_aggregate_cohort_suppression_and_redaction(
