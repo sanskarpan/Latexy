@@ -21,7 +21,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_HEAD = "0124_campaign_cost_reporting"
+EXPECTED_HEAD = "0129_surface_usage_daily"
 # Oldest first. Column checks use the current-head snapshot, so a revision that
 # predates a later billing-column addition must subtract that addition below.
 DODO_MAINLINE_REVISIONS_ORDERED = (
@@ -45,6 +45,7 @@ DODO_MAINLINE_REVISIONS_ORDERED = (
     "0118_in_app_surveys", "0119_product_feedback", "0120_feature_voting",
     "0121_ai_routing_prompt_telemetry", "0122_synthetic_checks",
     "0123_tenant_benchmark_opt_in", "0124_campaign_cost_reporting",
+    "0129_surface_usage_daily",
 )
 DODO_MAINLINE_REVISIONS = set(DODO_MAINLINE_REVISIONS_ORDERED)
 BILLING_COLUMNS_ADDED_BY_REVISION = {
@@ -135,7 +136,8 @@ TABLES = ("users", "subscriptions", "team_seats", "alembic_version", "resume_opt
           "tenants", "compilations", "deployment_events", "survey_definitions",
           "survey_responses", "survey_dismissals", "product_feedback",
           "feature_requests", "feature_request_votes", "synthetic_check_results",
-          "tenant_benchmark_opt_ins", "campaign_costs", "resume_optimization_stages")
+          "tenant_benchmark_opt_ins", "campaign_costs", "resume_optimization_stages",
+          "surface_usage_daily")
 CURRENT_BILLING_COLUMNS = {
     "users": {"id", "subscription_plan", "subscription_status", "subscription_id"},
     "subscriptions": {"id", "user_id", "plan_id", "status", "provider", "razorpay_subscription_id", "provider_subscription_id",
@@ -543,6 +545,12 @@ CAPABILITY_SCHEMA_COLUMNS = {
             "id", "campaign", "source", "period_start", "period_end",
             "spend_minor", "currency", "notes", "created_by", "updated_by",
             "created_at", "updated_at",
+        },
+    },
+    "0129_surface_usage_daily": {
+        "surface_usage_daily": {
+            "id", "day", "surface", "route", "status_class", "user_id",
+            "requests", "quota_units", "metered_requests", "last_request_at",
         },
     },
 }

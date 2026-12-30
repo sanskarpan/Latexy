@@ -9,6 +9,8 @@ import {
 } from '@/lib/api-client'
 import { AdminCohortToggle, useAdminCohortFilter } from './AdminCohortControl'
 import AdminEditorModeUsage from './AdminEditorModeUsage'
+import AdminPowerChurn from './AdminPowerChurn'
+import AdminSurfaceUsage from './AdminSurfaceUsage'
 
 const DIMENSIONS: Array<{ id: AdminFeatureAdoptionDimension; label: string }> = [
   { id: 'plan', label: 'Plan' },
@@ -388,6 +390,8 @@ export default function AdminProduct() {
         </div>
       )}
     </section>
+    <AdminSurfaceUsage />
+    <AdminPowerChurn />
     <AdminEditorModeUsage />
     </div>
   )

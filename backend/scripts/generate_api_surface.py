@@ -24,7 +24,7 @@ def main() -> int:
 
     app.openapi()  # Force lazy included routers to resolve.
     target = REPO_ROOT / "docs" / "API_SURFACE.md"
-    target.write_text(render_markdown(app), encoding="utf-8")
+    target.write_text(render_markdown(app), encoding="utf-8", newline="\n")
     print(f"Wrote {target}")
     return 0
 

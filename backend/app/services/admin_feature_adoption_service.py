@@ -41,6 +41,9 @@ FEATURE_EVENT_ALIASES = {
     "cover_letter": "cover_letters",
     "cover_letter_generated": "cover_letters",
     "cover_letter_generation": "cover_letters",
+    "docx_export": "exports",
+    "export": "exports",
+    "pdf_export": "exports",
     "interview_prep_completed": "interview_prep",
     "interview_prep_generated": "interview_prep",
     "interview_prep_generation": "interview_prep",
@@ -53,6 +56,23 @@ _CANONICAL_FEATURE_CASE: dict[str, str] = {key: key for key in _REGISTRY_KEYS}
 for _alias, _target in FEATURE_EVENT_ALIASES.items():
     if _target in _REGISTRY_KEYS:
         _CANONICAL_FEATURE_CASE.setdefault(_alias, _target)
+
+# Public aliases shared by power/churn and other admin analytics services so
+# there is exactly one canonical feature taxonomy (issue #2086).
+CANONICAL_FEATURE_KEYS: frozenset[str] = _REGISTRY_KEYS
+CANONICAL_FEATURE_CASE: dict[str, str] = dict(_CANONICAL_FEATURE_CASE)
+
+
+def canonical_feature_expression():
+    """SQL expression mapping usage_analytics rows to registry feature keys."""
+    raw_feature = func.lower(
+        func.coalesce(
+            models.UsageAnalytics.event_metadata["feature"].as_string(),
+            models.UsageAnalytics.action,
+        )
+    )
+    return case(CANONICAL_FEATURE_CASE, value=raw_feature, else_=None)
+
 
 _PLAN_LABELS = {
     "free": "Free",
@@ -77,6 +97,10 @@ def _plan_bucket(value: str | None) -> str:
     if not normalized:
         return "free"
     return PLAN_FAMILY_ALIASES.get(normalized, normalized)
+
+
+# Shared plan-bucket helper for sibling admin analytics services.
+plan_bucket = _plan_bucket
 
 
 def _plan_label(key: str) -> str:
@@ -296,13 +320,7 @@ class AdminFeatureAdoptionService:
             for dimension in DIMENSIONS:
                 segment_users[dimension][labels[dimension]].add(user_id)
 
-        raw_feature = func.lower(
-            func.coalesce(
-                models.UsageAnalytics.event_metadata["feature"].as_string(),
-                models.UsageAnalytics.action,
-            )
-        )
-        canonical_feature = case(_CANONICAL_FEATURE_CASE, value=raw_feature, else_=None).label("feature_key")
+        canonical_feature = canonical_feature_expression().label("feature_key")
         usage_conditions: list[Any] = [
             models.UsageAnalytics.created_at >= start_at,
             models.UsageAnalytics.created_at < end_at,

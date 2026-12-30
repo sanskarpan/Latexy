@@ -9514,6 +9514,201 @@ export interface AdminFeatureAdoptionResponse {
   generated_at: string
 }
 
+export type AdminSurfaceUsageSurfaceKey = 'public_api' | 'browser_extension' | 'tui'
+
+export interface AdminSurfaceUsageRouteRow {
+  route: string
+  active_users: number
+  requests: number
+  requests_2xx: number
+  requests_3xx: number
+  requests_4xx: number
+  requests_5xx: number
+  errors: number
+  error_rate: number
+  quota_units: number
+  metered_requests: number
+  last_activity: string | null
+}
+
+export interface AdminSurfaceUsageSurfaceRow {
+  surface: AdminSurfaceUsageSurfaceKey
+  label: string
+  suppressed: boolean
+  active_users: number | null
+  active_accounts_clients: number | null
+  active_keys: number | null
+  enabled_keys: number | null
+  requests: number | null
+  requests_2xx: number | null
+  requests_3xx: number | null
+  requests_4xx: number | null
+  requests_5xx: number | null
+  errors: number | null
+  error_rate: number | null
+  quota_units: number | null
+  metered_requests: number | null
+  last_activity: string | null
+  by_route: AdminSurfaceUsageRouteRow[]
+}
+
+export interface AdminSurfaceUsageReconciliation {
+  source: string
+  suppressed: boolean
+  lifetime_authorization_successes: number | null
+  request_count_lifetime: number | null
+  surface_requests: number | null
+  surface_requests_in_range: number | null
+  unattributed_lifetime_requests: number | null
+  difference: number | null
+  instrumented: boolean
+  history_complete: boolean
+  backfilled: boolean
+  note: string
+}
+
+export interface AdminSurfaceUsageResponse {
+  cohort?: AdminAnalyticsCohort
+  days: number
+  start_date: string
+  end_date: string
+  timezone: string
+  date_range: {
+    start: string
+    end: string
+    days: number
+    timezone: string
+  }
+  filters: {
+    days: number
+    surface: AdminSurfaceUsageSurfaceKey | null
+    plan: string[] | null
+    include_internal: boolean
+    timezone: string
+  }
+  minimum_cohort_size: number
+  surfaces: AdminSurfaceUsageSurfaceRow[]
+  by_surface: Partial<Record<AdminSurfaceUsageSurfaceKey, AdminSurfaceUsageSurfaceRow>>
+  public_api_reconciliation: AdminSurfaceUsageReconciliation
+  reconciliation: AdminSurfaceUsageReconciliation
+  definitions: Record<string, string>
+  limitations: string[]
+  generated_at: string
+}
+
+export interface AdminPowerChurnPlanCell {
+  plan: string
+  label: string
+  count: number | null
+  share_pct: number | null
+  suppressed: boolean
+}
+
+export interface AdminPowerChurnSupportSignal {
+  users: number
+  count: number
+}
+
+export interface AdminPowerChurnCohortMetrics {
+  cohort_size: number
+  feature_breadth: { mean: number; median: number | null }
+  feature_depth: { mean: number; median: number | null }
+  activation: {
+    core_value_definition: string
+    activated_users: number
+    median_days_signup_to_first_core_value: number | null
+    within_7d_users: number
+    within_7d_rate_pct: number
+    within_7d_ci_95_pct: [number, number] | null
+    within_7d_among_activated_pct: number
+  }
+  ai_usage: {
+    users: number
+    rate_pct: number
+    ci_95_pct: [number, number] | null
+    optimizations: number
+    feature_events: number
+  }
+  exports: {
+    users: number
+    events: number
+    rate_pct: number
+    ci_95_pct: [number, number] | null
+  }
+  plan_mix: AdminPowerChurnPlanCell[]
+  suppressed_plan_cells: number
+  support_signals: {
+    users_with_any_signal: number
+    rate_pct: number
+    ci_95_pct: [number, number] | null
+    admin_notes: AdminPowerChurnSupportSignal
+    admin_tags: AdminPowerChurnSupportSignal
+    refund_goodwill_requests: AdminPowerChurnSupportSignal
+    support_audit_actions: AdminPowerChurnSupportSignal
+  }
+}
+
+export interface AdminPowerChurnCohort {
+  key: 'power' | 'churned'
+  label: string
+  suppressed: boolean
+  visible: boolean
+  count: number | null
+  metrics: AdminPowerChurnCohortMetrics | null
+}
+
+export interface AdminPowerChurnComparisonRow {
+  metric: string
+  label: string
+  kind: 'proportion' | 'continuous'
+  power: number | null
+  churned: number | null
+  difference_pp?: number | null
+  ci_95_pp?: [number, number] | null
+  difference?: number | null
+  ci_95?: null
+  ci_method: string | null
+  inference: string
+}
+
+export interface AdminPowerChurnResponse {
+  cohort?: AdminAnalyticsCohort
+  definition_version: string
+  days: number
+  start_date: string
+  end_date: string
+  timezone: string
+  metric_window: {
+    days: number
+    start_date: string
+    end_date: string
+    start: string
+    end: string
+    timezone: string
+  }
+  filters: {
+    days: number
+    plan: string[] | null
+    include_internal: boolean
+    timezone: string
+  }
+  minimum_cohort_size: number
+  suppressed: boolean
+  suppressed_cohorts: number
+  windows: Record<string, number | boolean>
+  definitions: Record<string, string>
+  cohorts: Record<'power' | 'churned', AdminPowerChurnCohort>
+  comparison: {
+    available: boolean
+    suppressed: boolean
+    ci_method: string | null
+    continuous_inference: string
+    rows: AdminPowerChurnComparisonRow[]
+  }
+  caveats: string[]
+  generated_at: string
+}
+
 export interface AdminCollaborationCommentMetrics {
   total: number
   resolved: number
@@ -14151,6 +14346,34 @@ class ApiClient {
     applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminFeatureAdoptionResponse>(`/admin/analytics/feature-adoption${suffix}`)
+  }
+
+  async getAdminSurfaceUsage(params?: {
+    days?: number
+    surface?: AdminSurfaceUsageSurfaceKey
+    plan?: string
+    include_internal?: boolean
+  }): Promise<AdminSurfaceUsageResponse> {
+    const qs = new URLSearchParams()
+    if (params?.days != null) qs.set('days', String(params.days))
+    if (params?.surface) qs.set('surface', params.surface)
+    if (params?.plan) qs.set('plan', params.plan)
+    applyCohortQuery(qs, params?.include_internal)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminSurfaceUsageResponse>(`/admin/analytics/surface-usage${suffix}`)
+  }
+
+  async getAdminPowerChurn(params?: {
+    days?: number
+    plan?: string
+    include_internal?: boolean
+  }): Promise<AdminPowerChurnResponse> {
+    const qs = new URLSearchParams()
+    if (params?.days != null) qs.set('days', String(params.days))
+    if (params?.plan) qs.set('plan', params.plan)
+    applyCohortQuery(qs, params?.include_internal)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminPowerChurnResponse>(`/admin/analytics/power-churn${suffix}`)
   }
 
   async getAdminCollaborationAnalytics(params?: {

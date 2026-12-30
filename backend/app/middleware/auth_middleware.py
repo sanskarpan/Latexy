@@ -169,13 +169,17 @@ async def get_current_user_optional(
     # 1. Better Auth session lookup
     user_id = await _validate_better_auth_session(token, db)
     if user_id:
+        request.state.user_id = user_id
         return user_id
 
     # 2. Legacy JWT fallback — OFF by default. Better Auth is the sole token
     # issuer; this stateless path is only enabled for an explicit migration
     # window (settings.LEGACY_JWT_ENABLED) to avoid a standing forgery surface.
     if getattr(settings, "LEGACY_JWT_ENABLED", False):
-        return _jwt_validator.user_id(token)
+        user_id = _jwt_validator.user_id(token)
+        if user_id:
+            request.state.user_id = user_id
+        return user_id
     return None
 
 
@@ -210,7 +214,10 @@ async def get_developer_api_key_optional(
 
     from ..services.developer_key_service import developer_key_service
 
-    return await developer_key_service.verify_api_key(token, db)
+    record = await developer_key_service.verify_api_key(token, db)
+    if record is not None:
+        request.state.user_id = record.user_id
+    return record
 
 
 async def get_developer_api_key_required(
