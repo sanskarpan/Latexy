@@ -178,6 +178,7 @@ async function installFixture(page: Page, options: FixtureOptions): Promise<Fixt
     '/subscription/plans', '/config/feature-flags', '/config/entitlements',
     '/tenants/resolve-host', '/settings/notifications',
     '/github/status', '/zotero/status', '/mendeley/status', '/dropbox/status', '/google-drive/status',
+    '/identity/digilocker/status',
     '/templates', '/templates/', '/templates/categories',
   ])
   await page.route((url) => url.origin === apiOrigin && backendPaths.has(normalizeApiPath(url.pathname) ?? ''), async (route: Route) => {
@@ -237,6 +238,7 @@ async function installFixture(page: Page, options: FixtureOptions): Promise<Fixt
       '/subscription/plans': { success: true, plans: { free: { compilations: 10, optimizations: 3 } } },
       '/config/feature-flags': {}, '/config/entitlements': { features: { a06: true } },
       '/tenants/resolve-host': { tenant: null },
+      '/identity/digilocker/status': { enabled: false, verified: false, verified_at: null, assurance_level: null },
       '/settings/notifications': { job_completed: true, job_failed: true, share_viewed: false, weekly_digest: false, tracker_updates: true, comment_mentions: true },
       '/github/status': { connected: false }, '/zotero/status': { connected: false },
       '/mendeley/status': { connected: false }, '/dropbox/status': { connected: false }, '/google-drive/status': { connected: false },

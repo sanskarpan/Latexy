@@ -27,6 +27,7 @@ export async function mockEngineAncillaryApi(page: Page, ownerId = 'contract-own
     '/me', '/config/entitlements', '/config/feature-flags', '/public/engine/capabilities',
     '/tenants/resolve-host', '/ats/quick-score', '/macros', '/github/status',
     '/dropbox/status', '/subscription/current', '/ws/ticket', '/telemetry/frontend',
+    '/identity/digilocker/status',
     '/analytics/track/compilation', '/analytics/track/feature-usage',
   ].includes(url.pathname) || url.pathname === '/templates' || url.pathname.startsWith('/templates/')
     || /^\/resumes\/[^/]+\/academic-cv-report$/.test(url.pathname)
@@ -42,6 +43,7 @@ export async function mockEngineAncillaryApi(page: Page, ownerId = 'contract-own
       : path === '/me' ? { id: ownerId, preferences: { has_onboarded: true } }
         : path === '/tenants/resolve-host' ? { tenant: null }
           : path === '/ats/quick-score' ? { score: 80, grade: 'B', sections_found: [], missing_sections: [], keyword_match_percent: null }
+            : path === '/identity/digilocker/status' ? { enabled: false, verified: false, verified_at: null, assurance_level: null }
             : path === '/github/status' ? { connected: false, username: null, public_import: false, private_sync: false }
               : path === '/dropbox/status' ? { connected: false, display_name: null, account_id: null }
                 : path === '/subscription/current' ? { userId: ownerId, planId: 'free', planName: 'Free', status: 'active',

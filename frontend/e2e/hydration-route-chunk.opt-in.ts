@@ -36,6 +36,9 @@ function settingsApiResponse(path: string): Record<string, unknown> | null {
   if (path === '/google-drive/status') return { connected: false, scope: null }
   if (path === '/tenants/current-context') return { tenant: null }
   if (path === '/tenants/resolve-host') return { tenant: null }
+  if (path === '/identity/digilocker/status') {
+    return { enabled: false, verified: false, verified_at: null, assurance_level: null }
+  }
   if (path === '/trial/status') return { eligible: false, status: 'inactive' }
   return null
 }

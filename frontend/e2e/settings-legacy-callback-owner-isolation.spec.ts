@@ -258,6 +258,7 @@ async function installFixture(context: BrowserContext, page: Page, provider: Pro
       '/settings/notifications', '/github/status', '/zotero/status', '/mendeley/status',
       '/dropbox/status', '/google-drive/status', '/me', '/me/preferences',
       '/config/feature-flags', '/config/entitlements', '/tenants/resolve-host',
+      '/identity/digilocker/status',
       '/analytics/signup/milestones',
       '/analytics/track/page-view', '/account/gdpr/policy', '/account/gdpr/requests',
     ].includes(pathname) || (options.allowGitHubDisconnect && pathname === '/github/disconnect')
@@ -322,6 +323,7 @@ async function installFixture(context: BrowserContext, page: Page, provider: Pro
         '/settings/notifications', '/github/status', '/zotero/status', '/mendeley/status',
         '/dropbox/status', '/google-drive/status', '/me', '/me/preferences',
         '/config/feature-flags', '/config/entitlements', '/tenants/resolve-host',
+        '/identity/digilocker/status',
         '/account/gdpr/policy', '/account/gdpr/requests',
       ].includes(apiPath)
       const providerStatus = ['github', 'zotero', 'mendeley', 'dropbox', 'google-drive']
@@ -434,6 +436,10 @@ async function installFixture(context: BrowserContext, page: Page, provider: Pro
     }
     if (apiPath === '/tenants/resolve-host') {
       await fulfillJson(route, { tenant: null }, { headers: bodyLabelHeaders('tenant', appOrigin) })
+      return
+    }
+    if (apiPath === '/identity/digilocker/status') {
+      await fulfillJson(route, { enabled: false, verified: false, verified_at: null, assurance_level: null })
       return
     }
     const statusProvider = (['github', 'zotero', 'mendeley', 'dropbox', 'google-drive'] as const)
