@@ -103,7 +103,15 @@ describe('PDFPreview accessible text view', () => {
     expect(textPanel.hidden).toBe(false)
     expect(textPanel.textContent).toContain('Jane Doe')
     expect(textPanel.textContent).toContain('Experience')
-    expect(textPanel.querySelector('[data-pdf-renderer]')).toBeNull()
+    // The PDF renderer stays mounted in the hidden PDF panel so switching back
+    // does not reparse the document or detach IntersectionObserver page nodes.
+    expect(pdfPanel.querySelector('[data-pdf-renderer]')).not.toBeNull()
+
+    await act(async () => {
+      pdfButton?.click()
+    })
+    expect(pdfPanel.hidden).toBe(false)
+    expect(pdfPanel.querySelector('[data-pdf-renderer]')).not.toBeNull()
   })
 
   it('shows an explicit unavailable fallback when no extracted text exists', async () => {
@@ -118,6 +126,25 @@ describe('PDFPreview accessible text view', () => {
     expect(textPanel.hidden).toBe(false)
     expect(textPanel.textContent).toContain('Accessible text is not available for this preview.')
     expect(buttonByText('PDF')?.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('leaves browser zoom shortcuts to the browser while viewing accessible text', async () => {
+    await renderPreview({ pdfUrl: 'blob:preview', isLoading: false, accessibleText: 'Jane Doe' })
+
+    const pdfShortcut = new KeyboardEvent('keydown', { key: '+', ctrlKey: true, cancelable: true, bubbles: true })
+    await act(async () => {
+      window.dispatchEvent(pdfShortcut)
+    })
+    expect(pdfShortcut.defaultPrevented).toBe(true)
+
+    await act(async () => {
+      buttonByText('Accessible text')?.click()
+    })
+    const textShortcut = new KeyboardEvent('keydown', { key: '+', ctrlKey: true, cancelable: true, bubbles: true })
+    await act(async () => {
+      window.dispatchEvent(textShortcut)
+    })
+    expect(textShortcut.defaultPrevented).toBe(false)
   })
 
   it('exposes aria-pressed on heatmap, dark, and print preview controls', async () => {

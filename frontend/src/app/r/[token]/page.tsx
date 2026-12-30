@@ -259,8 +259,10 @@ export default function SharedResumePage() {
       {/* PDF viewer */}
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <div className="min-h-0 min-w-0 flex-1">
-          <div id="shared-pdf-view" hidden={view !== 'pdf' || showReviewPdf} className="h-full">
-            {view === 'pdf' && !showReviewPdf && (
+          <div id="shared-pdf-view" hidden={view !== 'pdf'} className="h-full">
+            {showReviewPdf ? (
+              <ReviewCommentsPanel shareToken={token} pdfUrl={data.pdf_url} title="Review comments" />
+            ) : (
               <iframe
                 src={data.pdf_url}
                 className="h-full w-full"
@@ -269,9 +271,6 @@ export default function SharedResumePage() {
               />
             )}
           </div>
-          {view === 'pdf' && showReviewPdf && (
-            <ReviewCommentsPanel shareToken={token} pdfUrl={data.pdf_url} title="Review comments" />
-          )}
           <div id="shared-text-view" hidden={view !== 'text'} className="h-full">
             {view === 'text' && (
               <article className="content-shell w-full py-10" aria-labelledby="shared-resume-title">
