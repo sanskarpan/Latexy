@@ -8,6 +8,10 @@ The following legacy access modes apply only to the operational flags:
   Current Celery callers use task_priority and compile_timeouts and retain the
   legacy True fallback if Redis is unavailable or a key is absent.
 
+Admin-only application-outcome flags (APPLICATION_OUTCOME_FLAGS) are read from
+the DB with no cache and fail closed for missing rows/errors; sync reads fail
+closed too.
+
 On update: write DB → set Redis key → clear in-memory cache.
 """
 
@@ -41,6 +45,17 @@ _SYNC_REDIS_HEALTH_SECONDS = 60.0
 
 REDIS_KEY_PREFIX = "latexy:feature_flags:"
 OPERATIONAL_FLAGS = frozenset({"trial_limits", "deep_analysis_trial", "compile_timeouts", "task_priority", "billing", "upgrade_ctas"})
+# Admin-only application-outcome gates. They are deliberately excluded from
+# OPERATIONAL_FLAGS so experiment assignment/exposure metadata keeps its exact
+# six-key runtime contract. Unlike operational flags they are never cached or
+# published to Redis: every read is authoritative from the database and any
+# missing row/read failure fails closed.
+APPLICATION_OUTCOME_FLAGS = frozenset({
+    "tracker_candidate_outcomes",
+    "tracker_candidate_signal",
+    "tracker_employer_outcomes",
+})
+RUNTIME_FLAGS = OPERATIONAL_FLAGS | APPLICATION_OUTCOME_FLAGS
 
 
 def _get_sync_redis():
@@ -104,6 +119,25 @@ class FeatureFlagService:
                 blob = await entitlement_service._get_blob()
                 return all(blob["kill"].get(item.key) is True for item in feature_ancestry(key) if item.gateable)
             except Exception:
+                return False
+        if key in APPLICATION_OUTCOME_FLAGS:
+            # Admin-only gates must observe an immediate off/on change and fail
+            # closed when the row is absent or the database is unavailable.
+            try:
+                result = await db.execute(
+                    select(FeatureFlag.enabled).where(FeatureFlag.key == key)
+                )
+                row = result.scalar_one_or_none()
+                return bool(row) if row is not None else False
+            except Exception as exc:
+                logger.warning(
+                    "feature_flag_service.get_flag application outcome DB error",
+                    extra={"error_type": type(exc).__name__},
+                )
+                try:
+                    await db.rollback()
+                except Exception:
+                    pass
                 return False
         if key not in OPERATIONAL_FLAGS:
             return False
@@ -209,6 +243,10 @@ class FeatureFlagService:
                 return all(blob["kill"].get(item.key) is True for item in feature_ancestry(key) if item.gateable)
             except Exception:
                 return False
+        if key in APPLICATION_OUTCOME_FLAGS:
+            # No Redis mirror exists for admin-only outcome gates; synchronous
+            # callers must never optimistically enable one.
+            return False
         if key not in OPERATIONAL_FLAGS:
             return False
         redis_key = f"{REDIS_KEY_PREFIX}{key}"

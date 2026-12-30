@@ -5,7 +5,7 @@ import { useEntitlements } from '@/contexts/EntitlementsContext'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
-import { Plus, MoreHorizontal, ExternalLink, Trash2, Pencil, X, StickyNote, Search, Bell, Users, CalendarClock, BriefcaseBusiness, Sparkles, Copy, MailCheck } from 'lucide-react'
+import { Plus, MoreHorizontal, ExternalLink, Trash2, Pencil, X, StickyNote, Search, Bell, Users, CalendarClock, BriefcaseBusiness, Sparkles, Copy, MailCheck, Flag } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   DndContext,
@@ -40,10 +40,13 @@ import {
   type SavedJob,
   type TrackerCompany,
   type TrackerContact,
+  type TrackerOutcomeCapabilities,
   type TrackerStats,
 } from '@/lib/api-client'
 import { useRequireAuth } from '@/hooks/useRequireAuth'
 import AddApplicationModal from '@/components/AddApplicationModal'
+import ApplicationOutcomesPanel from '@/components/ApplicationOutcomesPanel'
+import { badgeToneClass, outcomeBadges } from '@/lib/tracker-outcomes'
 import LoadingSpinner from '@/components/LoadingSpinner'
 import SessionLoadError from '@/components/SessionLoadError'
 import { downloadBlob } from '@/lib/download'
@@ -131,10 +134,12 @@ interface ApplicationCardProps {
   onStatusChange: (id: string, status: string) => void
   onWorkflow: (app: JobApplication) => void
   onOutreach: (app: JobApplication) => void
+  onOutcomes: (app: JobApplication) => void
+  showOutcomes: boolean
   isDragging?: boolean
 }
 
-function ApplicationCard({ app, onDelete, onEdit, onStatusChange, onWorkflow, onOutreach, isDragging = false }: ApplicationCardProps) {
+function ApplicationCard({ app, onDelete, onEdit, onStatusChange, onWorkflow, onOutreach, onOutcomes, showOutcomes, isDragging = false }: ApplicationCardProps) {
   const { can } = useEntitlements()
   const { attributes, listeners, setNodeRef, transform, transition, isDragging: sortableDragging } =
     useSortable({ id: app.id, disabled: !can('e05') })
@@ -171,7 +176,7 @@ function ApplicationCard({ app, onDelete, onEdit, onStatusChange, onWorkflow, on
     if (menuTriggerRef.current) {
       const rect = menuTriggerRef.current.getBoundingClientRect()
       const margin = 8
-      const menuHeight = 128 // approx height of the action menu
+      const menuHeight = 160 // approx height of the action menu
       const right = Math.max(margin, window.innerWidth - rect.right)
       const spaceBelow = window.innerHeight - rect.bottom - margin
       // Flip upward when there isn't enough room below the trigger.
@@ -244,6 +249,22 @@ function ApplicationCard({ app, onDelete, onEdit, onStatusChange, onWorkflow, on
           )}
         </div>
       </div>
+
+      {/* Compact outcome-signal badges. Employer-reported and self-reported
+          labels stay visually and textually distinct; no ghosting badge exists. */}
+      {outcomeBadges(app.outcome_summary).length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1" aria-label="Outcome signals">
+          {outcomeBadges(app.outcome_summary).map((badge) => (
+            <span
+              key={badge.key}
+              title={badge.title}
+              className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ring-1 ${badgeToneClass(badge.tone)}`}
+            >
+              {badge.label}
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* Notes preview (read-only detail) */}
       {app.notes && notesOpen && (
@@ -339,6 +360,16 @@ function ApplicationCard({ app, onDelete, onEdit, onStatusChange, onWorkflow, on
                 <Sparkles size={12} /> Draft outreach
                 {!can('e09') && <span className="ml-1 text-[10px]">(Unavailable)</span>}
               </button>
+              {showOutcomes && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => { closeMenu(true); onOutcomes(app) }}
+                  className="flex w-full items-center gap-2 rounded-[var(--radius-md)] px-3 py-1.5 text-xs text-fg-2 transition hover:bg-surface-2"
+                >
+                  <Flag size={12} /> Outcomes &amp; signal
+                </button>
+              )}
               <button
                 type="button"
                 role="menuitem"
@@ -371,9 +402,11 @@ interface ColumnProps {
   onStatusChange: (id: string, status: string) => void
   onWorkflow: (app: JobApplication) => void
   onOutreach: (app: JobApplication) => void
+  onOutcomes: (app: JobApplication) => void
+  showOutcomes: boolean
 }
 
-function KanbanColumn({ columnId, label, colorClass, badgeClass, apps, onDelete, onEdit, onStatusChange, onWorkflow, onOutreach }: ColumnProps) {
+function KanbanColumn({ columnId, label, colorClass, badgeClass, apps, onDelete, onEdit, onStatusChange, onWorkflow, onOutreach, onOutcomes, showOutcomes }: ColumnProps) {
   // The column container itself (not just its cards) must be a registered
   // droppable target — otherwise an empty column has no children for dnd-kit
   // to hit-test against and drops onto it silently fail.
@@ -394,7 +427,7 @@ function KanbanColumn({ columnId, label, colorClass, badgeClass, apps, onDelete,
       >
         <SortableContext items={apps.map((a) => a.id)} strategy={verticalListSortingStrategy}>
           {apps.map((app) => (
-            <ApplicationCard key={app.id} app={app} onDelete={onDelete} onEdit={onEdit} onStatusChange={onStatusChange} onWorkflow={onWorkflow} onOutreach={onOutreach} />
+            <ApplicationCard key={app.id} app={app} onDelete={onDelete} onEdit={onEdit} onStatusChange={onStatusChange} onWorkflow={onWorkflow} onOutreach={onOutreach} onOutcomes={onOutcomes} showOutcomes={showOutcomes} />
           ))}
         </SortableContext>
         {apps.length === 0 && (
@@ -757,6 +790,8 @@ export default function TrackerPage() {
   const [editingApp, setEditingApp] = useState<JobApplication | null>(null)
   const [workflowApp, setWorkflowApp] = useState<JobApplication | null>(null)
   const [outreachApp, setOutreachApp] = useState<JobApplication | null>(null)
+  const [outcomesApp, setOutcomesApp] = useState<JobApplication | null>(null)
+  const [outcomeCapabilities, setOutcomeCapabilities] = useState<TrackerOutcomeCapabilities | null>(null)
   const [emailStatusReviewOpen, setEmailStatusReviewOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<'board' | 'saved' | 'alerts' | 'contacts'>('board')
   const [staleApps, setStaleApps] = useState<Array<JobApplication & { days_since_update: number }>>([])
@@ -795,6 +830,30 @@ export default function TrackerPage() {
     && staleIdentityAccepted?.generation === boardGenerationRef.current
   const visibleBoardData = boardReadyForCurrentOwner ? boardData : createEmptyBoard()
   const visibleStaleApps = staleReadyForCurrentOwner ? staleApps : []
+  const showOutcomePanel = Boolean(
+    outcomeCapabilities
+    && (outcomeCapabilities.candidate_outcomes || outcomeCapabilities.candidate_signal),
+  )
+
+  // Outcome capabilities are additive and non-critical: any failure leaves the
+  // existing tracker fully usable and simply hides the optional outcome entry.
+  useEffect(() => {
+    let cancelled = false
+    setOutcomeCapabilities(null)
+    setOutcomesApp(null)
+    if (!trackerOwnerId) {
+      return () => { cancelled = true }
+    }
+    apiClient
+      .getTrackerOutcomeCapabilities()
+      .then((capabilities) => {
+        if (!cancelled) setOutcomeCapabilities(capabilities)
+      })
+      .catch(() => {
+        if (!cancelled) setOutcomeCapabilities(null)
+      })
+    return () => { cancelled = true }
+  }, [trackerOwnerId])
 
   useEffect(() => {
     trackerMountedRef.current = true
@@ -1170,6 +1229,30 @@ export default function TrackerPage() {
     })
   }, [])
 
+  const handleOutcomeApplicationUpdated = useCallback((updated: JobApplication) => {
+    setOutcomesApp((current) => (current && current.id === updated.id ? { ...current, ...updated } : current))
+    setBoardData((prev) => {
+      const existing = Object.values(prev).flat().find((item) => item.id === updated.id)
+      if (!existing) return prev
+      const merged: JobApplication = {
+        ...existing,
+        ...updated,
+        outcome_summary: updated.outcome_summary ?? existing.outcome_summary,
+      }
+      const targetColumn = COLUMNS.some((column) => column.id === merged.status)
+        ? merged.status
+        : existing.status
+      const next = Object.fromEntries(
+        Object.entries(prev).map(([column, apps]) => [
+          column,
+          apps.filter((item) => item.id !== updated.id),
+        ]),
+      ) as Record<string, JobApplication[]>
+      next[targetColumn] = [merged, ...(next[targetColumn] ?? [])]
+      return next
+    })
+  }, [])
+
   const activeApp = activeId ? findApp(activeId) : null
 
   const filtersActive = searchQuery.trim() !== '' || onlyThisWeek || atsMin > 0
@@ -1423,6 +1506,8 @@ export default function TrackerPage() {
                 onStatusChange={handleStatusChange}
                 onWorkflow={setWorkflowApp}
                 onOutreach={setOutreachApp}
+                onOutcomes={setOutcomesApp}
+                showOutcomes={showOutcomePanel}
               />
             ))}
           </div>
@@ -1482,6 +1567,14 @@ export default function TrackerPage() {
       )}
       {workflowApp && <ApplicationWorkflowPanel app={workflowApp} onClose={() => setWorkflowApp(null)} />}
       {outreachApp && <OutreachDraftPanel app={outreachApp} onClose={() => setOutreachApp(null)} />}
+      {outcomesApp && outcomeCapabilities && showOutcomePanel && (
+        <ApplicationOutcomesPanel
+          app={outcomesApp}
+          capabilities={outcomeCapabilities}
+          onClose={() => setOutcomesApp(null)}
+          onApplicationUpdated={handleOutcomeApplicationUpdated}
+        />
+      )}
       {emailStatusReviewOpen && <EmailStatusReviewPanel onClose={() => setEmailStatusReviewOpen(false)} />}
     </div>
   )

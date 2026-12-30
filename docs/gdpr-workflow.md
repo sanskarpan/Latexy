@@ -54,13 +54,16 @@ hold, export, freeze-precedence, secret-exclusion and custody runbook.
    queue row.
 
 Included: profile, resume metadata + LaTeX source + structured content, cover
-letters, job applications, payment/subscription summary, product feedback
-submitted by the account (bounded message plus allowlisted category/status/tags,
-route, tenant and consent-verified session metadata only), usage summary and
-credential **metadata**. Excluded: passwords/hashes, OAuth access and refresh
-tokens, encrypted BYOK keys, developer key hashes, other users' data and binary
-PDF import content (checksum + metadata only). Product feedback never stores IP
-addresses, user agents, emails, secrets or document content.
+letters, job applications, application outcome events and candidate signal
+metadata (`priority`, `visible_to_employer`, `share_link_active`, timestamps;
+**never the public `share_token`**), payment/subscription summary, product
+feedback submitted by the account (bounded message plus allowlisted
+category/status/tags, route, tenant and consent-verified session metadata only),
+usage summary and credential **metadata**. Excluded: passwords/hashes, OAuth
+access and refresh tokens, encrypted BYOK keys, developer key hashes, other
+users' data, binary PDF import content (checksum + metadata only) and application
+outcome public share tokens. Product feedback never stores IP addresses, user
+agents, emails, secrets or document content.
 
 ## Deletion
 
@@ -106,6 +109,11 @@ addresses, user agents, emails, secrets or document content.
 9. Product feedback submitted by the subject is deleted with the account. Any
    feedback where the departing subject was only the assignee or resolver keeps
    the operational thread but has the staff link columns set to NULL.
+10. `application_outcome_events` and `application_candidate_signals` are erased
+    before `job_applications` in the same per-table savepoint sequence. This
+    removes candidate/employer outcome events, notes, priority state and any
+    public share token; deletion of the tracker row also cascades any residual
+    signal/event rows.
 
 The user sees `status`, `legal_review_status`, review note, failure summary,
 failed table names and the retention exceptions through

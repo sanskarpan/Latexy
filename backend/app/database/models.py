@@ -3298,10 +3298,143 @@ class TrackerContact(Base):
     )
 
 
+class EmployerIntegration(Base):
+    """Connected employer/ATS outcome integration; stores only a key hash."""
+
+    __tablename__ = "employer_integrations"
+    __table_args__ = (
+        CheckConstraint("provider IN ('greenhouse', 'lever')", name="ck_employer_integrations_provider"),
+        CheckConstraint("length(trim(name)) BETWEEN 1 AND 120", name="ck_employer_integrations_name"),
+        CheckConstraint(
+            "key_prefix LIKE 'lx_emp_%' AND length(key_prefix) BETWEEN 7 AND 24",
+            name="ck_employer_integrations_key_prefix",
+        ),
+        CheckConstraint("key_hash ~ '^[0-9a-f]{64}$'", name="ck_employer_integrations_key_hash"),
+        CheckConstraint("request_count >= 0", name="ck_employer_integrations_request_count"),
+        UniqueConstraint("key_hash", name="uq_employer_integrations_key_hash"),
+        Index("idx_employer_integrations_active_provider", "is_active", "provider"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4()), server_default=text("gen_random_uuid()")
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    key_prefix: Mapped[str] = mapped_column(String(24), nullable=False)
+    key_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
+    created_by: Mapped[Optional[str]] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    request_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ApplicationOutcomeEvent(Base):
+    """Append-only candidate- or employer-sourced application outcome event."""
+
+    __tablename__ = "application_outcome_events"
+    __table_args__ = (
+        CheckConstraint("source IN ('candidate', 'employer')", name="ck_application_outcome_events_source"),
+        CheckConstraint(
+            "event IN ('interview', 'offer', 'rejected', 'withdrawn', "
+            "'no_response', 'viewed', 'downloaded', 'responded')",
+            name="ck_application_outcome_events_event",
+        ),
+        CheckConstraint(
+            "reason_code IS NULL OR (event = 'rejected' AND reason_code IN "
+            "('qualifications', 'experience', 'timing', 'role_closed', 'other'))",
+            name="ck_application_outcome_events_reason_code",
+        ),
+        CheckConstraint(
+            "note IS NULL OR (source = 'candidate' AND length(note) <= 500)",
+            name="ck_application_outcome_events_note",
+        ),
+        CheckConstraint(
+            "(source = 'candidate' AND employer_integration_id IS NULL AND external_event_id IS NULL) OR "
+            "(source = 'employer' AND employer_integration_id IS NOT NULL AND external_event_id IS NOT NULL "
+            "AND length(external_event_id) BETWEEN 1 AND 128)",
+            name="ck_application_outcome_events_source_fields",
+        ),
+        UniqueConstraint(
+            "employer_integration_id",
+            "external_event_id",
+            name="uq_application_outcome_events_integration_external",
+        ),
+        Index("idx_application_outcome_events_app_occurred", "application_id", "occurred_at"),
+        Index("idx_application_outcome_events_user_source", "user_id", "source", "received_at"),
+        Index("idx_application_outcome_events_integration", "employer_integration_id", "received_at"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4()), server_default=text("gen_random_uuid()")
+    )
+    application_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("job_applications.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    event: Mapped[str] = mapped_column(String(32), nullable=False)
+    reason_code: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    note: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    employer_integration_id: Mapped[Optional[str]] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("employer_integrations.id", ondelete="CASCADE"), nullable=True
+    )
+    external_event_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+
+
+class ApplicationCandidateSignal(Base):
+    """Owner-controlled self-reported priority signal and optional share token."""
+
+    __tablename__ = "application_candidate_signals"
+    __table_args__ = (
+        CheckConstraint(
+            "visible_to_employer = false OR priority = true",
+            name="ck_application_candidate_signals_visible_requires_priority",
+        ),
+        CheckConstraint(
+            "(share_token IS NULL AND share_token_created_at IS NULL) OR "
+            "(visible_to_employer = true AND share_token IS NOT NULL AND share_token_created_at IS NOT NULL)",
+            name="ck_application_candidate_signals_token_requires_visible",
+        ),
+        UniqueConstraint("share_token", name="uq_application_candidate_signals_share_token"),
+        Index("idx_application_candidate_signals_user", "user_id"),
+    )
+
+    application_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("job_applications.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    priority: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    visible_to_employer: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    share_token: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    share_token_created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
 class ApplicationSubmission(Base):
     """One-click job application submission record (Feature 87)."""
 
     __tablename__ = "application_submissions"
+    __table_args__ = (
+        Index("idx_application_submissions_external_application_id", "external_application_id"),
+        Index("idx_application_submissions_applicant_email_hash", "applicant_email_hash"),
+    )
 
     id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4()))
     user_id: Mapped[str] = mapped_column(
@@ -3321,6 +3454,8 @@ class ApplicationSubmission(Base):
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending", default="pending")
     submitted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    external_application_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    applicant_email_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     # Relationships

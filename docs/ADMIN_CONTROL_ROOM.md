@@ -43,6 +43,8 @@ Status: Phase 1 implementation (billing/webhook control room, User 360, audit).
 | Overview | `POST /admin/operations/stuck-jobs/{job_id}/fence` | Durable stale-worker fence and non-revivable tombstone; reason, confirmation and audit required |
 | Overview | `GET /admin/alerts` | Durable, deduplicated alerts with severity, owner, state, occurrence count and runbook |
 | Overview | `PATCH /admin/alerts/{id}` | Acknowledge or snooze an alert with a mandatory reason; every action is audited |
+| Feature Flags | `GET /admin/feature-flags`, `PATCH /admin/feature-flags/{key}` | Admin-only runtime toggles with mandatory reason and immutable audit history. Operational flags keep their six-key public/experiment contract; application-outcome gates (`tracker_candidate_outcomes`, `tracker_candidate_signal`, `tracker_employer_outcomes`) are seeded disabled, DB-read without cache, fail closed, and excluded from `/config/feature-flags` |
+| Employer integrations | `POST /admin/employer-integrations`, `GET /admin/employer-integrations`, `POST /admin/employer-integrations/{id}/revoke` | Admin-only `lx_emp_` integration management. Raw bearer key returned once; only prefix + SHA-256 hash stored. Create/revoke require reason and write `employer_integration.create` / `.revoke` audit rows without secret material |
 
 ## Credential health metadata
 

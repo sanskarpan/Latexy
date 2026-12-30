@@ -831,6 +831,103 @@ async def test_request_events_and_requests_are_append_only(client: AsyncClient, 
     assert event[0] != "tampered"
 
 
+async def test_outcome_metadata_export_excludes_share_token_and_deletion_runs_before_job_applications(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    user_id, _ = await _create_user(db_session)
+    await _seed_owned_data(db_session, user_id)
+    application = models.JobApplication(
+        id=str(uuid.uuid4()),
+        user_id=user_id,
+        company_name="Outcome Export Co",
+        role_title="Platform Engineer",
+        status="rejected",
+    )
+    db_session.add(application)
+    await db_session.flush()
+    now = datetime.now(timezone.utc)
+    db_session.add(
+        models.ApplicationOutcomeEvent(
+            id=str(uuid.uuid4()),
+            application_id=application.id,
+            user_id=user_id,
+            source="candidate",
+            event="rejected",
+            reason_code="timing",
+            note="Outcome export note",
+            occurred_at=now,
+        )
+    )
+    share_token = f"gdpr-share-token-{uuid.uuid4().hex}"
+    db_session.add(
+        models.ApplicationCandidateSignal(
+            application_id=application.id,
+            user_id=user_id,
+            priority=True,
+            visible_to_employer=True,
+            share_token=share_token,
+            share_token_created_at=now,
+        )
+    )
+    await db_session.commit()
+
+    headers = await _session_headers(db_session, user_id)
+    policy = await client.get("/account/gdpr/policy", headers=headers)
+    assert policy.status_code == 200
+    assert "application_outcome_signals" in policy.json()["export_scope"]["included"]
+    assert any(
+        "share tokens" in item for item in policy.json()["export_scope"]["excluded"]
+    )
+
+    created = await client.post("/account/gdpr/exports", headers=headers)
+    assert created.status_code == 202, created.text
+    request_id = created.json()["request"]["id"]
+    downloaded = await client.get(
+        f"/account/gdpr/exports/{request_id}/download",
+        headers={**headers, "X-GDPR-Export-Token": created.json()["download_token"]},
+    )
+    assert downloaded.status_code == 200, downloaded.text
+    data = downloaded.json()["data"]
+    assert data["application_outcome_events"][0]["event"] == "rejected"
+    assert data["application_outcome_events"][0]["reason_code"] == "timing"
+    assert data["application_outcome_events"][0]["note"] == "Outcome export note"
+    assert data["application_candidate_signals"][0]["priority"] is True
+    assert data["application_candidate_signals"][0]["visible_to_employer"] is True
+    assert data["application_candidate_signals"][0]["share_link_active"] is True
+    assert "share_token" not in data["application_candidate_signals"][0]
+    assert share_token not in downloaded.text
+
+    # Preview reports the two new erase tables without mutating them.
+    preview = await client.post("/account/gdpr/deletion/preview", headers=headers)
+    assert preview.status_code == 200, preview.text
+    erase = {row["table"]: row for row in preview.json()["erase"]}
+    assert erase["application_outcome_events"]["rows"] == 1
+    assert erase["application_candidate_signals"]["rows"] == 1
+
+    admin_headers, _ = await _admin_headers(db_session)
+    deletion = await _request_deletion(client, headers)
+    await _approve(client, admin_headers, deletion["request"]["id"])
+    executed = await _execute(client, admin_headers, deletion["request"]["id"])
+    assert executed.status_code == 200, executed.text
+    body = executed.json()
+    assert body["status"] == "completed"
+    by_table = {row["table"]: row for row in body["table_results"]}
+    assert by_table["application_outcome_events"]["rows_affected"] == 1
+    assert by_table["application_candidate_signals"]["rows_affected"] == 1
+    order = [row["table"] for row in body["table_results"]]
+    assert order.index("application_outcome_events") < order.index("job_applications")
+    assert order.index("application_candidate_signals") < order.index("job_applications")
+    assert await db_session.scalar(
+        text("SELECT count(*) FROM application_outcome_events WHERE user_id = CAST(:uid AS uuid)"),
+        {"uid": user_id},
+    ) == 0
+    assert await db_session.scalar(
+        text("SELECT count(*) FROM application_candidate_signals WHERE user_id = CAST(:uid AS uuid)"),
+        {"uid": user_id},
+    ) == 0
+
+
 def test_migration_is_chained_to_the_0082_head_without_hardcoding_repo_head():
     import importlib.util
     from pathlib import Path

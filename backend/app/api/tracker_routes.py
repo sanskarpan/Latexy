@@ -14,6 +14,7 @@ from ..database.models import JobApplication, Optimization, Resume
 from ..middleware.auth_middleware import get_current_user_required
 from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..middleware.entitlements import require_feature
+from ..services.application_outcome_service import load_outcome_summaries
 from ..utils.uuid_guard import ensure_uuid
 
 router = APIRouter(prefix="/tracker", tags=["tracker"])
@@ -82,8 +83,8 @@ def _logo_url(company_name: str) -> str:
     return f"https://logo.clearbit.com/{_guess_domain(company_name)}"
 
 
-def _serialize(app: JobApplication) -> dict:
-    return {
+def _serialize(app: JobApplication, outcome_summary: Optional[dict] = None) -> dict:
+    data = {
         "id": str(app.id),
         "user_id": str(app.user_id),
         "company_name": app.company_name,
@@ -99,6 +100,9 @@ def _serialize(app: JobApplication) -> dict:
         "updated_at": app.updated_at.isoformat() if app.updated_at else None,
         "created_at": app.created_at.isoformat() if app.created_at else None,
     }
+    if outcome_summary is not None:
+        data["outcome_summary"] = outcome_summary
+    return data
 
 
 async def _get_latest_ats_score(resume_id: str, db: AsyncSession) -> Optional[float]:
@@ -186,14 +190,15 @@ async def list_applications(
 
     result = await db.execute(stmt)
     apps = result.scalars().all()
+    summaries = await load_outcome_summaries(db, [a.id for a in apps], user_id=user_id)
 
     if flat:
-        return [_serialize(a) for a in apps]
+        return [_serialize(a, summaries.get(str(a.id))) for a in apps]
 
     by_status: Dict[str, List[dict]] = {s: [] for s in ALL_STATUSES}
     for a in apps:
         if a.status in by_status:
-            by_status[a.status].append(_serialize(a))
+            by_status[a.status].append(_serialize(a, summaries.get(str(a.id))))
     return {"by_status": by_status}
 
 
@@ -261,7 +266,8 @@ async def get_application(
     app = result.scalar_one_or_none()
     if not app:
         raise HTTPException(status_code=404, detail="Application not found")
-    return _serialize(app)
+    summaries = await load_outcome_summaries(db, [app.id], user_id=user_id)
+    return _serialize(app, summaries.get(str(app.id)))
 
 
 @router.put("/applications/{app_id}")
