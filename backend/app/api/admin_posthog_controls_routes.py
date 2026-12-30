@@ -111,9 +111,13 @@ class PostHogMutationRequest(BaseModel):
 
 def _http(exc: posthog.PostHogAdminError) -> HTTPException:
     detail: dict[str, Any] = {"code": exc.code, "message": exc.message}
-    if isinstance(exc, posthog.PostHogNotConfigured):
+    if exc.code == "not_configured":
         detail["status"] = "not_configured"
-    return HTTPException(status_code=exc.status_code, detail=detail)
+    return HTTPException(
+        status_code=exc.status_code,
+        detail=detail,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 async def _release_db(db: AsyncSession) -> None:
@@ -329,8 +333,9 @@ async def get_admin_posthog_cdp_status(
         ],
         "queue": queue,
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "read_only": True,
+        "read_only": False,
         "destination_setup": "operator_only",
+        "destination_control": "approved_disable",
         "secrets_exposed": False,
     }
     outcome = "ok" if upstream.get("destinations_status") == "ok" else "degraded"
@@ -348,6 +353,83 @@ async def get_admin_posthog_cdp_status(
             "destinations_count": len(upstream.get("destinations") or []),
             "queue_pending": queue.get("pending"),
             "queue_failed": queue.get("failed"),
+        },
+        request=request,
+    )
+    return result
+
+
+@admin_router.post("/cdp/destinations/{destination_id}/disable")
+async def disable_admin_posthog_cdp_destination(
+    destination_id: str,
+    payload: PostHogMutationRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    actor: AdminActor = Depends(require_admin_actor),
+) -> dict[str, Any]:
+    """Disable one operator-approved PostHog CDP destination; audited."""
+
+    response.headers["Cache-Control"] = "no-store"
+    await _release_db(db)
+    action = "admin.posthog.cdp.destination.disable"
+    target_id = cdp.canonical_destination_id(destination_id)
+    try:
+        result = await cdp.disable_approved_destination(
+            destination_id,
+            reason=payload.reason,
+            confirm=payload.confirm,
+        )
+    except posthog.PostHogAdminError as exc:
+        await _record_admin_audit(
+            db,
+            actor=actor,
+            action=action,
+            target_type="posthog_cdp_destination",
+            target_id=target_id,
+            reason=payload.reason,
+            metadata={"outcome": "failed", "code": exc.code, "changed": None},
+            request=request,
+        )
+        raise _http(exc) from None
+    except Exception as exc:  # noqa: BLE001 - safe fixed error boundary
+        logger.warning("PostHog CDP destination disable failed (%s)", type(exc).__name__)
+        await _record_admin_audit(
+            db,
+            actor=actor,
+            action=action,
+            target_type="posthog_cdp_destination",
+            target_id=target_id,
+            reason=payload.reason,
+            metadata={"outcome": "failed", "code": "upstream_error", "changed": None},
+            request=request,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={
+                "code": "upstream_error",
+                "message": "PostHog CDP destination disable failed.",
+            },
+            headers={"Cache-Control": "no-store"},
+        ) from None
+
+    changed = bool(result.get("changed"))
+    before_enabled = True if changed else False
+    await _record_admin_audit(
+        db,
+        actor=actor,
+        action=action,
+        target_type="posthog_cdp_destination",
+        target_id=result["id"],
+        reason=payload.reason,
+        before={"enabled": before_enabled},
+        after={"enabled": False},
+        metadata={
+            "outcome": "ok",
+            "code": "disabled" if changed else "already_disabled",
+            "changed": changed,
+            "before_enabled": before_enabled,
+            "after_enabled": False,
         },
         request=request,
     )
