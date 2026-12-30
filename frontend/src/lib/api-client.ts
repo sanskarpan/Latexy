@@ -7877,6 +7877,82 @@ export interface AdminTrafficSourcesResponse {
   generated_at: string
 }
 
+export interface AdminSeoPerformanceSummary {
+  clicks: number
+  impressions: number
+  ctr: number
+  average_position: number | null
+}
+
+export interface AdminSeoPerformanceTrendPoint {
+  date: string
+  clicks: number
+  impressions: number
+  ctr: number
+  average_position: number | null
+}
+
+export interface AdminSeoPerformanceQueryRow {
+  query: string
+  clicks: number
+  impressions: number
+  ctr: number
+  average_position: number | null
+}
+
+export interface AdminSeoPerformancePageRow {
+  page: string
+  clicks: number
+  impressions: number
+  ctr: number
+  average_position: number | null
+}
+
+export interface AdminSeoPerformanceReport {
+  status: 'ready'
+  configured: boolean
+  property: string
+  period: {
+    days: number
+    start_date: string
+    end_date: string
+    timezone: string
+    data_state: string
+    search_type?: string
+  }
+  data_through: string
+  cached: boolean
+  generated_at: string
+  summary: AdminSeoPerformanceSummary
+  trend: AdminSeoPerformanceTrendPoint[]
+  top_queries: AdminSeoPerformanceQueryRow[]
+  top_pages: AdminSeoPerformancePageRow[]
+  truncated: {
+    top_queries: boolean
+    top_pages: boolean
+  }
+  limits?: {
+    top_queries?: number
+    top_pages?: number
+    trend_days?: number
+  }
+  limitations: string[]
+}
+
+export interface AdminSeoPerformanceNotConfigured {
+  status: 'not_configured'
+  configured: false
+  reason?: string
+  property: null
+  days: number
+  message?: string
+  limitations?: string[]
+}
+
+export type AdminSeoPerformanceResponse =
+  | AdminSeoPerformanceReport
+  | AdminSeoPerformanceNotConfigured
+
 export interface AdminTrialAttributionRow {
   label: string
   trial_starts: number
@@ -13234,6 +13310,13 @@ class ApiClient {
     applyCohortQuery(qs, params?.include_internal)
     const suffix = qs.toString() ? `?${qs}` : ''
     return this.request<AdminTrafficSourcesResponse>(`/admin/analytics/traffic-sources${suffix}`)
+  }
+
+  async getAdminSeoPerformance(days = 30): Promise<AdminSeoPerformanceResponse> {
+    const qs = new URLSearchParams({ days: String(days) })
+    return this.request<AdminSeoPerformanceResponse>(
+      `/admin/analytics/search-console?${qs}`,
+    )
   }
 
   async getAdminCampaignCosts(params?: {
