@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   apiClient,
   type AdminSeoPerformancePageRow,
@@ -134,6 +134,17 @@ function limitationsFor(data: AdminSeoPerformanceReport): string[] {
   return items
 }
 
+type BreakdownSortKey = 'label' | 'clicks' | 'impressions' | 'ctr' | 'average_position'
+type SortDirection = 'asc' | 'desc'
+
+function defaultSortDirection(key: BreakdownSortKey): SortDirection {
+  return key === 'label' || key === 'average_position' ? 'asc' : 'desc'
+}
+
+function rowLabel(row: AdminSeoPerformanceQueryRow | AdminSeoPerformancePageRow): string {
+  return 'query' in row ? row.query : row.page
+}
+
 function BreakdownTable({
   kind,
   rows,
@@ -153,6 +164,54 @@ function BreakdownTable({
   const emptyMessage = isQueries
     ? 'No query data in this period.'
     : 'No page data in this period.'
+  const [sortKey, setSortKey] = useState<BreakdownSortKey>('clicks')
+  const [sortDirection, setSortDirection] = useState<SortDirection>('desc')
+
+  const sortedRows = useMemo(() => {
+    const factor = sortDirection === 'asc' ? 1 : -1
+    return [...rows].sort((left, right) => {
+      if (sortKey === 'label') {
+        return rowLabel(left).localeCompare(rowLabel(right)) * factor
+      }
+      const leftValue = left[sortKey]
+      const rightValue = right[sortKey]
+      const leftNumber = Number.isFinite(leftValue) ? Number(leftValue) : null
+      const rightNumber = Number.isFinite(rightValue) ? Number(rightValue) : null
+      if (leftNumber === null && rightNumber === null) return 0
+      if (leftNumber === null) return 1
+      if (rightNumber === null) return -1
+      if (leftNumber === rightNumber) return 0
+      return leftNumber < rightNumber ? -factor : factor
+    })
+  }, [rows, sortDirection, sortKey])
+
+  const toggleSort = (key: BreakdownSortKey) => {
+    if (key === sortKey) {
+      setSortDirection((current) => (current === 'asc' ? 'desc' : 'asc'))
+      return
+    }
+    setSortKey(key)
+    setSortDirection(defaultSortDirection(key))
+  }
+
+  const ariaSort = (key: BreakdownSortKey): 'ascending' | 'descending' | 'none' => {
+    if (sortKey !== key) return 'none'
+    return sortDirection === 'asc' ? 'ascending' : 'descending'
+  }
+
+  const sortButton = (key: BreakdownSortKey, label: string) => (
+    <button
+      type="button"
+      onClick={() => toggleSort(key)}
+      aria-label={`Sort by ${label}`}
+      className="inline-flex items-center gap-1 rounded font-semibold uppercase tracking-wider text-inherit hover:text-fg-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1"
+    >
+      {label}
+      <span aria-hidden="true" className="text-[8px]">
+        {sortKey === key ? (sortDirection === 'asc' ? '▲' : '▼') : '↕'}
+      </span>
+    </button>
+  )
 
   return (
     <div className="overflow-hidden rounded-[var(--radius-lg)] border border-line bg-surface">
@@ -168,21 +227,34 @@ function BreakdownTable({
         <p className="px-4 py-6 text-center text-xs text-fg-3">{emptyMessage}</p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] border-collapse text-xs">
+          <table
+            data-seo-breakdown={kind}
+            className="w-full min-w-[560px] border-collapse text-xs"
+          >
             <caption className="sr-only">
               {isQueries ? 'Top Search Console queries' : 'Top Search Console pages'}
             </caption>
             <thead>
               <tr className="border-b border-line bg-surface-2/60 text-[10px] uppercase tracking-wider text-fg-3">
-                <th scope="col" className="px-4 py-2 text-left font-semibold">{labelHeader}</th>
-                <th scope="col" className="px-3 py-2 text-right font-semibold">Clicks</th>
-                <th scope="col" className="px-3 py-2 text-right font-semibold">Impressions</th>
-                <th scope="col" className="px-3 py-2 text-right font-semibold">CTR</th>
-                <th scope="col" className="px-4 py-2 text-right font-semibold">Avg position</th>
+                <th scope="col" aria-sort={ariaSort('label')} className="px-4 py-2 text-left font-semibold">
+                  {sortButton('label', labelHeader)}
+                </th>
+                <th scope="col" aria-sort={ariaSort('clicks')} className="px-3 py-2 text-right font-semibold">
+                  {sortButton('clicks', 'Clicks')}
+                </th>
+                <th scope="col" aria-sort={ariaSort('impressions')} className="px-3 py-2 text-right font-semibold">
+                  {sortButton('impressions', 'Impressions')}
+                </th>
+                <th scope="col" aria-sort={ariaSort('ctr')} className="px-3 py-2 text-right font-semibold">
+                  {sortButton('ctr', 'CTR')}
+                </th>
+                <th scope="col" aria-sort={ariaSort('average_position')} className="px-4 py-2 text-right font-semibold">
+                  {sortButton('average_position', 'Avg position')}
+                </th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((row, index) => {
+              {sortedRows.map((row, index) => {
                 const isQueryRow = 'query' in row
                 const label = isQueryRow ? row.query : row.page
                 const href = isQueryRow ? null : safePageHref(row.page, property)
