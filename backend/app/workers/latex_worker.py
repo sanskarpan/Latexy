@@ -2457,7 +2457,7 @@ def compile_latex_task(
         tagging_requested = _cs.get("tagged_pdf") is True
         tagging_plan = resolve_tagging_plan(
             requested=tagging_requested,
-            enabled=bool(settings.PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED),
+            enabled=bool(getattr(settings, "PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED", False)),
             compiler=compiler,
             preview=(metadata or {}).get("preview") is True,
             draft=_cs.get("draft_mode") is True,

@@ -533,8 +533,8 @@ async def delete_macro(
 ) -> None:
     from ..services import legal_service
 
-    await legal_service.assert_user_not_held(db, user_id)
     ensure_uuid(macro_id, "Macro not found")
+    await legal_service.assert_user_not_held(db, user_id)
     result = await db.execute(select(UserMacro).where(UserMacro.id == macro_id, UserMacro.user_id == user_id))
     macro = result.scalar_one_or_none()
     if not macro:

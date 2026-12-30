@@ -5569,13 +5569,17 @@
         "backend/app/api/tracker_routes.py:create_application",
         "backend/app/api/tracker_routes.py:update_application",
         "backend/app/api/tracker_routes.py:update_application_status",
-        "backend/app/api/tracker_workflow_routes.py:track_saved_job"
+        "backend/app/api/tracker_workflow_routes.py:track_saved_job",
+        "backend/app/api/tracker_outcome_routes.py:record_candidate_outcome",
+        "backend/app/api/tracker_outcome_routes.py:delete_candidate_outcome",
+        "backend/app/api/tracker_outcome_routes.py:update_candidate_signal"
       ],
       "dynamicOrServiceGates": [],
       "clientControls": [
         "frontend/src/app/tracker/page.tsx",
         "frontend/src/app/workspace/page.tsx",
-        "frontend/src/components/AddApplicationModal.tsx"
+        "frontend/src/components/AddApplicationModal.tsx",
+        "frontend/src/components/ApplicationOutcomesPanel.tsx"
       ],
       "verification": {
         "status": "automated_backend_policy_coverage",

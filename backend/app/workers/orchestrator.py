@@ -1382,7 +1382,7 @@ def _run_latex_stage(
 
         tagging_plan = resolve_tagging_plan(
             requested=requested_tagged_pdf,
-            enabled=bool(settings.PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED),
+            enabled=bool(getattr(settings, "PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED", False)),
             compiler=compiler,
             preview=False,
             draft=bool(draft_mode or (compile_settings or {}).get("draft_mode") is True),

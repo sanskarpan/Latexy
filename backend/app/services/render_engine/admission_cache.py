@@ -71,7 +71,7 @@ def prepare_direct_request(kwargs: dict[str, Any]) -> tuple[str, dict[str, Any]]
     metadata = kwargs.get("metadata") if isinstance(kwargs.get("metadata"), dict) else {}
     tagging_plan = resolve_tagging_plan(
         requested=cs.get("tagged_pdf") is True,
-        enabled=settings.PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED,
+        enabled=bool(getattr(settings, "PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED", False)),
         compiler=compiler,
         preview=metadata.get("preview") is True,
         draft=cs.get("draft_mode") is True,

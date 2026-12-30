@@ -585,6 +585,9 @@ def test_health_response_exposes_tagged_pdf_capability():
         status="healthy", version="1", latex_available=True
     ).tagged_pdf_available is False
     source = Path(routes.__file__).read_text(encoding="utf-8")
-    assert "tagged_pdf_available=bool(settings.PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED)" in source
+    assert (
+        'tagged_pdf_available=bool(getattr(settings, "PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED", False))'
+        in source
+    )
     env_example = (Path(__file__).resolve().parents[1] / ".env.example").read_text(encoding="utf-8")
     assert "PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED=false" in env_example

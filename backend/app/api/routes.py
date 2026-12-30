@@ -811,7 +811,7 @@ async def health_check():
         commit_sha=serving_revision(),
         redis_binding_fingerprint=redis_binding_fingerprint(),
         deployment_target=deployment_target(),
-        tagged_pdf_available=bool(settings.PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED),
+        tagged_pdf_available=bool(getattr(settings, "PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED", False)),
     )
 
 

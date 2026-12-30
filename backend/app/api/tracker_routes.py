@@ -329,8 +329,8 @@ async def delete_application(
 ):
     from ..services import legal_service
 
-    await legal_service.assert_user_not_held(db, user_id)
     ensure_uuid(app_id, "Application not found")
+    await legal_service.assert_user_not_held(db, user_id)
     result = await db.execute(
         select(JobApplication).where(
             JobApplication.id == app_id, JobApplication.user_id == user_id

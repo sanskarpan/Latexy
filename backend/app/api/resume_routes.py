@@ -1713,7 +1713,11 @@ async def quick_tailor_resume(
             )
             if key in fork_settings and fork_settings[key] is not None
         } or None
-        if compile_settings and compile_settings.get("draft_mode") is True:
+        if (
+            compile_settings
+            and compile_settings.get("draft_mode") is True
+            and compile_settings.get("tagged_pdf") is True
+        ):
             compile_settings["tagged_pdf"] = False
         await submit_async(
             submit_optimize_and_compile,
@@ -1812,7 +1816,9 @@ async def convert_academic_cv(
             detail="Resume does not strongly resemble an academic CV. Pass force=true to continue anyway.",
         )
 
-    user_plan = await entitlement_service.resolve_effective_plan_id(user_id)
+    user_result = await db.execute(select(User.subscription_plan).where(User.id == user_id))
+    stored_plan = user_result.scalar_one_or_none()
+    user_plan = await entitlement_service.resolve_effective_plan_id(user_id, stored_plan)
 
     job_id = str(uuid4())
 
@@ -1931,7 +1937,11 @@ async def convert_academic_cv(
             )
             if key in variant_settings and variant_settings[key] is not None
         } or None
-        if compile_settings and compile_settings.get("draft_mode") is True:
+        if (
+            compile_settings
+            and compile_settings.get("draft_mode") is True
+            and compile_settings.get("tagged_pdf") is True
+        ):
             compile_settings["tagged_pdf"] = False
         await submit_async(
             submit_optimize_and_compile,

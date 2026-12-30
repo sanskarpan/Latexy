@@ -25,11 +25,13 @@ from typing import List, Optional
 
 from fastapi import Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.log_sanitize import sanitize_for_log
 from ..core.logging import get_logger
 from ..database.connection import get_db
+from ..database.models import User
 from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..middleware.entitlements import require_feature
 from ..services import linkedin_import_service
@@ -95,7 +97,11 @@ async def import_from_url(
     call. Runs synchronously in-request. Summarization uses the user's own LLM
     key when present (BYOK), otherwise the platform key.
     """
-    user_plan = await entitlement_service.resolve_effective_plan_id(user_id)
+    plan_result = await db.execute(
+        select(User.subscription_plan).where(User.id == user_id)
+    )
+    stored_plan = plan_result.scalar_one_or_none()
+    user_plan = await entitlement_service.resolve_effective_plan_id(user_id, stored_plan)
     # Resolve the LLM key the same way optimize / GitHub import do: the user's
     # own OpenAI key (BYOK) when present, else the platform key (api_key=None →
     # extract_projects uses settings.OPENAI_API_KEY via the lazy openai client).

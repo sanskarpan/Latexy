@@ -7,6 +7,7 @@ from typing import List, Optional
 
 from fastapi import Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.celery_app import get_task_priority
@@ -14,6 +15,7 @@ from ..core.logging import get_logger
 from ..core.modal_dispatch import submit_async
 from ..core.redis import get_redis_client
 from ..database.connection import get_db
+from ..database.models import User
 from ..middleware.auth_middleware import get_current_user_optional
 from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..parsers.parser_factory import parser_factory
@@ -392,7 +394,11 @@ async def upload_for_conversion(
 
         # Resolve the user's plan (for queue priority) and BYOK key (so the
         # conversion is billed to the user's key when they have one).
-        user_plan = await entitlement_service.resolve_effective_plan_id(user_id)
+        plan_result = await db.execute(
+            select(User.subscription_plan).where(User.id == user_id)
+        )
+        stored_plan = plan_result.scalar_one_or_none()
+        user_plan = await entitlement_service.resolve_effective_plan_id(user_id, stored_plan)
 
         user_api_key = None
         try:
