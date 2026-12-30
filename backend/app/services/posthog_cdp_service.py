@@ -11,7 +11,11 @@ This module:
 * performs the two allowed PostHog privacy writes with the dedicated
   ``POSTHOG_PRIVACY_API_KEY`` (never the broad admin key and never a fallback);
 * projects safe admin status from PostHog hog functions/metrics and the local
-  queue without returning destination inputs, URLs, credentials or PII.
+  queue without returning destination inputs, URLs, credentials or PII;
+* allows admins to disable only operator-approved CDP destination ids through
+  the server admin key, verifying the upstream hog function before and after a
+  ``PATCH {"enabled": false}`` and leaving destination setup/credentials
+  operator-only.
 """
 
 from __future__ import annotations
@@ -126,6 +130,26 @@ class CDPNotConfigured(PostHogCDPError):
     code = "not_configured"
     status_code = 503
     default_message = "PostHog CDP propagation is not configured on this server."
+
+
+class CDPInvalidDestination(PostHogCDPError):
+    code = "invalid_destination"
+    status_code = 422
+    default_message = "Invalid PostHog CDP destination id."
+
+
+class CDPUnapprovedDestination(PostHogCDPError):
+    code = "destination_not_approved"
+    status_code = 422
+    default_message = "PostHog CDP destination is not operator-approved."
+
+
+class CDPUpstreamMismatch(PostHogCDPError):
+    code = "destination_mismatch"
+    status_code = 502
+    default_message = (
+        "PostHog CDP destination response did not match the approved destination."
+    )
 
 
 @dataclass(frozen=True)
@@ -355,6 +379,22 @@ def _canonical_uuid(value: Any) -> str:
         return str(uuid.UUID(value.strip()))
     except (ValueError, AttributeError, TypeError):
         raise CDPInvalidSubject() from None
+
+
+def canonical_destination_id(value: Any) -> str | None:
+    """Return the canonical lowercase hyphenated UUID or ``None``.
+
+    Only the exact canonical representation is accepted; uppercase, braces,
+    whitespace, missing hyphens and arbitrary strings are rejected fail-closed.
+    """
+
+    if not isinstance(value, str) or len(value) != 36:
+        return None
+    try:
+        canonical = str(uuid.UUID(value))
+    except (ValueError, AttributeError, TypeError):
+        return None
+    return canonical if canonical == value else None
 
 
 def _safe_person_ref(value: Any) -> str | None:
@@ -851,15 +891,54 @@ async def queue_status(
     }
 
 
+_DELIVERY_SUCCESS_NAMES = frozenset({"succeeded", "success", "successes"})
+_DELIVERY_FAILURE_NAMES = frozenset(
+    {
+        "failed",
+        "failure",
+        "failures",
+        "inputs_failed",
+        "input_failed",
+        "error",
+        "errors",
+        "disabled_permanently",
+        "quota_limited",
+    }
+)
+_DELIVERY_FILTERED_NAMES = frozenset({"filtered", "dropped", "budget_skipped"})
+
+
 def _project_metrics(payload: Mapping[str, Any] | None) -> dict[str, Any]:
     if not isinstance(payload, Mapping):
-        return {"status": "unknown", "series": [], "total": None, "points": 0}
+        return {
+            "status": "unknown",
+            "series": [],
+            "total": None,
+            "points": 0,
+            "succeeded": None,
+            "failed": None,
+            "filtered": None,
+        }
     raw_series = payload.get("series")
     if not isinstance(raw_series, list):
-        return {"status": "unknown", "series": [], "total": None, "points": 0}
+        return {
+            "status": "unknown",
+            "series": [],
+            "total": None,
+            "points": 0,
+            "succeeded": None,
+            "failed": None,
+            "filtered": None,
+        }
     series: list[dict[str, Any]] = []
     total = 0
     points = 0
+    succeeded_total = 0
+    failed_total = 0
+    filtered_total = 0
+    succeeded_seen = False
+    failed_seen = False
+    filtered_seen = False
     for item in raw_series[:20]:
         if not isinstance(item, Mapping):
             continue
@@ -878,13 +957,24 @@ def _project_metrics(payload: Mapping[str, Any] | None) -> dict[str, Any]:
                 if bounded is not None:
                     values.append(bounded)
         series_total = sum(values)
-        total += series_total
+        bounded_total = min(series_total, MAX_COUNTER_VALUE)
+        total += bounded_total
         points += len(values)
+        normalized = name.lower()
+        if normalized in _DELIVERY_SUCCESS_NAMES:
+            succeeded_seen = True
+            succeeded_total = min(MAX_COUNTER_VALUE, succeeded_total + bounded_total)
+        elif normalized in _DELIVERY_FAILURE_NAMES:
+            failed_seen = True
+            failed_total = min(MAX_COUNTER_VALUE, failed_total + bounded_total)
+        elif normalized in _DELIVERY_FILTERED_NAMES:
+            filtered_seen = True
+            filtered_total = min(MAX_COUNTER_VALUE, filtered_total + bounded_total)
         series.append(
             {
                 "name": name,
                 "points": len(values),
-                "total": min(series_total, MAX_COUNTER_VALUE),
+                "total": bounded_total,
                 "last": values[-1] if values else None,
             }
         )
@@ -893,6 +983,9 @@ def _project_metrics(payload: Mapping[str, Any] | None) -> dict[str, Any]:
         "series": series,
         "total": min(total, MAX_COUNTER_VALUE),
         "points": points,
+        "succeeded": succeeded_total if succeeded_seen else None,
+        "failed": failed_total if failed_seen else None,
+        "filtered": filtered_total if filtered_seen else None,
     }
 
 
@@ -903,7 +996,7 @@ async def _destination_metrics(
         payload = await admin._posthog_request(
             "GET",
             f"/api/projects/{project_id}/hog_functions/{destination_id}/metrics/",
-            params={"after": "-7d", "interval": "day"},
+            params={"after": "-7d", "interval": "day", "breakdown_by": "name"},
         )
     except Exception as exc:  # noqa: BLE001 - metrics are optional/unknown
         code = _safe_error_code(exc)
@@ -914,6 +1007,9 @@ async def _destination_metrics(
             "series": [],
             "total": None,
             "points": 0,
+            "succeeded": None,
+            "failed": None,
+            "filtered": None,
             "reason_code": code,
         }
     return _project_metrics(payload)
@@ -1009,7 +1105,86 @@ async def admin_status(db: AsyncSession, *, now: datetime | None = None) -> dict
         ],
         "queue": queue,
         "generated_at": current.isoformat(),
-        "read_only": True,
+        "read_only": False,
         "destination_setup": "operator_only",
+        "destination_control": "approved_disable",
         "secrets_exposed": False,
+    }
+
+
+# --------------------------------------------------------------------------- #
+#  Admin destination disable (approved ids only)                              #
+# --------------------------------------------------------------------------- #
+
+
+def _verified_destination_payload(
+    payload: Mapping[str, Any],
+    expected_id: str,
+    *,
+    require_disabled: bool = False,
+) -> tuple[bool, str | None]:
+    """Verify an upstream hog function is the approved destination and enabled."""
+
+    raw_id = _safe_id(payload.get("id"))
+    if not raw_id or raw_id.lower() != expected_id:
+        raise CDPUpstreamMismatch()
+    raw_type = payload.get("type")
+    if not isinstance(raw_type, str) or raw_type.strip().lower() != "destination":
+        raise CDPUpstreamMismatch()
+    enabled = payload.get("enabled")
+    if not isinstance(enabled, bool):
+        raise CDPUpstreamMismatch()
+    if require_disabled and enabled is not False:
+        raise CDPUpstreamMismatch()
+    return enabled, admin._safe_iso(payload.get("updated_at"))
+
+
+async def disable_approved_destination(
+    destination_id: Any, *, reason: Any, confirm: Any
+) -> dict[str, Any]:
+    """Disable one operator-approved CDP destination using the admin key.
+
+    The destination id must be an exact canonical UUID present in the parsed
+    ``POSTHOG_CDP_APPROVED_DESTINATION_IDS`` allowlist. An already-disabled
+    destination is an idempotent no-op without an upstream PATCH. Responses
+    contain only the safe destination id, enabled state, changed flag and
+    optional ISO timestamp; inputs, filters, URLs and raw bodies never survive.
+    """
+
+    admin._require_confirm(confirm)
+    admin._validate_reason(reason)
+    canonical = canonical_destination_id(destination_id)
+    if canonical is None:
+        raise CDPInvalidDestination()
+    approved, approved_valid, _ = parse_approved_destination_ids(
+        getattr(settings, "POSTHOG_CDP_APPROVED_DESTINATION_IDS", "")
+    )
+    if not approved_valid:
+        raise CDPNotConfigured("PostHog CDP destination allowlist is invalid.")
+    if canonical not in approved:
+        raise CDPUnapprovedDestination()
+    cfg = admin._require_config()
+    path = f"/api/projects/{cfg.project_id}/hog_functions/{canonical}/"
+    before = await admin._posthog_request("GET", path)
+    before_enabled, before_updated_at = _verified_destination_payload(before, canonical)
+    if before_enabled is False:
+        return {
+            "id": canonical,
+            "enabled": False,
+            "changed": False,
+            "updated_at": before_updated_at,
+        }
+    after = await admin._posthog_request(
+        "PATCH",
+        path,
+        json_body={"enabled": False},
+    )
+    _, updated_at = _verified_destination_payload(
+        after, canonical, require_disabled=True
+    )
+    return {
+        "id": canonical,
+        "enabled": False,
+        "changed": True,
+        "updated_at": updated_at,
     }

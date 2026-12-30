@@ -87,7 +87,7 @@ missing instead of pretending every event belongs to an unknown release.
 | `POSTHOG_API_KEY` | Same public project token; the Python SDK uses it. |
 | `POSTHOG_HOST` | `https://us.i.posthog.com`; the admin query proxy derives `https://us.posthog.com` from it when `POSTHOG_API_HOST` is blank. |
 | `POSTHOG_ENABLED` | `true`; set `false` for an emergency stop. |
-| `POSTHOG_PERSONAL_API_KEY` | Server-only PostHog personal API key for the admin HogQL template proxy. Blank disables the proxy with a safe `503 not_configured` response. Never copy to the frontend, logs, audit rows, or responses. |
+| `POSTHOG_PERSONAL_API_KEY` | Server-only PostHog personal API key for the admin PostHog proxies. Required scopes for the CDP admin surfaces: `hog_function:read` for safe destination status and `hog_function:write` for audited disable of operator-approved destinations. Blank disables upstream admin routes with a safe `503 not_configured` response. Never copy to the frontend, logs, audit rows, or responses. |
 | `POSTHOG_PROJECT_ID` | Optional fixed project id for server-side queries; defaults to the public project `756020`. Client requests never choose a project. |
 | `POSTHOG_API_HOST` | Optional API host override for the server-side query proxy; must be an `https://` URL (`http://` is rejected) and blank derives `https://us.posthog.com` or `https://eu.posthog.com` from `POSTHOG_HOST`. |
 | `POSTHOG_QUERY_TIMEOUT_SECONDS` | Per-query timeout (default `10` seconds, bounded). |
@@ -692,10 +692,11 @@ Tests live in `backend/test/test_admin_posthog_surveys_experiments.py` and
 ## Lifecycle-only CDP exports and privacy propagation (issue #2172)
 
 PostHog CDP destination setup is **operator-only**. Latexy does not expose any
-destination credential, webhook URL, filter editor or destination creation
-form. The browser can only read safe status; the backend exports an exact
-allowlisted lifecycle taxonomy and propagates two privacy actions through a
-durable outbox.
+destination credential, webhook URL, filter editor, destination creation form
+or unapproved destination control. The browser can read safe status and
+disable an already-approved, enabled destination with an explicit reason and
+audit record; the backend exports an exact allowlisted lifecycle taxonomy and
+propagates two privacy actions through a durable outbox.
 
 ### Static lifecycle allowlist
 
@@ -727,8 +728,16 @@ helper.
 | Variable | Purpose |
 | --- | --- |
 | `POSTHOG_CDP_ENABLED` | `false` by default. Gates server-side privacy propagation writes and outbox processing. |
-| `POSTHOG_CDP_APPROVED_DESTINATION_IDS` | Empty by default. Bounded comma-separated UUIDs of operator-approved PostHog CDP destination hog-function ids. Invalid/too-many ids fail closed (`approved_destinations_valid=false`). |
-| `POSTHOG_PRIVACY_API_KEY` | Optional dedicated PostHog privacy key (`repr=False`, Modal secret `latexy-posthog` only). No fallback to `POSTHOG_PERSONAL_API_KEY`; when absent privacy writes fail closed with `503 not_configured`. Required scopes: `person:read` and `person:write` for the configured project (enough for persons lookup, `update_property` and `bulk_delete`). |
+| `POSTHOG_CDP_APPROVED_DESTINATION_IDS` | Empty by default. Bounded comma-separated UUIDs of operator-approved PostHog CDP destination hog-function ids. Invalid/too-many ids fail closed (`approved_destinations_valid=false`); only canonical UUIDs present in this parsed allowlist can be disabled by an admin. |
+| `POSTHOG_PRIVACY_API_KEY` | Optional dedicated PostHog privacy key (`repr=False`, Modal secret `latexy-posthog` only). No fallback to `POSTHOG_PERSONAL_API_KEY`; when absent privacy writes fail closed with `503 not_configured`. Required scopes remain only `person:read` and `person:write` for the configured project (enough for persons lookup, `update_property` and `bulk_delete`); it is never used for admin destination status or disable. |
+
+`POSTHOG_PERSONAL_API_KEY` is the existing server-only admin key for PostHog
+surveys/experiments/CDP admin controls. For CDP it needs `hog_function:read` to
+project hog-function destination status and `hog_function:write` to disable an
+operator-approved destination. Disabling uses that admin key only; no new
+secret environment variable is introduced, browser-supplied credentials are
+never accepted, and missing/invalid admin configuration fails closed with
+`503 not_configured` before any upstream request.
 
 Placeholders only are present in `.env.production.example`,
 `backend/.env.example`, `docker-compose.prod.yml` and this document; never put
@@ -789,9 +798,11 @@ destination hog-function id in `POSTHOG_CDP_APPROVED_DESTINATION_IDS`:
    Keep destination inputs/secrets in PostHog, never in Latexy config or UI.
 4. Verify the destination is enabled and approved in the admin CDP status
    panel; unapproved destinations are flagged and must not be expected to be
-   part of the reviewed policy.
+   part of the reviewed policy. Admins can disable an approved, enabled
+   destination from that panel with a reason and audit record; re-enabling or
+   changing destination setup remains operator-only.
 
-### Admin CDP status
+### Admin CDP status and destination disable
 
 `GET /admin/posthog/cdp/status` requires `require_admin_actor`, releases the
 database transaction before upstream PostHog calls, sets
@@ -799,13 +810,45 @@ database transaction before upstream PostHog calls, sets
 (`admin.posthog.cdp.status`). It returns config state, the lifecycle event
 allowlist, local queue counts/ages/failure codes without ids or digests, and a
 projection of PostHog `hog_functions` with only `id`, `name`, `type`,
-`enabled`, `approved`, `updated_at` and safe delivery metrics from
-`/hog_functions/{id}/metrics/` (or `unknown` if unavailable). Destination
+`enabled`, `approved`, `updated_at` and bounded delivery metrics from
+`/hog_functions/{id}/metrics/?after=-7d&interval=day&breakdown_by=name`
+(`succeeded`, `failed`, `filtered` totals when reported, plus safe per-series
+names/totals; unknown metrics return `failed: null` with a safe `reason_code`
+instead of a misleading zero). Destination
 `inputs`, URLs, filters, secrets, raw upstream bodies and keys are never
 returned. It includes an operator fallback link to the PostHog pipeline
-destinations page built from the allowlisted host and project id. The admin
-**Operations** tab mounts `AdminPostHogCdp` read-only with
-disabled/not-configured/error states and no credential/URL inputs. Coverage:
+destinations page built from the allowlisted host and project id.
+
+`POST /admin/posthog/cdp/destinations/{destination_id}/disable` is admin-only
+(`require_admin_actor`), uses a strict body `{"reason": "...", "confirm": true}`
+(reason 3–1000 characters) and requires the server PostHog admin key, project
+id and HTTPS host or fails closed with `503 not_configured` and no upstream
+request. `destination_id` must be an exact canonical UUID present in
+`POSTHOG_CDP_APPROVED_DESTINATION_IDS`; malformed or unapproved ids are rejected
+before any PostHog call and can never address an arbitrary destination. The
+route releases the database transaction before upstream I/O, loads
+`GET /api/projects/{project_id}/hog_functions/{id}/` with the server admin key
+(`POSTHOG_PERSONAL_API_KEY`, requiring `hog_function:read` + `hog_function:write`)
+and fails closed unless the upstream id matches, `type == "destination"` and
+`enabled` is a boolean. Already-disabled destinations return idempotent success
+without a PATCH; enabled destinations send `PATCH /api/projects/{project_id}/hog_functions/{id}/`
+with JSON `{"enabled": false}` and verify the response id/type and
+`enabled: false`. All upstream errors map to safe fixed codes without raw
+bodies, URLs or secrets. The response contains only `id`, `enabled` (`false`),
+`changed` and an optional safe ISO `updated_at`; destination inputs, filters,
+URLs and secrets are never returned. Each attempt writes an append-only audit
+row (`admin.posthog.cdp.destination.disable`, target type
+`posthog_cdp_destination`, destination id, reason, safe before/after `enabled`
+flags, and outcome/code metadata); an audit write failure returns
+`503 audit_failed`.
+
+The admin **Operations** tab mounts `AdminPostHogCdp` with
+disabled/not-configured/error states, no credential/URL inputs, and an
+accessible inline confirmation (reason input, Confirm disable / Cancel, pending,
+error and success status roles with focus management) shown only for enabled,
+approved destinations. Unapproved destinations remain visible as read-only
+operator-only rows and cannot be disabled from Latexy; destination setup,
+credentials, URLs and filters remain operator-only. Coverage:
 `backend/test/test_posthog_cdp.py`,
 `frontend/src/__tests__/admin-posthog-cdp.test.ts`, GDPR and consent tests.
 
