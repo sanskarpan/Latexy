@@ -709,6 +709,39 @@ end
 local value_index = 3""",
 )
 
+_WRITE_ARTIFACTS_WITH_GUARDS = """
+local lifecycle_exists = redis.call('EXISTS', KEYS[1])
+local owner = ARGV[1]
+local clock = redis.call('TIME')
+local now = tonumber(clock[1]) + tonumber(clock[2]) / 1000000
+if lifecycle_exists == 1 then
+  if owner == '' then return 0 end
+  local status = redis.call('HGET', KEYS[1], 'status')
+  if status ~= 'running' and status ~= 'finalizing' then return 0 end
+  if redis.call('HGET', KEYS[1], 'cancel_requested') == '1' then return 0 end
+  if redis.call('HGET', KEYS[1], 'owner') ~= owner then return 0 end
+  if ARGV[2] ~= '' and redis.call('HGET', KEYS[1], 'epoch') ~= ARGV[2] then return 0 end
+  if tonumber(redis.call('HGET', KEYS[1], 'lease_until') or '0') <= now then return 0 end
+elseif owner ~= '' then
+  return 0
+end
+local expected = cjson.decode(ARGV[#ARGV - 1])
+for key, value in pairs(expected) do
+  local actual = redis.call('GET', key)
+  if value == cjson.null then
+    if actual then return 0 end
+  elseif actual ~= value then
+    return 0
+  end
+end
+local value_index = 4
+for key_index = 2, 1 + tonumber(ARGV[3]) do
+  redis.call('SET', KEYS[key_index], ARGV[value_index], 'EX', ARGV[#ARGV])
+  value_index = value_index + 1
+end
+return 1
+"""
+
 
 def write_owned_artifacts(
     redis_client: Any,
@@ -716,22 +749,36 @@ def write_owned_artifacts(
     artifacts: dict[str, str],
     ttl: int,
     expected_values: Optional[dict[str, Optional[str]]] = None,
+    guard_values: Optional[dict[str, Optional[str]]] = None,
 ) -> bool:
     """Write job artifacts only while the current lifecycle owner is leased.
 
     A missing lifecycle is accepted only for legacy, ownerless jobs.  Once a
     worker has an owner, disappearance or takeover fails closed atomically
-    with the artifact writes.
+    with the artifact writes.  ``guard_values`` additionally require exact
+    values for non-artifact keys (such as a render lease token) in the same
+    atomic command; guarded keys are never written.
     """
     owner = current_owner(job_id) or ""
     owner_epoch = current_owner_epoch(job_id)
-    keys = [lifecycle_key(job_id), *artifacts]
-    args = [owner, "" if owner_epoch is None else str(owner_epoch), *artifacts.values(), ttl]
-    script = _WRITE_ARTIFACTS
-    if expected_values is not None:
-        if set(expected_values) - set(artifacts):
-            raise ValueError("Expected values must refer to the written artifacts")
-        script = _WRITE_ARTIFACTS_IF_MATCH
-        args.insert(-1, json.dumps(expected_values))
+    expected = None if expected_values is None else dict(expected_values)
+    if expected is not None and set(expected) - set(artifacts):
+        raise ValueError("Expected values must refer to the written artifacts")
+    if guard_values is not None:
+        if set(guard_values) & set(artifacts):
+            raise ValueError("Guard values must refer to keys outside the written artifacts")
+        expected = {**(expected or {}), **guard_values}
+    guard_keys = list(guard_values) if guard_values is not None else []
+    keys = [lifecycle_key(job_id), *artifacts, *guard_keys]
+    if guard_values is None:
+        args = [owner, "" if owner_epoch is None else str(owner_epoch), *artifacts.values(), ttl]
+        script = _WRITE_ARTIFACTS
+        if expected is not None:
+            script = _WRITE_ARTIFACTS_IF_MATCH
+            args.insert(-1, json.dumps(expected))
+    else:
+        args = [owner, "" if owner_epoch is None else str(owner_epoch), str(len(artifacts)),
+                *artifacts.values(), json.dumps(expected), ttl]
+        script = _WRITE_ARTIFACTS_WITH_GUARDS
     result = redis_client.eval(script, len(keys), *keys, *args)
     return _redis_one(result)
