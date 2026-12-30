@@ -350,6 +350,10 @@ PASSTHROUGH_ENDPOINTS: dict[str, frozenset[str]] = {
         "dropbox_callback", "dropbox_status", "dropbox_disconnect",
         "disable_dropbox_sync", "get_resume_dropbox_status",
     }),
+    "digilocker_routes": frozenset({
+        "digilocker_status", "digilocker_connect", "digilocker_callback",
+        "digilocker_complete", "digilocker_unlink",
+    }),
     "element_version_routes": frozenset({
         "list_element_versions", "restore_element_version",
     }),

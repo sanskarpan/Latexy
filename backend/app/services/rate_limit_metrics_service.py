@@ -143,6 +143,7 @@ _INTEGRATION_ROUTE_PATHS = frozenset(
         "/mendeley/connect",
         "/dropbox/connect",
         "/google-drive/connect",
+        "/identity/digilocker/connect",
     }
 )
 _DEFAULT_ROUTE_PREFIXES: tuple[tuple[tuple[str, ...], str], ...] = (

@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last reviewed: November 21, 2026**
+**Last reviewed: December 30, 2026**
 
 This policy explains what Latexy collects, why it is used, where it may be sent,
 and the choices available to you. It describes the service as it operates today;
@@ -50,6 +50,31 @@ Optional tools may send only the necessary query or text to services such as
 LanguageTool, Crossref, and ORCID. URL-import features request the URL you
 provide, which necessarily reveals a request from Latexy infrastructure to that
 site.
+
+### DigiLocker identity verification (optional, India pilot)
+
+When the DigiLocker verification pilot is enabled by the service operator and
+you choose “Verify with DigiLocker” in Settings, Latexy redirects you to the
+official DigiLocker service to complete consent. DigiLocker then returns an
+OAuth authorization code and a signed OpenID Connect ID token to Latexy. We
+verify the token’s signature and the standard issuer, audience, expiry, issued-at
+and subject claims, exchange the code only to complete that verification, and
+discard or best-effort revoke the access and refresh tokens. We do not request
+or store your documents, raw DigiLocker subject identifier, ID token, OAuth
+tokens, name, date of birth, address or other identity-document contents.
+
+If verification succeeds, Latexy stores only the provider and issuer names, a
+one-way keyed HMAC-SHA256 digest of the DigiLocker subject (used to detect
+duplicate links without retaining the raw identifier), an assurance-level
+label, and verification timestamps, linked to your account. OAuth state and
+one-time completion tickets are kept briefly in Redis (10 minutes and 5 minutes
+respectively) and are not written to the database. Verification is private to
+your Settings in this pilot: it is not shown on public portfolios or share pages
+and does not represent a background check and is not a government endorsement. You can
+unlink it at any time in Settings, which deletes the stored verification record;
+account deletion also removes it. DigiLocker is operated by the Government of
+India and receives the authorization request when you use this feature under
+its own terms and privacy practices.
 
 ### Technical, security, and usage data
 
@@ -120,7 +145,10 @@ includes Vercel (web hosting), Modal (API and worker compute), Neon
 States). Dodo Payments handles hosted checkout and billing, and Resend or a
 configured SMTP provider may deliver email.
 The AI and optional integration providers described above receive data only when
-their corresponding feature is used.
+their corresponding feature is used. If you choose DigiLocker identity
+verification, the official DigiLocker service (Government of India) receives
+the authorization request and returns only the verification response described
+in section 1.
 
 These providers process data under their own contracts and may operate in
 different countries. We may also disclose information when required by law, to
@@ -159,7 +187,9 @@ retroactively delete recordings already retained under the applicable period.
 Security, billing, audit, and backup records may be retained longer when needed
 for fraud prevention, financial recordkeeping, dispute resolution, recovery, or
 legal obligations. Deletion from active systems may not immediately remove data
-from limited-access backups or another provider you connected.
+from limited-access backups or another provider you connected. A DigiLocker
+verification record is kept while linked to your account (or until you unlink
+it in Settings) and is removed with account deletion.
 
 There is not currently a self-service account-deletion control. To request
 account deletion or ask about a specific retention period, email
@@ -177,7 +207,8 @@ incident. Report a suspected security or privacy issue to privacy@latexy.xyz.
 
 You can edit or delete individual résumés and other supported records, revoke
 public share links, disable portfolio visibility, disconnect integrations,
-remove BYOK credentials, control available notification preferences, and change
+unlink any DigiLocker identity verification in Settings, remove BYOK
+credentials, control available notification preferences, and change
 your analytics choice through “Privacy choices” in the footer. Withdrawing
 browser analytics consent disables future browser analytics and session replay
 for that browser; limited server-side service and billing analytics described in

@@ -649,6 +649,13 @@ DELETION_STEPS: tuple[DeletionStep, ...] = (
         "Feature request moderation attribution",
     ),
     DeletionStep(
+        "identity_verifications",
+        "identity_verifications",
+        "delete",
+        "DELETE FROM identity_verifications WHERE user_id = CAST(:uid AS uuid)",
+        "Private DigiLocker identity verification metadata (keyed subject digest)",
+    ),
+    DeletionStep(
         "user_profile",
         "users",
         "anonymize",
@@ -816,11 +823,13 @@ def public_policy() -> Dict[str, Any]:
                 "product_feedback",
                 "usage_summary",
                 "credential_metadata_without_secret_values",
+                "identity_verification_metadata",
                 "feature_requests_and_votes",
             ],
             "excluded": [
                 "passwords_and_password_hashes",
                 "OAuth access and refresh tokens",
+                "DigiLocker raw subject, ID token and OAuth tokens (never stored)",
                 "BYOK encrypted keys and developer key hashes",
                 "other users' data",
                 "binary PDF import content (metadata and checksum only)",
@@ -1335,6 +1344,18 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
         """,
         {"uid": uid},
     )
+    identity_verifications = await _fetch_rows(
+        db,
+        """
+        SELECT provider, issuer, subject_hash, assurance_level,
+               verified_at, created_at, updated_at
+        FROM identity_verifications
+        WHERE user_id = CAST(:uid AS uuid)
+        ORDER BY created_at
+        LIMIT :limit
+        """,
+        {"uid": uid, "limit": _MAX_EXPORT_ROWS},
+    )
     product_feedback = await _fetch_rows(
         db,
         """
@@ -1411,6 +1432,7 @@ async def _build_export_bundle(db: AsyncSession, user: User, request_row: GdprRe
             "developer_keys": developer_keys,
             "note": "Secret values, hashes and encrypted material are never exported.",
         },
+        "identity_verifications": identity_verifications,
         "feature_requests": feature_requests,
         "feature_request_votes": feature_request_votes,
         "retention_exceptions": _retention_exceptions(),

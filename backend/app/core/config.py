@@ -18,6 +18,24 @@ from .disposable_cache_config import DisposableCacheEndpoint
 
 _config_logger = logging.getLogger(__name__)
 
+# Pinned official DigiLocker (India) OIDC issuer. The identity verification
+# pilot (#1343) must never be pointed at another host: discovery, authorize,
+# token and JWKS URLs are all derived from this exact origin.
+DIGILOCKER_OFFICIAL_ISSUER = "https://digilocker.meripehchaan.gov.in"
+_DIGILOCKER_PLACEHOLDER_MARKERS = (
+    "change-me",
+    "change_me",
+    "changeme",
+    "placeholder",
+    "replace_with",
+    "your_",
+    "your-",
+    "example",
+    "generate_with_openssl",
+    "not_a_real",
+    "not-a-real",
+)
+
 # Resolve paths relative to this file so they work regardless of CWD
 _backend_dir = Path(__file__).parent.parent.parent   # backend/
 _root_dir = _backend_dir.parent                      # Latexy/
@@ -848,6 +866,37 @@ class Settings(BaseSettings):
         description="Dropbox OAuth callback URI",
     )
 
+    # DigiLocker India identity verification pilot (#1343). Server-only and
+    # disabled by default. Live credentials/onboarding are operator-managed;
+    # enabling requires every value below and pins the issuer to the official
+    # host. No credential is ever exposed to the browser or logs.
+    DIGILOCKER_ENABLED: bool = Field(
+        default=False,
+        description="Enable the DigiLocker India identity verification pilot",
+    )
+    DIGILOCKER_CLIENT_ID: str = Field(
+        default="",
+        description="DigiLocker OIDC client id (server only)",
+    )
+    DIGILOCKER_CLIENT_SECRET: str = Field(
+        default="",
+        repr=False,
+        description="DigiLocker OIDC client secret (server only)",
+    )
+    DIGILOCKER_REDIRECT_URI: str = Field(
+        default="",
+        description="DigiLocker OIDC callback URI registered with DigiLocker",
+    )
+    DIGILOCKER_ISSUER: str = Field(
+        default=DIGILOCKER_OFFICIAL_ISSUER,
+        description="Pinned official DigiLocker OIDC issuer",
+    )
+    DIGILOCKER_IDENTITY_SUBJECT_HMAC_KEY: str = Field(
+        default="",
+        repr=False,
+        description="Server-only HMAC-SHA256 key used to pseudonymize the DigiLocker subject",
+    )
+
     @property
     def normalized_environment(self) -> str:
         """Return the normalized deployment environment name."""
@@ -958,6 +1007,11 @@ class Settings(BaseSettings):
                 )
             elif frontend_host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}:
                 errors.append("FRONTEND_URL must not point at localhost when integrations are configured")
+        if self.is_production_like():
+            errors.extend(
+                f"digilocker: {error}"
+                for error in self.digilocker_configuration_errors()
+            )
         return errors
 
     def validate_provider_oauth_configuration(self) -> None:
@@ -967,6 +1021,91 @@ class Settings(BaseSettings):
             raise ValueError(
                 "Provider OAuth configuration is incomplete: " + "; ".join(sorted(errors))
             )
+
+    def digilocker_configuration_errors(self) -> list[str]:
+        """Return fail-closed configuration errors for the DigiLocker pilot.
+
+        Disabled (the default) never blocks boot, even if stale partial values
+        remain in the environment. Once enabled, every credential, the HMAC
+        key, a safe callback/frontend URL and the pinned official issuer are
+        required. Values are never echoed in error messages.
+        """
+        if not self.DIGILOCKER_ENABLED:
+            return []
+
+        errors: list[str] = []
+        client_id = (self.DIGILOCKER_CLIENT_ID or "").strip()
+        client_secret = (self.DIGILOCKER_CLIENT_SECRET or "").strip()
+        hmac_key = (self.DIGILOCKER_IDENTITY_SUBJECT_HMAC_KEY or "").strip()
+        issuer = (self.DIGILOCKER_ISSUER or "").strip()
+        redirect_uri = (self.DIGILOCKER_REDIRECT_URI or "").strip()
+
+        if not client_id:
+            errors.append("DIGILOCKER_CLIENT_ID is required")
+        if not client_secret:
+            errors.append("DIGILOCKER_CLIENT_SECRET is required")
+        elif any(marker in client_secret.lower() for marker in _DIGILOCKER_PLACEHOLDER_MARKERS):
+            errors.append("DIGILOCKER_CLIENT_SECRET must not be a placeholder value")
+        if not hmac_key:
+            errors.append("DIGILOCKER_IDENTITY_SUBJECT_HMAC_KEY is required")
+        else:
+            if len(hmac_key) < 32:
+                errors.append("DIGILOCKER_IDENTITY_SUBJECT_HMAC_KEY must be at least 32 characters")
+            if any(marker in hmac_key.lower() for marker in _DIGILOCKER_PLACEHOLDER_MARKERS):
+                errors.append("DIGILOCKER_IDENTITY_SUBJECT_HMAC_KEY must not be a placeholder value")
+
+        if issuer.rstrip("/") != DIGILOCKER_OFFICIAL_ISSUER:
+            errors.append(
+                f"DIGILOCKER_ISSUER must be pinned to {DIGILOCKER_OFFICIAL_ISSUER}"
+            )
+
+        production = self.is_production_like()
+        if not redirect_uri:
+            errors.append("DIGILOCKER_REDIRECT_URI is required")
+        else:
+            parsed = urlsplit(redirect_uri)
+            host = (parsed.hostname or "").lower()
+            redirect_valid = bool(
+                parsed.scheme in {"http", "https"}
+                and host
+                and parsed.username is None
+                and parsed.password is None
+            )
+            if not redirect_valid:
+                errors.append("DIGILOCKER_REDIRECT_URI must be an absolute http(s) URL")
+            elif production and (
+                parsed.scheme != "https"
+                or host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
+            ):
+                errors.append(
+                    "DIGILOCKER_REDIRECT_URI must be an absolute https non-localhost URL in production"
+                )
+
+        frontend = urlsplit(self.FRONTEND_URL or "")
+        frontend_host = (frontend.hostname or "").lower()
+        frontend_valid = bool(
+            frontend.scheme in {"http", "https"}
+            and frontend_host
+            and frontend.username is None
+            and frontend.password is None
+        )
+        if not frontend_valid:
+            errors.append("FRONTEND_URL must be an absolute http(s) URL when DigiLocker verification is enabled")
+        elif production and frontend_host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}:
+            errors.append("FRONTEND_URL must not point at localhost when DigiLocker verification is enabled")
+        return errors
+
+    def validate_digilocker_configuration(self) -> None:
+        """Fail closed when DigiLocker is enabled with incomplete/insecure config."""
+        errors = self.digilocker_configuration_errors()
+        if errors:
+            raise ValueError(
+                "DigiLocker configuration is incomplete or insecure: " + "; ".join(sorted(errors))
+            )
+
+    def digilocker_is_configured(self) -> bool:
+        """Return whether the pilot is enabled with a valid complete configuration."""
+        return bool(self.DIGILOCKER_ENABLED and not self.digilocker_configuration_errors())
 
     def is_production_like(self) -> bool:
         """Return whether the app is running in a production-like environment."""
@@ -1087,6 +1226,11 @@ class Settings(BaseSettings):
                 "UPSTASH_MANAGEMENT_EMAIL, UPSTASH_MANAGEMENT_API_KEY, and "
                 "UPSTASH_REDIS_DATABASE_ID must be configured together."
             )
+
+        # The DigiLocker pilot is disabled by default; when explicitly enabled,
+        # incomplete or insecure configuration fails closed at construction
+        # time even when unrelated deployment env validation is skipped.
+        self.validate_digilocker_configuration()
 
         if os.environ.get("SKIP_ENV_VALIDATION") == "true":
             return
