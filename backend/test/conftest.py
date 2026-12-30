@@ -448,59 +448,9 @@ async def client(db_session: AsyncSession, test_application) -> AsyncGenerator[A
     class _DrainingAsyncClient(AsyncClient):
         async def send(self, request, **kwargs):
             response = await super().send(request, **kwargs)
-            import asyncio
-
             from app.api import job_routes
 
-            _drain_task = asyncio.create_task(
-                job_routes.drain_background_dispatches()
-            )
-            _done, _pending = await asyncio.wait({_drain_task}, timeout=20)
-            if _pending:
-                from app.core import modal_dispatch as _modal_dispatch
-
-                _lines = [
-                    f"DRAIN_TIMEOUT path={request.url.path} "
-                    f"tracked={len(job_routes._background_dispatch_tasks)}"
-                ]
-                for _limit_loop, _limit in list(
-                    _modal_dispatch._submission_limits.items()
-                ):
-                    _lines.append(
-                        f"DRAIN_TIMEOUT semaphore={_limit!r} "
-                        f"loop={id(_limit_loop)}"
-                    )
-                for _task in asyncio.all_tasks():
-                    if _task is asyncio.current_task():
-                        continue
-                    _lines.append(
-                        f"DRAIN_TIMEOUT task={_task!r} "
-                        f"waiter={getattr(_task, '_fut_waiter', None)!r} "
-                        f"coro={getattr(_task.get_coro(), '__qualname__', None)}"
-                    )
-                    for _frame in (_task.get_stack() or ()):
-                        _lines.append(
-                            f"DRAIN_TIMEOUT frame="
-                            f"{_frame.f_code.co_filename}:{_frame.f_lineno} "
-                            f"{_frame.f_code.co_name} locals="
-                            + repr(
-                                {
-                                    key: repr(value)[:160]
-                                    for key, value in _frame.f_locals.items()
-                                    if key
-                                    in {
-                                        "tracked_job_id",
-                                        "mark_accepted",
-                                        "submission",
-                                        "job_id",
-                                        "limit",
-                                        "runner",
-                                    }
-                                }
-                            )
-                        )
-                raise AssertionError("\n".join(_lines))
-            _drain_task.result()
+            await job_routes.drain_background_dispatches()
             return response
 
     async with _DrainingAsyncClient(

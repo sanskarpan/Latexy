@@ -717,7 +717,13 @@ async def drain_background_dispatches() -> None:
     observe the same dispatch result.
     """
     while _background_dispatch_tasks:
-        await asyncio.gather(*list(_background_dispatch_tasks), return_exceptions=True)
+        tasks = list(_background_dispatch_tasks)
+        await asyncio.gather(*tasks, return_exceptions=True)
+        # gather() over already-finished tasks completes without yielding to
+        # the event loop, so their queued discard callbacks may not have run.
+        # Remove completed tasks directly; tasks added during the gather stay
+        # tracked for the next pass.
+        _background_dispatch_tasks.difference_update(tasks)
 
 
 def _compile_capacity_exception(decision: CompileAdmissionDecision) -> HTTPException:
