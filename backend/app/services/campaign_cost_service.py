@@ -1036,7 +1036,7 @@ def _unattributed_row(
         "attribution_model": UNATTRIBUTED_LABEL,
         "reason": (
             "No consented first-touch utm_campaign is stored for this signup cohort; "
-            "these users are not allocated to any campaign."
+            "these users are reported as unattributed and not allocated to any campaign."
         ),
         "cost_sources": [],
         "acquisition_sources": [],

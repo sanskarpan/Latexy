@@ -817,7 +817,7 @@ def test_rollout_allows_explicitly_safe_disabled_sales(sales_mode, mode, api, ho
     ("0120_feature_voting", "known_mainline_dodo_upgrade_required"),
     ("0121_ai_routing_prompt_telemetry", "known_mainline_dodo_upgrade_required"),
     ("0122_synthetic_checks", "known_mainline_dodo_upgrade_required"),
-    ("0124_campaign_cost_reporting", "known_mainline_dodo_upgrade_required"),
+    ("0123_tenant_benchmark_opt_in", "known_mainline_dodo_upgrade_required"),
     ("0124_campaign_cost_reporting", "current_dodo_head"),
 ])
 def test_rollout_allows_recognized_ordinary_mainline_migration_paths(revision, schema):
@@ -829,7 +829,7 @@ def test_rollout_allows_recognized_ordinary_mainline_migration_paths(revision, s
     ("0080_queue_snapshots", "current_dodo_head"),
     ("0092_document_complexity", "current_dodo_head"),
     ("0113_entitlement_matrix", "current_dodo_head"),
-    ("0123_tenant_benchmark_opt_in", "known_mainline_dodo_upgrade_required"),
+    ("0124_campaign_cost_reporting", "known_mainline_dodo_upgrade_required"),
     ("0073_d14_subfeatures", "current_dodo_head"),
 ])
 def test_rollout_rejects_head_revision_classification_mismatch(revision, schema):

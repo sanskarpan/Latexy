@@ -135,7 +135,7 @@ TABLES = ("users", "subscriptions", "team_seats", "alembic_version", "resume_opt
           "tenants", "compilations", "deployment_events", "survey_definitions",
           "survey_responses", "survey_dismissals", "product_feedback",
           "feature_requests", "feature_request_votes", "synthetic_check_results",
-          "tenant_benchmark_opt_ins")
+          "tenant_benchmark_opt_ins", "campaign_costs")
 CURRENT_BILLING_COLUMNS = {
     "users": {"id", "subscription_plan", "subscription_status", "subscription_id"},
     "subscriptions": {"id", "user_id", "plan_id", "status", "provider", "razorpay_subscription_id", "provider_subscription_id",
