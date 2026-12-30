@@ -34,6 +34,7 @@ import TenantCohortEngagementDetail, { TenantCohortProgressSummary } from '@/com
 import { useRequireAuth } from '@/hooks/useRequireAuth'
 import SessionLoadError from '@/components/SessionLoadError'
 import TenantBillingPanel from '@/components/admin/TenantBillingPanel'
+import { BrandingCompletionChecklist } from '@/components/admin/BrandingCompletionChecklist'
 import { useEntitlements } from '@/contexts/EntitlementsContext'
 import { useAccountContentScope, type AccountContentScope } from '@/contexts/AccountContentScope'
 import { isConfirmedSessionUnauthorized } from '@/lib/session-authority'
@@ -506,18 +507,31 @@ function TenantAdminContent({ ownerId, ownerGeneration, ownerScopeRef, admission
     try {
       const info = await apiClient.verifyTenantDomain(tenantId, requestContext(() => canActForOwner() && isCurrentSelection() && canRef.current('f11')))
       if (!isCurrentOwner()) return
-      if (info.verified) {
+      if (info.verified || info.branding) {
         setTenants((current) => current?.map((tenant) => (
-          tenant.id === tenantId ? { ...tenant, domain_verified: true } : tenant
+          tenant.id === tenantId
+            ? {
+                ...tenant,
+                ...(info.verified ? { domain_verified: true } : {}),
+                ...(info.branding ? { branding: info.branding } : {}),
+              }
+            : tenant
         )) ?? null)
       }
       if (!isCurrent()) return
       setDnsInfo(info)
       void refreshDomainHealth(tenantId, requestId)
       if (info.verified) {
-        setSelected((current) => current ? { ...current, domain_verified: true } : current)
+        setSelected((current) => current ? {
+          ...current,
+          domain_verified: true,
+          ...(info.branding ? { branding: info.branding } : {}),
+        } : current)
         toast.success('Domain ownership verified')
       } else {
+        if (info.branding) {
+          setSelected((current) => current ? { ...current, branding: info.branding } : current)
+        }
         toast.info('DNS record is not visible yet. Add the record and retry.')
       }
     } catch (err: unknown) {
@@ -709,6 +723,8 @@ function TenantAdminContent({ ownerId, ownerGeneration, ownerScopeRef, admission
 
           {/* Right column — branding + members + domain */}
           <div className="space-y-6 lg:col-span-2">
+            <BrandingCompletionChecklist branding={selected.branding} />
+
             {/* Branding */}
             {canSetup && <section className="rounded-[var(--radius-lg)] border border-line bg-surface p-5">
               <p className="mb-4 text-[10px] uppercase tracking-[0.25em] text-fg-3">Branding</p>

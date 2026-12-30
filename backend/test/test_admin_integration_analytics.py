@@ -812,7 +812,10 @@ class TestAdminReport:
         assert body["providers"][0]["connected_accounts"] is None
 
     async def test_hidden_plan_cohort_withholds_the_plan_breakdown(self, client, db_session: AsyncSession) -> None:
-        anchor = _anchor()
+        # Use a fixed date outside report_seed's randomized 2035-2037 range so
+        # leftover dropbox telemetry rows from earlier tests cannot leak into
+        # this no-telemetry cohort assertion.
+        anchor = datetime(2045, 1, 1, tzinfo=UTC)
         large_plan = f"lg{_hex()}"
         small_plan = f"sm{_hex()}"
         for _ in range(5):

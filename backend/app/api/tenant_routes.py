@@ -44,6 +44,7 @@ from ..middleware.tenant_middleware import (
     resolve_tenant_origin_hostname,
 )
 from ..services.email_service import email_service
+from ..services.tenant_branding_service import branding_summary
 from ..services.tenant_cohort_progress_service import build_cohort_progress
 from ..services.tenant_domain_health_service import (
     EVENT_ERROR,
@@ -174,6 +175,26 @@ class TenantUpdate(BaseModel):
         return domain
 
 
+class TenantBrandingFieldStatus(BaseModel):
+    complete: bool
+    configured: Optional[bool] = None
+    verified: Optional[bool] = None
+
+
+class TenantBrandingSummary(BaseModel):
+    definitions: dict[str, str]
+    fields: dict[str, TenantBrandingFieldStatus]
+    completed_fields: List[str]
+    missing_fields: List[str]
+    completed_count: int
+    total_fields: int
+    completion_percent: float
+    fully_complete: bool
+    last_updated: Optional[str]
+    notes: List[str] = Field(default_factory=list)
+    generated_at: str
+
+
 class TenantResponse(BaseModel):
     id: str
     slug: str
@@ -187,6 +208,7 @@ class TenantResponse(BaseModel):
     active: bool
     owner_id: str
     created_at: datetime
+    branding: TenantBrandingSummary
 
 
 class MemberResponse(BaseModel):
@@ -406,6 +428,7 @@ def _tenant_response(t: Tenant) -> TenantResponse:
         active=t.active,
         owner_id=t.owner_id,
         created_at=t.created_at,
+        branding=branding_summary(t),
     )
 
 
@@ -517,6 +540,7 @@ async def create_tenant(
         owner_id=user_id,
         plan_id=plan_id,
         max_members=max_members,
+        branding_updated_at=datetime.now(timezone.utc),
     )
     db.add(tenant)
     try:
@@ -783,8 +807,23 @@ async def update_tenant(
                 event_type=EVENT_REMOVED,
             )
 
+    previous_branding = {
+        "logo_url": tenant.logo_url,
+        "primary_color": tenant.primary_color,
+        "custom_domain": tenant.custom_domain,
+    }
+
     for field, value in update_data.items():
         setattr(tenant, field, value)
+
+    # Branding completion tracks logo, color and domain. Record a checklist
+    # timestamp only when one of those values actually changes; name-only,
+    # identical-value, active-only and unrelated patches leave it untouched.
+    if any(
+        field in update_data and getattr(tenant, field) != previous_branding[field]
+        for field in ("logo_url", "primary_color", "custom_domain")
+    ):
+        tenant.branding_updated_at = datetime.now(timezone.utc)
 
     try:
         await db.commit()
@@ -1226,6 +1265,7 @@ async def verify_domain(
     )
     if verification_changed:
         tenant.domain_verified_at = now if verified else None
+        tenant.branding_updated_at = now
     record_domain_event(
         db,
         tenant_id=tenant_id,
@@ -1244,6 +1284,7 @@ async def verify_domain(
     return {
         "domain": tenant.custom_domain,
         "verified": tenant.domain_verified_at is not None,
+        "branding": branding_summary(tenant),
         "txt_record_name": record_name,
         "txt_record_value": txt_record,
         "instructions": (

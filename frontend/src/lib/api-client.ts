@@ -6674,6 +6674,75 @@ export interface AdminTeamSeatResponse {
   notes: string[]
 }
 
+export type TenantBrandingFieldKey = 'logo_url' | 'primary_color' | 'custom_domain'
+
+export interface TenantBrandingFieldStatus {
+  complete: boolean
+  configured?: boolean | null
+  verified?: boolean | null
+}
+
+export interface TenantBrandingSummary {
+  definitions: Record<TenantBrandingFieldKey, string>
+  fields: Record<TenantBrandingFieldKey, TenantBrandingFieldStatus>
+  completed_fields: TenantBrandingFieldKey[]
+  missing_fields: TenantBrandingFieldKey[]
+  completed_count: number
+  total_fields: number
+  completion_percent: number
+  fully_complete: boolean
+  last_updated: string | null
+  notes?: string[]
+  generated_at: string
+}
+
+export interface AdminTenantBrandingFieldStats {
+  complete: number
+  incomplete: number
+  complete_percent: number
+  incomplete_percent: number
+  configured?: number
+  configured_percent?: number
+  verified?: number
+  verified_percent?: number
+}
+
+export interface AdminTenantBrandingBucket {
+  tenants: number
+  fields: Record<TenantBrandingFieldKey, AdminTenantBrandingFieldStats>
+  fully_complete: number
+  fully_complete_percent: number
+}
+
+export interface AdminTenantBrandingPlan extends AdminTenantBrandingBucket {
+  plan_id: string
+  suppressed: boolean
+}
+
+export interface AdminTenantBrandingResponse {
+  minimum_group_size: number
+  generated_at: string
+  definitions: Record<TenantBrandingFieldKey, string>
+  suppressed: boolean
+  suppression: {
+    minimum_group_size: number
+    totals_suppressed: boolean
+    suppressed_plan_groups: number
+    rule: string
+  }
+  totals: AdminTenantBrandingBucket | null
+  plans: AdminTenantBrandingPlan[]
+  suppressed_plan_groups: number
+  include_internal?: boolean
+  privacy: {
+    aggregate_only: boolean
+    tenant_identifiers_included: boolean
+    tenant_branding_values_included: boolean
+    fields_excluded: string[]
+  }
+  notes: string[]
+}
+
 export interface AdminPlanHealthCohort {
   cohort: string
   users: number
@@ -11367,6 +11436,15 @@ class ApiClient {
     return this.request<AdminTeamSeatResponse>(`/admin/analytics/team-seats${suffix}`)
   }
 
+  async getAdminTenantBranding(params?: {
+    include_internal?: boolean
+  }): Promise<AdminTenantBrandingResponse> {
+    const qs = new URLSearchParams()
+    applyCohortQuery(qs, params?.include_internal)
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<AdminTenantBrandingResponse>(`/admin/tenants/branding${suffix}`)
+  }
+
   async getAdminAiCost(params?: {
     days?: number
     plan?: string
@@ -15469,6 +15547,7 @@ export interface TenantResponse {
   active: boolean
   owner_id: string
   created_at: string
+  branding?: TenantBrandingSummary | null
 }
 
 export interface MemberResponse {
@@ -15686,6 +15765,7 @@ export interface CohortSubmission {
 export interface DomainVerifyResponse {
   domain: string
   verified: boolean
+  branding?: TenantBrandingSummary | null
   txt_record_name: string
   txt_record_value: string
   instructions: string
