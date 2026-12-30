@@ -720,7 +720,7 @@ function AlwaysOnDot({ reason }: { reason?: string | null }) {
 
 // ── Tab 3: users & roles ──────────────────────────────────────────────────────
 
-const ROLES: UserRole[] = ['user', 'support', 'admin']
+const ROLES: UserRole[] = ['user', 'support', 'admin', 'legal']
 const PAGE_SIZE = 20
 
 // A pasted user UUID or Dodo provider ID (pay_/sub_/chk_/sess_/ref_) is resolved
@@ -808,11 +808,16 @@ function UsersTab({ canAdmin }: { canAdmin: boolean }) {
 
   const changeRole = async (user: AdminUser, role: UserRole) => {
     if (role === user.role) return
+    // Legal grants and admin<->legal moves require a second admin approval,
+    // matching the backend maker-checker rule for every admin/legal target.
     const promotingToAdmin = role === 'admin' && user.role !== 'admin'
+    const requiresApproval = role === 'admin' || role === 'legal'
     let approvalId: string | undefined
-    if (promotingToAdmin) {
+    if (requiresApproval) {
       const input = window.prompt(
-        'Promoting a user to admin requires a second admin approval. Paste the approval ID from the Approvals tab:',
+        role === 'admin'
+          ? 'Promoting a user to admin requires a second admin approval. Paste the approval ID from the Approvals tab:'
+          : 'Granting the legal role (or moving between admin and legal) requires a second admin approval. Paste the approval ID from the Approvals tab:',
       )
       if (!input?.trim()) return
       approvalId = input.trim()
@@ -822,7 +827,7 @@ function UsersTab({ canAdmin }: { canAdmin: boolean }) {
     try {
       const updated = await apiClient.updateUserRole(user.id, role, {
         approvalId,
-        reason: promotingToAdmin ? 'Promotion approved by a second admin' : undefined,
+        reason: requiresApproval ? 'Promotion approved by a second admin' : undefined,
       })
       setUsers((prev) => prev?.map((u) => (u.id === user.id ? updated : u)) ?? null)
       toast.success(`${updated.email} is now ${updated.role}`)
@@ -832,6 +837,8 @@ function UsersTab({ canAdmin }: { canAdmin: boolean }) {
       const msg = err instanceof Error ? err.message : String(err)
       if (msg.includes('last_admin') || msg.toLowerCase().includes('last remaining admin')) {
         toast.error('Cannot demote the last remaining admin.')
+      } else if (msg.includes('last_legal') || msg.toLowerCase().includes('last legal')) {
+        toast.error('Cannot demote the last legal account while active legal holds exist.')
       } else if (msg.toLowerCase().includes('approval')) {
         toast.error(msg)
       } else {
@@ -1036,7 +1043,10 @@ export default function AdminPage() {
   </div>
   if (role !== 'admin' && role !== 'support') return <div className="flex min-h-[60vh] flex-col items-center justify-center gap-3">
     <p className="text-lg font-semibold text-fg-2">Not authorized</p>
-    <p className="text-sm text-fg-3">Support or admin access required. Ask an administrator to grant you the right role.</p>
+    <p className="text-sm text-fg-3">
+      Support or admin access required. Legal accounts use the counsel console at /legal; ask an
+      administrator to grant the right role.
+    </p>
   </div>
   // Changing identity remounts every private tab before it can display old data.
   return <AuthorizedAdminPage key={`${scopeKey}:${role}`} role={role} />

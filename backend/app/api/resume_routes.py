@@ -1199,6 +1199,9 @@ async def delete_resume(
     resume_id: str, db: AsyncSession = Depends(get_db), user_id: str = Depends(get_current_user_required)
 ):
     """Delete a resume."""
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     # Guard non-UUID id (asyncpg DataError -> 500) as 404, like GET /{resume_id}.
     try:
         UUID(str(resume_id))
@@ -2437,6 +2440,9 @@ async def delete_checkpoint(
     user_id: str = Depends(get_current_user_required),
 ):
     """Delete a manual checkpoint. Only is_checkpoint=True entries can be deleted."""
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     await _verify_resume_ownership(db, resume_id, user_id)
 
     result = await db.execute(

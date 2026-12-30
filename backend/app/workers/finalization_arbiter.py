@@ -1124,10 +1124,21 @@ async def purge_expired_finalizations(session, *, limit: int = 500) -> int:
     """Delete expired recovery payloads; caller commits the cleanup transaction."""
     if not isinstance(limit, int) or limit < 1 or limit > 5000:
         raise ValueError("limit must be between 1 and 5000")
+    from ..services import legal_service
+
     ids = list(
         await session.scalars(
             select(JobFinalization.id)
-            .where(JobFinalization.expires_at < _db_clock())
+            .where(
+                JobFinalization.expires_at < _db_clock(),
+                # Protected legal-hold owners keep their expired recovery rows.
+                (
+                    JobFinalization.user_id.is_(None)
+                    | JobFinalization.user_id.not_in(
+                        legal_service.active_held_users_subquery()
+                    )
+                ),
+            )
             .order_by(JobFinalization.expires_at)
             .limit(limit)
             .with_for_update(skip_locked=True)

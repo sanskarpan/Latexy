@@ -67,7 +67,7 @@ _ROLE_LABELS = {
     "support": "Support",
     "admin": "Admins",
 }
-_ROLE_ORDER = {role: index for index, role in enumerate(("user", "support", "admin", "anonymous"))}
+_ROLE_ORDER = {role: index for index, role in enumerate(("user", "support", "admin", "legal", "anonymous"))}
 _MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
 

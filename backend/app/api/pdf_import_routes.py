@@ -154,6 +154,9 @@ async def original_pdf(import_id: str, db: AsyncSession = Depends(get_db), user_
 
 @router.delete("/imports/{import_id}", status_code=204)
 async def discard_import(import_id: str, db: AsyncSession = Depends(get_db), user_id: str = Depends(get_current_user_required)):
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     row = await owned_import(db, import_id, user_id, lock=True)
     if row.resume_id is not None:
         raise HTTPException(409, "This original belongs to a saved resume")

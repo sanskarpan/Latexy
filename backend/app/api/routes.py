@@ -410,6 +410,14 @@ from .account_privacy_routes import router as account_privacy_router
 
 router.include_router(account_privacy_router)
 
+# Counsel-only legal case holds and single-use case exports. Kept outside the
+# admin capability surface: admins cannot read or mutate counsel holds/exports
+# and legal accounts are denied product capabilities because "legal" is absent
+# from CAPABILITY_ROLES.
+from .legal_routes import router as legal_router
+
+router.include_router(legal_router)
+
 # Include Job Application Tracker routes
 from .email_status_routes import router as email_status_router
 from .outreach_routes import router as outreach_router

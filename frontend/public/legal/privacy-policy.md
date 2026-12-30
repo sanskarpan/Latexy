@@ -164,6 +164,16 @@ for fraud prevention, financial recordkeeping, dispute resolution, recovery, or
 legal obligations. Deletion from active systems may not immediately remove data
 from limited-access backups or another provider you connected.
 
+We may preserve account records, documents, and related metadata when reasonably
+necessary for legal claims, investigations, dispute resolution, or legal
+obligations. While a legal hold is active, account deletion, retention cleanup,
+and some self-service deletions may be paused or limited for the affected
+records, and held scopes may be exported to authorized legal staff under
+audit and confidentiality controls. Held records are retained until the hold is
+released or the legal matter concludes, after which normal retention and
+deletion rules apply. The legal-hold freeze scope and export contents are under
+counsel review and may be updated as that review completes.
+
 There is not currently a self-service account-deletion control. To request
 account deletion or ask about a specific retention period, email
 privacy@latexy.xyz from the address associated with your account.

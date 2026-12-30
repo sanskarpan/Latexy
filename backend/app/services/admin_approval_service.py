@@ -58,7 +58,7 @@ MAX_TTL = timedelta(days=30)
 MAX_REASON = 1000
 MAX_NOTE = 1000
 MAX_BULK_CHANGES = 50
-_ASSIGNABLE_ROLES = frozenset({"user", "support", "admin"})
+_ASSIGNABLE_ROLES = frozenset({"user", "support", "admin", "legal"})
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 
 
@@ -226,10 +226,10 @@ def normalize_payload(request_type: str, payload: Mapping[str, Any] | None) -> d
         target_user_id = _uuid(payload.get("target_user_id"), "target_user_id")
         previous_role = _bounded_string(payload.get("previous_role"), "previous_role", max_length=16)
         new_role = _bounded_string(payload.get("new_role"), "new_role", max_length=16)
-        if previous_role not in _ASSIGNABLE_ROLES or previous_role == "admin":
-            raise ApprovalValidationError("previous_role must be user or support")
-        if new_role != "admin":
-            raise ApprovalValidationError("role_escalation may only grant admin")
+        if previous_role not in _ASSIGNABLE_ROLES or previous_role == new_role:
+            raise ApprovalValidationError("previous_role must be a different assignable role")
+        if new_role not in {"admin", "legal"}:
+            raise ApprovalValidationError("role_escalation may only grant admin or legal")
         return {
             "target_user_id": target_user_id,
             "previous_role": previous_role,

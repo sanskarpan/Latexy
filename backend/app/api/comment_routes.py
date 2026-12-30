@@ -538,6 +538,9 @@ async def delete_comment(
     db: AsyncSession = Depends(get_db),
 ):
     """Delete a comment (author only)."""
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     ensure_uuid(resume_id, "Resume not found")
     ensure_uuid(comment_id, "Comment not found")
     result = await db.execute(

@@ -1149,6 +1149,9 @@ async def delete_bullet_variant_set(
     db: AsyncSession = Depends(get_db),
     user_id: str = Depends(get_current_user_required),
 ):
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     result = await db.execute(
         delete(BulletVariantSet).where(
             BulletVariantSet.id == str(variant_set_id),

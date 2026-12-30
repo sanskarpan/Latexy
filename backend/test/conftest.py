@@ -94,6 +94,7 @@ os.environ["DODO_MODE"] = "test"
 # Always force test secrets — overrides anything in .env so make_jwt() matches settings
 os.environ["JWT_SECRET_KEY"] = "test_jwt_secret_32chars_minimum_!"
 os.environ["BETTER_AUTH_SECRET"] = "test_secret_key_32chars_minimum_!"
+os.environ["LEGAL_EXPORT_SIGNING_KEY"] = "test_legal_export_signing_key_32chars_minimum!"
 os.environ.setdefault("API_KEY_ENCRYPTION_KEY", "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=")
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 # Redis DB 15 is the test DB and reset_test_redis() flushes it wholesale. These

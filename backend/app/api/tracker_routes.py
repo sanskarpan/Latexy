@@ -321,6 +321,9 @@ async def delete_application(
     user_id: str = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ):
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     ensure_uuid(app_id, "Application not found")
     result = await db.execute(
         select(JobApplication).where(

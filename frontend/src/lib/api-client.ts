@@ -515,7 +515,7 @@ export interface MeResponse {
   id: string
   email: string
   plan: string
-  role: 'user' | 'support' | 'admin'
+  role: UserRole
   preferences: UserPreferences
 }
 
@@ -2725,7 +2725,7 @@ export interface AdminAccessReviewAccount {
   user_id: string
   email_masked: string | null
   name_masked: string | null
-  role: 'admin' | 'support'
+  role: 'admin' | 'legal' | 'support'
   two_factor_enabled: boolean
   passkey_count: number
   strong_auth: boolean
@@ -2754,19 +2754,25 @@ export interface AdminAccessReviewFlag {
 export interface AdminAccessReviewSummary {
   total: number
   admins: number
+  legal: number
   support: number
   two_factor_enabled: number
   without_two_factor: number
   admins_without_2fa: number
+  legal_without_2fa: number
   support_without_2fa: number
   strong_auth_enabled: number
   without_strong_auth: number
   admins_without_strong_auth: number
+  legal_without_strong_auth?: number
+  support_without_strong_auth?: number
   stale: number
   stale_admins: number
+  stale_legal: number
   stale_support: number
   never_used: number
   never_used_admins: number
+  never_used_legal: number
   never_used_support: number
   active_sessions: number
   flagged: number
@@ -2786,8 +2792,10 @@ export interface AdminAccessReviewAttestation {
   attested_by_email_masked: string | null
   roster_size: number | null
   admins: number | null
+  legal?: number | null
   support: number | null
   admins_without_2fa: number | null
+  legal_without_2fa?: number | null
   support_without_2fa: number | null
   stale: number | null
   never_used: number | null
@@ -2842,7 +2850,7 @@ export interface AdminAccessReviewResponse {
 export interface AdminAccessReviewAttestRequest {
   quarter: string
   expected_snapshot_hash: string
-  expected_accounts: Array<{ user_id: string; role: 'admin' | 'support' }>
+  expected_accounts: Array<{ user_id: string; role: 'admin' | 'legal' | 'support' }>
   decision: AdminAccessReviewDecision
   note: string
   confirm: boolean
@@ -4062,8 +4070,9 @@ export interface AdminEntitlementsState {
   role_matrix?: Record<string, Record<string, boolean>>
 }
 
-export type UserRole = 'user' | 'support' | 'admin'
-export type EntitlementRole = 'anonymous' | UserRole
+export type UserRole = 'user' | 'support' | 'admin' | 'legal'
+export type AccountRole = UserRole
+export type EntitlementRole = 'anonymous' | 'user' | 'support' | 'admin'
 
 export interface AdminUser {
   id: string
@@ -6323,22 +6332,84 @@ export interface GdprRequestList {
   offset?: number
 }
 
-export interface GdprLegalHold {
+export type LegalScopeType = 'user' | 'resume' | 'payment'
+export type LegalExportStatus = 'ready' | 'downloaded' | 'expired' | 'revoked' | 'failed'
+
+export interface LegalCase {
   id: string
+  case_number: string
+  title: string
+  description: string | null
+  created_by: string
+  created_by_email: string | null
+  created_at: string | null
+  immutable: boolean
+}
+
+export interface LegalHold {
+  id: string
+  case_id: string
   user_id: string
   user_email_masked: string | null
+  scope_type: LegalScopeType
+  scope_id: string
   active: boolean
   reason: string
   placed_by: string
+  placed_email: string | null
   placed_at: string | null
   released_by: string | null
+  released_email: string | null
   released_at: string | null
   release_reason: string | null
 }
 
-export interface GdprLegalHoldList {
-  items: GdprLegalHold[]
+export interface LegalCaseExport {
+  id: string
+  case_id: string
+  status: LegalExportStatus
+  stored_status?: LegalExportStatus
+  reason: string
+  created_by: string
+  created_by_email: string | null
+  created_at: string | null
+  expires_at: string | null
+  expired: boolean
+  downloaded_at: string | null
+  downloaded_by: string | null
+  downloaded_email: string | null
+  revoked_at: string | null
+  revoked_by: string | null
+  revoked_email: string | null
+  revoke_reason: string | null
+  payload_sha256: string | null
+  bundle_sha256: string | null
+  size_bytes: number | null
+  scope_snapshot: Array<Record<string, unknown>>
+  row_counts: Record<string, unknown>
+  failure_code: string | null
+  single_use: boolean
+}
+
+export interface LegalCaseDetail extends LegalCase {
+  holds: LegalHold[]
+  active_holds: LegalHold[]
+  exports: LegalCaseExport[]
+}
+
+export interface LegalCaseList {
+  items: LegalCase[]
   total: number
+  limit?: number
+  offset?: number
+}
+
+export interface LegalCaseExportIssueResponse {
+  export: LegalCaseExport
+  download_token: string
+  download_token_header: string
+  download_path: string
+  expires_at: string | null
 }
 
 export interface AdminActivationStep {
@@ -16231,31 +16302,84 @@ class ApiClient {
     )
   }
 
-  async getAdminGdprLegalHolds(
-    activeOnly = true,
-  ): Promise<GdprLegalHoldList> {
-    const suffix = activeOnly ? '?active_only=true' : '?active_only=false'
-    return this.request<GdprLegalHoldList>(`/admin/gdpr/legal-holds${suffix}`)
+  // ---------------------------------------------------------------- //
+  //  Counsel-only legal cases, holds and case exports (#2142)        //
+  // ---------------------------------------------------------------- //
+
+  async listLegalCases(params?: { limit?: number; offset?: number }): Promise<LegalCaseList> {
+    const qs = new URLSearchParams()
+    if (params?.limit != null) qs.set('limit', String(params.limit))
+    if (params?.offset != null) qs.set('offset', String(params.offset))
+    const suffix = qs.toString() ? `?${qs}` : ''
+    return this.request<LegalCaseList>(`/legal/cases${suffix}`)
   }
 
-  async placeAdminGdprLegalHold(body: {
-    user_id: string
-    reason: string
-  }): Promise<GdprLegalHold> {
-    return this.request<GdprLegalHold>('/admin/gdpr/legal-holds', {
+  async createLegalCase(body: {
+    case_number: string
+    title: string
+    description?: string | null
+  }): Promise<LegalCase> {
+    return this.request<LegalCase>('/legal/cases', {
       method: 'POST',
       body: JSON.stringify(body),
     })
   }
 
-  async releaseAdminGdprLegalHold(
-    id: string,
+  async getLegalCase(id: string): Promise<LegalCaseDetail> {
+    return this.request<LegalCaseDetail>(`/legal/cases/${encodeURIComponent(id)}`)
+  }
+
+  async placeLegalHold(
+    caseId: string,
+    body: { scope_type: LegalScopeType; scope_id: string; reason: string },
+  ): Promise<LegalHold> {
+    return this.request<LegalHold>(`/legal/cases/${encodeURIComponent(caseId)}/holds`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  }
+
+  async releaseLegalHold(holdId: string, reason: string): Promise<LegalHold> {
+    return this.request<LegalHold>(`/legal/holds/${encodeURIComponent(holdId)}/release`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    })
+  }
+
+  async createLegalCaseExport(
+    caseId: string,
     reason: string,
-  ): Promise<GdprLegalHold> {
-    return this.request<GdprLegalHold>(
-      `/admin/gdpr/legal-holds/${encodeURIComponent(id)}/release`,
+  ): Promise<LegalCaseExportIssueResponse> {
+    return this.request<LegalCaseExportIssueResponse>(
+      `/legal/cases/${encodeURIComponent(caseId)}/exports`,
       { method: 'POST', body: JSON.stringify({ reason }) },
     )
+  }
+
+  async revokeLegalCaseExport(exportId: string, reason: string): Promise<LegalCaseExport> {
+    return this.request<LegalCaseExport>(
+      `/legal/case-exports/${encodeURIComponent(exportId)}/revoke`,
+      { method: 'POST', body: JSON.stringify({ reason }) },
+    )
+  }
+
+  async downloadLegalCaseExport(
+    exportId: string,
+    token: string,
+  ): Promise<{ blob: Blob; payloadSha256: string | null; bundleSha256: string | null }> {
+    const response = await this.authedFetch(
+      `${API_BASE}/legal/case-exports/${encodeURIComponent(exportId)}/download`,
+      { headers: { 'X-Legal-Export-Token': token } },
+    )
+    if (!response.ok) {
+      const bodyText = await response.text().catch(() => '')
+      throw new Error(`HTTP ${response.status}: ${parseApiErrorMessage(bodyText, response.statusText)}`)
+    }
+    return {
+      blob: await response.blob(),
+      payloadSha256: response.headers.get('X-Legal-Export-Payload-SHA256'),
+      bundleSha256: response.headers.get('X-Legal-Export-SHA256'),
+    }
   }
 
   // ---------------------------------------------------------------- //

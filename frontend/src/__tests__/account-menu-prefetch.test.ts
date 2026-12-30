@@ -24,10 +24,10 @@ const desktopLinks = links.filter(link => literal(link, 'role') === 'menuitem')
 
 describe('transient account and mobile menu navigation', () => {
   it('covers every mobile menu link and desktop account destination', () => {
-    expect(mobileLinks).toHaveLength(10)
-    expect(desktopLinks).toHaveLength(8)
+    expect(mobileLinks).toHaveLength(11)
+    expect(desktopLinks).toHaveLength(9)
     expect(desktopLinks.map(link => literal(link, 'href'))).toEqual([
-      '/dashboard', '/billing', '/developer', '/byok', '/settings', '/admin', '/privacy', '/terms',
+      '/dashboard', '/billing', '/developer', '/byok', '/settings', '/admin', '/legal', '/privacy', '/terms',
     ])
     expect(mobileLinks.some(link => attribute(link, 'href')?.initializer?.getText(ast) === '{item.href}')).toBe(true)
   })

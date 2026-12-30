@@ -140,7 +140,7 @@ class User(Base):
     subscription_plan: Mapped[str] = mapped_column(String(50), default="free")
     subscription_status: Mapped[str] = mapped_column(String(50), default="inactive")
     subscription_id: Mapped[Optional[str]] = mapped_column(String(255))
-    # RBAC role (Admin Control Plane) — values: user | support | admin
+    # RBAC role (Admin Control Plane) — values: user | support | admin | legal
     role: Mapped[str] = mapped_column(String(20), default="user", nullable=False, server_default="user")
     # Better Auth two-factor plugin state (migration 0047).
     two_factor_enabled: Mapped[bool] = mapped_column(
@@ -2175,8 +2175,153 @@ class GdprRequestEvent(Base):
     )
 
 
+class LegalCase(Base):
+    """Immutable metadata for one counsel-owned legal matter."""
+
+    __tablename__ = "legal_cases"
+    __table_args__ = (
+        CheckConstraint(
+            "char_length(btrim(case_number)) BETWEEN 1 AND 64",
+            name="ck_legal_cases_case_number",
+        ),
+        CheckConstraint(
+            "char_length(btrim(title)) BETWEEN 1 AND 200",
+            name="ck_legal_cases_title",
+        ),
+        CheckConstraint(
+            "description IS NULL OR char_length(description) <= 4000",
+            name="ck_legal_cases_description",
+        ),
+        CheckConstraint(
+            "created_by_email IS NULL OR char_length(created_by_email) <= 255",
+            name="ck_legal_cases_created_by_email",
+        ),
+        UniqueConstraint("case_number", name="uq_legal_cases_case_number"),
+        Index("idx_legal_cases_created_at", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4())
+    )
+    case_number: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class LegalCaseExport(Base):
+    """Single-use, short-lived export record; never stores token or bundle bytes."""
+
+    __tablename__ = "legal_case_exports"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('ready', 'downloaded', 'expired', 'revoked', 'failed')",
+            name="ck_legal_case_exports_status",
+        ),
+        CheckConstraint(
+            "char_length(btrim(reason)) BETWEEN 5 AND 2000",
+            name="ck_legal_case_exports_reason",
+        ),
+        CheckConstraint("expires_at > created_at", name="ck_legal_case_exports_expiry"),
+        CheckConstraint(
+            "size_bytes IS NULL OR size_bytes >= 0",
+            name="ck_legal_case_exports_size",
+        ),
+        CheckConstraint(
+            "(status = 'revoked') = (revoked_at IS NOT NULL)",
+            name="ck_legal_case_exports_revoked_status",
+        ),
+        CheckConstraint(
+            "revoked_at IS NULL OR (revoked_by IS NOT NULL AND revoke_reason IS NOT NULL)",
+            name="ck_legal_case_exports_revoked_fields",
+        ),
+        CheckConstraint(
+            "(status = 'downloaded') = (downloaded_at IS NOT NULL)",
+            name="ck_legal_case_exports_downloaded_status",
+        ),
+        CheckConstraint(
+            "downloaded_at IS NULL OR downloaded_by IS NOT NULL",
+            name="ck_legal_case_exports_downloaded_by",
+        ),
+        CheckConstraint(
+            "token_hash IS NULL OR token_hash ~ '^[0-9a-f]{64}$'",
+            name="ck_legal_case_exports_token_hash",
+        ),
+        CheckConstraint(
+            "payload_sha256 IS NULL OR payload_sha256 ~ '^[0-9a-f]{64}$'",
+            name="ck_legal_case_exports_payload_sha256",
+        ),
+        CheckConstraint(
+            "bundle_sha256 IS NULL OR bundle_sha256 ~ '^[0-9a-f]{64}$'",
+            name="ck_legal_case_exports_bundle_sha256",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(scope_snapshot) = 'array' AND jsonb_array_length(scope_snapshot) <= 25",
+            name="ck_legal_case_exports_scope_snapshot",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(row_counts) = 'object'",
+            name="ck_legal_case_exports_row_counts",
+        ),
+        Index("idx_legal_case_exports_case_created", "case_id", "created_at"),
+        Index("idx_legal_case_exports_case_status", "case_id", "status"),
+        Index("idx_legal_case_exports_expiry", "expires_at"),
+        Index(
+            "uq_legal_case_exports_token_hash",
+            "token_hash",
+            unique=True,
+            postgresql_where=text("token_hash IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4())
+    )
+    case_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("legal_cases.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="ready", server_default="ready"
+    )
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    downloaded_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    downloaded_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    downloaded_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    revoked_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    revoked_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    revoke_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    token_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    payload_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    bundle_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    size_bytes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    scope_snapshot: Mapped[List[Dict]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    row_counts: Mapped[Dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    failure_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+
 class GdprLegalHold(Base):
-    """Active legal hold that blocks an account erasure job until released."""
+    """Scoped legal hold owned by a case that blocks deletions until released."""
 
     __tablename__ = "gdpr_legal_holds"
     __table_args__ = (
@@ -2184,10 +2329,18 @@ class GdprLegalHold(Base):
             "active OR released_at IS NOT NULL",
             name="ck_gdpr_legal_holds_released",
         ),
+        CheckConstraint(
+            "scope_type IN ('user', 'resume', 'payment')",
+            name="ck_gdpr_legal_holds_scope_type",
+        ),
         Index("idx_gdpr_legal_holds_user_active", "user_id", "active"),
+        Index("idx_gdpr_legal_holds_case_active", "case_id", "active"),
+        Index("idx_gdpr_legal_holds_scope_active", "scope_type", "scope_id", "active"),
         Index(
-            "uq_gdpr_legal_holds_active_user",
-            "user_id",
+            "uq_gdpr_legal_holds_active_scope",
+            "case_id",
+            "scope_type",
+            "scope_id",
             unique=True,
             postgresql_where=text("active"),
         ),
@@ -2196,11 +2349,18 @@ class GdprLegalHold(Base):
     id: Mapped[str] = mapped_column(
         UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid4())
     )
-    user_id: Mapped[str] = mapped_column(
+    case_id: Mapped[str] = mapped_column(
         UUID(as_uuid=False),
-        ForeignKey("users.id", ondelete="CASCADE"),
+        ForeignKey("legal_cases.id", ondelete="RESTRICT"),
         nullable=False,
     )
+    user_id: Mapped[str] = mapped_column(
+        UUID(as_uuid=False),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    scope_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    scope_id: Mapped[str] = mapped_column(UUID(as_uuid=False), nullable=False)
     active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )

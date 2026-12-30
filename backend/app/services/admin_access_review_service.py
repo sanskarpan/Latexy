@@ -41,8 +41,8 @@ from .admin_user_service import mask_email, mask_name
 User = models.User
 AdminAuditLog = models.AdminAuditLog
 
-REVIEW_ROLES: tuple[str, ...] = ("admin", "support")
-ROLE_RANK = {"admin": 0, "support": 1}
+REVIEW_ROLES: tuple[str, ...] = ("admin", "legal", "support")
+ROLE_RANK = {"admin": 0, "legal": 1, "support": 2}
 STALE_AFTER_DAYS = 90
 MAX_EXPECTED_ACCOUNTS = 500
 MAX_CONFLICT_ITEMS = 50
@@ -306,6 +306,7 @@ def _flag(
 
 def _summary(accounts: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     admins = [account for account in accounts if account["role"] == "admin"]
+    legal = [account for account in accounts if account["role"] == "legal"]
     support = [account for account in accounts if account["role"] == "support"]
     total = len(accounts)
     two_factor = sum(1 for account in accounts if account["two_factor_enabled"])
@@ -313,19 +314,25 @@ def _summary(accounts: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return {
         "total": total,
         "admins": len(admins),
+        "legal": len(legal),
         "support": len(support),
         "two_factor_enabled": two_factor,
         "without_two_factor": total - two_factor,
         "admins_without_2fa": sum(1 for account in admins if account["missing_two_factor"]),
+        "legal_without_2fa": sum(1 for account in legal if account["missing_two_factor"]),
         "support_without_2fa": sum(1 for account in support if account["missing_two_factor"]),
         "strong_auth_enabled": strong,
         "without_strong_auth": total - strong,
         "admins_without_strong_auth": sum(1 for account in admins if account["missing_strong_auth"]),
+        "legal_without_strong_auth": sum(1 for account in legal if account["missing_strong_auth"]),
+        "support_without_strong_auth": sum(1 for account in support if account["missing_strong_auth"]),
         "stale": sum(1 for account in accounts if account["stale"]),
         "stale_admins": sum(1 for account in admins if account["stale"]),
+        "stale_legal": sum(1 for account in legal if account["stale"]),
         "stale_support": sum(1 for account in support if account["stale"]),
         "never_used": sum(1 for account in accounts if account["never_used"]),
         "never_used_admins": sum(1 for account in admins if account["never_used"]),
+        "never_used_legal": sum(1 for account in legal if account["never_used"]),
         "never_used_support": sum(1 for account in support if account["never_used"]),
         "active_sessions": sum(int(account["active_sessions"]) for account in accounts),
         "flagged": sum(1 for account in accounts if account["flags"]),
@@ -342,6 +349,13 @@ def _flag_rows(accounts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
             severity="high",
             accounts=accounts,
             predicate=lambda account: account["role"] == "admin" and account["missing_two_factor"],
+        ),
+        _flag(
+            code="legal_without_2fa",
+            label="Legal accounts without two-factor authentication",
+            severity="high",
+            accounts=accounts,
+            predicate=lambda account: account["role"] == "legal" and account["missing_two_factor"],
         ),
         _flag(
             code="support_without_2fa",
@@ -371,6 +385,20 @@ def _flag_rows(accounts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
             accounts=accounts,
             predicate=lambda account: account["role"] == "admin" and account["never_used"],
         ),
+        _flag(
+            code="stale_legal",
+            label="Legal accounts with no login in the review window",
+            severity="medium",
+            accounts=accounts,
+            predicate=lambda account: account["role"] == "legal" and account["stale"],
+        ),
+        _flag(
+            code="never_used_legal",
+            label="Legal accounts with no recorded session",
+            severity="high",
+            accounts=accounts,
+            predicate=lambda account: account["role"] == "legal" and account["never_used"],
+        ),
     ]
 
 
@@ -386,8 +414,10 @@ def _attestation_summary(row: AdminAuditLog) -> dict[str, Any]:
         "attested_by_email_masked": _masked_email(row.actor_email),
         "roster_size": metadata.get("roster_size"),
         "admins": metadata.get("admins"),
+        "legal": metadata.get("legal"),
         "support": metadata.get("support"),
         "admins_without_2fa": metadata.get("admins_without_2fa"),
+        "legal_without_2fa": metadata.get("legal_without_2fa"),
         "support_without_2fa": metadata.get("support_without_2fa"),
         "stale": metadata.get("stale"),
         "never_used": metadata.get("never_used"),
@@ -481,11 +511,11 @@ async def access_review_snapshot(
         "privacy": {
             "admin_only": True,
             "read_only": True,
-            "scope": "admin_and_support_accounts_only",
+            "scope": "admin_legal_and_support_accounts_only",
             "minimum_user_suppression": False,
             "suppression_exception": (
-                "A privileged-access inventory must enumerate every admin and "
-                "support account; hiding a small roster would defeat the review."
+                "A privileged-access inventory must enumerate every admin, legal "
+                "and support account; hiding a small roster would defeat the review."
             ),
             "per_user_histories": False,
             "fields_read": [
@@ -751,8 +781,10 @@ async def record_access_review_attestation(
         "expected_snapshot_hash": expected_snapshot_hash,
         "roster_size": summary["total"],
         "admins": summary["admins"],
+        "legal": summary["legal"],
         "support": summary["support"],
         "admins_without_2fa": summary["admins_without_2fa"],
+        "legal_without_2fa": summary["legal_without_2fa"],
         "support_without_2fa": summary["support_without_2fa"],
         "stale": summary["stale"],
         "never_used": summary["never_used"],

@@ -479,6 +479,9 @@ async def delete_cover_letter(
     user_id: str = Depends(get_current_user_required),
 ):
     """Delete a cover letter."""
+    from ..services import legal_service
+
+    await legal_service.assert_user_not_held(db, user_id)
     cl = await _verify_cover_letter_ownership(db, cover_letter_id, user_id)
     await db.delete(cl)
     await db.commit()

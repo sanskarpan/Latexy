@@ -36,6 +36,16 @@ _MAX_DEPTH = 3
 DEFAULT_AUDIT_PAGE_SIZE = 50
 MAX_AUDIT_PAGE_SIZE = 200
 
+# Counsel-only legal actions are stored in admin_audit_log for accountability
+# but are never visible through admin audit list/export surfaces. Only the
+# counsel legal console may read them (inside case chain-of-custody).
+LEGAL_AUDIT_ACTION_PREFIX = "legal."
+LEGAL_AUDIT_TARGET_TYPES: tuple[str, ...] = (
+    "legal_case",
+    "legal_hold",
+    "legal_case_export",
+)
+
 # Only these target types hold feature-flag and entitlement state. The change
 # history read surface never exposes user, billing or other operator records.
 CHANGE_HISTORY_TARGET_TYPES: tuple[str, ...] = (
@@ -276,7 +286,10 @@ def _audit_select(
     target_types: Sequence[str] | None, target_id: str | None, key: str | None,
     created_after: datetime | None, created_before: datetime | None,
 ) -> Select:
-    stmt = select(AdminAuditLog)
+    stmt = select(AdminAuditLog).where(
+        ~AdminAuditLog.action.like("legal.%"),
+        AdminAuditLog.target_type.not_in(LEGAL_AUDIT_TARGET_TYPES),
+    )
     if actor_user_id:
         stmt = stmt.where(AdminAuditLog.actor_user_id == actor_user_id)
     if action:

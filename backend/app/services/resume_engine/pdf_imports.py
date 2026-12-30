@@ -38,8 +38,12 @@ def validate_original_pdf(content: bytes) -> None:
 
 
 async def purge_expired_imports(db, *, limit=200) -> int:
+    from .. import legal_service
+
     ids = (await db.scalars(select(ResumePdfImport.id).where(
-        ResumePdfImport.resume_id.is_(None), ResumePdfImport.expires_at <= func.clock_timestamp(),
+        ResumePdfImport.resume_id.is_(None),
+        ResumePdfImport.expires_at <= func.clock_timestamp(),
+        ResumePdfImport.user_id.not_in(legal_service.active_held_users_subquery()),
     ).order_by(ResumePdfImport.expires_at).limit(min(max(limit, 1), 500)).with_for_update(skip_locked=True))).all()
     if ids:
         await db.execute(delete(ResumePdfImport).where(ResumePdfImport.id.in_(ids), ResumePdfImport.resume_id.is_(None)))

@@ -62,7 +62,7 @@ VIEW_SCOPES: tuple[str, ...] = (
 
 COUNTRY_UNKNOWN = "unknown"
 PLAN_FAMILIES: tuple[str, ...] = tuple(sorted(set(PLAN_FAMILY_ALIASES.values())))
-ROLES: tuple[str, ...] = ("user", "support", "admin")
+ROLES: tuple[str, ...] = ("user", "support", "admin", "legal")
 
 COMPILERS = frozenset({"pdflatex", "xelatex", "lualatex"})
 OPERATION_STATUSES = frozenset({"open", "resolved"})

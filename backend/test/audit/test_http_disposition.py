@@ -54,7 +54,6 @@ ADMIN_MUTATION_KEYS = {
     ("POST", "/admin/exports"),
     ("PUT", "/admin/exports/digest"),
     ("POST", "/admin/exports/digest/dry-run"),
-    ("POST", "/admin/gdpr/legal-holds"),
     ("POST", "/admin/operations/artifacts/cleanup"),
     ("POST", "/admin/operations/incidents"),
     ("POST", "/admin/saved-views"),
