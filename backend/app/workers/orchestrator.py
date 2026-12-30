@@ -93,6 +93,8 @@ from ..workers.latex_worker import (
     CompilationPersistenceOutcome,
     _inject_draft_graphics,
     _inject_packages,
+    _inspect_pdf_accessibility_for_compile,
+    _resolve_compile_compiler_version,
     cache_compile_log,
     cache_compile_output,
     commit_latex_finalization,
@@ -512,13 +514,39 @@ def optimize_and_compile_task(
         slide_count = page_count if is_beamer else None
 
         pdf_quality = None
+        pdf_accessibility = None
+        effective_compiler = render_cache_context.get("compiler", compiler)
+        compiler_version = render_cache_context.get("compiler_version")
+        if not isinstance(compiler_version, str) or not compiler_version.strip():
+            compiler_version = _resolve_compile_compiler_version(
+                effective_compiler,
+                backend_kind=render_cache_context.get("backend_kind") if pdf_bytes else None,
+                trusted_source=optimized_latex if pdf_bytes else None,
+            )
         if semantic_run:
             from ..services.render_engine.quality import review_pdf
 
             # Preview is already published. Final diagnostics inspect exact PDF
             # bytes and cannot be inferred from source-based ATS scoring.
             with engine_span("quality_review"):
-                pdf_quality = review_pdf(pdf_bytes, semantic_candidate_document or {}, optimized_latex)
+                pdf_quality = review_pdf(
+                    pdf_bytes,
+                    semantic_candidate_document or {},
+                    optimized_latex,
+                    compiler=effective_compiler,
+                    compiler_version=compiler_version,
+                    engine_fingerprint=render_cache_context.get("engine_fingerprint"),
+                )
+            if isinstance(pdf_quality, dict):
+                pdf_accessibility = pdf_quality.get("accessibility")
+        else:
+            with engine_span("accessibility_inspection"):
+                pdf_accessibility = _inspect_pdf_accessibility_for_compile(
+                    pdf_bytes,
+                    compiler=effective_compiler,
+                    compiler_version=compiler_version,
+                    engine_fingerprint=render_cache_context.get("engine_fingerprint"),
+                )
 
         # ================================================================ #
         current_stage = "ats_scoring"
@@ -562,6 +590,8 @@ def optimize_and_compile_task(
             "slide_count": slide_count,
             "is_beamer": is_beamer,
             "pdf_size": len(pdf_bytes) if pdf_bytes else None,
+            "compiler": effective_compiler,
+            "compiler_version": compiler_version,
         }
         from ..services.render_engine.artifacts import get_job_manifest
 
@@ -570,6 +600,8 @@ def optimize_and_compile_task(
             result["artifact"] = ready_manifest.public()
         if pdf_quality is not None:
             result["pdf_quality"] = pdf_quality
+        if pdf_accessibility is not None:
+            result["pdf_accessibility"] = pdf_accessibility
 
         _resume_id = resume_id or (metadata or {}).get("resume_id")
         generated_resume_content = None
@@ -687,6 +719,7 @@ def optimize_and_compile_task(
                 pdf_bytes=pdf_bytes,
                 lifecycle_owner=lifecycle_owner if lifecycle_owned else None,
                 lifecycle_epoch=lifecycle_epoch if lifecycle_owned else None,
+                accessibility_report=result.get("pdf_accessibility"),
             )
             if persistence_outcome == CompilationPersistenceOutcome.STORAGE_FAILURE:
                 return {"success": False, "job_id": job_id, "error": "Compiled PDF could not be durably stored"}
@@ -1234,6 +1267,9 @@ def _run_latex_stage(
         )
         if cache_context is not None:
             cache_context["key"] = content_cache_key
+            cache_context["compiler"] = compiler
+            cache_context["backend_kind"] = render_backend.kind
+            cache_context["engine_fingerprint"] = render_backend.engine_fingerprint
         prepared_request = {
             **(render_request or {}), "source": requested_source,
             "render_source": latex_content, "compiler": compiler, "owner_scope": owner_scope,
@@ -1251,6 +1287,8 @@ def _run_latex_stage(
     cached = restore_compile_cache(content_cache_key, job_id, prepared_request) if prepared_request else restore_compile_cache(content_cache_key, job_id)
     if cached is not None:
         try:
+            if cache_context is not None and isinstance(cached.get("compiler_version"), str):
+                cache_context["compiler_version"] = cached["compiler_version"]
             render_cached_bytes = cached.pop("_pdf_bytes", None)
             if isinstance(render_cached_bytes, bytes):
                 return True, 0.0, "", cached.get("page_count"), render_cached_bytes
@@ -1523,6 +1561,15 @@ def _run_latex_stage(
                 auxiliary_workspace.save()
 
         cache_compile_log(job_id, transcript.text())
+        if cache_context is not None:
+            resolved_version = _resolve_compile_compiler_version(
+                compiler,
+                log_text=transcript.text(),
+                log_path=job_dir / "resume.log",
+                backend_kind=None,
+            )
+            if resolved_version is not None:
+                cache_context["compiler_version"] = resolved_version
 
         pdf_file = job_dir / "resume.pdf"
         if proc.returncode == 0 and pdf_file.exists():

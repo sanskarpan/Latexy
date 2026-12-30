@@ -958,7 +958,10 @@ def restore_compile_cache(cache_key: Optional[str], job_id: str, render_request:
         # the new request and must never be inherited from an earlier job.
         result = {
             key: value for key, value in result.items()
-            if key in {"success", "page_count", "slide_count", "is_beamer", "compiler", "pdf_size", "extracted_text"}
+            if key in {
+                "success", "page_count", "slide_count", "is_beamer", "compiler",
+                "compiler_version", "pdf_size", "extracted_text",
+            }
         }
         result.update(
             {
@@ -1006,6 +1009,63 @@ class CompilationPersistenceOutcome(str, Enum):
     STORAGE_FAILURE = "storage_failure"
 
 
+def _inspect_pdf_accessibility_for_compile(
+    pdf_bytes: Optional[bytes],
+    *,
+    compiler: str,
+    compiler_version: Optional[str],
+    engine_fingerprint: Optional[str],
+) -> Dict[str, Any]:
+    """Build the bounded accessibility DTO for every successful compile path."""
+
+    from ..services.render_engine.quality import PDFAccessibilityReport, inspect_pdf_accessibility
+
+    try:
+        return inspect_pdf_accessibility(
+            pdf_bytes,
+            compiler=compiler,
+            compiler_version=compiler_version,
+            engine_fingerprint=engine_fingerprint,
+        )
+    except Exception:
+        try:
+            return inspect_pdf_accessibility(
+                None,
+                compiler=compiler,
+                compiler_version=compiler_version,
+                engine_fingerprint=engine_fingerprint,
+            )
+        except Exception:  # pragma: no cover - defensive last resort
+            return PDFAccessibilityReport().model_dump()
+
+
+def _resolve_compile_compiler_version(
+    compiler: str,
+    *,
+    log_text: Optional[str] = None,
+    log_path: Optional[Path] = None,
+    backend_kind: Optional[str] = None,
+    trusted_source: Optional[str] = None,
+) -> Optional[str]:
+    from ..services.render_engine.tool_identity import resolve_compiler_version
+
+    trusted_profile = None
+    if trusted_source is not None:
+        try:
+            from ..services.render_engine.trusted_profiles import trusted_format_identity
+
+            trusted_profile = trusted_format_identity(trusted_source, compiler)
+        except Exception:
+            trusted_profile = None
+    return resolve_compiler_version(
+        compiler,
+        log_text=log_text,
+        log_path=log_path,
+        allow_probe=backend_kind == "native",
+        trusted_format_profile=trusted_profile,
+    )
+
+
 @dataclass(frozen=True)
 class LatexFinalizationResult:
     """Outcome plus the immutable payload selected by the arbiter."""
@@ -1030,6 +1090,7 @@ def reconcile_compilation_record(
     lifecycle_epoch: Optional[int] = None,
     terminal_result: Optional[Dict[str, Any]] = None,
     error_class: Optional[str] = None,
+    accessibility_report: Optional[Dict[str, Any]] = None,
 ) -> CompilationPersistenceOutcome:
     """
     Move the Compilation row for this job out of "processing" into its terminal state.
@@ -1058,6 +1119,7 @@ def reconcile_compilation_record(
             lifecycle_epoch=lifecycle_epoch,
             terminal_result=terminal_result,
             error_class=error_class,
+            accessibility_report=accessibility_report,
         )
     )
 
@@ -1475,6 +1537,7 @@ async def _update_compilation_record(
     lifecycle_epoch: Optional[int] = None,
     terminal_result: Optional[Dict[str, Any]] = None,
     error_class: Optional[str] = None,
+    accessibility_report: Optional[Dict[str, Any]] = None,
 ) -> CompilationPersistenceOutcome:
     """
     Persist terminal state and durable PDF storage as one completion contract.
@@ -1620,6 +1683,16 @@ async def _update_compilation_record(
             resolved_page_count = normalize_page_count(
                 (terminal_result or {}).get("page_count")
             )
+            resolved_accessibility = None
+            if accessibility_report is not None:
+                from ..services.render_engine.quality import PDFAccessibilityReport
+
+                try:
+                    resolved_accessibility = PDFAccessibilityReport.model_validate(
+                        accessibility_report
+                    ).model_dump()
+                except (ValueError, TypeError):
+                    resolved_accessibility = None
 
             # Read before uploading so anonymous/preview jobs without a
             # Compilation row never create an unowned object.
@@ -1841,6 +1914,7 @@ async def _update_compilation_record(
                         pdf_path=pdf_path,
                         pdf_size=len(pdf_bytes),
                         page_count=resolved_page_count,
+                        pdf_accessibility=resolved_accessibility,
                     )
                 )
                 await session.commit()
@@ -2356,6 +2430,19 @@ def compile_latex_task(
 
                 manifest = get_job_manifest(get_worker_redis(), job_id)
                 cached_pdf_bytes = download_object(manifest.pdf, MAX_COMPILED_PDF_BYTES) if manifest else None
+            cache_compiler = cached_result.get("compiler") or compiler
+            cache_compiler_version = cached_result.get("compiler_version")
+            if not isinstance(cache_compiler_version, str) or not cache_compiler_version.strip():
+                cache_compiler_version = _resolve_compile_compiler_version(cache_compiler)
+            accessibility = _inspect_pdf_accessibility_for_compile(
+                cached_pdf_bytes,
+                compiler=cache_compiler,
+                compiler_version=cache_compiler_version,
+                engine_fingerprint=render_backend.engine_fingerprint,
+            )
+            cached_result["compiler"] = cache_compiler
+            cached_result["compiler_version"] = cache_compiler_version
+            cached_result["pdf_accessibility"] = accessibility
             replayed = False
             if lifecycle_owned:
                 if not begin_finalizing(queue_redis, job_id, lifecycle_owner, lifecycle_epoch):
@@ -2401,6 +2488,7 @@ def compile_latex_task(
                     compilation_time=0.0,
                     pdf_bytes=cached_pdf_bytes,
                     lifecycle_owner=lifecycle_owner,
+                    accessibility_report=cached_result.get("pdf_accessibility"),
                 )
                 if persistence == CompilationPersistenceOutcome.STORAGE_FAILURE:
                     return {"success": False, "job_id": job_id, "error": "Compiled PDF could not be durably stored"}
@@ -2916,6 +3004,19 @@ def compile_latex_task(
 
             # For Beamer, slide_count == page_count (one PDF page per slide)
             slide_count = page_count if is_beamer else None
+            compiler_version = _resolve_compile_compiler_version(
+                compiler,
+                log_text=transcript.text(),
+                log_path=job_dir / "resume.log",
+                backend_kind=render_backend.kind if pdf_bytes else None,
+                trusted_source=latex_content if pdf_bytes else None,
+            )
+            accessibility = _inspect_pdf_accessibility_for_compile(
+                pdf_bytes,
+                compiler=compiler,
+                compiler_version=compiler_version,
+                engine_fingerprint=render_backend.engine_fingerprint,
+            )
 
             result = {
                 "success": True,
@@ -2927,6 +3028,9 @@ def compile_latex_task(
                 "slide_count": slide_count,
                 "draft": _cs.get("draft_mode") is True,
                 "is_beamer": is_beamer,
+                "compiler": compiler,
+                "compiler_version": compiler_version,
+                "pdf_accessibility": accessibility,
                 "extracted_text": extracted_text,
                 **fit_payload,
             }
@@ -2983,6 +3087,7 @@ def compile_latex_task(
                     pdf_bytes=pdf_bytes,
                     lifecycle_owner=reconcile_owner,
                     lifecycle_epoch=lifecycle_epoch,
+                    accessibility_report=result.get("pdf_accessibility"),
                 )
                 if persistence_outcome == CompilationPersistenceOutcome.STORAGE_FAILURE:
                     return {"success": False, "job_id": job_id, "error": "Compiled PDF could not be durably stored"}

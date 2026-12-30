@@ -83,7 +83,7 @@ def test_alembic_revision_chain_follows_main_and_has_one_head():
     config = Config()
     config.set_main_option("script_location", str(backend / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["0114_tenant_branding_updated_at"]
+    assert scripts.get_heads() == ["0115_pdf_accessibility_status"]
     expected = {
         "0069_capability_catalog": "0068",
         "0070_plan_catalog": "0069_capability_catalog",
@@ -126,6 +126,7 @@ def test_alembic_revision_chain_follows_main_and_has_one_head():
         "0112_analytics_cohort": "0111_email_outbound_ledger",
         "0113_entitlement_matrix": "0112_analytics_cohort",
         "0114_tenant_branding_updated_at": "0113_entitlement_matrix",
+        "0115_pdf_accessibility_status": "0114_tenant_branding_updated_at",
     }
     for revision, parent in expected.items():
         assert scripts.get_revision(revision).down_revision == parent

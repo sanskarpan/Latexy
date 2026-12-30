@@ -119,7 +119,7 @@ The peripheral dashboard drill-downs use the same predicate and expose the same
 `include_internal` toggle and `cohort` block: referral analytics, coupon and
 student performance, career adoption, ATS score distribution, credential mix,
 feature adoption, editor modes, integrations, document complexity,
-optimization acceptance, team seats, traffic sources, privacy breakdowns,
+PDF accessibility/tagging status, optimization acceptance, team seats, traffic sources, privacy breakdowns,
 onboarding, dunning recovery, path analysis and share/portfolio performance.
 Event-scoped surfaces also
 filter `usage_analytics.is_test_event`; owner-scoped surfaces exclude
@@ -130,6 +130,49 @@ billing and user-cohort reports default to the live cohort, and every export
 records `include_test_accounts` plus `excluded_test_accounts` in its metadata.
 The operator audit report is intentionally not cohort-filtered because it
 contains admin actions, not user KPIs.
+
+## PDF accessibility and tagging status (#2149)
+
+**Source and retention.** `GET /admin/analytics/pdf-accessibility` reads only
+completed `compilations` rows and the bounded
+`compilations.pdf_accessibility` JSONB column written at compile finalization
+(migration `0115_pdf_accessibility_status`). Accessibility status is durable
+with the compilation row and does **not** expire with the 40-day
+`job_finalizations.result_payload`. Rows created before the migration stay
+`NULL` and are counted as `missing_reports` with `tagged=unknown` /
+`pdfua_status=unavailable`; they are never silently dropped by an inner join.
+The admin API caps queries at 366 days (`days <= 366` and date-range checks).
+
+**Definitions.** `tagged=yes` only when the latest parsed PDF catalog (resolved
+through pdfminer in an isolated bounded child process, including xref/object
+streams and incremental updates, with a hard deadline and resource limits)
+declares `/MarkInfo /Marked true`; `no` when the catalog parsed
+without tagging markers; `unknown` when the catalog could not be parsed or the
+report is missing. `structure_tree` is `present` when the catalog declares
+`/StructTreeRoot` that resolves to a dictionary, `missing` on a parsed catalog
+without it, and `unknown` otherwise (including dangling indirect pointers).
+`pdfua_status` is `pass`/`fail` only when a persisted veraPDF
+result was recorded; everything else is `not_validated` or `unavailable` and
+is never a pass. `/Lang` is normalized to a BCP 47 primary language plus an
+optional allowlisted region; scripts/variants/extensions/private-use subtags
+and non-standard raw tags are never returned raw and are folded into the
+`other` language bucket. Failure codes are allowlisted; compiler identity is
+the persisted compiler, log/probe/known-profile version and engine
+fingerprint (null when honestly unavailable). Production veraPDF installation
+is optional but required for `pass`/`fail` evidence; see the
+[PDF accessibility/veraPDF runbook](operations/pdf-accessibility-verapdf.md).
+
+**Suppression.** Every template, plan and template+plan group requires at
+least 5 compilations. The filtered selection is suppressed when it has fewer
+than 5 compilations, and complementary suppression hides all metrics whenever
+**any** template, plan or group bucket is hidden so totals minus visible rows
+cannot isolate a suppressed cohort. Language and compiler-identity buckets
+under 5 compilations are folded into an explicit `other` bucket with a clear
+label. Whenever suppression applies, reconciliation numeric counts
+(`rows_scanned`, `joined_finalizations`, `missing_reports`,
+`invalid_reports`, `missing_or_invalid_reports`, `invalid_records`) are
+`null` while booleans (`rows_truncated`, `hidden_by_suppression`) remain
+visible. Missing reports and invalid reports are counted separately.
 
 ## Direct compiles
 

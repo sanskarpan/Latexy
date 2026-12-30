@@ -21,7 +21,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_HEAD = "0114_tenant_branding_updated_at"
+EXPECTED_HEAD = "0115_pdf_accessibility_status"
 # Oldest first. Column checks use the current-head snapshot, so a revision that
 # predates a later billing-column addition must subtract that addition below.
 DODO_MAINLINE_REVISIONS_ORDERED = (
@@ -41,6 +41,7 @@ DODO_MAINLINE_REVISIONS_ORDERED = (
     "0108_cohort_sync", "0109_error_alerts", "0111_email_outbound_ledger",
     "0112_analytics_cohort", "0113_entitlement_matrix",
     "0114_tenant_branding_updated_at",
+    "0115_pdf_accessibility_status",
 )
 DODO_MAINLINE_REVISIONS = set(DODO_MAINLINE_REVISIONS_ORDERED)
 BILLING_COLUMNS_ADDED_BY_REVISION = {
@@ -70,6 +71,8 @@ BILLING_COLUMNS_ADDED_BY_REVISION = {
     },
     # Adds tenants.branding_updated_at only; no billing-table columns change.
     "0114_tenant_branding_updated_at": {},
+    # Adds compilations.pdf_accessibility only; no billing-table columns change.
+    "0115_pdf_accessibility_status": {},
 }
 # Diagnostic-only ISO 4217 current-code snapshot, published 2026-09-17 by
 # SIX (the ISO maintenance agency). This does not alter runtime sale settings.
@@ -454,6 +457,7 @@ CAPABILITY_SCHEMA_COLUMNS = {
     },
     "0113_entitlement_matrix": {},
     "0114_tenant_branding_updated_at": {},
+    "0115_pdf_accessibility_status": {},
 }
 
 

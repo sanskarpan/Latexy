@@ -388,6 +388,19 @@ def typed_missing_output_fields(job_type: Optional[str], payload: Optional[dict[
     return missing
 
 
+def _bounded_accessibility_payload(report: Any) -> dict[str, Any] | None:
+    """Validate the closed PDF accessibility DTO; never persist arbitrary keys."""
+
+    if report is None:
+        return None
+    from ..services.render_engine.quality import PDFAccessibilityReport
+
+    try:
+        return PDFAccessibilityReport.model_validate(report).model_dump()
+    except (ValueError, TypeError):
+        return None
+
+
 def bounded_result_payload(job_id: str, result: Optional[dict[str, Any]]) -> dict[str, Any]:
     """Keep only bounded generated output needed for crash recovery.
 
@@ -419,6 +432,14 @@ def bounded_result_payload(job_id: str, result: Optional[dict[str, Any]]) -> dic
         except (ValueError, TypeError):
             pass
     integer_fields = ("tokens_used", "page_count", "slide_count", "pdf_size")
+    raw_accessibility = result.get("pdf_accessibility")
+    if raw_accessibility is None and isinstance(result.get("pdf_quality"), dict):
+        raw_accessibility = result["pdf_quality"].get("accessibility")
+    bounded_accessibility = _bounded_accessibility_payload(raw_accessibility)
+    if bounded_accessibility is not None:
+        # Independent of artifact/pdf_quality presence: plain compiles and
+        # artifact-less finalizations still persist durable accessibility status.
+        payload["pdf_accessibility"] = bounded_accessibility
     if isinstance(result.get("pdf_quality"), dict) and isinstance(payload.get("artifact"), dict):
         from ..services.render_engine.quality import PDFQualityReport
 
@@ -1024,6 +1045,9 @@ async def commit_success(
         page_count = normalize_page_count(bounded_payload.get("page_count"))
         if page_count is not None:
             compilation.page_count = page_count
+        accessibility = bounded_payload.get("pdf_accessibility")
+        if accessibility is not None:
+            compilation.pdf_accessibility = accessibility
         row.compilation_id = compilation.id
 
     row.state = FinalizationState.COMPLETED.value

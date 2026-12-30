@@ -954,14 +954,20 @@ class TestCompileCache:
 
         assert result == cached
         restore.assert_called_once()
-        popen.assert_not_called()
+        compile_popen_calls = [
+            call for call in popen.call_args_list
+            if any(tool in str(call.args[0]) for tool in ("pdflatex", "xelatex", "lualatex"))
+        ]
+        assert compile_popen_calls == []
         reconcile.assert_called_once_with(
             job_id,
             success=True,
             compilation_time=0.0,
             pdf_bytes=b"%PDF-1.4",
             lifecycle_owner=reconcile.call_args.kwargs["lifecycle_owner"],
+            accessibility_report=reconcile.call_args.kwargs["accessibility_report"],
         )
+        assert result["pdf_accessibility"]["failure_reason"] == "structure_unparseable"
         assert reconcile.call_args.kwargs["lifecycle_owner"].startswith("latex-None:")
         completed = [call for call in mock_publish.call_args_list if call.args[1] == "job.completed"]
         assert completed[-1].args[2]["pdf_job_id"] == job_id

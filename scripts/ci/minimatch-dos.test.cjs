@@ -67,10 +67,9 @@ if (mmModernPkg.version === '10.2.6') {
   assert.equal(large.match('x/5'), true)
   assert.equal(large.match('y/999'), true)
   assert.equal(large.match('.y/5'), false)
-} else if (mmModernPkg.version === '11.0.10') {
-  // GHSA-3924-r96c-gp9w (shared matcher cache proto-key bypass) is fixed in
-  // this exact release. The escape contract and the prior quadratic optimizer
-  // checks still hold, so keep verifying both here.
+} else if (mmModernPkg.version === '11.0.31') {
+  // 11.0.31 includes the 11.0.25 fix for GHSA-p9q2-3w37-w9wr as well as the
+  // earlier cache/optimizer fixes. Keep verifying the escape contract here.
   assert.equal(typeof mmModern.escape, 'function')
   assert.equal(typeof mmModern.minimatch, 'function')
   const escaped = mmModern.escape('a*b')

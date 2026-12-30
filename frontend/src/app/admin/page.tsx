@@ -43,6 +43,7 @@ import AdminChangelogAdoption from '@/components/admin/AdminChangelogAdoption'
 import AdminTemplateHealth from '@/components/admin/AdminTemplateHealth'
 import AdminTemplatePerformance from '@/components/admin/AdminTemplatePerformance'
 import AdminOptimizationAcceptance from '@/components/admin/AdminOptimizationAcceptance'
+import AdminPdfAccessibility from '@/components/admin/AdminPdfAccessibility'
 import AdminLinterRules from '@/components/admin/AdminLinterRules'
 import AdminAtsScoreDistribution from '@/components/admin/AdminAtsScoreDistribution'
 import AdminDocumentComplexity from '@/components/admin/AdminDocumentComplexity'
@@ -1245,6 +1246,7 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
             <AdminErrorFeed />
             <AdminTemplateHealth />
             <AdminTemplatePerformance />
+            <AdminPdfAccessibility />
           </div>
         )}
         {tab === 'quality' && (
