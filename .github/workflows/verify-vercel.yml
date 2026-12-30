@@ -9,6 +9,7 @@ on:
 permissions:
   contents: read
   actions: read
+  statuses: read
 
 concurrency:
   group: vercel-production-certification
@@ -16,7 +17,7 @@ concurrency:
 
 jobs:
   certify:
-    name: Certify exact main revision on Vercel
+    name: Certify Vercel production identity
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -54,7 +55,16 @@ jobs:
           fi
           echo "current=true" >> "$GITHUB_OUTPUT"
 
-      - name: Wait for the successful Vercel deployment and canonical alias
+      - name: Check out Vercel build policy and verifier
+        if: steps.freshness.outputs.current == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: frontend/scripts
+
+      - name: Wait for the successful Vercel deployment or certify a source-equivalent skip
         if: steps.freshness.outputs.current == 'true'
         shell: bash
         run: |
@@ -65,7 +75,24 @@ jobs:
           fi
           headers_file="$(mktemp)"
           body_file="$(mktemp)"
-          trap 'rm -f "$headers_file" "$body_file"' EXIT
+          identity_file="$(mktemp)"
+          compare_file="$(mktemp)"
+          status_file="$(mktemp)"
+          trap 'rm -f "$headers_file" "$body_file" "$identity_file" "$compare_file" "$status_file"' EXIT
+
+          write_exact_certificate() {
+            local deployment_id="$1"
+            local deployment_url="$2"
+            mkdir -p vercel-certificate
+            jq -n \
+              --arg requested "$DEPLOY_SHA" \
+              --arg served "$DEPLOY_SHA" \
+              --arg deployment_id "$deployment_id" \
+              --arg deployment_url "$deployment_url" \
+              --arg certified_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              '{mode:"exact_deploy", requested_sha:$requested, served_sha:$served, deployment_id:$deployment_id, deployment_url:$deployment_url, certified_at:$certified_at}' \
+              > vercel-certificate/certificate.json
+          }
 
           for attempt in $(seq 1 30); do
             latest_sha="$(gh api repos/${GITHUB_REPOSITORY}/commits/main --jq .sha)"
@@ -106,14 +133,73 @@ jobs:
                     && grep -Eiq '^cache-control:[[:space:]]*no-store' "$headers_file" \
                     && jq -e --arg sha "$DEPLOY_SHA" \
                       '.commitSha == $sha and .source == "vercel"' "$body_file" >/dev/null; then
+                    write_exact_certificate "$deployment_id" "$deployment_url"
                     echo "Certified Vercel deployment ${deployment_id} (${deployment_url}) for ${DEPLOY_SHA}"
                     exit 0
                   fi
                 fi
               fi
             fi
+
+            vercel_status=""
+            if gh api "repos/${GITHUB_REPOSITORY}/commits/${DEPLOY_SHA}/status" > "$status_file"; then
+              vercel_status="$(jq -r '[.statuses[]? | select(.context == "Vercel") | "\(.state)|\(.description)"][0] // empty' "$status_file" 2>/dev/null || true)"
+            fi
+            if [[ "$vercel_status" == "success|Canceled by Ignored Build Step" || "$vercel_status" == "success|Skipped - Not affected" ]]; then
+              identity_url="https://latexy.xyz/api/deployment-identity"
+              if ! curl --fail --silent --show-error --max-time 20 \
+                -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' \
+                -D "$headers_file" -o "$identity_file" "$identity_url"; then
+                echo "Deployment identity unavailable while certifying skipped build for $DEPLOY_SHA; retrying" >&2
+              else
+                served_sha="$(jq -r '.commitSha // empty' "$identity_file" 2>/dev/null || true)"
+                if [[ ! "$served_sha" =~ ^[0-9a-f]{40}$ ]]; then
+                  echo "Served deployment identity SHA is missing or malformed; refusing to certify skip for $DEPLOY_SHA" >&2
+                  exit 1
+                fi
+                if ! gh api "repos/${GITHUB_REPOSITORY}/compare/${served_sha}...${DEPLOY_SHA}" > "$compare_file"; then
+                  echo "Unable to compare served SHA $served_sha with $DEPLOY_SHA; retrying" >&2
+                else
+                  if ! node frontend/scripts/vercel-skip-certifier.mjs \
+                    --requested-sha "$DEPLOY_SHA" \
+                    --identity-body "$identity_file" \
+                    --identity-headers "$headers_file" \
+                    --status "$status_file" \
+                    --compare "$compare_file" \
+                    --certificate vercel-certificate/certificate.json; then
+                    echo "Vercel reported a skipped build for $DEPLOY_SHA but source-equivalence verification failed" >&2
+                    exit 1
+                  fi
+                  latest_sha="$(gh api repos/${GITHUB_REPOSITORY}/commits/main --jq .sha)"
+                  if [[ "$latest_sha" != "$DEPLOY_SHA" ]]; then
+                    rm -f vercel-certificate/certificate.json
+                    echo "Skipping stale CI run for $DEPLOY_SHA; current main is $latest_sha"
+                    exit 0
+                  fi
+                  echo "Certified source-equivalent skip for ${DEPLOY_SHA}; no frontend build input changed since served ${served_sha}"
+                  exit 0
+                fi
+              fi
+            fi
+
             echo "Vercel deployment/identity for $DEPLOY_SHA is not ready (attempt ${attempt}/30)"
             sleep 20
           done
-          echo "Timed out waiting for Vercel to serve the exact main SHA $DEPLOY_SHA" >&2
+          echo "Timed out waiting for Vercel to serve exact main SHA $DEPLOY_SHA or certify a source-equivalent skip" >&2
           exit 1
+
+      - name: Publish Vercel deployment certificate
+        if: ${{ success() && hashFiles('vercel-certificate/certificate.json') != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq . vercel-certificate/certificate.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Vercel deployment certificate
+        if: ${{ success() && hashFiles('vercel-certificate/certificate.json') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vercel-deployment-certificate
+          path: vercel-certificate/certificate.json
+          if-no-files-found: error
+          retention-days: 14
