@@ -1832,7 +1832,7 @@
     "inventory_id": "H10",
     "label": "Terminal UI and headless CLI",
     "category": "advanced",
-    "description": "34 registered interactive commands; workbench/picker, external editor, compile/optimize/ATS, resume/history/export/share/macros and account tools. Headless mode is narrower: compile, optimize, ats, status and list, with JSON output.",
+    "description": "35 registered interactive commands; workbench/picker, selectable Console/Cockpit/Workbench layouts and themes, external editor, compile/optimize/ATS, resume/history/export/share/macros and account tools. Headless mode is narrower: compile, optimize, ats, status and list, with JSON output.",
     "gateable": false,
     "parent_key": null,
     "always_on_reason": "CLI is a client channel; each server operation inherits its own capability and security checks.",
