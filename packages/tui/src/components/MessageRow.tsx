@@ -14,7 +14,7 @@ function UserRow({ message }: Props): React.ReactElement {
   const time = new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   return (
     <Box paddingX={1} marginY={1} gap={1}>
-      <Text dimColor color="cyan">you  </Text>
+      <Text dimColor color={theme.accent}>you  </Text>
       <Text>{message.content}</Text>
       <Box flexGrow={1} />
       <Text dimColor>{time}</Text>
@@ -28,7 +28,7 @@ function AssistantRow({ message }: Props): React.ReactElement {
       <Text bold color={theme.brand}>{brandMark}  </Text>
       <Text wrap="wrap">
         {message.content}
-        {message.streaming === true && <Text color="cyan">▌</Text>}
+        {message.streaming === true && <Text color={theme.accent}>▌</Text>}
       </Text>
     </Box>
   )
@@ -37,7 +37,7 @@ function AssistantRow({ message }: Props): React.ReactElement {
 function SystemRow({ message }: Props): React.ReactElement {
   return (
     <Box paddingX={2} marginY={1} gap={1}>
-      <Text dimColor color="blue">  ·  </Text>
+      <Text dimColor color={theme.muted}>  ·  </Text>
       <Text dimColor>{message.content}</Text>
     </Box>
   )
@@ -46,8 +46,8 @@ function SystemRow({ message }: Props): React.ReactElement {
 function ErrorRow({ message }: Props): React.ReactElement {
   return (
     <Box paddingX={2} marginY={1} gap={1}>
-      <Text color="red">  ✗  </Text>
-      <Text color="red">{message.content}</Text>
+      <Text color={theme.error}>  ✗  </Text>
+      <Text color={theme.error}>{message.content}</Text>
     </Box>
   )
 }

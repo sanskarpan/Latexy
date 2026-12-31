@@ -157,4 +157,52 @@ function run(scenario: string): Result {
       expect(r.exited).toBe(true)
     }, 90_000)
   })
+
+  describe('selectable layouts and command palette (#1096)', () => {
+    it('Ctrl+K opens the palette and Esc keeps the prompt draft', () => {
+      const r = run('palette_esc_preserves_draft')
+      expect(r['palette_opened']).toBe(true)
+      expect(r.prompt).toBe('hello')
+      expect(r['no_crash']).toBe(true)
+    }, 90_000)
+
+    it('palette filter + Enter runs /help', () => {
+      const r = run('palette_runs_help')
+      expect(r['palette_opened']).toBe(true)
+      expect(r['ran_help']).toBe(true)
+      expect(r['no_crash']).toBe(true)
+    }, 90_000)
+
+    it('/appearance console amber applies live and persists to config.toml', () => {
+      const r = run('appearance_command_persists')
+      expect(r['updated']).toBe(true)
+      expect(r['config_layout']).toBe(true)
+      expect(r['config_theme']).toBe(true)
+      expect(r['no_crash']).toBe(true)
+    }, 90_000)
+
+    it('appearance overlay survives a live layout switch and keeps its cursor/status', () => {
+      const r = run('appearance_overlay_survives_layout_switch')
+      expect(r['overlay_opened']).toBe(true)
+      expect(r['first_layout_console']).toBe(true)
+      expect(r['status_visible']).toBe(true)
+      expect(r['second_layout_console']).toBe(true)
+      expect(r['no_crash']).toBe(true)
+    }, 90_000)
+
+    it('persisted console layout is applied on restart', () => {
+      const r = run('console_restart_from_config')
+      expect(r['console_shell']).toBe(true)
+      expect(r['no_crash']).toBe(true)
+    }, 90_000)
+
+    it('Cockpit keys work and command output is visible', () => {
+      const r = run('cockpit_keys_and_output')
+      expect(r['ready']).toBe(true)
+      expect(r['panes']).toBe(true)
+      expect(r['help']).toBe(true)
+      expect(r['command_output']).toBe(true)
+      expect(r['no_crash']).toBe(true)
+    }, 90_000)
+  })
 })

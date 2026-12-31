@@ -8,6 +8,7 @@ import { wsClient } from './lib/ws-client.js'
 import { initApiClient } from './lib/api-client.js'
 import { readConfig } from './lib/config.js'
 import { addMessage } from './stores/messages.js'
+import { applyAppearanceSettings } from './stores/appearance.js'
 
 export function App(): React.ReactElement {
   const _session = useStore($session)
@@ -18,6 +19,9 @@ export function App(): React.ReactElement {
 
     const init = async (): Promise<void> => {
       const cfg = await readConfig()
+
+      // Persisted layout/theme selection (validated/fallback-safe in readConfig).
+      applyAppearanceSettings(cfg.layout, cfg.theme)
 
       const backendUrl = cfg.backendUrl
       const wsUrl = backendUrl.replace(/^http/, 'ws') + '/ws/jobs'
