@@ -4,11 +4,11 @@
  * non-destructive to the conversational transcript. Owns navigation state +
  * keyboard handling; delegates rendering to MillerColumns and JobDock.
  */
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useState } from 'react'
 import { Box, Text, useInput } from 'ink'
 import { useStore } from '@nanostores/react'
 import { brandMark, theme } from '../../lib/theme.js'
-import { COLLECTIONS, fetchCollectionCounts, fetchDockJobs, fetchResumes } from '../../lib/workbench-data.js'
+import { COLLECTIONS } from '../../lib/workbench-data.js'
 import {
   $workbench,
   closeWorkbench,
@@ -16,45 +16,24 @@ import {
   drillOut,
   filteredResumes,
   moveCursor,
-  setData,
   setFilter,
 } from '../../stores/workbench.js'
+import { $isBlocked } from '../../stores/overlay.js'
+import { useWorkbenchData } from '../../hooks/useWorkbenchData.js'
 import { MillerColumns } from './MillerColumns.js'
 import { JobDock } from './JobDock.js'
 import { truncate } from './bits.js'
 
 export function Workbench(): React.ReactElement {
   const s = useStore($workbench)
+  const isBlocked = useStore($isBlocked)
   const [filtering, setFiltering] = useState(false)
-  // Generation counter guards the poll timer against StrictMode double-mount
-  // (the #1095 spec's "double-speed spinner" trap).
-  const gen = useRef(0)
-
-  useEffect(() => {
-    gen.current += 1
-    const mine = gen.current
-    let timer: ReturnType<typeof setInterval> | null = null
-
-    const load = async (): Promise<void> => {
-      setData({ loading: true })
-      const [resumes, counts, jobs] = await Promise.all([fetchResumes(), fetchCollectionCounts(), fetchDockJobs()])
-      if (gen.current !== mine) return
-      setData({ resumes, counts, jobs, loading: false })
-    }
-    void load()
-    timer = setInterval(() => {
-      if (gen.current !== mine) return
-      void fetchDockJobs().then((jobs) => {
-        if (gen.current === mine) setData({ jobs })
-      })
-    }, 3000)
-
-    return () => {
-      if (timer != null) clearInterval(timer)
-    }
-  }, [])
+  useWorkbenchData()
 
   useInput((input, key) => {
+    // Ctrl-modified shortcuts (Ctrl+K palette, Ctrl+L clear, Ctrl+C exit) are
+    // owned by AppShell, not Workbench navigation.
+    if (key.ctrl || (key.meta && !key.escape)) return
     if (filtering) {
       if (key.escape || key.return) {
         setFiltering(false)
@@ -79,7 +58,7 @@ export function Workbench(): React.ReactElement {
       setFiltering(true)
       return
     }
-  })
+  }, { isActive: !isBlocked })
 
   const items = s.collectionKey === 'resumes' ? filteredResumes(s) : []
   const collection = COLLECTIONS[s.cursor[0]]?.label ?? 'workspace'

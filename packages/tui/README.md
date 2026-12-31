@@ -44,6 +44,8 @@ LATEXY_SESSION_TOKEN=<token> latexy compile --resume-id <uuid> --json
 | `/ats` | Run ATS deep analysis | api |
 | `/quick-ats` | Fast rule-based ATS (no LLM) | api |
 | `/list` | Open resume picker | local |
+| `/workbench` | Open the Miller-columns workbench | local |
+| `/appearance` | Choose UI layout (workbench / console / cockpit) and theme | local |
 | `/new` | Create new resume | api |
 | `/edit` | Open resume in $EDITOR | api |
 | `/fork` | Fork resume into a variant | api |

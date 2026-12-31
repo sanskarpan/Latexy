@@ -1,6 +1,7 @@
 import React, { useMemo, useState, useCallback, useEffect } from 'react'
 import { Box, Text, useInput } from 'ink'
 import { IMPLEMENTED_COMMANDS } from '../commands/registry.js'
+import { theme } from '../lib/theme.js'
 
 interface Props {
   query: string
@@ -57,14 +58,14 @@ export function SlashSuggestions({ query, maxItems = 7, onComplete, isActive = t
   }).length
 
   return (
-    <Box flexDirection="column" borderStyle="round" borderColor="blue" paddingX={1} marginBottom={1}>
+    <Box flexDirection="column" borderStyle="round" borderColor={theme.brand} paddingX={1} marginBottom={1}>
       <Box justifyContent="space-between">
         <Text bold dimColor>Commands</Text>
         <Text dimColor>{matches.length} of {totalMatches}</Text>
       </Box>
       {matches.map((cmd, i) => (
         <Box key={cmd.name} gap={2}>
-          <Text bold color={i === selectedIndex ? 'cyan' : undefined} underline={i === selectedIndex}>
+          <Text bold color={i === selectedIndex ? theme.accent : undefined} underline={i === selectedIndex}>
             /{cmd.name}
           </Text>
           <Text dimColor={i !== selectedIndex}>{cmd.description}</Text>
