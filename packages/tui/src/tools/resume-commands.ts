@@ -12,6 +12,7 @@ import { join } from 'node:path'
 
 import { getApiClient } from '../lib/api-client.js'
 import { addMessage } from '../stores/messages.js'
+import { invalidateWorkbenchData } from '../stores/workbench.js'
 import type { ParsedCommand } from '../commands/parser.js'
 import { describeError, formatAge, report, requireAuth, resolveResumeId, type Resume } from './shared.js'
 
@@ -51,6 +52,7 @@ export async function runNew(parsed: ParsedCommand): Promise<void> {
         '\\begin{document}\n\n\\section*{Your Name}\n\n\\end{document}\n',
     })
     report('Resume created', [['title', created.title], ['id', created.id]])
+    invalidateWorkbenchData()
   } catch (err) {
     addMessage({ role: 'error', content: `Could not create the resume: ${describeError(err)}` })
   }
@@ -162,6 +164,7 @@ export async function runFork(parsed: ParsedCommand): Promise<void> {
     const forked = await getApiClient().post<Resume>(`/resumes/${resumeId}/fork`,
       title ? { title } : {})
     report('Variant created', [['title', forked.title], ['id', forked.id], ['parent', resumeId]])
+    invalidateWorkbenchData()
   } catch (err) {
     addMessage({ role: 'error', content: `Fork failed: ${describeError(err)}` })
   }

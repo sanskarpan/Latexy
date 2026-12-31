@@ -18,7 +18,7 @@ pseudocode, and dependency choices in Sections 5–11 are retained as historical
 must not be used as setup or operating instructions. Use `packages/tui/README.md`,
 `packages/tui/package.json`, and the source code for current behavior.
 
-The source package is version 1.0.4 and includes the interactive application plus headless
+The source package is version 1.0.5 and includes the interactive application plus headless
 `compile`, `optimize`, `ats`, `status`, and `list` commands. Fresh installs target the production
 Latexy frontend and Modal backend, with environment overrides for local/self-hosted deployments.
 The public npm registry is still on 1.0.3 because trusted-publisher binding requires an npm account
@@ -1349,7 +1349,8 @@ Rendered with `rich.syntax.Syntax(diff_text, "diff")` for colour-coded output.
 - **npm**: `npm install -g @sanskarpan/latexy` — entry point `latexy` for interactive and
   headless modes.
 - **Source runtime**: Node.js 22+.
-- **Registry status (2026-08-28)**: source is 1.0.4; npm remains 1.0.3 pending #1668/#1670.
+- **Registry status (2026-12-31)**: source is 1.0.5; npm remains 1.0.3 pending #1668/#1670.
+  The existing `tui-v1.0.4` tag predates headless support; release 1.0.5 with a new `tui-v1.0.5` tag after trusted-publisher binding.
 
 ### 11.10 Dependency Matrix
 

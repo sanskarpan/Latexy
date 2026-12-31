@@ -3,8 +3,15 @@ import { parseSlashCommand } from '../../commands/parser.js'
 import { COMMAND_MAP, SLASH_COMMANDS } from '../../commands/registry.js'
 
 describe('slash command registry integration', () => {
-  it('registers exactly 34 commands', () => {
-    expect(SLASH_COMMANDS.length).toBe(34)
+  it('registers exactly 35 commands', () => {
+    expect(SLASH_COMMANDS.length).toBe(35)
+  })
+
+  it('registers the local /appearance command without claiming API routing', () => {
+    const cmd = SLASH_COMMANDS.find(c => c.name === 'appearance')
+    expect(cmd).toBeDefined()
+    expect(cmd?.isLocal).toBe(true)
+    expect(cmd?.implemented).toBe(true)
   })
 
   it('COMMAND_MAP has an entry for every SLASH_COMMANDS item', () => {

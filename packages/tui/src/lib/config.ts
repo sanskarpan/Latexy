@@ -2,6 +2,14 @@ import { readFile, writeFile, mkdir, chmod, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import TOML from '@iarna/toml'
+import {
+  DEFAULT_LAYOUT,
+  DEFAULT_THEME,
+  normalizeLayout,
+  normalizeTheme,
+  type LayoutName,
+  type ThemeName,
+} from './appearance.js'
 
 export interface LatexyConfig {
   token: string | null
@@ -13,6 +21,10 @@ export interface LatexyConfig {
   defaultResumeId: string | null
   activeModel: string | null
   activeProvider: string | null
+  /** Selectable TUI shell (#1096). Unknown values fall back to 'workbench'. */
+  layout: LayoutName
+  /** Selectable colour palette (#1096). Unknown values fall back to 'default'. */
+  theme: ThemeName
 }
 
 /** Public service origins used by a fresh CLI install. Local and self-hosted
@@ -30,6 +42,18 @@ const DEFAULT_CONFIG: LatexyConfig = {
   defaultResumeId: null,
   activeModel: null,
   activeProvider: null,
+  layout: DEFAULT_LAYOUT,
+  theme: DEFAULT_THEME,
+}
+
+/** Merge parsed config with defaults and sanitise the selectable appearance keys. */
+function normalizeConfig(input: Partial<LatexyConfig>): LatexyConfig {
+  const merged = { ...DEFAULT_CONFIG, ...input }
+  return {
+    ...merged,
+    layout: normalizeLayout(merged.layout),
+    theme: normalizeTheme(merged.theme),
+  }
 }
 
 // Env vars win over the persisted config so a stale config.toml cannot pin the CLI to a dead host
@@ -54,20 +78,29 @@ function configPath(): string {
   return join(configDir(), 'config.toml')
 }
 
+interface DiskConfigResult {
+  config: LatexyConfig
+  /** True when an existing config.toml could not be parsed. */
+  corrupt: boolean
+}
+
 /** On-disk config only, no env overlay — writeConfig() uses this so ephemeral env values
  *  (LATEXY_API_URL/LATEXY_APP_URL) are never baked permanently into config.toml. */
-async function readDiskConfig(): Promise<LatexyConfig> {
+async function readDiskConfigState(): Promise<DiskConfigResult> {
   let raw: string
   try {
     raw = await readFile(configPath(), 'utf-8')
   } catch {
     // No config yet — a first run, not a problem.
-    return { ...DEFAULT_CONFIG }
+    return { config: { ...DEFAULT_CONFIG }, corrupt: false }
   }
 
   try {
-    const parsed = TOML.parse(raw) as Partial<LatexyConfig>
-    return { ...DEFAULT_CONFIG, ...parsed }
+    const parsed = TOML.parse(raw) as Partial<LatexyConfig> | null
+    return {
+      config: normalizeConfig(parsed != null && typeof parsed === 'object' ? parsed : {}),
+      corrupt: false,
+    }
   } catch (err) {
     // A config that exists but will not parse is different from having none:
     // falling back to defaults silently presents as being logged out, with
@@ -76,22 +109,50 @@ async function readDiskConfig(): Promise<LatexyConfig> {
     process.stderr.write(
       `latexy: ${configPath()} could not be parsed (${String(err)}). ` +
         'Continuing with defaults — you will need to sign in again. ' +
-        'Move or delete the file to silence this.\n',
+        'The next save preserves it as a .corrupt-*.bak backup; delete or fix it to silence this.\n',
     )
-    return { ...DEFAULT_CONFIG }
+    return { config: { ...DEFAULT_CONFIG }, corrupt: true }
   }
+}
+
+async function readDiskConfig(): Promise<LatexyConfig> {
+  return (await readDiskConfigState()).config
 }
 
 export async function readConfig(): Promise<LatexyConfig> {
   return { ...(await readDiskConfig()), ...envConfig() }
 }
 
-export async function writeConfig(patch: Partial<LatexyConfig>): Promise<void> {
+// Serialize read-modify-write cycles in this process so two quick appearance
+// selections cannot race on the same temp file or drop one another's update.
+let writeQueue: Promise<void> = Promise.resolve()
+let tempSequence = 0
+
+export function writeConfig(patch: Partial<LatexyConfig>): Promise<void> {
+  const run = writeQueue.then(() => writeConfigNow(patch))
+  writeQueue = run.then(() => undefined, () => undefined)
+  return run
+}
+
+async function writeConfigNow(patch: Partial<LatexyConfig>): Promise<void> {
   // 0o700: the token file itself is 0600, but the directory was being created
   // with the ambient umask (0755 by default), which is world-traversable.
   await mkdir(configDir(), { recursive: true, mode: 0o700 })
-  const current = await readDiskConfig()
-  const next = { ...current, ...patch }
+  const disk = await readDiskConfigState()
+  if (disk.corrupt) {
+    // Preserve an unparseable file rather than destroying it, then allow a
+    // fresh config to be written so login/logout and appearance can recover.
+    const backup = `${configPath()}.corrupt-${Date.now()}.bak`
+    await rename(configPath(), backup)
+    await chmod(backup, 0o600).catch(() => {})
+  }
+  const current = disk.config
+  const next = {
+    ...current,
+    ...patch,
+    layout: normalizeLayout(patch.layout ?? current.layout),
+    theme: normalizeTheme(patch.theme ?? current.theme),
+  }
   // @iarna/toml does not support null — strip null fields before serialising
   const toWrite = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== null))
   const toml = TOML.stringify(toWrite as TOML.JsonMap)
@@ -101,7 +162,8 @@ export async function writeConfig(patch: Partial<LatexyConfig>): Promise<void> {
   // parse — which presents to the user as being mysteriously logged out. rename()
   // is atomic on POSIX, so a reader sees either the old file or the new one.
   const target = configPath()
-  const tmp = `${target}.${process.pid}.tmp`
+  tempSequence += 1
+  const tmp = `${target}.${process.pid}.${tempSequence}.tmp`
   try {
     await writeFile(tmp, toml, { encoding: 'utf-8', mode: 0o600 })
     await chmod(tmp, 0o600)
