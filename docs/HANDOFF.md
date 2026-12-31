@@ -119,8 +119,9 @@ Known operator-only blockers at reconciliation time (details in
   management credentials and verifies `/health` and the capacity metrics.
 - [#1668](https://github.com/sanskarpan/Latexy/issues/1668): the TUI trusted npm
   publishing workflow exists (PR #1669), but the npm package must be bound once
-  to that GitHub Actions publisher and the `tui-v1.0.4` tag released. Registry
-  latest remains `1.0.3`; source is `1.0.4`.
+  to that GitHub Actions publisher and the `tui-v1.0.5` tag released (the old
+  `tui-v1.0.4` tag predates headless support). Registry latest remains `1.0.3`;
+  source is `1.0.5`.
 - [#1670](https://github.com/sanskarpan/Latexy/issues/1670): TUI production
   defaults and headless optimize, ATS, status, and list support shipped in PRs
   #1667/#1671; user delivery is blocked on #1668.

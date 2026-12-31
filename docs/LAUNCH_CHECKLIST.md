@@ -56,7 +56,7 @@ reconciliation. Earlier dated sections remain historical records.
 | 2026-11-18 drift/provenance blockers | Historical: serving backend `4b0729f3` 16 commits behind `19d11cea`, red approval gate, stale `4b0729f3` approvals, and `MODAL_REDIS_HANDOVER_ID` trap no longer describe current repository state. Current non-secret release variables name `29469448…`; `MODAL_REDIS_HANDOVER_ID` is unset. | superseded historical |
 | Docs/PRD reconciliation | #1685 / PR #1686 completed; this pass reconciles remaining stale handoff/checklist/QA coverage claims. | `SOURCE` |
 | Redis capacity | Monitoring/guard code shipped in PR #1659 (#1628); production `redis_capacity` remains `unconfigured` pending operator-provided Upstash management credentials and acceptance. | `GAP` — operator (#1628) |
-| TUI delivery | Defaults/headless source shipped in PRs #1667/#1671 (#1670); trusted publish workflow exists (PR #1669). npm latest is still `1.0.3` pending publisher binding and `tui-v1.0.4` release. | `GAP` — operator (#1668/#1670) |
+| TUI delivery | Defaults/headless source shipped in PRs #1667/#1671 (#1670); trusted publish workflow exists (PR #1669). npm latest is still `1.0.3` pending publisher binding and fresh `1.0.5` / `tui-v1.0.5` release (old `tui-v1.0.4` predates headless support). | `GAP` — operator (#1668/#1670) |
 | GitHub secret scanning | Non-provider patterns and validity checks remain disabled; repository API PATCH does not persist on the current personal-account plan. | `GAP` — operator (#1713) |
 
 **Remaining operator-only blockers:** [#1628](https://github.com/sanskarpan/Latexy/issues/1628),
