@@ -31,6 +31,15 @@ HEARTBEAT_INTERVAL_SECONDS = 30
 DEGRADED_AFTER_SECONDS = 60
 STALE_AFTER_SECONDS = 120
 
+# Heartbeat reads must stay bounded on shared Redis. Collect a capped key
+# snapshot with SCAN, then fetch values in MGET chunks instead of paying one
+# GET roundtrip per worker.
+HEARTBEAT_SCAN_COUNT = 100
+HEARTBEAT_MGET_BATCH_SIZE = 100
+HEARTBEAT_MAX_SCAN_KEYS = 1_000
+HEARTBEAT_MAX_KEY_LENGTH = 256
+HEARTBEAT_MAX_VALUE_BYTES = 64 * 1024
+
 # Logical queues the deployment routes work to. Only used to report coverage;
 # a Modal-only deployment is not expected to own any Celery queue.
 EXPECTED_QUEUES = ("latex", "llm", "combined", "ats", "cleanup", "email")
@@ -409,20 +418,68 @@ def _worst(statuses: Iterable[str]) -> str:
     return "healthy"
 
 
-async def _read_heartbeat_payloads(client) -> list[dict[str, Any]]:
-    payloads: list[dict[str, Any]] = []
-    async for key in client.scan_iter(match=f"{HEARTBEAT_KEY_PREFIX}*", count=100):
-        raw = await client.get(key)
-        if raw is None:
-            continue
-        if isinstance(raw, bytes):
-            raw = raw.decode("utf-8", "replace")
+class _HeartbeatScanLimitExceeded(RuntimeError):
+    """The heartbeat keyspace exceeded the bounded read budget."""
+
+
+def _safe_heartbeat_key(key: Any) -> str | None:
+    if isinstance(key, bytes):
         try:
-            value = json.loads(raw)
-        except (TypeError, ValueError):
+            key = key.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    elif not isinstance(key, str):
+        return None
+    if len(key) > HEARTBEAT_MAX_KEY_LENGTH:
+        return None
+    if not key.startswith(HEARTBEAT_KEY_PREFIX):
+        return None
+    return key
+
+
+def _parse_heartbeat_value(raw: Any) -> dict[str, Any] | None:
+    if isinstance(raw, bytes):
+        if len(raw) > HEARTBEAT_MAX_VALUE_BYTES:
+            return None
+        raw = raw.decode("utf-8", "replace")
+    elif isinstance(raw, str):
+        if len(raw) > HEARTBEAT_MAX_VALUE_BYTES:
+            return None
+    else:
+        return None
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    if isinstance(value, dict):
+        return value
+    return None
+
+
+async def _read_heartbeat_payloads(client) -> list[dict[str, Any]]:
+    keys: list[str] = []
+    seen: set[str] = set()
+    scanned = 0
+    async for raw_key in client.scan_iter(match=f"{HEARTBEAT_KEY_PREFIX}*", count=HEARTBEAT_SCAN_COUNT):
+        scanned += 1
+        if scanned > HEARTBEAT_MAX_SCAN_KEYS:
+            raise _HeartbeatScanLimitExceeded()
+        key = _safe_heartbeat_key(raw_key)
+        if key is None or key in seen:
             continue
-        if isinstance(value, dict):
-            payloads.append(value)
+        seen.add(key)
+        keys.append(key)
+
+    payloads: list[dict[str, Any]] = []
+    for offset in range(0, len(keys), HEARTBEAT_MGET_BATCH_SIZE):
+        batch = keys[offset : offset + HEARTBEAT_MGET_BATCH_SIZE]
+        raw_values = await client.mget(batch)
+        if not raw_values:
+            continue
+        for raw in raw_values:
+            value = _parse_heartbeat_value(raw)
+            if value is not None:
+                payloads.append(value)
     return payloads
 
 
