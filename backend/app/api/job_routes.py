@@ -15,6 +15,7 @@ Key changes from previous version:
 import asyncio
 import json
 import re
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -2439,26 +2440,121 @@ async def list_jobs(
 # ------------------------------------------------------------------ #
 
 
-async def _count_workers() -> int:
-    """Best-effort live Celery worker count (``0`` when none answer).
+_WORKER_COUNT_SOURCE_CELERY = "celery"
+_WORKER_COUNT_SOURCE_CELERY_HEARTBEAT = "celery_heartbeat"
+_WORKER_COUNT_SOURCE_MODAL_HEARTBEAT = "modal_heartbeat"
+_WORKER_COUNT_SOURCE_UNAVAILABLE = "unavailable"
+_CELERY_INSPECT_TIMEOUT_SECONDS = 0.5
+_CELERY_INSPECT_RETRY_COOLDOWN_SECONDS = 30.0
+_celery_inspect_lock = threading.Lock()
+_celery_inspect_in_flight = False
+_celery_inspect_cooldown_until = 0.0
 
-    ``inspect().ping()`` broadcasts to workers and waits up to one second.
-    Production is Modal-only, so an empty Celery broker is expected and must
-    still be reported explicitly rather than omitted from the health payload.
+
+def _ping_celery_workers() -> int | None:
+    """Run one synchronous Celery ping; ``None`` means no usable response."""
+    try:
+        from ..core.celery_app import celery_app
+
+        pong = celery_app.control.inspect(timeout=1).ping() or {}
+        return len(pong)
+    except Exception:
+        return None
+
+
+async def _count_workers() -> int | None:
+    """Bounded best-effort live Celery worker count.
+
+    Returns ``0`` when the broker answered with no workers, or ``None`` when
+    the inspect was skipped because a previous call is still in flight, the
+    retry cooldown is active, or the short deadline elapsed. The synchronous
+    ``inspect().ping()`` runs in at most one daemon thread at a time and the
+    request never waits more than ``_CELERY_INSPECT_TIMEOUT_SECONDS`` for it,
+    so a high-latency broker cannot pile up blocked worker threads.
     """
-    from ..core.celery_app import celery_app
+    global _celery_inspect_in_flight, _celery_inspect_cooldown_until
+    loop = asyncio.get_running_loop()
+    waiter: asyncio.Future[int | None] = loop.create_future()
+    with _celery_inspect_lock:
+        if _celery_inspect_in_flight or time.monotonic() < _celery_inspect_cooldown_until:
+            return None
+        _celery_inspect_in_flight = True
 
-    def _ping() -> dict:
+    def _resolve(result: int | None) -> None:
+        if not waiter.done():
+            waiter.set_result(result)
+
+    def _run() -> None:
+        global _celery_inspect_in_flight, _celery_inspect_cooldown_until
+        result = None
         try:
-            return celery_app.control.inspect(timeout=1).ping() or {}
-        except Exception:
-            return {}
+            result = _ping_celery_workers()
+        finally:
+            with _celery_inspect_lock:
+                _celery_inspect_in_flight = False
+                if result is None:
+                    _celery_inspect_cooldown_until = (
+                        time.monotonic() + _CELERY_INSPECT_RETRY_COOLDOWN_SECONDS
+                    )
+            try:
+                loop.call_soon_threadsafe(_resolve, result)
+            except RuntimeError:
+                pass
 
     try:
-        pong = await asyncio.to_thread(_ping)
+        threading.Thread(
+            target=_run,
+            name="latexy-celery-inspect",
+            daemon=True,
+        ).start()
     except Exception:
-        return 0
-    return len(pong)
+        with _celery_inspect_lock:
+            _celery_inspect_in_flight = False
+        return None
+    try:
+        return await asyncio.wait_for(
+            asyncio.shield(waiter), timeout=_CELERY_INSPECT_TIMEOUT_SECONDS
+        )
+    except asyncio.TimeoutError:
+        with _celery_inspect_lock:
+            _celery_inspect_cooldown_until = max(
+                _celery_inspect_cooldown_until,
+                time.monotonic() + _CELERY_INSPECT_RETRY_COOLDOWN_SECONDS,
+            )
+        return None
+
+
+def _summarize_worker_health(worker_health: Any) -> tuple[int, int, bool]:
+    """Count active celery/modal heartbeat components from the existing payload."""
+    if not isinstance(worker_health, dict):
+        return 0, 0, False
+    components = worker_health.get("components")
+    if not isinstance(components, list):
+        return 0, 0, False
+    celery_active = 0
+    modal_active = 0
+    has_components = False
+    for component in components:
+        if not isinstance(component, dict):
+            continue
+        kind = component.get("kind")
+        if kind not in ("celery", "modal"):
+            continue
+        has_components = True
+        if component.get("status") == "unhealthy":
+            continue
+        age = component.get("age_seconds")
+        if (
+            isinstance(age, (int, float))
+            and not isinstance(age, bool)
+            and age > 120
+        ):
+            continue
+        if kind == "modal":
+            modal_active += 1
+        else:
+            celery_active += 1
+    return celery_active, modal_active, has_components
 
 
 @router.get("/health")
@@ -2469,6 +2565,12 @@ async def jobs_health(db: AsyncSession = Depends(get_db)):
     stable. ``queue_depths`` and ``worker_count`` are aggregate best-effort
     enrichments; a snapshot-table outage or an empty broker never flips the
     probe unhealthy, and no job payloads or Redis credentials are ever exposed.
+
+    ``worker_count_source`` is one of ``"celery"`` (live broker inspect
+    answered), ``"celery_heartbeat"`` (derived from active worker heartbeat
+    components), ``"modal_heartbeat"`` (Modal fallback), or ``"unavailable"``
+    (neither live inspect nor heartbeat data answered). Non-Modal deployments
+    skip the Modal spawn-state read and report ``modal_spawns.skipped``.
     """
     try:
         if not redis_manager.redis_client:
@@ -2514,8 +2616,33 @@ async def jobs_health(db: AsyncSession = Depends(get_db)):
     queue_task = asyncio.create_task(_read_queue_health())
     compile_task = asyncio.create_task(_read_compile_capacity())
     spawn_task = asyncio.create_task(_read_modal_spawns())
-    celery_task = asyncio.create_task(_count_workers())
     worker_task = asyncio.create_task(_read_worker_health())
+
+    # Resolve the worker heartbeat first. When it already exposes classified
+    # components, derive the Celery count from those heartbeats instead of
+    # paying for a live broker inspect on every probe. The live inspect is
+    # bounded and only attempted when no heartbeat components are available.
+    worker_health: Optional[Dict[str, Any]] = None
+    try:
+        resolved_worker_health = await worker_task
+        if not isinstance(resolved_worker_health, dict):
+            raise TypeError("worker health payload must be a dict")
+        worker_health = resolved_worker_health
+    except Exception as exc:  # noqa: BLE001 — enrichment only
+        logger.warning("Job health worker heartbeat read failed (%s)", type(exc).__name__)
+
+    celery_active, modal_active, has_heartbeat_components = _summarize_worker_health(
+        worker_health
+    )
+    heartbeat_read_ok = worker_health is not None and worker_health.get("read_ok") is not False
+    celery_task: Optional[asyncio.Task] = None
+    if has_heartbeat_components:
+        celery_worker_count: Optional[int] = celery_active
+        celery_worker_source = _WORKER_COUNT_SOURCE_CELERY_HEARTBEAT
+    else:
+        celery_task = asyncio.create_task(_count_workers())
+        celery_worker_count = None
+        celery_worker_source = _WORKER_COUNT_SOURCE_UNAVAILABLE
 
     queue_health: Dict[str, Any] = {
         "queues": {},
@@ -2562,21 +2689,36 @@ async def jobs_health(db: AsyncSession = Depends(get_db)):
         logger.warning("Job health Modal spawn read failed (%s)", type(exc).__name__)
     payload["modal_spawns"] = modal_spawns
 
+    if celery_task is not None:
+        try:
+            live_count = await celery_task
+        except Exception as exc:  # noqa: BLE001 — enrichment only
+            logger.warning("Job health Celery worker inspect failed (%s)", type(exc).__name__)
+            live_count = None
+        if live_count is None:
+            if heartbeat_read_ok:
+                celery_worker_count = celery_active
+                celery_worker_source = _WORKER_COUNT_SOURCE_CELERY_HEARTBEAT
+            else:
+                celery_worker_count = 0
+                celery_worker_source = _WORKER_COUNT_SOURCE_UNAVAILABLE
+        else:
+            try:
+                celery_worker_count = max(0, int(live_count))
+            except (TypeError, ValueError):
+                celery_worker_count = 0
+                celery_worker_source = _WORKER_COUNT_SOURCE_UNAVAILABLE
+            else:
+                celery_worker_source = _WORKER_COUNT_SOURCE_CELERY
+
     # Celery workers do not exist on Modal, but omitting the field made dead
     # broker sampling look healthy. Always report the Celery count and add the
     # logical Modal worker heartbeat count alongside it.
-    celery_worker_count = await celery_task
     payload["worker_count"] = celery_worker_count
-    payload["worker_count_source"] = "celery"
+    payload["worker_count_source"] = celery_worker_source
     sampled_at = datetime.now(timezone.utc).isoformat()
     payload["sampled_at"] = sampled_at
-    try:
-        worker_health = await worker_task
-        modal_active = sum(
-            1
-            for component in worker_health.get("components", [])
-            if component.get("kind") == "modal"
-        )
+    if worker_health is not None:
         payload["modal_worker_count"] = modal_active
         payload["worker_health"] = {
             "active_workers": worker_health.get("active_workers", 0),
@@ -2585,9 +2727,8 @@ async def jobs_health(db: AsyncSession = Depends(get_db)):
         }
         if celery_worker_count == 0 and modal_active:
             payload["worker_count"] = modal_active
-            payload["worker_count_source"] = "modal_heartbeat"
-    except Exception as exc:  # noqa: BLE001 — enrichment only
-        logger.warning("Job health worker heartbeat read failed (%s)", type(exc).__name__)
+            payload["worker_count_source"] = _WORKER_COUNT_SOURCE_MODAL_HEARTBEAT
+    else:
         payload["modal_worker_count"] = 0
         payload["worker_health"] = {"status": "unavailable"}
 
@@ -2609,7 +2750,7 @@ async def jobs_health(db: AsyncSession = Depends(get_db)):
         for item in queue_entries.values()
         if isinstance(item.get("oldest_age_seconds"), int)
     ]
-    modal_available = "error" not in modal_spawns
+    modal_available = "error" not in modal_spawns and not modal_spawns.get("skipped")
     modal_pending = (
         int(modal_spawns.get("pending_spawns") or 0) if modal_available else None
     )

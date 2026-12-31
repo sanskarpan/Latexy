@@ -228,10 +228,8 @@ def cancel_modal_job_call(job_id: str) -> bool:
     return True
 
 
-def spawn_snapshot() -> dict[str, Any]:
-    """Return the Modal spawn backlog/freshness aggregate for ``/jobs/health``."""
-    sampled = datetime.now(timezone.utc)
-    snapshot: dict[str, Any] = {
+def _empty_snapshot(sampled: datetime) -> dict[str, Any]:
+    return {
         "sampled_at": _iso(sampled),
         "pending_spawns": 0,
         "oldest_pending_age_seconds": None,
@@ -239,34 +237,60 @@ def spawn_snapshot() -> dict[str, Any]:
         "spawned_total": 0,
         "started_total": 0,
     }
+
+
+def _non_negative_int(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _is_modal_deployment() -> bool:
+    from .config import settings
+
+    return (getattr(settings, "DEPLOY_TARGET", "") or "").lower() == "modal"
+
+
+def spawn_snapshot() -> dict[str, Any]:
+    """Return the Modal spawn backlog/freshness aggregate for ``/jobs/health``.
+
+    Only Modal deployments produce spawn records.  Non-Modal deployments skip
+    the Redis read entirely so stale legacy ``latexy:modal:spawn:*`` entries
+    from a previous deployment cannot be mistaken for live backlog or add
+    broker latency to the health probe.
+
+    All reads share one pipeline roundtrip and the pending aggregate is derived
+    server-side (ZCOUNT/ZRANGE 0 0) so the response stays bounded regardless of
+    backlog size.
+    """
+    sampled = datetime.now(timezone.utc)
+    snapshot = _empty_snapshot(sampled)
+    if not _is_modal_deployment():
+        snapshot["skipped"] = "non_modal_deployment"
+        return snapshot
     try:
         client = _get_client()
-        pending = client.zrange(PENDING_SPAWNS_KEY, 0, -1, withscores=True) or []
-        spawned_total, started_total = client.mget(SPAWNED_TOTAL_KEY, STARTED_TOTAL_KEY)
-        try:
-            snapshot["spawned_total"] = max(0, int(spawned_total or 0))
-        except (TypeError, ValueError):
-            snapshot["spawned_total"] = 0
-        try:
-            snapshot["started_total"] = max(0, int(started_total or 0))
-        except (TypeError, ValueError):
-            snapshot["started_total"] = 0
-
-        now = time.time()
-        ages: list[float] = []
-        stale = 0
-        for _member, score in pending:
+        cutoff = time.time() - PENDING_STALE_SECONDS
+        pipeline = client.pipeline(transaction=False)
+        pipeline.zcard(PENDING_SPAWNS_KEY)
+        pipeline.zcount(PENDING_SPAWNS_KEY, "-inf", cutoff)
+        pipeline.zrange(PENDING_SPAWNS_KEY, 0, 0, withscores=True)
+        pipeline.mget(SPAWNED_TOTAL_KEY, STARTED_TOTAL_KEY)
+        pending_count, stale_count, oldest, totals = pipeline.execute()
+        spawned_total, started_total = totals if isinstance(totals, (list, tuple)) and len(totals) == 2 else (0, 0)
+        snapshot["spawned_total"] = _non_negative_int(spawned_total)
+        snapshot["started_total"] = _non_negative_int(started_total)
+        pending_count = _non_negative_int(pending_count)
+        snapshot["pending_spawns"] = pending_count
+        snapshot["stale_pending_spawns"] = min(pending_count, _non_negative_int(stale_count))
+        if oldest:
             try:
-                age = max(0.0, now - float(score))
-            except (TypeError, ValueError):
-                continue
-            ages.append(age)
-            if age >= PENDING_STALE_SECONDS:
-                stale += 1
-        snapshot["pending_spawns"] = len(pending)
-        snapshot["stale_pending_spawns"] = stale
-        if ages:
-            snapshot["oldest_pending_age_seconds"] = int(max(ages))
+                oldest_age = max(0.0, time.time() - float(oldest[0][1]))
+            except (TypeError, ValueError, IndexError):
+                oldest_age = None
+            if oldest_age is not None:
+                snapshot["oldest_pending_age_seconds"] = int(oldest_age)
     except Exception as exc:  # noqa: BLE001 - health enrichment only
         snapshot["error"] = "spawn_state_unavailable"
         logger.warning(
