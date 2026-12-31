@@ -951,6 +951,24 @@ async def test_service_requires_property_in_sites_list(
     assert stub.query_route.call_count == 0
 
 
+@pytest.mark.asyncio
+async def test_service_fails_closed_when_permission_level_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+    service_account: dict[str, str],
+) -> None:
+    _configure(monkeypatch, service_account)
+    with respx.mock(assert_all_called=False) as router:
+        stub = GoogleMock(router, PROPERTY)
+        stub.sites_response = httpx.Response(
+            200,
+            json={"siteEntry": [{"siteUrl": PROPERTY}]},
+        )
+        with pytest.raises(sc.SearchConsoleError) as exc:
+            await sc.get_search_console_report(30)
+    assert exc.value.code == "permission_denied"
+    assert stub.query_route.call_count == 0
+
+
 @pytest.mark.parametrize(
     "status_code, expected_code",
     [
