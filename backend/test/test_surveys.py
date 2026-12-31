@@ -1088,8 +1088,10 @@ class TestAdminAnalytics:
         assert all(row["suppressed"] is True for row in trend_rows)
 
         # Service boundary: half-open [start_at, end_at), days=1 is today UTC.
-        fixed_now = datetime(2026, 12, 30, 15, 0, tzinfo=timezone.utc)
-        start_of_day = datetime(2026, 12, 30, 0, 0, tzinfo=timezone.utc)
+        # Derive the fixed clock from NOW so the earlier day2 seeds stay outside
+        # this one-day window regardless of the calendar date the suite runs on.
+        start_of_day = NOW.replace(hour=0, minute=0, second=0, microsecond=0)
+        fixed_now = start_of_day.replace(hour=15)
         end_of_day = start_of_day + timedelta(days=1)
         for score in [10, 9, 9, 8, 8]:
             await survey_seed.insert_response(
