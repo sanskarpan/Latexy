@@ -22,6 +22,10 @@ const FRONTEND_NON_BUILD = [
 ]
 
 const WORKSPACE_INSTALL = [
+    // Any workspace lockfile change is a frontend build input: it can alter
+    // transitive resolution even when no frontend source file changed. Vercel
+    // must run a real production build; a "Skipped - Not affected" status cannot
+    // be certified as source-equivalent for lockfile changes.
     /^pnpm-lock\.yaml$/,
     /^pnpm-workspace\.yaml$/,
     /^turbo\.json$/,
