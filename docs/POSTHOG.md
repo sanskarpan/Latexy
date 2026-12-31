@@ -439,6 +439,34 @@ authorization, host/SSRF restrictions, upstream errors, redaction, audit and
 the no-share-token/no-iframe boundary; frontend coverage lives in
 `frontend/src/__tests__/admin-posthog-embeds.test.ts`.
 
+**Native numeric charts.** Insight type/display is derived from fixed enum
+keys in the modern `query` payload (`query.source.kind` plus
+`trendsFilter`/`stickinessFilter` display such as `ActionsTable`,
+`ActionsPie`, `BoldNumber`, line/area/bar charts), falling back to legacy
+`type`/`filters` values; no query payload is serialized. For the first bounded
+allowlisted insights per dashboard (`MAX_CHART_INSIGHTS_PER_DASHBOARD = 6`) the
+backend also fetches safe numeric aggregate data from
+`GET /api/projects/{project_id}/insights/{insight_id}/?refresh=force_cache`
+using the same server-side admin key and path-safe insight id (numeric id
+when present, otherwise short id). Only bounded numeric chart projections are
+returned: at most 6 generic series (`Series 1`...), 90 points per series,
+12 bar items and values bounded to `1_000_000_000`; point labels are validated
+ISO date prefixes from upstream `days` arrays (hourly timestamps normalize to
+`YYYY-MM-DD`) or generic `Point N` labels, and bar items use generic `Item N`
+labels. Bar totals prefer `aggregated_value` over a zero `count`. Upstream
+labels/breakdowns, queries, filters, persons, URLs, tokens and raw response
+bodies are dropped before serialization. Unsupported insight types stay
+metadata-only, insights beyond the chart cap are `not_fetched`, and a
+per-insight upstream failure degrades only that chart to a safe `unavailable`
+code. The browser renders inline native SVG/HTML sparklines, bars and metric
+values (no iframe, no PostHog public share/embed token or URL, no `posthog-js`,
+no CSP change).
+Chart payload metadata includes `chart_insights_limit`,
+`chart_insights_truncated` and `charts_native`; tests assert PII/label
+dropping, bounds, per-chart degradation and the no-iframe/no-token boundary.
+Product/security acceptance of native charts versus the recorded embed
+decision remains tracked on #2171.
+
 **Consent parity.** PostHog browser capture starts only after an explicit
 grant, and the first-party `page_view` writer now checks the same consent state.
 A visitor who denies or withdraws analytics therefore produces neither a
@@ -461,8 +489,9 @@ PostHog event is sent for it.
   public sharing token plus a CSP `frame-src` review, so this surface
   deliberately links out to the authenticated project instead. Native
   allowlisted dashboard projections (#2171) use the same rule: server-side
-  metadata and links out only, never public share tokens, embed URLs or iframes,
-  and no CSP exception.
+  metadata plus bounded native numeric aggregates and links out only, never
+  public share tokens, embed URLs, raw labels/queries or iframes, and no CSP
+  exception.
 
 Tests live in `frontend/src/__tests__/saved-insights.test.ts` (URL, project,
 range, saved-id validation, breakdown allowlist, fallback, and cohort

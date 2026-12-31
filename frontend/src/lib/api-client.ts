@@ -7432,6 +7432,33 @@ export interface AdminPostHogStatus {
   generated_at: string
 }
 
+export interface AdminPostHogEmbedChartPoint {
+  label: string
+  value: number
+}
+
+export interface AdminPostHogEmbedChartSeries {
+  name: string
+  points: AdminPostHogEmbedChartPoint[]
+  last?: number
+  total?: number
+}
+
+export interface AdminPostHogEmbedChartItem {
+  label: string
+  value: number
+}
+
+export interface AdminPostHogEmbedChart {
+  status: 'ok' | 'unavailable' | 'unsupported_type' | 'not_fetched'
+  kind?: 'series' | 'bar' | 'metric'
+  series?: AdminPostHogEmbedChartSeries[]
+  items?: AdminPostHogEmbedChartItem[]
+  value?: number
+  error_code?: string | null
+  truncated?: boolean
+}
+
 export interface AdminPostHogEmbedInsight {
   id: string | null
   short_id: string | null
@@ -7440,6 +7467,7 @@ export interface AdminPostHogEmbedInsight {
   type: string
   updated_at: string | null
   last_refresh: string | null
+  chart: AdminPostHogEmbedChart
 }
 
 export interface AdminPostHogEmbedDashboard {
@@ -7454,6 +7482,8 @@ export interface AdminPostHogEmbedDashboard {
   insight_count: number
   total_insights: number
   insights_truncated: boolean
+  chart_insights_limit: number
+  chart_insights_truncated: boolean
   posthog_url: string | null
   fallback_url: string | null
   native_panel: boolean
@@ -7473,6 +7503,11 @@ export interface AdminPostHogEmbedsResponse {
     personal_api_key_exposed: boolean
     pii_fields_accepted: string[]
     csp_frame_src_changed: boolean
+    charts_native: boolean
+    chart_data_projected_server_side: boolean
+    chart_raw_labels_included: boolean
+    chart_queries_included: boolean
+    chart_insights_limit: number
   }
 }
 
