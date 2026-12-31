@@ -37,6 +37,73 @@ const LOCAL_HANDLERS: Record<string, (parsed: ReturnType<typeof parseSlashComman
     const { openWorkbench } = await import('../stores/workbench.js')
     openWorkbench()
   },
+  appearance: async (p) => {
+    const { isLayoutName, isThemeName, LAYOUTS, THEMES } = await import('../lib/appearance.js')
+    const positional = [...(p?.positional ?? [])]
+    const layoutFlag = typeof p?.args['layout'] === 'string' ? p.args['layout'] : undefined
+    const themeFlag = typeof p?.args['theme'] === 'string' ? p.args['theme'] : undefined
+    let layoutArg: string | undefined = layoutFlag
+    let themeArg: string | undefined = themeFlag
+    // A single positional value can name either a layout or a theme
+    // (/appearance amber); two positionals are layout then theme.
+    if (layoutFlag === undefined && themeFlag === undefined && positional.length === 1) {
+      const only = String(positional[0]).toLowerCase()
+      if (isThemeName(only)) {
+        themeArg = positional.shift()
+      } else {
+        layoutArg = positional.shift()
+      }
+    } else {
+      if (layoutArg === undefined && positional.length > 0) layoutArg = positional.shift()
+      if (themeArg === undefined && positional.length > 0) themeArg = positional.shift()
+    }
+
+    if (layoutArg == null && themeArg == null) {
+      const { AppearanceOverlay } = await import('../components/overlays/AppearanceOverlay.js')
+      openOverlay(React.createElement(AppearanceOverlay))
+      return
+    }
+
+    const layoutCandidate = layoutArg != null ? String(layoutArg).toLowerCase() : undefined
+    const themeCandidate = themeArg != null ? String(themeArg).toLowerCase() : undefined
+    if (layoutCandidate !== undefined && !isLayoutName(layoutCandidate)) {
+      addMessage({
+        role: 'error',
+        content: `Unknown layout '${layoutArg}'. Choose one of: ${LAYOUTS.join(', ')}.`,
+      })
+      return
+    }
+    if (themeCandidate !== undefined && !isThemeName(themeCandidate)) {
+      addMessage({
+        role: 'error',
+        content: `Unknown theme '${themeArg}'. Choose one of: ${THEMES.join(', ')}.`,
+      })
+      return
+    }
+
+    const { setLayout, setThemeName, $layout, $themeName } = await import('../stores/appearance.js')
+    const patch: Partial<import('../lib/config.js').LatexyConfig> = {}
+    if (layoutCandidate !== undefined) {
+      setLayout(layoutCandidate)
+      patch.layout = layoutCandidate
+    }
+    if (themeCandidate !== undefined) {
+      setThemeName(themeCandidate)
+      patch.theme = themeCandidate
+    }
+    try {
+      await writeConfig(patch)
+      addMessage({
+        role: 'system',
+        content: `Appearance updated: layout=${$layout.get()} theme=${$themeName.get()}`,
+      })
+    } catch (err) {
+      addMessage({
+        role: 'error',
+        content: `Appearance applied, but saving config failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
+    }
+  },
   help: async (p) => {
     const cmdName = p?.positional[0]
     const cmd = cmdName ? COMMAND_MAP.get(cmdName) : null

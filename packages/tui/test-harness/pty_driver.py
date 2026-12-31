@@ -102,11 +102,17 @@ class StubBackend:
 ANSI = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Z0-9]|\x1b[=>]")
 
 CTRL_C, CTRL_L, CTRL_A = "\x03", "\x0c", "\x01"
+CTRL_K = "\x0b"
 
 
 class Session:
-    def __init__(self) -> None:
+    def __init__(self, seed_config: str | None = None) -> None:
         self.xdg = tempfile.mkdtemp(prefix="latexy-pty-")
+        if seed_config:
+            config_dir = os.path.join(self.xdg, "latexy")
+            os.makedirs(config_dir, exist_ok=True)
+            with open(os.path.join(config_dir, "config.toml"), "w", encoding="utf-8") as fh:
+                fh.write(seed_config)
         self.backend = StubBackend()
         env = dict(os.environ)
         # Never the developer's real config: /logout calls clearConfig().
@@ -358,6 +364,111 @@ def s_ctrl_c_exits() -> dict:
     s = Session(); ready = s.await_prompt()
     os.write(s.fd, CTRL_C.encode())
     return s.close(expect_exit=True)
+
+
+def _wait_for_text(session: Session, needle: str, timeout: float = 12.0) -> bool:
+    end = time.time() + timeout
+    while time.time() < end:
+        session.pump(0.3)
+        if needle in session.buf:
+            return True
+    return False
+
+
+def s_palette_esc_preserves_draft() -> dict:
+    """Ctrl+K keeps the shell mounted so prompt/cockpit state survives."""
+    s = Session(); ready = s.await_prompt()
+    s.type("hello", settle=1.0)
+    s.key(CTRL_K, settle=1.5)
+    opened = "Commands" in s.buf and "/appearance" in s.buf
+    s.key("\x1b", settle=1.2)
+    out = {"ready": ready, "palette_opened": opened, "prompt": s.prompt(),
+           "no_crash": "at Object." not in s.buf and "Error:" not in s.buf}
+    out.update(s.close())
+    return out
+
+
+def s_palette_runs_help() -> dict:
+    """Filtering the palette and pressing Enter dispatches the selected command."""
+    s = Session(); ready = s.await_prompt()
+    s.key(CTRL_K, settle=1.5)
+    s.type("help", settle=1.2)
+    s.enter(settle=2.0)
+    out = {"ready": ready, "palette_opened": "/appearance" in s.buf or "Commands" in s.buf,
+           "ran_help": "Available commands" in s.buf,
+           "no_crash": "at Object." not in s.buf and "Error:" not in s.buf}
+    out.update(s.close())
+    return out
+
+
+def s_appearance_command_persists() -> dict:
+    s = Session(); ready = s.await_prompt()
+    s.type("/appearance console amber", settle=1.2)
+    s.enter(settle=2.2)
+    cfg_path = os.path.join(s.xdg, "latexy", "config.toml")
+    cfg = open(cfg_path, encoding="utf-8").read() if os.path.exists(cfg_path) else ""
+    out = {"ready": ready, "updated": "Appearance updated" in s.buf,
+           "config_layout": 'layout = "console"' in cfg,
+           "config_theme": 'theme = "amber"' in cfg,
+           "console_shell": "  console" in s.buf,
+           "no_crash": "at Object." not in s.buf and "Error:" not in s.buf}
+    out.update(s.close())
+    return out
+
+
+def s_appearance_overlay_survives_layout_switch() -> dict:
+    """Applying a layout keeps the appearance overlay mounted (cursor/status survive)."""
+    s = Session(); ready = s.await_prompt()
+    s.type("/appearance", settle=1.0)
+    s.enter(settle=1.4)
+    opened = "Appearance" in s.buf
+    # Cursor starts on Workbench (index 0); down selects Console (index 1).
+    s.key("\x1b[B", settle=0.8)
+    s.enter(settle=2.0)
+    cfg_path = os.path.join(s.xdg, "latexy", "config.toml")
+    first_cfg = open(cfg_path, encoding="utf-8").read() if os.path.exists(cfg_path) else ""
+    status = "Applied: Console layout" in s.buf
+    # A second Enter must re-apply Console, not reset the cursor to Workbench.
+    s.enter(settle=2.0)
+    second_cfg = open(cfg_path, encoding="utf-8").read() if os.path.exists(cfg_path) else ""
+    out = {"ready": ready, "overlay_opened": opened,
+           "first_layout_console": 'layout = "console"' in first_cfg,
+           "status_visible": status,
+           "second_layout_console": 'layout = "console"' in second_cfg,
+           "no_crash": "at Object." not in s.buf and "Error:" not in s.buf}
+    out.update(s.close())
+    return out
+
+
+def s_console_restart_from_config() -> dict:
+    """Persisted layout/theme are applied on startup."""
+    s = Session(seed_config='layout = "console"\ntheme = "amber"\n')
+    ok = _wait_for_text(s, "console")
+    out = {"console_shell": ok, "no_crash": "at Object." not in s.buf and "Error:" not in s.buf}
+    out.update(s.close())
+    return out
+
+
+def s_cockpit_keys_and_output() -> dict:
+    """Cockpit keys switch panes/help/filter/command mode, and output is visible."""
+    s = Session(seed_config='layout = "cockpit"\n')
+    ok = _wait_for_text(s, "cockpit")
+    out = {"ready": ok, "panes": "1 resumes" in s.buf and "5 ats" in s.buf}
+    s.key("2", settle=0.6)
+    s.key("1", settle=0.6)
+    s.key("?", settle=0.9)
+    out["help"] = "Cockpit help" in s.buf
+    s.key("\x1b", settle=0.7)
+    s.key("/", settle=0.5)
+    s.type("senior", settle=0.8)
+    s.key("\x1b", settle=0.7)
+    s.key(":", settle=0.8)
+    s.type("/help", settle=1.0)
+    s.enter(settle=2.0)
+    out["command_output"] = "Available commands" in s.buf or "earlier lines" in s.buf
+    out["no_crash"] = "at Object." not in s.buf and "Error:" not in s.buf
+    out.update(s.close())
+    return out
 
 
 SCENARIOS = {name[2:]: fn for name, fn in list(globals().items()) if name.startswith("s_")}

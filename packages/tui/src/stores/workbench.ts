@@ -19,6 +19,8 @@ export interface WorkbenchState {
   jobs: DockJob[]
   filter: string
   loading: boolean
+  /** Session token that owned the current resumes/counts snapshot. */
+  dataOwnerToken?: string | null
 }
 
 const initial: WorkbenchState = {
@@ -34,6 +36,12 @@ const initial: WorkbenchState = {
 }
 
 export const $workbench = atom<WorkbenchState>(initial)
+/** Increment to ask mounted Workbench/Cockpit data hooks to refetch now. */
+export const $workbenchRefresh = atom(0)
+
+export function invalidateWorkbenchData(): void {
+  $workbenchRefresh.set($workbenchRefresh.get() + 1)
+}
 
 function set(patch: Partial<WorkbenchState>): void {
   $workbench.set({ ...$workbench.get(), ...patch })
@@ -97,6 +105,6 @@ export function selectedResume(): WbResume | undefined {
   return filteredResumes(s)[s.cursor[1]]
 }
 
-export function setData(patch: Pick<Partial<WorkbenchState>, 'resumes' | 'counts' | 'jobs' | 'loading'>): void {
+export function setData(patch: Pick<Partial<WorkbenchState>, 'resumes' | 'counts' | 'jobs' | 'loading' | 'dataOwnerToken'>): void {
   set(patch)
 }

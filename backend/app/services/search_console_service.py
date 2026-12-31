@@ -516,8 +516,6 @@ async def _verify_configured_property(
         if not isinstance(site_url, str) or site_url.strip() != property_value:
             continue
         permission_level = entry.get("permissionLevel")
-        if permission_level is None:
-            return
         if isinstance(permission_level, str) and permission_level in {
             "siteOwner",
             "siteFullUser",
