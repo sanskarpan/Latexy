@@ -112,7 +112,12 @@ function main() {
         }
     }
     const relevant = buildRelevantFiles([...filenames, ...previousFilenames])
-    if (relevant.length > 0) fail(`frontend build inputs changed (${relevant.length}), e.g. ${relevant[0]}`)
+    if (relevant.length > 0) {
+        const lockfileHint = relevant.includes('pnpm-lock.yaml')
+            ? '; workspace lockfile changes require an exact Vercel production build'
+            : ''
+        fail(`frontend build inputs changed (${relevant.length}), e.g. ${relevant[0]}${lockfileHint}`)
+    }
 
     const certificate = {
         mode: 'source_equivalent_skip',

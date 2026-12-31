@@ -155,6 +155,18 @@ describe('Vercel source-equivalent skip certification', () => {
         }
     })
 
+    it('explains that a lockfile-only skip needs an exact production build', () => {
+        const result = certify({
+            compare: {
+                status: 'ahead',
+                files: [{ filename: 'pnpm-lock.yaml' }],
+            },
+        })
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('workspace lockfile changes require an exact Vercel production build')
+        expect(result.certificate).toBeNull()
+    })
+
     it('rejects a rename that moved a build input out of the frontend tree', () => {
         const result = certify({
             compare: {
