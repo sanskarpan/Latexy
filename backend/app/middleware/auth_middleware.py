@@ -11,7 +11,9 @@ Validation order for every protected request:
 Device fingerprint and client info helpers are unchanged.
 """
 
+import json
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
@@ -29,6 +31,42 @@ if TYPE_CHECKING:
     from ..services.admin_audit_service import AdminActor
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class AuthenticatedUserProfile:
+    """Minimal /me account projection; never carries tokens or raw metadata."""
+
+    user_id: str
+    email: str
+    subscription_plan: str
+    role: str
+    preferences: Dict[str, Any]
+
+
+def _preferences_from_metadata(preferences_json: Any) -> Dict[str, Any]:
+    """Normalize the JSONB ``user_metadata->'preferences'`` SQL projection.
+
+    The query projects only the preferences sub-object, so account-synced
+    integration secrets in sibling metadata keys never enter the request.
+    """
+    if isinstance(preferences_json, str):
+        try:
+            preferences_json = json.loads(preferences_json)
+        except (TypeError, ValueError):
+            return {}
+    return dict(preferences_json) if isinstance(preferences_json, dict) else {}
+
+
+def _profile_from_row(row: Any) -> AuthenticatedUserProfile:
+    return AuthenticatedUserProfile(
+        user_id=str(row[0]),
+        email=row[1],
+        subscription_plan=row[2],
+        role=row[3] or "user",
+        preferences=_preferences_from_metadata(row[4]),
+    )
+
 
 # Account roles assignable on the platform. ``legal`` is a staff-only role
 # deliberately excluded from CAPABILITY_ROLES (product capabilities).
@@ -204,6 +242,94 @@ async def get_current_user_required(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return user_id
+
+
+async def get_current_user_profile(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+    db: AsyncSession = Depends(get_db),
+) -> AuthenticatedUserProfile:
+    """Return the authenticated user's /me profile in one SQL statement.
+
+    Route-specific alternative to get_current_user_required() followed by a
+    separate users SELECT. Preserves the required-auth 401 contract, the legacy
+    JWT fallback flag, request.state.user_id, and the 404 for a valid session
+    whose users row is missing.
+    """
+    token = _extract_token(request, credentials)
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    session_row = None
+    try:
+        result = await db.execute(
+            text(
+                'SELECT u.id, u.email, u.subscription_plan, u.role, u.preferences, '
+                's."userId" '
+                'FROM session s '
+                'LEFT JOIN ('
+                "SELECT id, email, subscription_plan, role, "
+                "user_metadata -> 'preferences' AS preferences FROM users"
+                ') u ON u.id = CAST(s."userId" AS uuid) '
+                'WHERE s.token = :token AND s."expiresAt" > :now'
+            ),
+            {"token": token, "now": datetime.now(timezone.utc)},
+        )
+        session_row = result.fetchone()
+    except Exception as exc:
+        logger.debug(
+            "Better Auth session profile lookup failed",
+            extra={"error_type": type(exc).__name__},
+        )
+
+    if session_row is not None and session_row[5] is not None:
+        # Match the shared auth dependency: identity is established from the
+        # session before the account row is checked.
+        request.state.user_id = str(session_row[5])
+        if session_row[0] is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        return _profile_from_row(session_row)
+
+    # 2. Legacy JWT fallback — OFF by default, same gate as the shared helper.
+    if getattr(settings, "LEGACY_JWT_ENABLED", False):
+        legacy_user_id = _jwt_validator.user_id(token)
+        if legacy_user_id:
+            request.state.user_id = legacy_user_id
+            try:
+                result = await db.execute(
+                    text(
+                        'SELECT id, email, subscription_plan, role, '
+                        "user_metadata -> 'preferences' "
+                        "FROM users WHERE id = CAST(:uid AS uuid)"
+                    ),
+                    {"uid": legacy_user_id},
+                )
+                legacy_row = result.fetchone()
+            except Exception as exc:
+                # Fail closed on account lookup errors rather than fabricating
+                # a profile or surfacing driver details.
+                logger.debug(
+                    "Legacy JWT user profile lookup failed",
+                    extra={"error_type": type(exc).__name__},
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Authentication required",
+                    headers={"WWW-Authenticate": "Bearer"},
+                ) from exc
+            if legacy_row is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+            return _profile_from_row(legacy_row)
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Authentication required",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 async def get_developer_api_key_optional(

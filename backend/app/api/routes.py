@@ -26,7 +26,11 @@ from ..core.serve_identity import deployment_target, redis_binding_fingerprint, 
 from ..core.telemetry_metadata import validate_metadata
 from ..database.connection import get_async_db_session, get_db
 from ..database.models import Compilation, JobFinalization, Resume, User
-from ..middleware.auth_middleware import get_current_user_optional
+from ..middleware.auth_middleware import (
+    AuthenticatedUserProfile,
+    get_current_user_optional,
+    get_current_user_profile,
+)
 from ..middleware.auth_middleware import get_current_user_required as _require_user
 from ..middleware.capability_router import CapabilityRouter as APIRouter
 from ..middleware.capability_router import enforce_capabilities
@@ -622,20 +626,15 @@ def _user_preferences(user: User) -> dict:
 
 @router.get("/me", response_model=MeResponse)
 async def get_me(
-    db: AsyncSession = Depends(get_db),
-    user_id: str = Depends(_require_user),
+    profile: AuthenticatedUserProfile = Depends(get_current_user_profile),
 ):
     """Return the authenticated user's id, email, subscription plan, and prefs."""
-    result = await db.execute(select(User).where(User.id == user_id))
-    user = result.scalar_one_or_none()
-    if user is None:
-        raise HTTPException(status_code=404, detail="User not found")
     return MeResponse(
-        id=user.id,
-        email=user.email,
-        plan=user.subscription_plan,
-        role=user.role,
-        preferences=_user_preferences(user),
+        id=profile.user_id,
+        email=profile.email,
+        plan=profile.subscription_plan,
+        role=profile.role,
+        preferences=profile.preferences,
     )
 
 
