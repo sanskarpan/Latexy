@@ -135,7 +135,7 @@ describe('admin HogQL template panel', () => {
     expect(page).toContain('<AdminHogQLQuery days={analyticsDays} />')
     const analyticsTab = page.slice(
       page.indexOf("{tab === 'analytics' && ("),
-      page.indexOf("{tab === 'operations' && <AdminIncidentTimeline />}"),
+      page.indexOf("{tab === 'operations' && ("),
     )
     expect(analyticsTab).toContain('<AdminHogQLQuery days={analyticsDays} />')
     expect(component).not.toContain('AdminPostHogQueryPanel')

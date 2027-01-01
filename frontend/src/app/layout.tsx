@@ -14,6 +14,7 @@ import AestheticController from '@/components/theme/AestheticController'
 import { Toaster } from 'sonner'
 import { FeatureFlagsProvider } from '@/contexts/FeatureFlagsContext'
 import { EntitlementsProvider } from '@/contexts/EntitlementsContext'
+import { AccountRoleProvider } from '@/contexts/AccountRoleContext'
 import CapabilityRouteBoundary from '@/components/CapabilityRouteBoundary'
 import AccountContentBoundary from '@/components/AccountContentBoundary'
 import CapabilityStatusNotice from '@/components/CapabilityStatusNotice'
@@ -109,6 +110,7 @@ export default async function RootLayout({
             <LandingPageviewTracker />
             <TenantThemeSync />
             <WebVitalsReporter />
+            <AccountRoleProvider>
             <div className="min-h-screen flex flex-col">
               <EmailVerifyBanner />
               <GlobalHeader />
@@ -129,6 +131,7 @@ export default async function RootLayout({
               </main>
               <MarketingFooter />
             </div>
+            </AccountRoleProvider>
             <Toaster
               richColors
               closeButton

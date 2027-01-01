@@ -291,7 +291,9 @@ describe('admin PostHog CDP status panel (#2172)', () => {
         const docs = repoRead('docs/POSTHOG.md')
 
         expect(page).toContain("import AdminPostHogCdp from '@/components/admin/AdminPostHogCdp'")
-        expect(page).toContain('{canAdmin && <AdminPostHogCdp />}')
+        expect(page).toContain('{canAdmin && (')
+        expect(page).toContain('<AdminPostHogCdp />')
+        expect(page).toMatch(/<AdminLazyMount[^>]*>\s*<AdminPostHogCdp \/>/)
         expect(apiClient).toContain('getAdminPostHogCdpStatus')
         expect(apiClient).toContain('disableAdminPostHogCdpDestination')
         expect(apiClient).toContain('/admin/posthog/cdp/status')
