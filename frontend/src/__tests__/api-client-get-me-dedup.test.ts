@@ -121,6 +121,130 @@ describe('ApiClient getMe in-flight deduplication', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  test('a stale account context rejects only its caller when it initiated the shared request', async () => {
+    const pendingResponse = deferred<Response>()
+    const fetchMock = mockFetch()
+    fetchMock.mockImplementationOnce(() => pendingResponse.promise)
+    const client = await loadBrowserApiClient()
+    client.setAuthToken('token-a')
+    let isCurrent = true
+
+    const contextual = client.getMe({
+      authToken: 'token-a',
+      isCurrent: () => isCurrent,
+    })
+    const contextualRejected = expect(contextual).rejects.toThrow('Account request context changed before dispatch')
+    const plain = client.getMe()
+    await flushMicrotasks()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    isCurrent = false
+    pendingResponse.resolve(jsonResponse(ME_A))
+    await contextualRejected
+    await expect(plain).resolves.toEqual(ME_A)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  test('a stale account context rejects only a joining caller without poisoning the shared request', async () => {
+    const pendingResponse = deferred<Response>()
+    const fetchMock = mockFetch()
+    fetchMock.mockImplementationOnce(() => pendingResponse.promise)
+    const client = await loadBrowserApiClient()
+    client.setAuthToken('token-a')
+    let isCurrent = true
+
+    const plain = client.getMe()
+    const contextual = client.getMe({
+      authToken: 'token-a',
+      isCurrent: () => isCurrent,
+    })
+    const contextualRejected = expect(contextual).rejects.toThrow('Account request context changed before dispatch')
+    await flushMicrotasks()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    isCurrent = false
+    pendingResponse.resolve(jsonResponse(ME_A))
+    await contextualRejected
+    await expect(plain).resolves.toEqual(ME_A)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  test('does not share an in-flight getMe request across a tenant change', async () => {
+    const oldResponse = deferred<Response>()
+    const fetchMock = mockFetch()
+    fetchMock.mockImplementationOnce(() => oldResponse.promise)
+    fetchMock.mockResolvedValueOnce(jsonResponse(ME_A))
+    const client = await loadBrowserApiClient()
+    client.setAuthToken('token-a')
+    client.setTenantSlug('tenant-a')
+
+    const oldRead = client.getMe()
+    const oldSettled = Promise.allSettled([oldRead])
+    await flushMicrotasks()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    client.setTenantSlug('tenant-b')
+    const newRead = client.getMe()
+    await flushMicrotasks()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const newHeaders = fetchMock.mock.calls[1]?.[1].headers as Record<string, string>
+    expect(newHeaders['X-Tenant-Slug']).toBe('tenant-b')
+    await expect(newRead).resolves.toEqual(ME_A)
+
+    oldResponse.resolve(jsonResponse(ME_A))
+    const [oldResult] = await oldSettled
+    expect(oldResult.status).toBe('rejected')
+    if (oldResult.status === 'rejected') {
+      expect((oldResult.reason as Error).message).toMatch(/Account request context changed/)
+    }
+  })
+
+  test('reissues a fresh request after A→B→A and rejects the detached old A response', async () => {
+    const firstAResponse = deferred<Response>()
+    const responseB = deferred<Response>()
+    const secondAResponse = deferred<Response>()
+    const fetchMock = mockFetch()
+    fetchMock
+      .mockImplementationOnce(() => firstAResponse.promise)
+      .mockImplementationOnce(() => responseB.promise)
+      .mockImplementationOnce(() => secondAResponse.promise)
+    const client = await loadBrowserApiClient()
+    client.setAuthToken('token-a')
+
+    const oldA = client.getMe()
+    const oldASettled = Promise.allSettled([oldA])
+    await flushMicrotasks()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    client.setAuthToken('token-b')
+    const readB = client.getMe()
+    await flushMicrotasks()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    responseB.resolve(jsonResponse(ME_B))
+    await expect(readB).resolves.toEqual(ME_B)
+
+    client.setAuthToken('token-a')
+    const freshA = client.getMe()
+    await flushMicrotasks()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+
+    secondAResponse.resolve(jsonResponse(ME_A))
+    await expect(freshA).resolves.toEqual(ME_A)
+
+    firstAResponse.resolve(jsonResponse(ME_A))
+    const [oldResult] = await oldASettled
+    expect(oldResult.status).toBe('rejected')
+    if (oldResult.status === 'rejected') {
+      expect((oldResult.reason as Error).message).toMatch(/Account request context changed/)
+    }
+
+    const authHeaders = fetchMock.mock.calls.map((call) => (
+      (call[1].headers as Record<string, string>).Authorization
+    ))
+    expect(authHeaders).toEqual(['Bearer token-a', 'Bearer token-b', 'Bearer token-a'])
+  })
+
   test('holds concurrent getMe calls behind the auth gate, then coalesces them', async () => {
     const fetchMock = mockFetch()
     fetchMock.mockResolvedValueOnce(jsonResponse(ME_A))

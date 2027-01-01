@@ -17035,34 +17035,45 @@ class ApiClient {
     const authToken = this.authToken
     const tenantSlug = this.tenantSlug
     const contextVersion = this.meContextVersion
-    const existing = this.meInFlight
+    let entry = this.meInFlight
     if (
-      existing
-      && existing.authToken === authToken
-      && existing.tenantSlug === tenantSlug
-      && existing.contextVersion === contextVersion
+      !entry
+      || entry.authToken !== authToken
+      || entry.tenantSlug !== tenantSlug
+      || entry.contextVersion !== contextVersion
     ) {
-      return existing.promise
+      // Coalesce only while the request is actually in flight. The entry is
+      // cleared on both fulfillment and rejection, so /me always reflects fresh
+      // server state on the next call and failures retry normally. Context
+      // changes bump meContextVersion and detach the entry, so a stale response
+      // is rejected rather than handed to a different account/session.
+      //
+      // The shared network request intentionally carries no single caller's
+      // AccountPreferenceRequestContext: one caller's ownership epoch going
+      // stale must reject that caller without poisoning unrelated coalesced
+      // callers. Every caller is validated before joining and again before
+      // receiving the shared result below.
+      const pending = this.request<MeResponse>('/me').then((result) => {
+        if (this.meContextVersion !== contextVersion) {
+          throw new Error('Account request context changed. Please retry.')
+        }
+        return result
+      })
+      entry = { authToken, tenantSlug, contextVersion, promise: pending }
+      this.meInFlight = entry
+      const clear = () => {
+        if (this.meInFlight === entry) this.meInFlight = null
+      }
+      void pending.then(clear, clear)
     }
 
-    // Coalesce only while the request is actually in flight. The entry is
-    // cleared on both fulfillment and rejection, so /me always reflects fresh
-    // server state on the next call and failures retry normally. Context
-    // changes bump meContextVersion and detach the entry, so a stale response
-    // is rejected rather than handed to a different account/session.
-    const pending = this.request<MeResponse>('/me', {}, accountContext).then((result) => {
-      if (this.meContextVersion !== contextVersion) {
-        throw new Error('Account request context changed. Please retry.')
-      }
+    if (!accountContext) return entry.promise
+    return entry.promise.then((result) => {
+      // Re-check after waiting: a caller-specific owner epoch/token can turn
+      // stale while the shared request is in flight.
+      this.assertAccountContextCurrent(accountContext)
       return result
     })
-    const entry = { authToken, tenantSlug, contextVersion, promise: pending }
-    this.meInFlight = entry
-    const clear = () => {
-      if (this.meInFlight === entry) this.meInFlight = null
-    }
-    void pending.then(clear, clear)
-    return pending
   }
 
   async updateMePreferences(

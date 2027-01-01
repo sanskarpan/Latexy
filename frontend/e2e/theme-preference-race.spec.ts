@@ -185,9 +185,16 @@ async function openAccessibility(page: Page) {
   return toggle
 }
 
-async function expectInitialRequests(fixture: Awaited<ReturnType<typeof mockThemeDependencies>>) {
-  // ThemeProvider and GlobalHeader both call GET /me for the authenticated user.
-  await expect.poll(() => fixture.pendingMeCount()).toBeGreaterThanOrEqual(2)
+async function expectInitialRequests(
+  page: Page,
+  fixture: Awaited<ReturnType<typeof mockThemeDependencies>>,
+) {
+  // ThemeProvider and GlobalHeader both call GET /me for the authenticated
+  // user; in-flight coalescing shares one request across both consumers.
+  await expect.poll(() => fixture.pendingMeCount()).toBe(1)
+  await settleClient(page)
+  await page.waitForTimeout(100)
+  expect(fixture.pendingMeCount()).toBe(1)
 }
 
 async function notifyOwner(
@@ -212,7 +219,7 @@ test.describe('ThemeProvider preference synchronization', () => {
     page.on('pageerror', (error) => pageErrors.push(error.message))
     const fixture = await mockThemeDependencies(page)
     await openAccessibility(page)
-    await expectInitialRequests(fixture)
+    await expectInitialRequests(page, fixture)
 
     await releaseMeAndWait(page, fixture, fixture.pendingRequests(), 'dark')
     await expect(page.locator('html')).toHaveAttribute('data-mode', 'dark')
@@ -224,7 +231,7 @@ test.describe('ThemeProvider preference synchronization', () => {
     page.on('pageerror', (error) => pageErrors.push(error.message))
     const fixture = await mockThemeDependencies(page)
     const toggle = await openAccessibility(page)
-    await expectInitialRequests(fixture)
+    await expectInitialRequests(page, fixture)
 
     await releaseMeAndWait(page, fixture, fixture.pendingRequests(), 'light')
     await expect(page.locator('html')).toHaveAttribute('data-mode', 'light')
@@ -248,7 +255,7 @@ test.describe('ThemeProvider preference synchronization', () => {
     page.on('pageerror', (error) => pageErrors.push(error.message))
     const fixture = await mockThemeDependencies(page)
     const toggle = await openAccessibility(page)
-    await expectInitialRequests(fixture)
+    await expectInitialRequests(page, fixture)
 
     const initialMode = await page.locator('html').getAttribute('data-mode')
     expect(initialMode).toMatch(/^(light|dark)$/)
@@ -285,17 +292,23 @@ test.describe('ThemeProvider preference synchronization', () => {
     const activeOwner = { current: 'A' as Owner }
     const fixture = await mockThemeDependencies(page, activeOwner)
     await openAccessibility(page)
-    await expectInitialRequests(fixture)
+    await expectInitialRequests(page, fixture)
     await expect(page.locator('html')).toHaveAttribute('data-mode', 'light')
 
     const firstA = fixture.pendingRequests().filter((entry) => entry.owner === 'A')
-    expect(firstA.length).toBeGreaterThanOrEqual(2)
+    expect(firstA.length).toBe(1)
     await notifyOwner(page, fixture, activeOwner, 'B')
-    await expect.poll(() => fixture.pendingRequests().filter((entry) => entry.owner === 'B').length).toBeGreaterThanOrEqual(2)
+    await expect.poll(() => fixture.pendingRequests().filter((entry) => entry.owner === 'B').length).toBe(1)
+    await settleClient(page)
+    await page.waitForTimeout(100)
+    expect(fixture.pendingRequests().filter((entry) => entry.owner === 'B')).toHaveLength(1)
     const firstB = fixture.pendingRequests().filter((entry) => entry.owner === 'B')
 
     await notifyOwner(page, fixture, activeOwner, 'A')
-    await expect.poll(() => fixture.pendingRequests().filter((entry) => entry.owner === 'A' && !firstA.includes(entry)).length).toBeGreaterThanOrEqual(2)
+    await expect.poll(() => fixture.pendingRequests().filter((entry) => entry.owner === 'A' && !firstA.includes(entry)).length).toBe(1)
+    await settleClient(page)
+    await page.waitForTimeout(100)
+    expect(fixture.pendingRequests().filter((entry) => entry.owner === 'A' && !firstA.includes(entry))).toHaveLength(1)
     const secondA = fixture.pendingRequests().filter((entry) => entry.owner === 'A' && !firstA.includes(entry))
 
     await releaseMeAndWait(page, fixture, firstB, 'dark')
@@ -316,7 +329,7 @@ test.describe('ThemeProvider preference synchronization', () => {
     page.on('pageerror', (error) => pageErrors.push(error.message))
     const fixture = await mockThemeDependencies(page)
     const toggle = await openAccessibility(page)
-    await expectInitialRequests(fixture)
+    await expectInitialRequests(page, fixture)
 
     const initialMode = await page.locator('html').getAttribute('data-mode')
     expect(initialMode).toMatch(/^(light|dark)$/)

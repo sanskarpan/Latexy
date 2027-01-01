@@ -474,6 +474,9 @@ test.describe('onboarding owner-isolation acceptance', () => {
     // coalescing keeps that to one shared request. Hold it so the control
     // cannot accidentally ignore the held server-true reconciliation.
     await expect.poll(() => state.heldMeRegistrations.filter((owner) => owner === 'B').length).toBe(1)
+    await settle(page)
+    await page.waitForTimeout(100)
+    expect(state.heldMeRegistrations.filter((owner) => owner === 'B')).toHaveLength(1)
     await expect(page.getByRole('dialog')).toHaveCount(0)
     state.releaseHeldMe('B')
     await waitForMeOwner(page, 'B')
@@ -493,6 +496,9 @@ test.describe('onboarding owner-isolation acceptance', () => {
     // Concurrent mount-time consumers share one held A read through in-flight
     // coalescing; returning to A must still issue a fresh read after A→B→A.
     await expect.poll(() => state.heldMeRegistrations.filter((owner) => owner === 'A').length).toBe(1)
+    await settle(page)
+    await page.waitForTimeout(100)
+    expect(state.heldMeRegistrations.filter((owner) => owner === 'A')).toHaveLength(1)
     await switchOwner(page, state, 'B')
     await waitForMeOwner(page, 'B')
     await switchOwner(page, state, 'A')
