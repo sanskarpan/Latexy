@@ -38,7 +38,7 @@ from .admin_approval_service import (
     require_approved,
 )
 from .admin_audit_service import AdminActor, record_admin_audit
-from .admin_user_service import mask_email, mask_name
+from .admin_user_service import mask_email, mask_name, quota_plan_for_user
 from .admin_user_timeline_service import (
     DEFAULT_TIMELINE_LIMIT,
     MAX_TIMELINE_LIMIT,
@@ -529,7 +529,9 @@ async def _plan_state(
         )
     ).scalars().all()
     snapshot = await entitlement_service.effective_snapshot(user.id)
-    quota = await entitlement_service.quota_snapshot(user.id, user.subscription_plan)
+    quota = await entitlement_service.quota_snapshot(
+        user.id, quota_plan_for_user(user)
+    )
     features = {
         key: bool(value)
         for key, value in snapshot["features"].items()
