@@ -651,6 +651,287 @@ async def test_jobs_health_modal_spawn_outage_is_not_reported_fresh(
     assert body["freshness"]["fresh"] is False
 
 
+async def test_jobs_health_derives_celery_count_from_heartbeat_without_live_inspect(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    clean_queue_snapshots,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.services import worker_health_service
+
+    async def fake_worker_health():
+        return {
+            "active_workers": 2,
+            "stale_workers": 1,
+            "status": "degraded",
+            "read_ok": True,
+            "components": [
+                {"worker_id": "celery-1", "kind": "celery", "status": "healthy", "age_seconds": 5},
+                {"worker_id": "celery-2", "kind": "celery", "status": "degraded", "age_seconds": 70},
+                {"worker_id": "celery-3", "kind": "celery", "status": "unhealthy", "age_seconds": 500},
+            ],
+        }
+
+    async def fail_if_live_inspect_runs():
+        raise AssertionError("live Celery inspect must be skipped when heartbeats exist")
+
+    monkeypatch.setattr(worker_health_service, "get_worker_health", fake_worker_health)
+    monkeypatch.setattr(job_routes, "_count_workers", fail_if_live_inspect_runs)
+
+    response = await client.get("/jobs/health")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["worker_count"] == 2
+    assert body["worker_count_source"] == "celery_heartbeat"
+    assert body["worker_health"]["active_workers"] == 2
+    assert body["worker_health"]["stale_workers"] == 1
+
+
+async def test_jobs_health_marks_explicit_unavailable_source_when_live_inspect_skipped(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    clean_queue_snapshots,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.services import worker_health_service
+
+    async def empty_worker_health():
+        return {
+            "active_workers": 0,
+            "stale_workers": 0,
+            "status": "unhealthy",
+            "read_ok": True,
+            "components": [],
+        }
+
+    monkeypatch.setattr(worker_health_service, "get_worker_health", empty_worker_health)
+    monkeypatch.setattr(job_routes, "_count_workers", AsyncMock(return_value=None))
+
+    response = await client.get("/jobs/health")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] in ("healthy", "degraded")
+    assert body["worker_count"] == 0
+    assert body["worker_count_source"] == "celery_heartbeat"
+
+
+async def test_jobs_health_keeps_live_celery_count_when_inspect_responds(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    clean_queue_snapshots,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.services import worker_health_service
+
+    async def empty_worker_health():
+        return {
+            "active_workers": 0,
+            "stale_workers": 0,
+            "status": "unhealthy",
+            "read_ok": True,
+            "components": [],
+        }
+
+    monkeypatch.setattr(worker_health_service, "get_worker_health", empty_worker_health)
+    monkeypatch.setattr(job_routes, "_count_workers", AsyncMock(return_value=3))
+
+    response = await client.get("/jobs/health")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["worker_count"] == 3
+    assert body["worker_count_source"] == "celery"
+
+
+async def test_jobs_health_enrichment_failure_keeps_redis_status(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    clean_queue_snapshots,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.services import worker_health_service
+
+    async def broken_worker_health():
+        raise RuntimeError("worker health detail secret-like-token")
+
+    monkeypatch.setattr(worker_health_service, "get_worker_health", broken_worker_health)
+    monkeypatch.setattr(job_routes, "_count_workers", AsyncMock(return_value=None))
+
+    response = await client.get("/jobs/health")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] in ("healthy", "degraded")
+    assert body["worker_count"] == 0
+    assert body["worker_count_source"] == "unavailable"
+    assert body["worker_health"] == {"status": "unavailable"}
+    assert "secret-like-token" not in response.text
+
+
+async def test_count_workers_bounds_live_inspect_and_does_not_pile_up_threads(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import asyncio
+    import threading
+    import time as time_module
+
+    started = threading.Event()
+    release = threading.Event()
+    calls = 0
+
+    def slow_ping():
+        nonlocal calls
+        calls += 1
+        started.set()
+        release.wait(timeout=2.0)
+        return 4
+
+    monkeypatch.setattr(job_routes, "_ping_celery_workers", slow_ping)
+    monkeypatch.setattr(job_routes, "_CELERY_INSPECT_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(job_routes, "_CELERY_INSPECT_RETRY_COOLDOWN_SECONDS", 5.0)
+    monkeypatch.setattr(job_routes, "_celery_inspect_in_flight", False)
+    monkeypatch.setattr(job_routes, "_celery_inspect_cooldown_until", 0.0)
+
+    try:
+        first_started = time_module.perf_counter()
+        results = await asyncio.gather(
+            job_routes._count_workers(),
+            job_routes._count_workers(),
+        )
+        elapsed = time_module.perf_counter() - first_started
+
+        assert results == [None, None]
+        assert elapsed < 0.5
+        assert started.wait(timeout=0.5)
+        assert calls == 1
+    finally:
+        release.set()
+        for _ in range(100):
+            if not job_routes._celery_inspect_in_flight:
+                break
+            await asyncio.sleep(0.01)
+    assert job_routes._celery_inspect_in_flight is False
+
+
+def test_modal_spawn_snapshot_uses_single_pipelined_roundtrip(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import time as time_module
+
+    from app.core import modal_job_state
+
+    class FakePipeline:
+        def __init__(self, owner):
+            self.owner = owner
+            self.commands = []
+
+        def zcard(self, *args, **kwargs):
+            self.commands.append(("zcard", args))
+            return self
+
+        def zcount(self, *args, **kwargs):
+            self.commands.append(("zcount", args))
+            return self
+
+        def zrange(self, *args, **kwargs):
+            self.commands.append(("zrange", args))
+            return self
+
+        def mget(self, *args, **kwargs):
+            self.commands.append(("mget", args))
+            return self
+
+        def execute(self):
+            self.owner.executions += 1
+            self.owner.pipelines.append(self)
+            oldest = time_module.time() - 1200
+            return [20, 20, [("legacy-job", oldest)], [7, 3]]
+
+    class FakeClient:
+        def __init__(self):
+            self.executions = 0
+            self.pipelines = []
+
+        def pipeline(self, transaction=False):
+            return FakePipeline(self)
+
+    fake_client = FakeClient()
+    monkeypatch.setattr(job_routes.settings, "DEPLOY_TARGET", "modal")
+    monkeypatch.setattr(modal_job_state, "_get_client", lambda: fake_client)
+
+    snapshot = modal_job_state.spawn_snapshot()
+
+    assert fake_client.executions == 1
+    assert len(fake_client.pipelines) == 1
+    commands = fake_client.pipelines[0].commands
+    assert [name for name, _ in commands] == ["zcard", "zcount", "zrange", "mget"]
+    assert commands[2][1][1:3] == (0, 0)
+    assert snapshot["pending_spawns"] == 20
+    assert snapshot["stale_pending_spawns"] == 20
+    assert snapshot["oldest_pending_age_seconds"] >= 1199
+    assert snapshot["spawned_total"] == 7
+    assert snapshot["started_total"] == 3
+
+
+def test_modal_spawn_snapshot_skips_non_modal_runtime_without_touching_redis(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.core import modal_job_state
+
+    monkeypatch.setattr(job_routes.settings, "DEPLOY_TARGET", "local")
+
+    def fail_get_client():
+        raise AssertionError("non-Modal health must not read legacy Modal keys")
+
+    monkeypatch.setattr(modal_job_state, "_get_client", fail_get_client)
+
+    snapshot = modal_job_state.spawn_snapshot()
+
+    assert snapshot["skipped"] == "non_modal_deployment"
+    assert snapshot["pending_spawns"] == 0
+    assert snapshot["stale_pending_spawns"] == 0
+    assert snapshot["oldest_pending_age_seconds"] is None
+
+
+async def test_jobs_health_ignores_stale_legacy_modal_pending_spawns_off_modal(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    clean_queue_snapshots,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import time as time_module
+
+    from app.core import modal_job_state
+    from app.core.redis import get_redis_client
+
+    redis_client = await get_redis_client()
+    stale_at = time_module.time() - modal_job_state.PENDING_STALE_SECONDS - 120
+    await redis_client.zadd(modal_job_state.PENDING_SPAWNS_KEY, {"legacy-job": stale_at})
+    monkeypatch.setattr(job_routes.settings, "DEPLOY_TARGET", "local")
+    monkeypatch.setattr(job_routes, "_count_workers", AsyncMock(return_value=0))
+    try:
+        local_response = await client.get("/jobs/health")
+        assert local_response.status_code == 200
+        local_body = local_response.json()
+        assert local_body["modal_spawns"]["pending_spawns"] == 0
+        assert local_body["modal_spawns"]["stale_pending_spawns"] == 0
+        assert local_body["modal_spawns"]["skipped"] == "non_modal_deployment"
+        assert local_body["freshness"]["modal_spawns"]["available"] is False
+
+        monkeypatch.setattr(job_routes.settings, "DEPLOY_TARGET", "modal")
+        modal_response = await client.get("/jobs/health")
+        assert modal_response.status_code == 200
+        modal_body = modal_response.json()
+        assert modal_body["modal_spawns"]["pending_spawns"] >= 1
+        assert modal_body["modal_spawns"]["stale_pending_spawns"] >= 1
+        assert modal_body["freshness"]["modal_spawns"]["available"] is True
+        assert modal_body["backlog_status"] == "backlogged"
+    finally:
+        await redis_client.zrem(modal_job_state.PENDING_SPAWNS_KEY, "legacy-job")
+
+
 # ── Backlog alert rule ────────────────────────────────────────────────────────
 
 
