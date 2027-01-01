@@ -14,7 +14,9 @@ describe('admin saved views and cohort builder', () => {
       "import AdminSavedViews, { AdminSavedViewsBar } from '@/components/admin/AdminSavedViews'"
     )
     expect(page).toContain("{ id: 'views', label: 'Saved Views' }")
-    expect(page).toContain('tab === \'views\' && <AdminSavedViews onApply={applySavedView} />')
+    expect(page).toContain("tab === 'views' && (")
+    expect(page).toContain('<AdminSavedViews onApply={applySavedView} />')
+    expect(page).toMatch(/<AdminLazyMount[^>]*>\s*<AdminSavedViews onApply=\{applySavedView\} \/>/)
     expect(page).toContain('<AdminSavedViewsBar')
     expect(page).toContain('onManage={() => setTab(\'views\')}')
     expect(component).toContain('Manage views & segments')

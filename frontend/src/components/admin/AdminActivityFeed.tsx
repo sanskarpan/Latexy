@@ -14,6 +14,7 @@ import {
   formatActivityTime,
   mergeActivityRows,
 } from '@/lib/admin-activity'
+import { ADMIN_LAZY_ROOT_MARGIN } from '@/components/admin/AdminLazyMount'
 
 const MAX_CATCH_UP_PAGES = 2
 
@@ -40,10 +41,15 @@ export default function AdminActivityFeed() {
   const [lastUpdated, setLastUpdated] = useState<string | null>(null)
   const [retryNonce, setRetryNonce] = useState(0)
 
+  const sectionRef = useRef<HTMLElement>(null)
   const cursorRef = useRef<string | null>(null)
   const modeRef = useRef<FeedMode | null>(null)
   const seenRef = useRef<Set<string>>(new Set())
   const inFlightRef = useRef(false)
+  const [inView, setInView] = useState(() => typeof IntersectionObserver !== 'function')
+  const [documentVisible, setDocumentVisible] = useState(
+    () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
+  )
 
   const applyPage = useCallback((page: AdminActivityFeedResponse) => {
     if (page.next_cursor) cursorRef.current = page.next_cursor
@@ -72,7 +78,35 @@ export default function AdminActivityFeed() {
   }, [])
 
   useEffect(() => {
-    if (paused) return
+    if (typeof IntersectionObserver !== 'function') {
+      setInView(true)
+      return
+    }
+    const node = sectionRef.current
+    if (!node) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setInView(entries.some((entry) => entry.isIntersecting || entry.intersectionRatio > 0))
+      },
+      { rootMargin: ADMIN_LAZY_ROOT_MARGIN, threshold: 0 },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      setDocumentVisible(document.visibilityState !== 'hidden')
+    }
+    onVisibilityChange()
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }, [])
+
+  const polling = !paused && inView && documentVisible
+
+  useEffect(() => {
+    if (!polling) return
 
     let cancelled = false
     let timer: number | null = null
@@ -109,17 +143,11 @@ export default function AdminActivityFeed() {
       void tick()
     }, ACTIVITY_POLL_MS)
 
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') void tick()
-    }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-
     return () => {
       cancelled = true
       if (timer !== null) window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [applyPage, paused, retryNonce])
+  }, [applyPage, paused, polling, retryNonce])
 
   const status = paused
     ? { label: 'Paused', tone: 'text-fg-3 border-line bg-surface-2' }
@@ -135,8 +163,10 @@ export default function AdminActivityFeed() {
 
   return (
     <section
+      ref={sectionRef}
       id="admin-activity-feed"
       aria-labelledby="admin-activity-feed-heading"
+      data-admin-activity-active={polling ? 'true' : 'false'}
       className="overflow-hidden rounded-[var(--radius-lg)] border border-line bg-surface"
     >
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-4">

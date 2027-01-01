@@ -11,6 +11,8 @@ async function harness() {
   vi.stubGlobal('window', { setTimeout, clearTimeout, setInterval, clearInterval, addEventListener: vi.fn(), removeEventListener: vi.fn() })
   vi.stubGlobal('document', { visibilityState: 'visible', addEventListener: vi.fn(), removeEventListener: vi.fn() })
   vi.doMock('react', () => ({
+    createContext: (initial: unknown) => ({ _currentValue: initial, Provider: () => null }),
+    useContext: (context: { _currentValue?: unknown } | undefined) => context?._currentValue ?? null,
     useCallback: (fn: unknown) => fn,
     useRef: (initial: unknown) => { const slot = index++; if (!(slot in values)) values[slot] = { current: initial }; return values[slot] },
     useState: (initial: unknown) => { const slot = index++; if (!(slot in values)) values[slot] = initial; return [values[slot], (next: unknown) => { values[slot] = typeof next === 'function' ? (next as (v: unknown) => unknown)(values[slot]) : next }] },

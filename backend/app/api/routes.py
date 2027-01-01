@@ -33,7 +33,7 @@ from ..middleware.capability_router import enforce_capabilities
 from ..middleware.entitlements import require_feature
 from ..models.llm_schemas import OptimizationRequest, OptimizationResponse
 from ..models.schemas import CompilationResponse, HealthResponse, LogsResponse
-from ..services.entitlement_service import entitlement_service
+from ..services.entitlement_service import ReadSessionScope, entitlement_service
 from ..services.feature_flag_service import feature_flag_service
 from ..services.latex_compiler import latex_compiler
 from ..services.latex_service import latex_service
@@ -701,22 +701,43 @@ async def get_entitlements_for_user(
     Authenticated callers also get their monthly quota usage so the UI can show
     how much of the plan's allowance is left before it hits a 402.
     """
-    snapshot = await entitlement_service.effective_snapshot(user_id, db)
-    if not snapshot["available"]:
-        raise HTTPException(status_code=503, detail="Feature availability is temporarily unavailable. Your saved data remains accessible.")
-    payload: dict = {
-        "features": snapshot["features"],
-        # Effective identity properties for analytics person segmentation. The
-        # family is the stable free/basic/pro/byok/team bucket; the concrete SKU
-        # is included only when the caller is authenticated.
-        "plan": snapshot.get("plan_family") or "free",
-        "plan_family": snapshot.get("plan_family") or "free",
-    }
-    if user_id:
-        payload["plan_sku"] = snapshot.get("plan")
-    if user_id and include_quotas:
-        payload["quotas"] = await entitlement_service.quota_snapshot(user_id, await _resolve_user_plan(db, user_id))
-    return payload
+    read_scope = ReadSessionScope() if user_id else None
+    try:
+        if read_scope is not None:
+            snapshot = await entitlement_service.effective_snapshot(
+                user_id, db, session=read_scope,
+            )
+        else:
+            snapshot = await entitlement_service.effective_snapshot(user_id, db)
+        if not snapshot["available"]:
+            raise HTTPException(status_code=503, detail="Feature availability is temporarily unavailable. Your saved data remains accessible.")
+        payload: dict = {
+            "features": snapshot["features"],
+            # Effective identity properties for analytics person segmentation. The
+            # family is the stable free/basic/pro/byok/team bucket; the concrete SKU
+            # is included only when the caller is authenticated.
+            "plan": snapshot.get("plan_family") or "free",
+            "plan_family": snapshot.get("plan_family") or "free",
+        }
+        if user_id:
+            payload["plan_sku"] = snapshot.get("plan")
+        if user_id and include_quotas:
+            plan_state = snapshot.get("quota_plan_state") or snapshot.get("effective_plan_state")
+            if plan_state is not None and read_scope is not None:
+                payload["quotas"] = await entitlement_service.quota_snapshot(
+                    user_id,
+                    plan_state.effective_plan or "free",
+                    effective_plan_state=plan_state,
+                    session=read_scope,
+                )
+            else:
+                payload["quotas"] = await entitlement_service.quota_snapshot(
+                    user_id, await _resolve_user_plan(db, user_id)
+                )
+        return payload
+    finally:
+        if read_scope is not None:
+            await read_scope.close()
 
 
 @router.get("/health", response_model=HealthResponse)

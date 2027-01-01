@@ -81,6 +81,7 @@ import AdminRetentionControls from '@/components/admin/AdminRetentionControls'
 import AdminUserDetail from '@/components/admin/AdminUserDetail'
 import AdminViewAs from '@/components/admin/AdminViewAs'
 import AdminSavedViews, { AdminSavedViewsBar } from '@/components/admin/AdminSavedViews'
+import AdminLazyMount from '@/components/admin/AdminLazyMount'
 import { entitlementBlocker, matchesFeatureSearch, patchEntitlementCell, createEntitlementWriteLock, matchesFeatureKind, paginateFeatures, registryControlCounts, entitlementAncestryLabels, entitlementControlKind } from '@/lib/admin-entitlements'
 
 interface FlagDetail {
@@ -1204,12 +1205,14 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
       </div>
 
       {savedViewScope && (
-        <AdminSavedViewsBar
-          key={savedViewScope}
-          scope={savedViewScope}
-          onApply={applySavedView}
-          onManage={() => setTab('views')}
-        />
+        <AdminLazyMount label="Loading saved views when near view…">
+          <AdminSavedViewsBar
+            key={savedViewScope}
+            scope={savedViewScope}
+            onApply={applySavedView}
+            onManage={() => setTab('views')}
+          />
+        </AdminLazyMount>
       )}
 
       <AdminViewAs canAdmin={canAdmin} />
@@ -1230,35 +1233,100 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
               savedViewFilters={appliedView?.filters ?? {}}
               onDaysChange={handleAnalyticsDays}
             />
-            <AdminAtsScoreDistribution />
-            <AdminAtsCoverage />
-            <AdminDocumentComplexity />
-            <AdminOperations />
-            <AdminConsentAnalytics days={analyticsDays} />
-            <AdminChangelogAdoption />
-            <AdminLocalization days={analyticsDays} />
-            <AdminPathAnalysis days={analyticsDays} />
-            <AdminPostHogInsights days={analyticsDays} />
-            <AdminNotebookLinks />
-            <AdminHogQLQuery days={analyticsDays} />
-            <AdminPostHogEmbeds />
-            <AdminCompileLatency days={analyticsDays} />
-            <AdminAiLatencyRetry days={analyticsDays} />
-            <AdminAiFallbacks days={analyticsDays} />
-            <AdminAiPromptVersions days={analyticsDays} />
-            <AdminCompileErrors days={analyticsDays} />
-            <AdminActivityFeed />
+            <AdminLazyMount label="Loading ATS score distribution when near view…">
+              <AdminAtsScoreDistribution />
+            </AdminLazyMount>
+            <AdminLazyMount label="Loading ATS coverage when near view…">
+              <AdminAtsCoverage />
+            </AdminLazyMount>
+            <AdminLazyMount label="Loading document complexity when near view…">
+              <AdminDocumentComplexity />
+            </AdminLazyMount>
+            <AdminLazyMount
+              sectionIds={[
+                'admin-alerts-heading',
+                'admin-attention-heading',
+                'admin-stuck-jobs',
+                'admin-queues-heading',
+                'admin-dlq-heading',
+                'admin-provider-status-heading',
+                'admin-worker-health-heading',
+              ]}
+              label="Loading operations monitors when near view…"
+            >
+              <AdminOperations />
+            </AdminLazyMount>
+            <AdminLazyMount label="Loading consent analytics when near view…">
+              <AdminConsentAnalytics days={analyticsDays} />
+            </AdminLazyMount>
+            <AdminLazyMount label="Loading changelog adoption when near view…">
+              <AdminChangelogAdoption />
+            </AdminLazyMount>
+            <AdminLazyMount label="Loading localization analytics when near view…">
+              <AdminLocalization days={analyticsDays} />
+            </AdminLazyMount>
+            <AdminLazyMount label="Loading path analysis when near view…">
+              <AdminPathAnalysis days={analyticsDays} />
+            </AdminLazyMount>
+            <AdminLazyMount sectionIds={['posthog-insights-heading']} label="Loading PostHog insights when near view…">
+              <AdminPostHogInsights days={analyticsDays} />
+            </AdminLazyMount>
+            <AdminLazyMount sectionIds={['posthog-notebooks-heading']} label="Loading notebook links when near view…">
+              <AdminNotebookLinks />
+            </AdminLazyMount>
+            <AdminLazyMount sectionIds={['posthog-hogql-heading']} label="Loading HogQL query panel when near view…">
+              <AdminHogQLQuery days={analyticsDays} />
+            </AdminLazyMount>
+            <AdminLazyMount sectionIds={['posthog-embeds-heading']} label="Loading PostHog embeds when near view…">
+              <AdminPostHogEmbeds />
+            </AdminLazyMount>
+            <AdminLazyMount label="Loading compile latency when near view…">
+              <AdminCompileLatency days={analyticsDays} />
+            </AdminLazyMount>
+            <AdminLazyMount label="Loading AI latency and retries when near view…">
+              <AdminAiLatencyRetry days={analyticsDays} />
+            </AdminLazyMount>
+            <AdminLazyMount label="Loading AI fallbacks when near view…">
+              <AdminAiFallbacks days={analyticsDays} />
+            </AdminLazyMount>
+            <AdminLazyMount label="Loading AI prompt versions when near view…">
+              <AdminAiPromptVersions days={analyticsDays} />
+            </AdminLazyMount>
+            <AdminLazyMount label="Loading compile errors when near view…">
+              <AdminCompileErrors days={analyticsDays} />
+            </AdminLazyMount>
+            <AdminLazyMount sectionIds={['admin-activity-feed']} label="Loading live activity when near view…">
+              <AdminActivityFeed />
+            </AdminLazyMount>
           </div>
         )}
-        {tab === 'operations' && <AdminIncidentTimeline />}
+        {tab === 'operations' && (
+          <AdminLazyMount sectionIds={['admin-incident-timeline']} label="Loading incident timeline when near view…">
+            <AdminIncidentTimeline />
+          </AdminLazyMount>
+        )}
         {tab === 'operations' && (
           <div className="mt-6 space-y-6">
-            {canAdmin && <AdminPostHogCdp />}
-            <AdminProviderStatus />
-            <AdminCredentialHealth />
-            <AdminRateLimitDashboard />
-            <AdminArtifactLifecycle />
-            <AdminRetentionControls />
+            {canAdmin && (
+              <AdminLazyMount sectionIds={['posthog-cdp-heading']} label="Loading PostHog CDP status when near view…">
+                <AdminPostHogCdp />
+              </AdminLazyMount>
+            )}
+            <AdminLazyMount sectionIds={['admin-provider-status-heading']} label="Loading provider status when near view…">
+              <AdminProviderStatus />
+            </AdminLazyMount>
+            <AdminLazyMount sectionIds={['admin-credential-health-heading']} label="Loading credential health when near view…">
+              <AdminCredentialHealth />
+            </AdminLazyMount>
+            <AdminLazyMount sectionIds={['admin-rate-limit-dashboard', 'admin-rate-limit-heading']} label="Loading rate-limit dashboard when near view…">
+              <AdminRateLimitDashboard />
+            </AdminLazyMount>
+            <AdminLazyMount sectionIds={['artifact-lifecycle-heading']} label="Loading artifact lifecycle when near view…">
+              <AdminArtifactLifecycle />
+            </AdminLazyMount>
+            <AdminLazyMount sectionIds={['retention-controls-heading']} label="Loading retention controls when near view…">
+              <AdminRetentionControls />
+            </AdminLazyMount>
             {canAdmin && (
               <section>
                 <div className="mb-4">
@@ -1354,7 +1422,11 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
         {tab === 'matrix' && <MatrixTab />}
         {tab === 'plans' && <AdminPlanCatalog />}
         {tab === 'surveys' && <AdminSurveys />}
-        {tab === 'views' && <AdminSavedViews onApply={applySavedView} />}
+        {tab === 'views' && (
+          <AdminLazyMount id="admin-saved-views" label="Loading saved views when near view…">
+            <AdminSavedViews onApply={applySavedView} />
+          </AdminLazyMount>
+        )}
       </div>
 
     </div>

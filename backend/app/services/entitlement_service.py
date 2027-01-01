@@ -14,6 +14,7 @@ import hmac
 import json
 import time
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
@@ -106,7 +107,86 @@ def entitlement_overrides_from_metadata(metadata: Any) -> dict[str, bool]:
 _QUOTA_TTL = 40 * 86400  # seconds
 
 
-async def _quota_authority_active() -> bool:
+class ReadSessionScope:
+    """One query-fresh, request-scoped dedicated read connection.
+
+    The scope is never cached or shared across requests. It only lets one
+    request (for example ``GET /config/entitlements``) reuse a single dedicated
+    read transaction for its entitlement snapshot, effective-plan resolution
+    and quota-policy lookup instead of opening a new session for every step.
+    """
+
+    def __init__(self, session: AsyncSession | None = None) -> None:
+        self._session = session
+        self._context = None
+
+    async def get(self) -> AsyncSession:
+        if self._session is None:
+            from ..database.connection import get_async_db_session
+
+            context = get_async_db_session()
+            self._session = await context.__aenter__()
+            self._context = context
+        return self._session
+
+    async def close(self) -> None:
+        context, self._context = self._context, None
+        self._session = None
+        if context is not None:
+            await context.__aexit__(None, None, None)
+
+    async def rollback(self) -> None:
+        """Reset an owned read transaction after a statement error.
+
+        Only applies when this scope owns the connection; caller-supplied
+        sessions are never rolled back by the scope.
+        """
+        if self._context is None or self._session is None:
+            return
+        try:
+            await self._session.rollback()
+        except Exception:
+            pass
+
+    async def __aenter__(self) -> "ReadSessionScope":
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.close()
+
+
+@asynccontextmanager
+async def _dedicated_read_session(session: AsyncSession | ReadSessionScope | None = None):
+    """Yield the supplied shared read session, or open an isolated one."""
+    if isinstance(session, ReadSessionScope):
+        db = await session.get()
+        try:
+            yield db
+        except Exception:
+            # A failed statement aborts the shared transaction; reset only the
+            # scope-owned connection so later independent reads on the same
+            # request session remain usable (and caller sessions stay untouched).
+            await session.rollback()
+            raise
+        return
+    if session is not None:
+        yield session
+        return
+    from ..database.connection import get_async_db_session
+
+    async with get_async_db_session() as db:
+        yield db
+
+
+async def _materialize_read_session(
+    session: AsyncSession | ReadSessionScope | None,
+) -> AsyncSession | None:
+    if isinstance(session, ReadSessionScope):
+        return await session.get()
+    return session
+
+
+async def _quota_authority_active(session: AsyncSession | None = None) -> bool:
     """Never interpret an empty recovery Redis as a fresh allowance.
 
     After a declared spare handover the spare is the authority and its
@@ -119,10 +199,22 @@ async def _quota_authority_active() -> bool:
     if not authority_admission_guard_required(settings.ENVIRONMENT, settings.DATABASE_URL):
         return True
     try:
+        if session is not None:
+            try:
+                await require_active_authority(session)
+            except Exception:
+                # Keep a shared read session usable for independent policy
+                # lookups if the authority check itself aborted its statement.
+                try:
+                    await session.rollback()
+                except Exception:
+                    pass
+                raise
+            return True
         from ..database.connection import get_async_db_session
 
-        async with get_async_db_session() as session:
-            await require_active_authority(session)
+        async with get_async_db_session() as read_session:
+            await require_active_authority(read_session)
         return True
     except Exception:
         return False
@@ -258,6 +350,49 @@ def _as_utc(value: datetime | None) -> datetime | None:
     return value.astimezone(timezone.utc)
 
 
+def _identity_datetime(value: Any) -> datetime | None:
+    """Decode a timestamp carried inside the JSON identity snapshot."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return _as_utc(value)
+    if isinstance(value, str):
+        return _as_utc(datetime.fromisoformat(value.strip().replace("Z", "+00:00")))
+    raise ValueError("Invalid entitlement identity timestamp")
+
+
+@dataclass(frozen=True)
+class _BillingIdentityRow:
+    role: Any
+    subscription_plan: Any
+    subscription_status: Any
+    subscription_id: Any
+    trial_used: Any
+    trial_started_at: Any
+    trial_ends_at: Any
+    trial_plan: Any
+
+
+def _billing_identity_from_subject(values: tuple) -> _BillingIdentityRow | None:
+    """Return billing identity fields when the snapshot carries the full row.
+
+    Legacy two/three-item mocks still resolve through the dedicated user query.
+    """
+    if len(values) < 9:
+        return None
+    role, plan, _metadata, status, subscription_id, trial_used, started, ends, trial_plan = values[:9]
+    return _BillingIdentityRow(
+        role=role,
+        subscription_plan=plan,
+        subscription_status=status,
+        subscription_id=subscription_id,
+        trial_used=trial_used,
+        trial_started_at=_identity_datetime(started),
+        trial_ends_at=_identity_datetime(ends),
+        trial_plan=trial_plan,
+    )
+
+
 @dataclass(frozen=True)
 class EffectivePlanState:
     """One billing authority shared by enforcement, quotas, display and copy.
@@ -381,20 +516,34 @@ class EntitlementService:
     async def _get_blob(self) -> dict:
         return await self._rebuild_redis_blob()
 
-    async def _subject_snapshot(self, user_ids: tuple[str, ...], keys: tuple[str, ...] | None = None):
+    async def _subject_snapshot(
+        self,
+        user_ids: tuple[str, ...],
+        keys: tuple[str, ...] | None = None,
+        *,
+        session: AsyncSession | ReadSessionScope | None = None,
+    ):
         """Read current subjects and all relevant restrictions in one SQL snapshot."""
-        from ..database.connection import get_async_db_session
-
         identities = select(
             literal("identity"), cast(User.id, String),
             cast(
-                func.json_build_array(User.role, User.subscription_plan, User.user_metadata),
+                func.json_build_array(
+                    User.role,
+                    User.subscription_plan,
+                    User.user_metadata,
+                    User.subscription_status,
+                    User.subscription_id,
+                    User.trial_used,
+                    User.trial_started_at,
+                    User.trial_ends_at,
+                    User.trial_plan,
+                ),
                 String,
             ),
             literal(True),
         ).where(User.id.in_(user_ids))
         statement = union_all(*_snapshot_query(keys).selects, identities)
-        async with get_async_db_session() as db:
+        async with _dedicated_read_session(session) as db:
             rows = (await db.execute(statement)).all()
         raw_subjects = {
             key: tuple(json.loads(value)) for kind, key, value, _ in rows if kind == "identity"
@@ -423,6 +572,53 @@ class EntitlementService:
             return role, plan, blob
         role, plan = await self._resolve_user_role_plan(user)
         return role, plan, await self._get_blob()
+
+    async def _snapshot_for_user_with_state(
+        self,
+        user: Any,
+        *,
+        session: AsyncSession | ReadSessionScope | None = None,
+    ):
+        """Resolve the identity snapshot and EffectivePlanState on one read session.
+
+        The snapshot already carries the current user's billing fields, so the
+        effective-plan resolver does not issue a second users query. All reads
+        remain live: no process or Redis grant cache is consulted.
+        """
+        user_id = user if isinstance(user, str) else getattr(user, "id", None)
+        if isinstance(user_id, str) and user_id:
+            async with _dedicated_read_session(session) as db:
+                subjects, blob = await self._subject_snapshot((user_id,), session=db)
+                raw_identity = tuple(subjects[user_id])
+                role, plan, overrides = _subject_parts(raw_identity)
+                # Product capabilities use the same current billing authority
+                # for every account role. Admin/support can administer controls,
+                # but their role must not preserve a stale paid subscription.
+                state = await self.resolve_effective_plan_state(
+                    user_id,
+                    plan,
+                    product_capability=True,
+                    session=db,
+                    subject_identity=raw_identity,
+                )
+                # Quota display must keep the same authority as enforcement
+                # (_resolve_user_plan passes plan=None/product_capability=False):
+                # admin/support rows are metered as Free regardless of any
+                # stored paid plan, while product capabilities use ``state``.
+                quota_state = (
+                    _effective_state(
+                        stored_plan="free",
+                        effective_plan="free",
+                        status=state.subscription_status or "inactive",
+                        reason="admin_role",
+                    )
+                    if role in _ADMIN_ROLES
+                    else state
+                )
+                blob["overrides"] = overrides
+                return role, state.effective_plan, blob, state, quota_state
+        role, plan = await self._resolve_user_role_plan(user)
+        return role, plan, await self._get_blob(), None, None
 
     async def has_feature(self, key: str, *, user: Any, db: AsyncSession | None = None) -> bool:
         """Resolve one capability without touching the caller's transaction.
@@ -604,6 +800,8 @@ class EntitlementService:
         subscription_status: str | None = None,
         subscription_id: str | None = None,
         product_capability: bool = False,
+        session: AsyncSession | ReadSessionScope | None = None,
+        subject_identity: tuple | None = None,
     ) -> EffectivePlanState:
         """Resolve one effective plan for enforcement, quotas, display and copy.
 
@@ -616,20 +814,26 @@ class EntitlementService:
         """
         stored_plan = (plan or "free").strip().lower() or "free"
         if stored_plan == "team_member":
-            return await self._effective_team_member_state(user_id)
+            if session is None:
+                return await self._effective_team_member_state(user_id)
+            return await self._effective_team_member_state(user_id, session=session)
         now = datetime.now(timezone.utc)
         suspended_statuses = {
             "on_hold", "paused", "checkout_pending", "checkout_unknown", "created", "pending",
             "inactive", "failed", "cancelled", "expired", "refunded",
         }
         try:
-            from ..database.connection import get_async_db_session
-
-            async with get_async_db_session() as db:
-                row = (await db.execute(select(
-                    User.role, User.subscription_plan, User.subscription_status, User.subscription_id,
-                    User.trial_used, User.trial_started_at, User.trial_ends_at, User.trial_plan,
-                ).where(User.id == user_id))).first()
+            async with _dedicated_read_session(session) as db:
+                row = (
+                    _billing_identity_from_subject(subject_identity)
+                    if subject_identity is not None
+                    else None
+                )
+                if row is None:
+                    row = (await db.execute(select(
+                        User.role, User.subscription_plan, User.subscription_status, User.subscription_id,
+                        User.trial_used, User.trial_started_at, User.trial_ends_at, User.trial_plan,
+                    ).where(User.id == user_id))).first()
                 if row:
                     if row.role in _ADMIN_ROLES and not product_capability:
                         return _effective_state(
@@ -637,6 +841,8 @@ class EntitlementService:
                             status=row.subscription_status or "inactive", reason="admin_role",
                         )
                     stored_plan = (row.subscription_plan or stored_plan).strip().lower() or "free"
+                    if stored_plan == "team_member":
+                        return await self._effective_team_member_state(user_id, session=db)
                     subscription_status = row.subscription_status or subscription_status
                     subscription_id = row.subscription_id or subscription_id
                     trial_used = bool(row.trial_used)
@@ -809,20 +1015,25 @@ class EntitlementService:
         subscription_status: str | None = None,
         subscription_id: str | None = None,
         product_capability: bool = False,
+        session: AsyncSession | ReadSessionScope | None = None,
     ) -> Optional[str]:
         """Compatibility shim; every caller now uses the shared resolver above."""
         state = await self.resolve_effective_plan_state(
             user_id, plan, subscription_status=subscription_status,
             subscription_id=subscription_id, product_capability=product_capability,
+            session=session,
         )
         return state.effective_plan
 
-    async def _effective_team_member_state(self, member_user_id: str) -> EffectivePlanState:
+    async def _effective_team_member_state(
+        self,
+        member_user_id: str,
+        *,
+        session: AsyncSession | ReadSessionScope | None = None,
+    ) -> EffectivePlanState:
         """Grant team access only while an active seat has a paid team owner."""
         try:
-            from ..database.connection import get_async_db_session
-
-            async with get_async_db_session() as db:
+            async with _dedicated_read_session(session) as db:
                 result = await db.execute(
                     select(
                         User.subscription_plan,
@@ -1112,11 +1323,21 @@ class EntitlementService:
         _clear_cache()
         return {"restored": True, "cells": cells, "sha256": actual_hash}
 
-    async def effective_snapshot(self, user: Any, db: AsyncSession | None = None) -> dict:
+    async def effective_snapshot(
+        self,
+        user: Any,
+        db: AsyncSession | None = None,
+        *,
+        session: AsyncSession | ReadSessionScope | None = None,
+    ) -> dict:
         """Return grants plus availability without disguising an outage as a plan limit."""
         available = True
+        plan_state: EffectivePlanState | None = None
+        quota_plan_state: EffectivePlanState | None = None
         try:
-            role, plan, blob = await self._snapshot_for_user(user)
+            role, plan, blob, plan_state, quota_plan_state = await self._snapshot_for_user_with_state(
+                user, session=session,
+            )
         except Exception:
             logger.warning("entitlement_service.effective_features unavailable", exc_info=True)
             blob, role, plan, available = self._empty_blob(), None, None, False
@@ -1131,6 +1352,9 @@ class EntitlementService:
             "role": role,
             "plan": plan,
             "plan_family": resolve_plan_family(plan),
+            # Reused by the config route so plan resolution happens once.
+            "effective_plan_state": plan_state,
+            "quota_plan_state": quota_plan_state,
         }
 
     async def effective_features(self, user: Any, db: AsyncSession | None = None) -> dict[str, bool]:
@@ -1379,19 +1603,40 @@ class EntitlementService:
             ),
         )
 
-    async def quota_snapshot(self, user_id: str, plan: Optional[str]) -> dict:
+    async def quota_snapshot(
+        self,
+        user_id: str,
+        plan: Optional[str] = None,
+        *,
+        effective_plan_state: EffectivePlanState | None = None,
+        session: AsyncSession | ReadSessionScope | None = None,
+    ) -> dict:
         """Return the user's current usage/limit per dimension (read-only).
 
         Drives the frontend's usage meters. Never mutates a counter; a Redis
         outage reports ``used: null`` rather than failing the request.
         """
-        authority_available = await _quota_authority_active()
-        plan = await self._effective_plan_for_billing_status(user_id, plan)
+        read_db = await _materialize_read_session(session)
+        if read_db is not None:
+            authority_available = await _quota_authority_active(read_db)
+        else:
+            authority_available = await _quota_authority_active()
+        if effective_plan_state is not None:
+            plan = effective_plan_state.effective_plan or "free"
+        elif read_db is not None:
+            plan = await self._effective_plan_for_billing_status(
+                user_id, plan, session=read_db,
+            )
+        else:
+            plan = await self._effective_plan_for_billing_status(user_id, plan)
         from .quota_policy_service import quota_policy_service
 
         policy_available = True
         try:
-            policies = await quota_policy_service.resolve(plan)
+            if read_db is not None:
+                policies = await quota_policy_service.resolve(plan, session=read_db)
+            else:
+                policies = await quota_policy_service.resolve(plan)
         except Exception:
             # Keep billing/history reads available. Unknown limits are reported
             # explicitly, never represented as an unlimited allowance.
