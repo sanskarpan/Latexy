@@ -336,7 +336,9 @@ class Settings(BaseSettings):
     # If no server secret is configured, client hashes are omitted (fail safe).
     RATE_LIMIT_METRICS_HMAC_KEY: str = ""
     RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS: float = Field(default=0.5, ge=0.05, le=30.0)
-    RATE_LIMIT_METRICS_WRITE_TIMEOUT_SECONDS: float = Field(default=0.05, ge=0.01, le=5.0)
+    # Bounded background metric flush budget. Sized for managed Redis with
+    # ~200ms RTT (e.g. Upstash) while still bounding a slow/down Redis.
+    RATE_LIMIT_METRICS_WRITE_TIMEOUT_SECONDS: float = Field(default=0.4, ge=0.01, le=5.0)
     RATE_LIMIT_METRICS_MAX_BUFFERED_EVENTS: int = Field(default=2048, ge=16, le=100000)
     FRONTEND_TELEMETRY_ENABLED: bool = True
 

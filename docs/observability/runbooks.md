@@ -115,14 +115,16 @@ in-process buffer and flushed off the request path by a single background worker
 with a short `asyncio.wait_for` budget and `transaction=False` pipeline; a slow
 or down Redis never blocks responses. Set `RATE_LIMIT_METRICS_ENABLED=false` to
 disable metric collection; tune `RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS`,
-`RATE_LIMIT_METRICS_WRITE_TIMEOUT_SECONDS` and
-`RATE_LIMIT_METRICS_MAX_BUFFERED_EVENTS` if needed.
+`RATE_LIMIT_METRICS_WRITE_TIMEOUT_SECONDS` (default 0.4s, sized for managed
+Redis with ~200ms RTT) and `RATE_LIMIT_METRICS_MAX_BUFFERED_EVENTS` if needed.
 
 - Windows are explicitly `status: "ok"`, `"partial"` or `"unavailable"`.
   Redis read failures and limiter fail-open paths produce
   `status: "unavailable"`, `fail_open: true` (counts withheld, never
-  zero-filled); limiter fail-open writes a shared Redis degraded marker with a
-  60s TTL so all instances report the same degraded state until it expires.
+  zero-filled); limiter fail-open queues a shared Redis degraded marker with a
+  60s TTL for the background flusher (never a synchronous Redis write on the
+  request path) so all instances report the same degraded state until it
+  expires.
   Failed metric writes leave a shared gap marker for the affected minute/hour
   buckets, persisted on recovery, and report `status: "partial"` with
   `gap.detected: true` instead of silently showing healthy zeros.
