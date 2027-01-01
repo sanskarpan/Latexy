@@ -135,11 +135,23 @@ class _FakePipeline:
         return self
 
     async def execute(self):
-        if self.redis.pipeline_delay:
-            await asyncio.sleep(self.redis.pipeline_delay)
-        if self.redis.fail or self.redis.fail_pipeline:
+        redis = self.redis
+        redis.pipeline_execute_calls += 1
+        if redis.pipeline_started is not None:
+            redis.pipeline_started.set()
+        if redis.pipeline_gate is not None:
+            await redis.pipeline_gate.wait()
+        if redis.pipeline_delay:
+            await asyncio.sleep(redis.pipeline_delay)
+        if redis.pipeline_failures_remaining > 0:
+            redis.pipeline_failures_remaining -= 1
             raise ConnectionError("redis pipeline down")
-        return [getattr(self.redis, f"_{op}")(*args) for op, args in self.ops]
+        if redis.fail or redis.fail_pipeline:
+            raise ConnectionError("redis pipeline down")
+        result = [getattr(redis, f"_{op}")(*args) for op, args in self.ops]
+        if redis.pipeline_succeeded is not None:
+            redis.pipeline_succeeded.set()
+        return result
 
 
 class FakeRedis:
@@ -152,6 +164,11 @@ class FakeRedis:
         self.fail_pipeline = False
         self.pipeline_delay = 0.0
         self.eval_delay = 0.0
+        self.pipeline_started: asyncio.Event | None = None
+        self.pipeline_gate: asyncio.Event | None = None
+        self.pipeline_succeeded: asyncio.Event | None = None
+        self.pipeline_failures_remaining = 0
+        self.pipeline_execute_calls = 0
         self.hashes: dict[str, dict[str, str]] = {}
         self.zsets: dict[str, dict[str, float]] = {}
         self.lists: dict[str, list[str]] = {}
@@ -1262,6 +1279,288 @@ class TestRateLimitMetricsUnit:
         dashboard = await metrics.get_dashboard("minute", now=FIXED_NOW)
         assert dashboard["status"] == "unavailable"
         assert dashboard["fail_open"] is True
+
+    async def test_worker_flush_failure_rearms_once_for_marker_queued_during_flush(
+        self, fake_redis, monkeypatch
+    ):
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS", 0.05)
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_WRITE_TIMEOUT_SECONDS", 5.0)
+        fake_redis.pipeline_started = asyncio.Event()
+        fake_redis.pipeline_gate = asyncio.Event()
+        fake_redis.pipeline_succeeded = asyncio.Event()
+        fake_redis.pipeline_failures_remaining = 1
+        assert metrics.enqueue_outcome(
+            client_id="ip:203.0.113.201",
+            route_bucket="default:compile",
+            outcome="allowed",
+            now=FIXED_NOW,
+            schedule_worker=True,
+        )
+        worker = metrics._worker_task
+        assert worker is not None
+        await asyncio.wait_for(fake_redis.pipeline_started.wait(), timeout=1.0)
+
+        # Queue a marker while the worker's first flush is in flight and has
+        # already snapshotted the buffers.
+        await metrics.mark_limiter_fail_open("limiter_fail_open:TimeoutError")
+        assert metrics._worker_task is worker
+        assert metrics._marker_rearm_requested is True
+        assert metrics.DEGRADED_KEY not in fake_redis.strings
+
+        fake_redis.pipeline_gate.set()
+        await asyncio.wait_for(fake_redis.pipeline_succeeded.wait(), timeout=1.0)
+        await asyncio.wait_for(worker, timeout=1.0)
+
+        assert fake_redis.pipeline_execute_calls == 2
+        assert metrics._worker_task is None
+        assert metrics._marker_rearm_requested is False
+        assert fake_redis.strings[metrics.DEGRADED_KEY] == "limiter_fail_open:TimeoutError"
+        assert fake_redis.ttls[metrics.DEGRADED_KEY] > 0
+        assert metrics._pending_degraded_reason is None
+        assert metrics._pending_degraded_at is None
+        assert metrics._pending_gap_buckets == {}
+
+    async def test_worker_flush_failure_without_new_marker_does_not_rearm(
+        self, fake_redis, monkeypatch
+    ):
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS", 0.05)
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_WRITE_TIMEOUT_SECONDS", 5.0)
+        fake_redis.pipeline_started = asyncio.Event()
+        fake_redis.pipeline_gate = asyncio.Event()
+        fake_redis.pipeline_failures_remaining = 1
+        assert metrics.enqueue_outcome(
+            client_id="ip:203.0.113.202",
+            route_bucket="default:compile",
+            outcome="allowed",
+            now=FIXED_NOW,
+            schedule_worker=True,
+        )
+        worker = metrics._worker_task
+        assert worker is not None
+        await asyncio.wait_for(fake_redis.pipeline_started.wait(), timeout=1.0)
+        fake_redis.pipeline_gate.set()
+        await asyncio.wait_for(worker, timeout=1.0)
+
+        # Stop-on-failure is preserved: restored gap markers stay pending but
+        # no new marker was queued while the worker was active.
+        assert fake_redis.pipeline_execute_calls == 1
+        assert metrics._worker_task is None
+        assert metrics._marker_rearm_requested is False
+        assert metrics._pending_gap_buckets
+        assert metrics._pending_degraded_reason is None
+
+    async def test_non_marker_enqueue_during_failed_flush_does_not_rearm(
+        self, fake_redis, monkeypatch
+    ):
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS", 0.05)
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_WRITE_TIMEOUT_SECONDS", 5.0)
+        fake_redis.pipeline_started = asyncio.Event()
+        fake_redis.pipeline_gate = asyncio.Event()
+        fake_redis.pipeline_failures_remaining = 1
+        assert metrics.enqueue_outcome(
+            client_id="ip:203.0.113.203",
+            route_bucket="default:compile",
+            outcome="allowed",
+            now=FIXED_NOW,
+            schedule_worker=True,
+        )
+        worker = metrics._worker_task
+        assert worker is not None
+        await asyncio.wait_for(fake_redis.pipeline_started.wait(), timeout=1.0)
+
+        # Ordinary event traffic must not arm the degraded-marker rearm flag.
+        assert metrics.enqueue_outcome(
+            client_id="ip:203.0.113.203",
+            route_bucket="default:compile",
+            outcome="allowed",
+            now=FIXED_NOW + 60,
+            schedule_worker=True,
+        )
+        assert metrics._marker_rearm_requested is False
+
+        fake_redis.pipeline_gate.set()
+        await asyncio.wait_for(worker, timeout=1.0)
+        assert fake_redis.pipeline_execute_calls == 1
+        assert metrics._worker_task is None
+        assert metrics._marker_rearm_requested is False
+        assert metrics._counts_buffer
+
+    async def test_rearmed_followup_failure_stops_without_infinite_retry(
+        self, fake_redis, monkeypatch
+    ):
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS", 0.05)
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_WRITE_TIMEOUT_SECONDS", 5.0)
+        fake_redis.pipeline_started = asyncio.Event()
+        fake_redis.pipeline_gate = asyncio.Event()
+        fake_redis.pipeline_failures_remaining = 2
+        assert metrics.enqueue_outcome(
+            client_id="ip:203.0.113.204",
+            route_bucket="default:compile",
+            outcome="allowed",
+            now=FIXED_NOW,
+            schedule_worker=True,
+        )
+        worker = metrics._worker_task
+        assert worker is not None
+        await asyncio.wait_for(fake_redis.pipeline_started.wait(), timeout=1.0)
+
+        await metrics.mark_limiter_fail_open("limiter_fail_open:ConnectionError")
+        assert metrics._marker_rearm_requested is True
+        fake_redis.pipeline_gate.set()
+        await asyncio.wait_for(worker, timeout=1.0)
+
+        # One bounded follow-up was consumed; the second failure stops the
+        # worker and leaves the marker pending without spinning.
+        assert fake_redis.pipeline_execute_calls == 2
+        assert metrics._worker_task is None
+        assert metrics._marker_rearm_requested is False
+        assert metrics._pending_degraded_reason == "limiter_fail_open:ConnectionError"
+        assert metrics._pending_degraded_at is not None
+        assert metrics.DEGRADED_KEY not in fake_redis.strings
+
+    async def test_cancelled_worker_with_queued_marker_does_not_spawn_task(
+        self, fake_redis, monkeypatch
+    ):
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS", 0.05)
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_WRITE_TIMEOUT_SECONDS", 5.0)
+        fake_redis.pipeline_started = asyncio.Event()
+        fake_redis.pipeline_gate = asyncio.Event()
+        baseline_tasks = set(asyncio.all_tasks())
+        assert metrics.enqueue_outcome(
+            client_id="ip:203.0.113.205",
+            route_bucket="default:compile",
+            outcome="allowed",
+            now=FIXED_NOW,
+            schedule_worker=True,
+        )
+        worker = metrics._worker_task
+        assert worker is not None
+        await asyncio.wait_for(fake_redis.pipeline_started.wait(), timeout=1.0)
+        await metrics.mark_limiter_fail_open("limiter_fail_open:TimeoutError")
+        assert metrics._marker_rearm_requested is True
+
+        worker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await worker
+
+        assert metrics._worker_task is None
+        assert metrics._marker_rearm_requested is False
+        assert fake_redis.pipeline_execute_calls == 1
+        assert metrics._pending_degraded_reason == "limiter_fail_open:TimeoutError"
+        assert set(asyncio.all_tasks()) == baseline_tasks
+
+    async def test_reset_state_during_inflight_flush_does_not_spawn_task(
+        self, fake_redis, monkeypatch
+    ):
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS", 0.05)
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_WRITE_TIMEOUT_SECONDS", 5.0)
+        fake_redis.pipeline_started = asyncio.Event()
+        fake_redis.pipeline_gate = asyncio.Event()
+        baseline_tasks = set(asyncio.all_tasks())
+        assert metrics.enqueue_outcome(
+            client_id="ip:203.0.113.206",
+            route_bucket="default:compile",
+            outcome="allowed",
+            now=FIXED_NOW,
+            schedule_worker=True,
+        )
+        worker = metrics._worker_task
+        assert worker is not None
+        await asyncio.wait_for(fake_redis.pipeline_started.wait(), timeout=1.0)
+        await metrics.mark_limiter_fail_open("limiter_fail_open:TimeoutError")
+        assert metrics._marker_rearm_requested is True
+
+        metrics.reset_state()
+        assert metrics._worker_task is None
+        assert metrics._marker_rearm_requested is False
+        assert metrics._pending_degraded_reason is None
+        with pytest.raises(asyncio.CancelledError):
+            await worker
+
+        assert fake_redis.pipeline_execute_calls == 1
+        assert metrics._worker_task is None
+        assert metrics._marker_rearm_requested is False
+        assert set(asyncio.all_tasks()) == baseline_tasks
+
+    async def test_failed_flush_preserves_newer_degraded_marker_and_ttl(
+        self, fake_redis, monkeypatch
+    ):
+        clock = [1_000.0]
+        monkeypatch.setattr(metrics.time, "time", lambda: clock[0])
+        metrics._queue_degraded_marker("limiter_fail_open:old")
+        assert metrics._pending_degraded_at == 1_000.0
+        fake_redis.pipeline_started = asyncio.Event()
+        fake_redis.pipeline_gate = asyncio.Event()
+        fake_redis.pipeline_failures_remaining = 1
+        flush_task = asyncio.create_task(metrics.flush_pending(timeout=5.0))
+        await asyncio.wait_for(fake_redis.pipeline_started.wait(), timeout=1.0)
+
+        clock[0] = 1_030.0
+        original_redis = metrics.redis_manager.redis_client
+        metrics.redis_manager.redis_client = None
+        try:
+            await metrics.mark_limiter_fail_open("limiter_fail_open:new")
+        finally:
+            metrics.redis_manager.redis_client = original_redis
+        assert metrics._pending_degraded_reason == "limiter_fail_open:new"
+        assert metrics._pending_degraded_at == 1_030.0
+
+        clock[0] = 1_035.0
+        fake_redis.pipeline_gate.set()
+        assert await asyncio.wait_for(flush_task, timeout=1.0) is False
+        assert metrics._pending_degraded_reason == "limiter_fail_open:new"
+        assert metrics._pending_degraded_at == 1_030.0
+
+        # Recovery at t=1040 persists the newer marker with its remaining TTL
+        # (60 - 10 = 50s), not the older snapshot's TTL or a reset timestamp.
+        clock[0] = 1_040.0
+        assert await metrics.flush_pending(timeout=5.0) is True
+        assert fake_redis.strings[metrics.DEGRADED_KEY] == "limiter_fail_open:new"
+        assert fake_redis.ttls[metrics.DEGRADED_KEY] == 50
+        assert metrics._pending_degraded_reason is None
+        assert metrics._pending_degraded_at is None
+
+    async def test_persist_pending_markers_keeps_refreshed_degraded_marker(
+        self, fake_redis, monkeypatch
+    ):
+        clock = [2_000.0]
+        monkeypatch.setattr(metrics.time, "time", lambda: clock[0])
+        metrics._queue_degraded_marker("limiter_fail_open:TimeoutError")
+        fake_redis.pipeline_started = asyncio.Event()
+        fake_redis.pipeline_gate = asyncio.Event()
+        persist_task = asyncio.create_task(
+            metrics._persist_pending_markers(fake_redis, 5.0)
+        )
+        await asyncio.wait_for(fake_redis.pipeline_started.wait(), timeout=1.0)
+
+        # Same reason refreshed with a newer timestamp while persist is in
+        # flight: the persisted snapshot must not clear the newer marker.
+        clock[0] = 2_010.0
+        metrics._queue_degraded_marker("limiter_fail_open:TimeoutError")
+        assert metrics._pending_degraded_reason == "limiter_fail_open:TimeoutError"
+        assert metrics._pending_degraded_at == 2_010.0
+        clock[0] = 2_015.0
+        fake_redis.pipeline_gate.set()
+        await asyncio.wait_for(persist_task, timeout=1.0)
+
+        assert fake_redis.strings[metrics.DEGRADED_KEY] == "limiter_fail_open:TimeoutError"
+        assert fake_redis.ttls[metrics.DEGRADED_KEY] == 60
+        assert metrics._pending_degraded_reason == "limiter_fail_open:TimeoutError"
+        assert metrics._pending_degraded_at == 2_010.0
+
+        # Later flush persists the refreshed marker using its newer age/TTL.
+        clock[0] = 2_020.0
+        assert await metrics.flush_pending(timeout=5.0) is True
+        assert fake_redis.ttls[metrics.DEGRADED_KEY] == 50
+        assert metrics._pending_degraded_reason is None
+        assert metrics._pending_degraded_at is None
+
+        # Normal persist still clears an unchanged marker on success.
+        fake_redis.pipeline_gate = None
+        metrics._queue_degraded_marker("limiter_fail_open:TimeoutError")
+        await metrics._persist_pending_markers(fake_redis, 5.0)
+        assert metrics._pending_degraded_reason is None
+        assert metrics._pending_degraded_at is None
 
     async def test_rotating_bearer_tokens_attribute_ip_budget_block_to_ip_hash(
         self, fake_redis, monkeypatch

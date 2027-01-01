@@ -11088,6 +11088,13 @@ class ApiClient {
   private authDeadlineStarted = false
   private jobListContextVersion = 0
   private listJobsInFlight: Promise<{ jobs: JobStateResponse[] }> | null = null
+  private meContextVersion = 0
+  private meInFlight: {
+    authToken: string | null
+    tenantSlug: string | null
+    contextVersion: number
+    promise: Promise<MeResponse>
+  } | null = null
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -11134,6 +11141,8 @@ class ApiClient {
     if (this.authToken !== token) {
       this.jobListContextVersion += 1
       this.listJobsInFlight = null
+      this.meContextVersion += 1
+      this.meInFlight = null
     }
     this.authToken = token
     // Only a real token opens the gate here. Pages that mirror their own session
@@ -11159,6 +11168,8 @@ class ApiClient {
     if (this.tenantSlug !== nextSlug) {
       this.jobListContextVersion += 1
       this.listJobsInFlight = null
+      this.meContextVersion += 1
+      this.meInFlight = null
     }
     this.tenantSlug = nextSlug
   }
@@ -11186,6 +11197,15 @@ class ApiClient {
     return !(typeof FormData !== 'undefined' && init.body instanceof FormData)
   }
 
+  private assertAccountContextCurrent(accountContext?: AccountPreferenceRequestContext): void {
+    if (
+      accountContext
+      && (this.authToken !== accountContext.authToken || !accountContext.isCurrent())
+    ) {
+      throw new Error('Account request context changed before dispatch')
+    }
+  }
+
   // Single entry point for every authenticated fetch. It waits for the auth gate
   // and builds the headers *after* the wait, so the guarantee is structural: no
   // call site can accidentally send a request with a not-yet-published token.
@@ -11195,12 +11215,7 @@ class ApiClient {
     accountContext?: AccountPreferenceRequestContext,
   ): Promise<Response> {
     await this.waitForAuthReady()
-    if (
-      accountContext
-      && (this.authToken !== accountContext.authToken || !accountContext.isCurrent())
-    ) {
-      throw new Error('Account request context changed before dispatch')
-    }
+    this.assertAccountContextCurrent(accountContext)
     if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
     const headers: Record<string, string> = {
       ...(this.headers({}, this.shouldSendJsonContentType(init)) as Record<string, string>),
@@ -17012,7 +17027,53 @@ class ApiClient {
   // ---------------------------------------------------------------- //
 
   async getMe(accountContext?: AccountPreferenceRequestContext): Promise<MeResponse> {
-    return this.request<MeResponse>('/me', {}, accountContext)
+    // Match every other request: do not begin coalescing until AuthSync has
+    // published the session identity (or the bounded gate falls through).
+    await this.waitForAuthReady()
+    this.assertAccountContextCurrent(accountContext)
+
+    const authToken = this.authToken
+    const tenantSlug = this.tenantSlug
+    const contextVersion = this.meContextVersion
+    let entry = this.meInFlight
+    if (
+      !entry
+      || entry.authToken !== authToken
+      || entry.tenantSlug !== tenantSlug
+      || entry.contextVersion !== contextVersion
+    ) {
+      // Coalesce only while the request is actually in flight. The entry is
+      // cleared on both fulfillment and rejection, so /me always reflects fresh
+      // server state on the next call and failures retry normally. Context
+      // changes bump meContextVersion and detach the entry, so a stale response
+      // is rejected rather than handed to a different account/session.
+      //
+      // The shared network request intentionally carries no single caller's
+      // AccountPreferenceRequestContext: one caller's ownership epoch going
+      // stale must reject that caller without poisoning unrelated coalesced
+      // callers. Every caller is validated before joining and again before
+      // receiving the shared result below.
+      const pending = this.request<MeResponse>('/me').then((result) => {
+        if (this.meContextVersion !== contextVersion) {
+          throw new Error('Account request context changed. Please retry.')
+        }
+        return result
+      })
+      entry = { authToken, tenantSlug, contextVersion, promise: pending }
+      this.meInFlight = entry
+      const clear = () => {
+        if (this.meInFlight === entry) this.meInFlight = null
+      }
+      void pending.then(clear, clear)
+    }
+
+    if (!accountContext) return entry.promise
+    return entry.promise.then((result) => {
+      // Re-check after waiting: a caller-specific owner epoch/token can turn
+      // stale while the shared request is in flight.
+      this.assertAccountContextCurrent(accountContext)
+      return result
+    })
   }
 
   async updateMePreferences(
