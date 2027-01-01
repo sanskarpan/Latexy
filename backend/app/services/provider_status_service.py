@@ -9,14 +9,17 @@ operator headers, and responses contain only sanitized operational metadata.
 Failures (timeouts, non-200 responses, oversized bodies, malformed feeds or
 parser edge cases) are isolated per provider and degrade to ``unknown``. The
 aggregated snapshot is cached in-process and best-effort in Redis to avoid
-hammering upstream feeds; concurrent cold-cache callers coalesce onto a single
-refresh. Last-success timestamps are persisted separately in Redis so a process
-restart does not lose them while upstream is down.
+hammering upstream feeds; fresh Redis snapshots hydrate the local cache, stale
+local snapshots are served immediately while one bounded background refresh
+runs, and concurrent cold-cache callers coalesce onto a single refresh.
+Last-success timestamps are persisted separately in Redis so a process restart
+does not lose them while upstream is down.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import os
 import re
@@ -37,6 +40,8 @@ from ..core.logging import get_logger
 logger = get_logger(__name__)
 
 CACHE_TTL_SECONDS = 60
+STALE_TTL_SECONDS = 300
+REFRESH_TIMEOUT_SECONDS = 10.0
 REDIS_CACHE_KEY = "latexy:admin:provider_status:v1"
 REDIS_LAST_SUCCESS_KEY = "latexy:admin:provider_status:last_success:v1"
 LAST_SUCCESS_TTL_SECONDS = 7 * 24 * 60 * 60
@@ -159,17 +164,33 @@ PROVIDERS: tuple[dict[str, Any], ...] = (
 _cache: tuple[float, dict[str, Any]] | None = None
 _last_success: dict[str, str] = {}
 _refresh_lock = asyncio.Lock()
+_refresh_task: asyncio.Task[None] | None = None
+
+
+def _monotonic() -> float:
+    return time.monotonic()
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def reset_provider_status_cache() -> None:
     """Test/operator seam: discard cached provider status snapshots."""
-    global _cache
+    global _cache, _refresh_task
     _cache = None
     _last_success.clear()
+    task = _refresh_task
+    _refresh_task = None
+    if task is not None and not task.done():
+        try:
+            task.cancel()
+        except Exception:
+            pass
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return _utcnow().isoformat()
 
 
 def _clean_text(value: Any, *, max_length: int = MAX_TITLE_LENGTH) -> str | None:
@@ -701,7 +722,7 @@ def _parse_rss_feed(
     scheduled: list[dict[str, Any]] = []
     seen_incidents: set[tuple[str, str]] = set()
     seen_scheduled: set[tuple[str, str]] = set()
-    now = datetime.now(timezone.utc)
+    now = _utcnow()
 
     for item in items[:MAX_FEED_ITEMS]:
         title = _clean_text(_child_text(item, {"title"}))
@@ -1108,27 +1129,124 @@ def _fresh_cached_snapshot(now: float) -> dict[str, Any] | None:
     return None
 
 
+def _stale_cached_snapshot(now: float) -> dict[str, Any] | None:
+    if _cache is not None and now - _cache[0] < STALE_TTL_SECONDS:
+        return {**_cache[1], "cached": True}
+    return None
+
+
+def _snapshot_age_seconds(snapshot: dict[str, Any]) -> float | None:
+    canonical = _safe_timestamp(snapshot.get("generated_at"))
+    if canonical is None:
+        return None
+    try:
+        generated = datetime.fromisoformat(canonical)
+        return (_utcnow() - generated).total_seconds()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+async def _fresh_redis_cached_snapshot() -> dict[str, Any] | None:
+    global _cache
+    snapshot = await _read_redis_snapshot()
+    if snapshot is None:
+        return None
+    age = _snapshot_age_seconds(snapshot)
+    if age is None or age < 0 or age >= CACHE_TTL_SECONDS:
+        return None
+    _cache = (_monotonic() - age, snapshot)
+    return {**snapshot, "cached": True}
+
+
+async def _build_and_store_snapshot() -> dict[str, Any]:
+    global _cache
+    await _load_redis_last_success()
+    snapshot = await _build_snapshot()
+    _cache = (_monotonic(), snapshot)
+    await _write_redis_snapshot(snapshot)
+    await _write_redis_last_success()
+    return snapshot
+
+
+async def _run_background_refresh() -> None:
+    async with asyncio.timeout(REFRESH_TIMEOUT_SECONDS):
+        async with _refresh_lock:
+            if _fresh_cached_snapshot(_monotonic()) is not None:
+                return
+            if await _fresh_redis_cached_snapshot() is not None:
+                return
+            await _build_and_store_snapshot()
+
+
+def _background_refresh_done(task: asyncio.Task[None]) -> None:
+    global _refresh_task
+    if _refresh_task is task:
+        _refresh_task = None
+    if task.cancelled():
+        return
+    try:
+        exc = task.exception()
+    except asyncio.CancelledError:
+        return
+    if exc is not None:
+        logger.warning(
+            "Provider status background refresh failed",
+            extra={"error_type": type(exc).__name__},
+        )
+
+
+def _start_background_refresh() -> None:
+    global _refresh_task
+    if _refresh_task is not None and not _refresh_task.done():
+        return
+    task = asyncio.create_task(
+        _run_background_refresh(),
+        name="provider-status-refresh",
+        context=contextvars.Context(),
+    )
+    _refresh_task = task
+    task.add_done_callback(_background_refresh_done)
+
+
+async def shutdown_provider_status_refresh() -> None:
+    global _refresh_task
+    task = _refresh_task
+    _refresh_task = None
+    if task is None:
+        return
+    if not task.done():
+        task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    except Exception as exc:
+        logger.warning(
+            "Provider status background refresh failed during shutdown",
+            extra={"error_type": type(exc).__name__},
+        )
+
+
 async def get_provider_statuses() -> dict[str, Any]:
     """Return the cached read-only provider status snapshot."""
-    global _cache
-    cached = _fresh_cached_snapshot(time.monotonic())
+    cached = _fresh_cached_snapshot(_monotonic())
     if cached is not None:
         return cached
 
-    redis_snapshot = await _read_redis_snapshot()
+    stale = _stale_cached_snapshot(_monotonic())
+    if stale is not None:
+        _start_background_refresh()
+        return stale
+
+    redis_snapshot = await _fresh_redis_cached_snapshot()
     if redis_snapshot is not None:
-        return {**redis_snapshot, "cached": True}
+        return redis_snapshot
 
     async with _refresh_lock:
-        cached = _fresh_cached_snapshot(time.monotonic())
+        cached = _fresh_cached_snapshot(_monotonic())
         if cached is not None:
             return cached
-        redis_snapshot = await _read_redis_snapshot()
+        redis_snapshot = await _fresh_redis_cached_snapshot()
         if redis_snapshot is not None:
-            return {**redis_snapshot, "cached": True}
-        await _load_redis_last_success()
-        snapshot = await _build_snapshot()
-        _cache = (time.monotonic(), snapshot)
-        await _write_redis_snapshot(snapshot)
-        await _write_redis_last_success()
-        return snapshot
+            return redis_snapshot
+        return await _build_and_store_snapshot()

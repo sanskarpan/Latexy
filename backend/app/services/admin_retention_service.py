@@ -21,7 +21,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import Request
-from sqlalchemy import delete, exists, func, select, text
+from sqlalchemy import and_, delete, exists, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import settings
@@ -264,11 +264,36 @@ def _run_payload(run: RetentionRun, *, replayed: bool = False) -> dict[str, Any]
     }
 
 
-async def _scalar_count(db: AsyncSession, model, *conditions) -> int:
-    statement = select(func.count()).select_from(model)
-    if conditions:
-        statement = statement.where(*conditions)
-    return int(await db.scalar(statement) or 0)
+def _count_if(*conditions):
+    """Conditional count aggregate; zero conditions falls back to ``count(*)``."""
+    if not conditions:
+        return func.count()
+    return func.count().filter(and_(*conditions))
+
+
+def _boundary_expressions(age_column, cutoff: datetime, *base_conditions):
+    window = timedelta(hours=BOUNDARY_WINDOW_HOURS)
+    return (
+        _count_if(
+            *base_conditions,
+            age_column > cutoff,
+            age_column <= cutoff + window,
+        ).label("inside_24h"),
+        _count_if(
+            *base_conditions,
+            age_column > cutoff - window,
+            age_column <= cutoff,
+        ).label("outside_24h"),
+    )
+
+
+async def _aggregate_counts(
+    db: AsyncSession, model, *expressions
+) -> dict[str, int]:
+    row = (
+        await db.execute(select(*expressions).select_from(model))
+    ).mappings().one()
+    return {key: int(value or 0) for key, value in row.items()}
 
 
 def _pdf_active_condition():
@@ -326,166 +351,112 @@ def _finalization_eligible_conditions(cutoff: datetime, now: datetime):
     )
 
 
-async def _boundary_counts_async(
-    db: AsyncSession,
-    *,
-    model,
-    age_column,
-    cutoff: datetime,
-    base_conditions: tuple[Any, ...],
-) -> dict[str, int]:
-    window = timedelta(hours=BOUNDARY_WINDOW_HOURS)
-    inside = await _scalar_count(
-        db,
-        model,
-        *base_conditions,
-        age_column > cutoff,
-        age_column <= cutoff + window,
-    )
-    outside = await _scalar_count(
-        db,
-        model,
-        *base_conditions,
-        age_column > cutoff - window,
-        age_column <= cutoff,
-    )
-    return {"inside_24h": inside, "outside_24h": outside}
-
-
 async def _counts_for(
     db: AsyncSession, spec: DataClassSpec, *, cutoff: datetime, now: datetime
 ) -> dict[str, int]:
     if spec.key == "pdfs":
+        active = _pdf_active_condition()
+        hold = _pdf_hold_condition()
         base = (RenderArtifactManifest.expires_at <= cutoff,)
-        scanned = await _scalar_count(db, RenderArtifactManifest, *base)
-        active = await _scalar_count(
-            db, RenderArtifactManifest, *base, _pdf_active_condition()
-        )
-        held = await _scalar_count(
+        counts = await _aggregate_counts(
             db,
             RenderArtifactManifest,
-            *base,
-            ~_pdf_active_condition(),
-            _pdf_hold_condition(),
+            func.count().label("total"),
+            _count_if(*base).label("older_than_policy"),
+            _count_if(*base, ~active, ~hold).label("eligible"),
+            _count_if(*base, active).label("protected_active_jobs"),
+            _count_if(*base, ~active, hold).label("protected_legal_hold"),
+            *_boundary_expressions(RenderArtifactManifest.expires_at, cutoff),
         )
-        eligible = await _scalar_count(db, RenderArtifactManifest, *base, ~_pdf_active_condition(), ~_pdf_hold_condition())
-        total = await _scalar_count(db, RenderArtifactManifest)
-        boundary = await _boundary_counts_async(
-            db,
-            model=RenderArtifactManifest,
-            age_column=RenderArtifactManifest.expires_at,
-            cutoff=cutoff,
-            base_conditions=(),
-        )
+        total = counts["total"]
+        scanned = counts["older_than_policy"]
         return {
             "total": total,
             "older_than_policy": scanned,
-            "eligible": eligible,
-            "protected_active_jobs": active,
-            "protected_legal_hold": held,
+            "eligible": counts["eligible"],
+            "protected_active_jobs": counts["protected_active_jobs"],
+            "protected_legal_hold": counts["protected_legal_hold"],
             "protected_immutable": 0,
             "already_scrubbed": 0,
             "recent": max(0, total - scanned),
-            **boundary,
+            "inside_24h": counts["inside_24h"],
+            "outside_24h": counts["outside_24h"],
         }
 
     if spec.key == "job_finalizations":
-        base = (
-            JobFinalization.state.in_(TERMINAL_FINALIZATION_STATES),
-            JobFinalization.expires_at <= cutoff,
-        )
-        scanned = await _scalar_count(db, JobFinalization, *base)
-        live = await _scalar_count(
+        terminal = JobFinalization.state.in_(TERMINAL_FINALIZATION_STATES)
+        live = _finalization_live_reference_condition(now)
+        hold = _finalization_hold_condition()
+        base = (terminal, JobFinalization.expires_at <= cutoff)
+        counts = await _aggregate_counts(
             db,
             JobFinalization,
-            *base,
-            _finalization_live_reference_condition(now),
+            func.count().label("total"),
+            _count_if(*base).label("older_than_policy"),
+            _count_if(*base, ~live, ~hold).label("eligible"),
+            _count_if(
+                JobFinalization.state.notin_(TERMINAL_FINALIZATION_STATES)
+            ).label("active_rows"),
+            _count_if(*base, live).label("live"),
+            _count_if(*base, ~live, hold).label("protected_legal_hold"),
+            *_boundary_expressions(JobFinalization.expires_at, cutoff, terminal),
         )
-        held = await _scalar_count(
-            db,
-            JobFinalization,
-            *base,
-            ~_finalization_live_reference_condition(now),
-            _finalization_hold_condition(),
-        )
-        eligible = await _scalar_count(
-            db,
-            JobFinalization,
-            *base,
-            ~_finalization_live_reference_condition(now),
-            ~_finalization_hold_condition(),
-        )
-        active_rows = await _scalar_count(
-            db,
-            JobFinalization,
-            JobFinalization.state.notin_(TERMINAL_FINALIZATION_STATES),
-        )
-        total = await _scalar_count(db, JobFinalization)
-        boundary = await _boundary_counts_async(
-            db,
-            model=JobFinalization,
-            age_column=JobFinalization.expires_at,
-            cutoff=cutoff,
-            base_conditions=(JobFinalization.state.in_(TERMINAL_FINALIZATION_STATES),),
-        )
+        total = counts["total"]
+        scanned = counts["older_than_policy"]
         return {
             "total": total,
             "older_than_policy": scanned,
-            "eligible": eligible,
-            "protected_active_jobs": active_rows + live,
-            "protected_legal_hold": held,
+            "eligible": counts["eligible"],
+            "protected_active_jobs": counts["active_rows"] + counts["live"],
+            "protected_legal_hold": counts["protected_legal_hold"],
             "protected_immutable": 0,
             "already_scrubbed": 0,
             "recent": max(0, total - scanned),
-            **boundary,
+            "inside_24h": counts["inside_24h"],
+            "outside_24h": counts["outside_24h"],
         }
 
     if spec.key == "analytics":
         base = (UsageAnalytics.created_at <= cutoff,)
-        scanned = await _scalar_count(db, UsageAnalytics, *base)
-        held = await _scalar_count(
+        counts = await _aggregate_counts(
             db,
             UsageAnalytics,
-            *base,
-            UsageAnalytics.user_id.in_(_held_users()),
+            func.count().label("total"),
+            _count_if(*base).label("older_than_policy"),
+            _count_if(
+                *base, UsageAnalytics.user_id.in_(_held_users())
+            ).label("protected_legal_hold"),
+            _count_if(
+                *base, _not_held(UsageAnalytics.user_id)
+            ).label("eligible"),
+            *_boundary_expressions(UsageAnalytics.created_at, cutoff),
         )
-        eligible = await _scalar_count(
-            db,
-            UsageAnalytics,
-            *base,
-            _not_held(UsageAnalytics.user_id),
-        )
-        total = await _scalar_count(db, UsageAnalytics)
-        boundary = await _boundary_counts_async(
-            db,
-            model=UsageAnalytics,
-            age_column=UsageAnalytics.created_at,
-            cutoff=cutoff,
-            base_conditions=(),
-        )
+        total = counts["total"]
+        scanned = counts["older_than_policy"]
         return {
             "total": total,
             "older_than_policy": scanned,
-            "eligible": eligible,
+            "eligible": counts["eligible"],
             "protected_active_jobs": 0,
-            "protected_legal_hold": held,
+            "protected_legal_hold": counts["protected_legal_hold"],
             "protected_immutable": 0,
             "already_scrubbed": 0,
             "recent": max(0, total - scanned),
-            **boundary,
+            "inside_24h": counts["inside_24h"],
+            "outside_24h": counts["outside_24h"],
         }
 
     if spec.key == "audit":
         base = (AdminAuditLog.created_at <= cutoff,)
-        scanned = await _scalar_count(db, AdminAuditLog, *base)
-        total = await _scalar_count(db, AdminAuditLog)
-        boundary = await _boundary_counts_async(
+        counts = await _aggregate_counts(
             db,
-            model=AdminAuditLog,
-            age_column=AdminAuditLog.created_at,
-            cutoff=cutoff,
-            base_conditions=(),
+            AdminAuditLog,
+            func.count().label("total"),
+            _count_if(*base).label("older_than_policy"),
+            *_boundary_expressions(AdminAuditLog.created_at, cutoff),
         )
+        total = counts["total"]
+        scanned = counts["older_than_policy"]
         return {
             "total": total,
             "older_than_policy": scanned,
@@ -495,7 +466,8 @@ async def _counts_for(
             "protected_immutable": scanned,
             "already_scrubbed": 0,
             "recent": max(0, total - scanned),
-            **boundary,
+            "inside_24h": counts["inside_24h"],
+            "outside_24h": counts["outside_24h"],
         }
 
     # exports
@@ -505,44 +477,43 @@ async def _counts_for(
         GdprRequest.export_expires_at.isnot(None),
         GdprRequest.export_expires_at <= cutoff,
     )
-    scanned = await _scalar_count(db, GdprRequest, *base)
-    held = await _scalar_count(
+    counts = await _aggregate_counts(
         db,
         GdprRequest,
-        *base,
-        GdprRequest.user_id.in_(_held_users()),
+        _count_if(*export_rows).label("total"),
+        _count_if(*base).label("older_than_policy"),
+        _count_if(
+            *base, GdprRequest.user_id.in_(_held_users())
+        ).label("protected_legal_hold"),
+        _count_if(
+            *base, GdprRequest.export_token_hash.is_(None)
+        ).label("already_scrubbed"),
+        _count_if(
+            *base,
+            GdprRequest.export_token_hash.isnot(None),
+            _not_held(GdprRequest.user_id),
+        ).label("eligible"),
+        # Boundary semantics intentionally ignore request_type; only non-null
+        # export_expires_at values enter the 24h window counts.
+        *_boundary_expressions(
+            GdprRequest.export_expires_at,
+            cutoff,
+            GdprRequest.export_expires_at.isnot(None),
+        ),
     )
-    scrubbed = await _scalar_count(
-        db,
-        GdprRequest,
-        *base,
-        GdprRequest.export_token_hash.is_(None),
-    )
-    eligible = await _scalar_count(
-        db,
-        GdprRequest,
-        *base,
-        GdprRequest.export_token_hash.isnot(None),
-        _not_held(GdprRequest.user_id),
-    )
-    total = await _scalar_count(db, GdprRequest, *export_rows)
-    boundary = await _boundary_counts_async(
-        db,
-        model=GdprRequest,
-        age_column=GdprRequest.export_expires_at,
-        cutoff=cutoff,
-        base_conditions=(GdprRequest.export_expires_at.isnot(None),),
-    )
+    total = counts["total"]
+    scanned = counts["older_than_policy"]
     return {
         "total": total,
         "older_than_policy": scanned,
-        "eligible": eligible,
+        "eligible": counts["eligible"],
         "protected_active_jobs": 0,
-        "protected_legal_hold": held,
+        "protected_legal_hold": counts["protected_legal_hold"],
         "protected_immutable": 0,
-        "already_scrubbed": scrubbed,
+        "already_scrubbed": counts["already_scrubbed"],
         "recent": max(0, total - scanned),
-        **boundary,
+        "inside_24h": counts["inside_24h"],
+        "outside_24h": counts["outside_24h"],
     }
 
 

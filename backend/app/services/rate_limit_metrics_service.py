@@ -181,6 +181,10 @@ _pending_degraded_at: float | None = None
 _flushing = False
 _worker_task: asyncio.Task[None] | None = None
 _worker_loop: Any = None
+# Set only when a degraded marker is queued while an existing worker is
+# active. A failed flush consumes this once for a single bounded follow-up
+# attempt; ordinary event traffic never sets it, so a down Redis cannot spin.
+_marker_rearm_requested = False
 _MAX_PENDING_GAPS = 512
 
 
@@ -230,7 +234,7 @@ def reset_state() -> None:
     """Reset in-process buffers/markers (used by tests and worker reloads)."""
     global _degraded_at, _degraded_reason, _last_degraded_log
     global _last_write_failure_log, _pending_degraded_reason, _pending_degraded_at
-    global _worker_task, _worker_loop, _flushing
+    global _worker_task, _worker_loop, _flushing, _marker_rearm_requested
     task = _worker_task
     if task is not None and not task.done():
         try:
@@ -240,6 +244,7 @@ def reset_state() -> None:
     _worker_task = None
     _worker_loop = None
     _flushing = False
+    _marker_rearm_requested = False
     _counts_buffer.clear()
     _clients_buffer.clear()
     _recent_buffer.clear()
@@ -284,10 +289,10 @@ def _note_write_failure(reason: str) -> None:
         )
 
 
-def _queue_degraded_marker(reason: str) -> None:
+def _queue_degraded_marker(reason: str, *, queued_at: float | None = None) -> None:
     global _pending_degraded_reason, _pending_degraded_at
     _pending_degraded_reason = _sanitize_marker_reason(reason)
-    _pending_degraded_at = time.time()
+    _pending_degraded_at = time.time() if queued_at is None else float(queued_at)
 
 
 def _queue_gap_bucket(window: str, index: int, reason: str) -> None:
@@ -311,6 +316,7 @@ async def mark_limiter_fail_open(reason: str) -> None:
     persisted by the existing bounded background flusher (or a later flush),
     so a slow or down Redis never adds latency after fail-open.
     """
+    global _marker_rearm_requested
     safe_reason = _sanitize_marker_reason(reason)
     _mark_degraded(safe_reason)
     _queue_degraded_marker(safe_reason)
@@ -319,8 +325,11 @@ async def mark_limiter_fail_open(reason: str) -> None:
     if redis_manager.redis_client is None:
         return
     # Best-effort worker scheduling only; it never touches Redis inline and
-    # keeps the pending marker if the eventual flush fails.
-    _ensure_worker()
+    # keeps the pending marker if the eventual flush fails. If a worker is
+    # already active, the in-flight flush may have snapshotted before this
+    # marker was queued; allow one bounded post-failure follow-up for it.
+    if _ensure_worker():
+        _marker_rearm_requested = True
 
 
 # ── Hashing and sanitisation ────────────────────────────────────────────────
@@ -566,20 +575,26 @@ def buffer_size() -> int:
     )
 
 
-def _ensure_worker() -> None:
+def _ensure_worker() -> bool:
+    """Ensure a background flush worker exists.
+
+    Returns True when an existing live worker was already active, meaning the
+    caller's new work may have missed its current in-flight snapshot.
+    """
     global _worker_task, _worker_loop
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
-        return
+        return False
     if _worker_task is not None and not _worker_task.done():
-        return
+        return True
     _worker_loop = loop
     _worker_task = loop.create_task(_worker_loop_fn())
+    return False
 
 
 async def _worker_loop_fn() -> None:
-    global _worker_task, _worker_loop
+    global _worker_task, _worker_loop, _marker_rearm_requested
     current = asyncio.current_task()
     try:
         while _has_pending():
@@ -590,14 +605,26 @@ async def _worker_loop_fn() -> None:
             if not ok:
                 # Failed events were converted to pending gap markers and are
                 # persisted on recovery; stop this worker so it cannot spin on a
-                # down/slow Redis and leak a long-lived background task.
+                # down/slow Redis and leak a long-lived background task. Only a
+                # degraded marker queued while this worker was active earns one
+                # bounded follow-up attempt; the flag is consumed so a second
+                # failure stops instead of retrying forever.
+                if _marker_rearm_requested:
+                    _marker_rearm_requested = False
+                    if _pending_degraded_reason and _has_pending():
+                        continue
                 break
+            if _pending_degraded_reason is None:
+                # Anything queued while active has now been persisted; a later
+                # unrelated flush failure must not trigger a stale rearm.
+                _marker_rearm_requested = False
     except asyncio.CancelledError:
         raise
     finally:
         if _worker_task is current:
             _worker_task = None
             _worker_loop = None
+            _marker_rearm_requested = False
 
 
 def enqueue_outcome(
@@ -789,9 +816,13 @@ def _restore_failed_snapshot(snapshot: Mapping[str, Any], reason: str) -> None:
         _queue_gap_bucket(window, index, old_reason or safe_reason)
     degraded_reason, degraded_at = snapshot.get("degraded") or (None, None)
     if degraded_reason and degraded_at is not None:
-        age = max(0.0, time.time() - float(degraded_at))
-        if age < DEGRADED_TTL_SECONDS:
-            _queue_degraded_marker(degraded_reason)
+        # Snapshotting clears the pending marker, so any marker present now was
+        # queued while this flush was in flight and is newer. Never overwrite it
+        # with the older snapshot value.
+        if not (_pending_degraded_reason or _pending_degraded_at is not None):
+            age = max(0.0, time.time() - float(degraded_at))
+            if age < DEGRADED_TTL_SECONDS:
+                _queue_degraded_marker(degraded_reason, queued_at=float(degraded_at))
     _note_write_failure(safe_reason)
 
 
@@ -882,7 +913,12 @@ async def _persist_pending_markers(redis: Any, timeout: float) -> None:
     for key, reason in gaps.items():
         if _pending_gap_buckets.get(key) == reason:
             _pending_gap_buckets.pop(key, None)
-    if degraded[0] and _pending_degraded_reason == degraded[0]:
+    if (
+        degraded[0]
+        and degraded[1] is not None
+        and _pending_degraded_reason == degraded[0]
+        and _pending_degraded_at == degraded[1]
+    ):
         _pending_degraded_reason = None
         _pending_degraded_at = None
 
