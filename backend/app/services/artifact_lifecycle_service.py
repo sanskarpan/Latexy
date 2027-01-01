@@ -22,8 +22,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import case, func, or_, select, text
+from sqlalchemy import and_, case, func, or_, select, text, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ..core.logging import get_logger
 from ..database.models import (
@@ -93,23 +94,61 @@ def _presence(count: int, byte_count: int) -> dict[str, int]:
     return {"count": int(count or 0), "bytes": int(byte_count or 0)}
 
 
-def _manifest_state_expression(now: datetime):
+def _manifest_state_conditions(now: datetime) -> dict[str, Any]:
     expires_at = RenderArtifactManifest.expires_at
-    return case(
-        (expires_at <= now, "expired"),
-        (expires_at <= now + timedelta(hours=24), "expiring_24h"),
-        (expires_at <= now + timedelta(days=7), "expiring_7d"),
-        else_="active",
+    now_24h = now + timedelta(hours=24)
+    now_7d = now + timedelta(days=7)
+    return {
+        "active": expires_at > now_7d,
+        "expiring_24h": and_(expires_at > now, expires_at <= now_24h),
+        "expiring_7d": and_(expires_at > now_24h, expires_at <= now_7d),
+        "expired": expires_at <= now,
+    }
+
+
+def _manifest_age_conditions(now: datetime) -> dict[str, Any]:
+    created_at = RenderArtifactManifest.created_at
+    cutoff_1d = now - timedelta(days=1)
+    cutoff_7d = now - timedelta(days=7)
+    cutoff_30d = now - timedelta(days=30)
+    return {
+        "under_1d": created_at >= cutoff_1d,
+        "1_to_7d": and_(created_at >= cutoff_7d, created_at < cutoff_1d),
+        "7_to_30d": and_(created_at >= cutoff_30d, created_at < cutoff_7d),
+        "over_30d": created_at < cutoff_30d,
+    }
+
+
+def _manifest_growth_conditions(now: datetime) -> dict[str, Any]:
+    created_at = RenderArtifactManifest.created_at
+    return {
+        "24h": created_at >= now - timedelta(hours=24),
+        "7d": created_at >= now - timedelta(days=7),
+        "30d": created_at >= now - timedelta(days=30),
+    }
+
+
+def _active_legal_hold_exists(user_id_column):
+    return (
+        select(GdprLegalHold.id)
+        .where(
+            GdprLegalHold.user_id == user_id_column,
+            GdprLegalHold.active.is_(True),
+        )
+        .exists()
     )
 
 
-def _manifest_age_expression(now: datetime):
-    created_at = RenderArtifactManifest.created_at
-    return case(
-        (created_at >= now - timedelta(days=1), "under_1d"),
-        (created_at >= now - timedelta(days=7), "1_to_7d"),
-        (created_at >= now - timedelta(days=30), "7_to_30d"),
-        else_="over_30d",
+def _manifest_active_hold_exists():
+    return (
+        select(GdprLegalHold.id)
+        .select_from(JobFinalization)
+        .join(GdprLegalHold, GdprLegalHold.user_id == JobFinalization.user_id)
+        .where(
+            JobFinalization.job_id == RenderArtifactManifest.job_id,
+            GdprLegalHold.active.is_(True),
+        )
+        .exists()
     )
 
 
@@ -123,9 +162,13 @@ def _object_age_bucket(age_seconds: int) -> str:
     return "over_7d"
 
 
-def _window_sums(now: datetime):
+async def _manifest_report(db: AsyncSession, now: datetime) -> dict[str, Any]:
     size = retention.manifest_size_expression()
+    artifact_id = RenderArtifactManifest.artifact_id
     created_at = RenderArtifactManifest.created_at
+    state_conditions = _manifest_state_conditions(now)
+    age_conditions = _manifest_age_conditions(now)
+    growth_conditions = _manifest_growth_conditions(now)
 
     def _sum(condition):
         return func.coalesce(func.sum(case((condition, size), else_=0)), 0)
@@ -133,141 +176,110 @@ def _window_sums(now: datetime):
     def _count(condition):
         return func.coalesce(func.sum(case((condition, 1), else_=0)), 0)
 
-    return (
-        _sum(created_at >= now - timedelta(hours=24)).label("bytes_24h"),
-        _count(created_at >= now - timedelta(hours=24)).label("count_24h"),
-        _sum(created_at >= now - timedelta(days=7)).label("bytes_7d"),
-        _count(created_at >= now - timedelta(days=7)).label("count_7d"),
-        _sum(created_at >= now - timedelta(days=30)).label("bytes_30d"),
-        _count(created_at >= now - timedelta(days=30)).label("count_30d"),
+    bucket_columns: list[Any] = [
+        func.count(artifact_id).label("total_count"),
+        func.coalesce(func.sum(size), 0).label("total_bytes"),
+        func.min(created_at).label("oldest_created_at"),
+        func.max(created_at).label("newest_created_at"),
+    ]
+    for key, condition in state_conditions.items():
+        bucket_columns.append(_count(condition).label(f"state_{key}_count"))
+        bucket_columns.append(_sum(condition).label(f"state_{key}_bytes"))
+    for key, condition in age_conditions.items():
+        bucket_columns.append(_count(condition).label(f"age_{key}_count"))
+        bucket_columns.append(_sum(condition).label(f"age_{key}_bytes"))
+    for key, condition in growth_conditions.items():
+        bucket_columns.append(_count(condition).label(f"growth_{key}_count"))
+        bucket_columns.append(_sum(condition).label(f"growth_{key}_bytes"))
+    totals = (await db.execute(select(*bucket_columns))).one()
+
+    states = {
+        key: {
+            "count": int(getattr(totals, f"state_{key}_count") or 0),
+            "bytes": int(getattr(totals, f"state_{key}_bytes") or 0),
+        }
+        for key in MANIFEST_STATES
+    }
+    ages = {
+        key: {
+            "count": int(getattr(totals, f"age_{key}_count") or 0),
+            "bytes": int(getattr(totals, f"age_{key}_bytes") or 0),
+        }
+        for key in MANIFEST_AGE_BUCKETS
+    }
+
+    prefix_filter = Compilation.pdf_path.startswith(PREFIX, autoescape=True)
+    live_finalizations_q = (
+        select(func.count(RenderArtifactManifest.artifact_id))
+        .select_from(RenderArtifactManifest)
+        .join(JobFinalization, JobFinalization.job_id == RenderArtifactManifest.job_id)
+        .where(
+            RenderArtifactManifest.expires_at > now,
+            JobFinalization.expires_at > now,
+            JobFinalization.cancel_requested.is_(False),
+            JobFinalization.state.in_(("pending", "committing", "completed")),
+        )
+        .scalar_subquery()
     )
-
-
-async def _manifest_report(db: AsyncSession, now: datetime) -> dict[str, Any]:
-    size = retention.manifest_size_expression()
-    total_count, total_bytes = (
+    accepted_paths_q = (
+        select(func.count(func.distinct(Compilation.pdf_path)))
+        .where(prefix_filter, Compilation.artifact_accepted.is_(True))
+        .scalar_subquery()
+    )
+    unaccepted_paths_q = (
+        select(func.count(func.distinct(Compilation.pdf_path)))
+        .where(prefix_filter, Compilation.artifact_accepted.is_(False))
+        .scalar_subquery()
+    )
+    held_manifests_q = (
+        select(func.count(RenderArtifactManifest.artifact_id))
+        .select_from(RenderArtifactManifest)
+        .join(JobFinalization, JobFinalization.job_id == RenderArtifactManifest.job_id)
+        .where(_active_legal_hold_exists(JobFinalization.user_id))
+        .scalar_subquery()
+    )
+    held_compilations_q = (
+        select(func.count(func.distinct(Compilation.pdf_path)))
+        .select_from(Compilation)
+        .where(
+            prefix_filter,
+            _active_legal_hold_exists(Compilation.user_id),
+        )
+        .scalar_subquery()
+    )
+    references = (
         await db.execute(
             select(
-                func.count(RenderArtifactManifest.artifact_id),
-                func.coalesce(func.sum(size), 0),
+                live_finalizations_q.label("live_finalizations"),
+                accepted_paths_q.label("accepted_paths"),
+                unaccepted_paths_q.label("unaccepted_paths"),
+                held_manifests_q.label("held_manifests"),
+                held_compilations_q.label("held_compilations"),
             )
         )
     ).one()
 
-    state_expr = _manifest_state_expression(now)
-    state_rows = (
-        await db.execute(
-            select(state_expr, func.count(RenderArtifactManifest.artifact_id), func.coalesce(func.sum(size), 0))
-            .group_by(state_expr)
-        )
-    ).all()
-    states = {key: _empty_bucket() for key in MANIFEST_STATES}
-    for state, count, byte_count in state_rows:
-        bucket = states.setdefault(str(state), _empty_bucket())
-        bucket["count"] = int(count or 0)
-        bucket["bytes"] = int(byte_count or 0)
-
-    age_expr = _manifest_age_expression(now)
-    age_rows = (
-        await db.execute(
-            select(age_expr, func.count(RenderArtifactManifest.artifact_id), func.coalesce(func.sum(size), 0))
-            .group_by(age_expr)
-        )
-    ).all()
-    ages = {key: _empty_bucket() for key in MANIFEST_AGE_BUCKETS}
-    for bucket_key, count, byte_count in age_rows:
-        bucket = ages.setdefault(str(bucket_key), _empty_bucket())
-        bucket["count"] = int(count or 0)
-        bucket["bytes"] = int(byte_count or 0)
-
-    live_finalizations = int(
-        (
-            await db.execute(
-                select(func.count(RenderArtifactManifest.artifact_id))
-                .select_from(RenderArtifactManifest)
-                .join(JobFinalization, JobFinalization.job_id == RenderArtifactManifest.job_id)
-                .where(
-                    RenderArtifactManifest.expires_at > now,
-                    JobFinalization.expires_at > now,
-                    JobFinalization.cancel_requested.is_(False),
-                    JobFinalization.state.in_(("pending", "committing", "completed")),
-                )
-            )
-        ).scalar_one()
-        or 0
-    )
-    accepted_paths = int(
-        (
-            await db.execute(
-                select(func.count(func.distinct(Compilation.pdf_path))).where(
-                    Compilation.pdf_path.startswith(PREFIX, autoescape=True),
-                    Compilation.artifact_accepted.is_(True),
-                )
-            )
-        ).scalar_one()
-        or 0
-    )
-    unaccepted_paths = int(
-        (
-            await db.execute(
-                select(func.count(func.distinct(Compilation.pdf_path))).where(
-                    Compilation.pdf_path.startswith(PREFIX, autoescape=True),
-                    Compilation.artifact_accepted.is_(False),
-                )
-            )
-        ).scalar_one()
-        or 0
-    )
-    held_manifests = int(
-        (
-            await db.execute(
-                select(func.count(RenderArtifactManifest.artifact_id))
-                .select_from(RenderArtifactManifest)
-                .join(JobFinalization, JobFinalization.job_id == RenderArtifactManifest.job_id)
-                .join(GdprLegalHold, GdprLegalHold.user_id == JobFinalization.user_id)
-                .where(GdprLegalHold.active.is_(True))
-            )
-        ).scalar_one()
-        or 0
-    )
-    held_compilations = int(
-        (
-            await db.execute(
-                select(func.count(func.distinct(Compilation.pdf_path)))
-                .select_from(Compilation)
-                .join(GdprLegalHold, GdprLegalHold.user_id == Compilation.user_id)
-                .where(
-                    Compilation.pdf_path.startswith(PREFIX, autoescape=True),
-                    GdprLegalHold.active.is_(True),
-                )
-            )
-        ).scalar_one()
-        or 0
-    )
-
-    oldest = (await db.execute(select(func.min(RenderArtifactManifest.created_at)))).scalar_one()
-    newest = (await db.execute(select(func.max(RenderArtifactManifest.created_at)))).scalar_one()
-    windows = (await db.execute(select(*_window_sums(now)))).one()
+    growth: dict[str, Any] = {"basis": "registered_manifest_bytes"}
+    for key in ("24h", "7d", "30d"):
+        growth[f"added_{key}"] = {
+            "count": int(getattr(totals, f"growth_{key}_count") or 0),
+            "bytes": int(getattr(totals, f"growth_{key}_bytes") or 0),
+        }
 
     return {
-        "total": _presence(total_count, total_bytes),
+        "total": _presence(totals.total_count, totals.total_bytes),
         "states": states,
         "age_buckets": ages,
         "references": {
-            "live_finalizations": live_finalizations,
-            "accepted_canonical_paths": accepted_paths,
-            "unaccepted_canonical_paths": unaccepted_paths,
-            "legal_hold_manifests": held_manifests,
-            "legal_hold_compilations": held_compilations,
+            "live_finalizations": int(references.live_finalizations or 0),
+            "accepted_canonical_paths": int(references.accepted_paths or 0),
+            "unaccepted_canonical_paths": int(references.unaccepted_paths or 0),
+            "legal_hold_manifests": int(references.held_manifests or 0),
+            "legal_hold_compilations": int(references.held_compilations or 0),
         },
-        "oldest_created_at": _iso(oldest),
-        "newest_created_at": _iso(newest),
-        "growth": {
-            "basis": "registered_manifest_bytes",
-            "added_24h": {"count": int(windows.count_24h or 0), "bytes": int(windows.bytes_24h or 0)},
-            "added_7d": {"count": int(windows.count_7d or 0), "bytes": int(windows.bytes_7d or 0)},
-            "added_30d": {"count": int(windows.count_30d or 0), "bytes": int(windows.bytes_30d or 0)},
-        },
+        "oldest_created_at": _iso(totals.oldest_created_at),
+        "newest_created_at": _iso(totals.newest_created_at),
+        "growth": growth,
     }
 
 
@@ -290,7 +302,7 @@ async def _classified_page(
                     RenderArtifactManifest.pdf_key,
                     RenderArtifactManifest.synctex_key,
                     RenderArtifactManifest.geometry_key,
-                    RenderArtifactManifest.job_id,
+                    _manifest_active_hold_exists().label("held"),
                 ).where(
                     or_(
                         RenderArtifactManifest.manifest_key.in_(keys),
@@ -301,49 +313,22 @@ async def _classified_page(
                 )
             )
         ).all()
-        job_ids = {str(row.job_id) for row in manifest_rows}
         for row in manifest_rows:
             for column in (row.manifest_key, row.pdf_key, row.synctex_key, row.geometry_key):
                 if column in key_set:
                     manifest_refs.add(column)
-        if job_ids:
-            held_jobs = set(
-                (
-                    await db.execute(
-                        select(JobFinalization.job_id)
-                        .join(GdprLegalHold, GdprLegalHold.user_id == JobFinalization.user_id)
-                        .where(JobFinalization.job_id.in_(job_ids), GdprLegalHold.active.is_(True))
-                    )
-                ).scalars().all()
-            )
-            held_refs |= {
-                column
-                for row in manifest_rows
-                if str(row.job_id) in held_jobs
-                for column in (row.manifest_key, row.pdf_key, row.synctex_key, row.geometry_key)
-                if column in key_set
-            }
+                    if row.held:
+                        held_refs.add(column)
 
         compilation_rows = (
             await db.execute(
-                select(Compilation.pdf_path, Compilation.user_id, Compilation.artifact_accepted).where(
-                    Compilation.pdf_path.in_(keys)
-                )
+                select(
+                    Compilation.pdf_path,
+                    Compilation.artifact_accepted,
+                    _active_legal_hold_exists(Compilation.user_id).label("held"),
+                ).where(Compilation.pdf_path.in_(keys))
             )
         ).all()
-        compilation_user_ids = {str(row.user_id) for row in compilation_rows if row.user_id}
-        held_users = set()
-        if compilation_user_ids:
-            held_users = set(
-                (
-                    await db.execute(
-                        select(GdprLegalHold.user_id).where(
-                            GdprLegalHold.user_id.in_(compilation_user_ids),
-                            GdprLegalHold.active.is_(True),
-                        )
-                    )
-                ).scalars().all()
-            )
         for row in compilation_rows:
             path = row.pdf_path
             if not path or path not in key_set:
@@ -352,7 +337,7 @@ async def _classified_page(
                 accepted_refs.add(path)
             else:
                 unaccepted_refs.add(path)
-            if row.user_id and str(row.user_id) in held_users:
+            if row.held:
                 held_refs.add(path)
 
     counts = {key: {"count": 0, "bytes": 0} for key in OBJECT_STATES}
@@ -406,6 +391,18 @@ async def _classified_page(
     }
 
 
+async def _list_storage_page(cursor: str | None) -> tuple[list[dict[str, Any]], str | None]:
+    return await asyncio.wait_for(
+        asyncio.to_thread(
+            storage_service.list_object_page,
+            PREFIX,
+            cursor=cursor,
+            limit=REPORT_PAGE_SIZE,
+        ),
+        timeout=10,
+    )
+
+
 async def _database_bound() -> bool:
     try:
         return bool(
@@ -444,21 +441,17 @@ async def _storage_report(db: AsyncSession, now: datetime) -> dict[str, Any]:
     totals = {key: {"count": 0, "bytes": 0} for key in OBJECT_STATES}
     ages: dict[str, dict[str, int]] = {}
     candidates: list[dict[str, Any]] = []
+    prefetch: asyncio.Task | None = None
     try:
+        current = await _list_storage_page(None)
         while pages < REPORT_MAX_PAGES:
-            objects, next_cursor = await asyncio.wait_for(
-                asyncio.to_thread(
-                    storage_service.list_object_page,
-                    PREFIX,
-                    cursor=cursor,
-                    limit=REPORT_PAGE_SIZE,
-                ),
-                timeout=10,
-            )
+            objects, next_cursor = current
             pages += 1
             if not objects:
                 complete = True
                 break
+            if next_cursor and pages < REPORT_MAX_PAGES:
+                prefetch = asyncio.create_task(_list_storage_page(next_cursor))
             page = await _classified_page(db, objects, now=now)
             for key, bucket in page["counts"].items():
                 totals[key]["count"] += bucket["count"]
@@ -476,12 +469,24 @@ async def _storage_report(db: AsyncSession, now: datetime) -> dict[str, Any]:
                 complete = True
                 break
             cursor = next_cursor
+            if pages >= REPORT_MAX_PAGES:
+                break
+            assert prefetch is not None
+            current = await prefetch
+            prefetch = None
     except Exception as exc:
         logger.warning(
             "Artifact lifecycle storage scan unavailable",
             extra={"error_type": type(exc).__name__},
         )
         return _empty_storage("Object storage listing failed; orphan status is withheld.")
+    finally:
+        if prefetch is not None:
+            prefetch.cancel()
+            try:
+                await prefetch
+            except (asyncio.CancelledError, Exception):
+                pass
 
     orphan = totals["orphan_candidate"]
     return {
@@ -537,23 +542,41 @@ def _safe_metadata(row: UsageAnalytics) -> dict[str, Any]:
 
 
 async def _telemetry_rows(
-    db: AsyncSession, action: str, *, limit: int = 20
-) -> list[UsageAnalytics]:
-    return list(
-        (
-            await db.execute(
-                select(UsageAnalytics)
-                .where(
-                    UsageAnalytics.action == action,
-                    UsageAnalytics.resource_type == "render_artifact_gc",
-                    UsageAnalytics.user_id.is_(None),
-                    UsageAnalytics.device_fingerprint.is_(None),
-                )
-                .order_by(UsageAnalytics.created_at.desc(), UsageAnalytics.id.desc())
-                .limit(limit)
-            )
-        ).scalars().all()
-    )
+    db: AsyncSession, actions: str | tuple[str, ...], *, limit: int = 20
+) -> list[UsageAnalytics] | dict[str, list[UsageAnalytics]]:
+    """Read the newest telemetry rows for each action in one round trip."""
+    single_action = isinstance(actions, str)
+    action_list = (actions,) if single_action else tuple(actions)
+    grouped: dict[str, list[UsageAnalytics]] = {action: [] for action in action_list}
+    if not action_list or limit <= 0:
+        return grouped[action_list[0]] if single_action else grouped
+    # Per-action branches keep each action's newest rows even when one action
+    # has enough newer rows to fill a single shared limit.
+    branches = [
+        select(*UsageAnalytics.__table__.c)
+        .where(
+            UsageAnalytics.action == action,
+            UsageAnalytics.resource_type == "render_artifact_gc",
+            UsageAnalytics.user_id.is_(None),
+            UsageAnalytics.device_fingerprint.is_(None),
+        )
+        .order_by(UsageAnalytics.created_at.desc(), UsageAnalytics.id.desc())
+        .limit(limit)
+        for action in action_list
+    ]
+    combined = branches[0] if len(branches) == 1 else union_all(*branches)
+    union_q = combined.subquery("telemetry_rows")
+    entity = aliased(UsageAnalytics, union_q)
+    rows = (
+        await db.execute(
+            select(entity).order_by(entity.created_at.desc(), entity.id.desc())
+        )
+    ).scalars().all()
+    for row in rows:
+        bucket = grouped.get(row.action)
+        if bucket is not None and len(bucket) < limit:
+            bucket.append(row)
+    return grouped[action_list[0]] if single_action else grouped
 
 
 def _failed_deletion_summary(sweeps: list[UsageAnalytics], manual: list[UsageAnalytics], now: datetime) -> dict[str, Any]:
@@ -598,8 +621,11 @@ async def get_lifecycle_report(db: AsyncSession) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     manifests = await _manifest_report(db, now)
     storage = await _storage_report(db, now)
-    sweeps = await _telemetry_rows(db, SWEEP_TELEMETRY_ACTION)
-    manual = await _telemetry_rows(db, MANUAL_CLEANUP_TELEMETRY_ACTION)
+    telemetry = await _telemetry_rows(
+        db, (SWEEP_TELEMETRY_ACTION, MANUAL_CLEANUP_TELEMETRY_ACTION)
+    )
+    sweeps = telemetry.get(SWEEP_TELEMETRY_ACTION, [])
+    manual = telemetry.get(MANUAL_CLEANUP_TELEMETRY_ACTION, [])
     last_sweep = _safe_metadata(sweeps[0]) if sweeps else None
     last_manual = _safe_metadata(manual[0]) if manual else None
     growth = manifests.pop("growth")
@@ -789,7 +815,7 @@ async def run_cleanup(
             bucket["bytes"] += size
             continue
         try:
-            removed = storage_service.delete_object(key)
+            removed = await asyncio.to_thread(storage_service.delete_object, key)
         except Exception:
             removed = False
         if removed:
