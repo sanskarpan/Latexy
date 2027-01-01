@@ -12,9 +12,11 @@ The middleware writes only bounded, hashed aggregates to Redis:
 Metric writes are batched and flushed off the request path by a single bounded
 in-process worker. The worker uses a short ``asyncio.wait_for`` budget and
 ``transaction=False`` pipelines; a slow or unavailable Redis never delays the
-response path. Fail-open limiter events and failed metric writes leave shared
-degraded/gap markers in Redis so the dashboard reports explicit ``unavailable``
-or ``partial`` windows instead of silently zero-filling them.
+response path. Limiter fail-open events set local degraded state and queue a
+shared degraded marker for that background worker instead of writing Redis on
+the request path. Failed metric writes leave shared gap markers so the dashboard
+reports explicit ``unavailable`` or ``partial`` windows instead of silently
+zero-filling them.
 
 The dashboard is read-only. Review decisions are advisory only. They are
 written to ``admin_audit_log`` and never mutate rate-limit counters, allowlists
@@ -202,9 +204,9 @@ def _flush_interval() -> float:
 
 def _write_timeout() -> float:
     try:
-        return max(0.005, float(getattr(settings, "RATE_LIMIT_METRICS_WRITE_TIMEOUT_SECONDS", 0.05)))
+        return max(0.005, float(getattr(settings, "RATE_LIMIT_METRICS_WRITE_TIMEOUT_SECONDS", 0.4)))
     except (TypeError, ValueError):
-        return 0.05
+        return 0.4
 
 
 def _max_buffered_events() -> int:
@@ -302,31 +304,23 @@ def _queue_gap_for_event(window: str, index: int, reason: str) -> None:
 
 
 async def mark_limiter_fail_open(reason: str) -> None:
-    """Record that a limiter path failed open.
+    """Record that a limiter path failed open without blocking the request.
 
     The local marker makes this process's dashboard explicitly ``unavailable``
-    immediately. A shared Redis marker (60s TTL) is written best-effort within
-    the bounded write budget so other instances see the same degraded state.
+    immediately. The shared Redis marker (60s TTL) is only queued here and is
+    persisted by the existing bounded background flusher (or a later flush),
+    so a slow or down Redis never adds latency after fail-open.
     """
-    global _pending_degraded_reason, _pending_degraded_at
     safe_reason = _sanitize_marker_reason(reason)
     _mark_degraded(safe_reason)
     _queue_degraded_marker(safe_reason)
     if not _metrics_enabled():
         return
-    redis = redis_manager.redis_client
-    if redis is None:
+    if redis_manager.redis_client is None:
         return
-    try:
-        pipe = _make_pipeline(redis)
-        pipe.set(DEGRADED_KEY, safe_reason, ex=DEGRADED_TTL_SECONDS)
-        await asyncio.wait_for(pipe.execute(), timeout=_write_timeout())
-        if _pending_degraded_reason == safe_reason:
-            _pending_degraded_reason = None
-            _pending_degraded_at = None
-    except Exception:
-        # Keep the pending marker so a later successful flush/recovery persists it.
-        pass
+    # Best-effort worker scheduling only; it never touches Redis inline and
+    # keeps the pending marker if the eventual flush fails.
+    _ensure_worker()
 
 
 # ── Hashing and sanitisation ────────────────────────────────────────────────
