@@ -517,6 +517,29 @@ async def test_shared_read_scope_rolls_back_aborted_transaction():
         await scope.close()
 
 
+async def test_effective_snapshot_passes_shared_scope_into_plan_resolver(db_session, monkeypatch):
+    user_id = await _create_user(db_session, role="user", plan="pro")
+    scope = entitlement_module.ReadSessionScope()
+    captured: dict = {}
+    real_resolve = entitlement_service.resolve_effective_plan_state
+
+    async def spy(user_id_arg, plan, **kwargs):
+        captured["session"] = kwargs.get("session")
+        return await real_resolve(user_id_arg, plan, **kwargs)
+
+    monkeypatch.setattr(entitlement_service, "resolve_effective_plan_state", spy)
+    try:
+        snapshot = await entitlement_service.effective_snapshot(user_id, session=scope)
+    finally:
+        await scope.close()
+
+    assert snapshot["available"] is True
+    # Passing the scope (rather than its raw AsyncSession) lets
+    # _dedicated_read_session roll back scope-owned transactions when the
+    # resolver catches a database error and returns a fail-closed fallback.
+    assert isinstance(captured.get("session"), entitlement_module.ReadSessionScope)
+
+
 async def test_effective_snapshot_does_not_touch_pending_caller_transaction(db_session):
     user_id = await _create_user(db_session, role="user", plan="free")
     pending_id = str(uuid.uuid4())

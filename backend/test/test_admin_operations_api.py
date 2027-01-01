@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import admin_operations_service
+from app.services import admin_operations_service, worker_health_service
 
 
 async def _create_user(
@@ -371,3 +373,473 @@ async def test_health_survives_one_failed_probe_and_hides_details(
     cached = await client.get("/admin/operations/health", headers=admin_headers)
     assert cached.status_code == 200
     assert cached.json()["generated_at"] == body["generated_at"]
+
+
+def _healthy_worker_payload(now: datetime | None = None) -> dict:
+    current = now or datetime.now(timezone.utc)
+    return {
+        "status": "healthy",
+        "observed_at": current.isoformat(),
+        "last_check_at": current.isoformat(),
+        "read_ok": True,
+        "detail": None,
+        "stale_after_seconds": worker_health_service.STALE_AFTER_SECONDS,
+        "ttl_seconds": worker_health_service.HEARTBEAT_TTL_SECONDS,
+        "active_workers": 0,
+        "stale_workers": 0,
+        "missing_metrics": 0,
+        "components": [],
+        "queue_ownership": {},
+        "unowned_queues": [],
+        "providers": [],
+    }
+
+
+def _zero_snapshot() -> dict:
+    return {
+        "total_24h": 0,
+        "queued_24h": 0,
+        "pending_24h": 0,
+        "processing_24h": 0,
+        "running_24h": 0,
+        "completed_24h": 0,
+        "failed_24h": 0,
+        "stuck_compilations": 0,
+        "stale_finalizations": 0,
+        "oldest_active_at": None,
+        "durations": [],
+    }
+
+
+def _patch_healthy_probes(monkeypatch: pytest.MonkeyPatch) -> dict[str, AsyncMock]:
+    probes = {
+        "_probe_database": AsyncMock(return_value=("healthy", None)),
+        "_probe_redis": AsyncMock(return_value=("healthy", None)),
+        "_probe_redis_cache": AsyncMock(return_value=("healthy", None)),
+        "_probe_storage": AsyncMock(return_value=("healthy", None)),
+        "_probe_capacity": AsyncMock(
+            return_value=("healthy", None, {"provider": "upstash", "configured": True})
+        ),
+    }
+    for name, probe in probes.items():
+        monkeypatch.setattr(admin_operations_service, name, probe)
+    return probes
+
+
+async def _healthy_billing(_db, now: datetime) -> dict:
+    return {
+        "failed_webhooks": 0,
+        "failed_payments": 0,
+        "past_due_subscriptions": 0,
+        "observed_at": now.isoformat(),
+    }
+
+
+async def _healthy_jobs(_db, _now: datetime, *, snapshot=None) -> dict:
+    return {
+        "queued": 0,
+        "processing": 0,
+        "stuck": 0,
+        "oldest_active_age_seconds": None,
+    }
+
+
+async def _healthy_compilations(_db, _now: datetime, *, snapshot=None) -> dict:
+    return {
+        "completed_24h": 0,
+        "failed_24h": 0,
+        "failure_rate": 0.0,
+        "p95_seconds": None,
+        "sample_size": 0,
+    }
+
+
+def _patch_healthy_metrics(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(admin_operations_service, "_billing_metrics", _healthy_billing)
+    monkeypatch.setattr(
+        admin_operations_service,
+        "_compilation_job_snapshot",
+        AsyncMock(return_value=_zero_snapshot()),
+    )
+    monkeypatch.setattr(admin_operations_service, "_job_metrics", _healthy_jobs)
+    monkeypatch.setattr(admin_operations_service, "_compilation_metrics", _healthy_compilations)
+    monkeypatch.setattr(
+        worker_health_service,
+        "get_worker_health",
+        AsyncMock(return_value=_healthy_worker_payload()),
+    )
+
+
+async def test_health_cache_miss_runs_bounded_selects(
+    db_session: AsyncSession,
+    test_engine,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(
+        admin_operations_service, "_probe_redis", AsyncMock(return_value=("healthy", None))
+    )
+    monkeypatch.setattr(
+        admin_operations_service, "_probe_redis_cache", AsyncMock(return_value=("healthy", None))
+    )
+    monkeypatch.setattr(
+        admin_operations_service, "_probe_storage", AsyncMock(return_value=("healthy", None))
+    )
+    monkeypatch.setattr(
+        admin_operations_service,
+        "_probe_capacity",
+        AsyncMock(return_value=("healthy", None, {"provider": "upstash", "configured": True})),
+    )
+    monkeypatch.setattr(
+        worker_health_service,
+        "get_worker_health",
+        AsyncMock(return_value=_healthy_worker_payload()),
+    )
+
+    statements: list[str] = []
+
+    def _before_cursor_execute(
+        _conn, _cursor, statement, _parameters, _context, _executemany
+    ) -> None:
+        statements.append(statement)
+
+    engine = test_engine.sync_engine
+    event.listen(engine, "before_cursor_execute", _before_cursor_execute)
+    try:
+        body = await admin_operations_service.get_health(db_session)
+    finally:
+        event.remove(engine, "before_cursor_execute", _before_cursor_execute)
+
+    selects = [statement for statement in statements if statement.lstrip().upper().startswith("SELECT")]
+    assert len(selects) <= 4, selects
+    assert {"billing", "job_queue", "compilations", "workers"} <= set(body["sections"])
+
+
+async def test_health_cache_hit_skips_probes_and_keeps_generated_at(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    probes = _patch_healthy_probes(monkeypatch)
+    billing = AsyncMock(
+        return_value={
+            "failed_webhooks": 0,
+            "failed_payments": 0,
+            "past_due_subscriptions": 0,
+            "observed_at": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+    snapshot = AsyncMock(return_value=_zero_snapshot())
+    jobs = AsyncMock(return_value=await _healthy_jobs(None, datetime.now(timezone.utc)))
+    compilations = AsyncMock(
+        return_value=await _healthy_compilations(None, datetime.now(timezone.utc))
+    )
+    worker = AsyncMock(return_value=_healthy_worker_payload())
+    monkeypatch.setattr(admin_operations_service, "_billing_metrics", billing)
+    monkeypatch.setattr(admin_operations_service, "_compilation_job_snapshot", snapshot)
+    monkeypatch.setattr(admin_operations_service, "_job_metrics", jobs)
+    monkeypatch.setattr(admin_operations_service, "_compilation_metrics", compilations)
+    monkeypatch.setattr(worker_health_service, "get_worker_health", worker)
+
+    all_mocks = [*probes.values(), billing, snapshot, jobs, compilations, worker]
+    first = await admin_operations_service.get_health(db_session)
+    assert [mock.await_count for mock in all_mocks] == [1] * len(all_mocks)
+
+    second = await admin_operations_service.get_health(db_session)
+    assert second == first
+    assert second["generated_at"] == first["generated_at"]
+    assert [mock.await_count for mock in all_mocks] == [1] * len(all_mocks)
+
+
+async def test_health_concurrent_expired_miss_refills_once(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _patch_healthy_probes(monkeypatch)
+    monkeypatch.setattr(
+        admin_operations_service,
+        "_compilation_job_snapshot",
+        AsyncMock(return_value=_zero_snapshot()),
+    )
+    jobs = AsyncMock(return_value=await _healthy_jobs(None, datetime.now(timezone.utc)))
+    compilations = AsyncMock(
+        return_value=await _healthy_compilations(None, datetime.now(timezone.utc))
+    )
+    worker = AsyncMock(return_value=_healthy_worker_payload())
+    monkeypatch.setattr(admin_operations_service, "_job_metrics", jobs)
+    monkeypatch.setattr(admin_operations_service, "_compilation_metrics", compilations)
+    monkeypatch.setattr(worker_health_service, "get_worker_health", worker)
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    compute_calls = 0
+
+    async def _blocking_billing(_db, now: datetime) -> dict:
+        nonlocal compute_calls
+        compute_calls += 1
+        started.set()
+        await release.wait()
+        return await _healthy_billing(_db, now)
+
+    monkeypatch.setattr(admin_operations_service, "_billing_metrics", _blocking_billing)
+    admin_operations_service._health_cache = (time.monotonic() - 1, {"generated_at": "stale"})
+
+    first_task = asyncio.create_task(admin_operations_service.get_health(db_session))
+    await started.wait()
+    second_task = asyncio.create_task(admin_operations_service.get_health(db_session))
+    await asyncio.sleep(0.05)
+    assert compute_calls == 1
+    assert not second_task.done()
+    release.set()
+    first, second = await asyncio.gather(first_task, second_task)
+
+    assert compute_calls == 1
+    assert jobs.await_count == 1
+    assert compilations.await_count == 1
+    assert worker.await_count == 1
+    assert first["generated_at"] != "stale"
+    assert second["generated_at"] == first["generated_at"]
+
+
+@pytest.mark.parametrize(
+    ("section", "expected_key", "expected_detail", "target"),
+    [
+        ("billing", "billing", "Billing counters could not be checked", "_billing_metrics"),
+        ("jobs", "job_queue", "Job queue metrics could not be checked", "_job_metrics"),
+        ("compilations", "compilations", "Compile metrics could not be checked", "_compilation_metrics"),
+    ],
+)
+async def test_health_isolates_metric_section_failure(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    section: str,
+    expected_key: str,
+    expected_detail: str,
+    target: str,
+):
+    _patch_healthy_probes(monkeypatch)
+    _patch_healthy_metrics(monkeypatch)
+
+    async def _fail(*_args, **_kwargs):
+        raise RuntimeError("section-secret")
+
+    monkeypatch.setattr(admin_operations_service, target, _fail)
+
+    body = await admin_operations_service.get_health(db_session)
+    failed = body["sections"][expected_key]
+    assert failed["status"] == "unhealthy"
+    assert failed["detail"] == expected_detail
+    assert failed["observed_at"] == body["generated_at"]
+    assert "section-secret" not in repr(body)
+
+    if section != "billing":
+        assert body["sections"]["billing"]["status"] == "healthy"
+    if section != "jobs":
+        assert body["sections"]["job_queue"]["status"] == "healthy"
+    if section != "compilations":
+        assert body["sections"]["compilations"]["status"] == "healthy"
+    assert body["sections"]["workers"]["status"] == "healthy"
+
+
+async def test_health_worker_failure_preserves_unavailable_shape(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _patch_healthy_probes(monkeypatch)
+    _patch_healthy_metrics(monkeypatch)
+
+    async def _fail(*_args, **_kwargs):
+        raise RuntimeError("worker-secret")
+
+    monkeypatch.setattr(worker_health_service, "get_worker_health", _fail)
+
+    body = await admin_operations_service.get_health(db_session)
+    workers = body["workers"]
+    expected = worker_health_service.unavailable_worker_health(
+        now=datetime.fromisoformat(body["generated_at"])
+    )
+    assert set(workers) == set(expected)
+    assert workers["status"] == "unhealthy"
+    assert workers["read_ok"] is False
+    assert workers["detail"] == "Worker heartbeats could not be read"
+    assert workers["observed_at"] == body["generated_at"]
+    assert body["sections"]["workers"]["status"] == "unhealthy"
+    assert body["sections"]["workers"]["observed_at"] == body["generated_at"]
+    assert "worker-secret" not in repr(body)
+
+
+async def test_health_snapshot_failure_falls_back_per_section(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _patch_healthy_probes(monkeypatch)
+    monkeypatch.setattr(admin_operations_service, "_billing_metrics", _healthy_billing)
+    monkeypatch.setattr(
+        worker_health_service,
+        "get_worker_health",
+        AsyncMock(return_value=_healthy_worker_payload()),
+    )
+
+    async def _snapshot_fail(*_args, **_kwargs):
+        raise RuntimeError("snapshot-secret")
+
+    monkeypatch.setattr(admin_operations_service, "_compilation_job_snapshot", _snapshot_fail)
+
+    body = await admin_operations_service.get_health(db_session)
+    assert body["sections"]["job_queue"].get("detail") is None
+    assert body["sections"]["compilations"].get("detail") is None
+    assert "snapshot-secret" not in repr(body)
+
+
+async def test_health_worker_reads_start_concurrently_with_db_metrics(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _patch_healthy_probes(monkeypatch)
+    _patch_healthy_metrics(monkeypatch)
+    worker_started = asyncio.Event()
+    db_started = asyncio.Event()
+
+    async def _blocking_worker(*_args, **_kwargs) -> dict:
+        worker_started.set()
+        await db_started.wait()
+        return _healthy_worker_payload()
+
+    async def _blocking_billing(_db, now: datetime) -> dict:
+        db_started.set()
+        await asyncio.wait_for(worker_started.wait(), timeout=1)
+        return await _healthy_billing(_db, now)
+
+    monkeypatch.setattr(worker_health_service, "get_worker_health", _blocking_worker)
+    monkeypatch.setattr(admin_operations_service, "_billing_metrics", _blocking_billing)
+    body = await admin_operations_service.get_health(db_session)
+    assert body["sections"]["workers"]["status"] == "healthy"
+
+
+async def test_health_metrics_preserve_counts_stuck_and_p95(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    now = datetime.now(timezone.utc)
+    baseline_jobs = await admin_operations_service._job_metrics(db_session, now)
+    baseline_compilations = await admin_operations_service._compilation_metrics(db_session, now)
+    baseline_billing = await admin_operations_service._billing_metrics(db_session, now)
+
+    user_id = str(uuid.uuid4())
+    compilation_ids = [str(uuid.uuid4()) for _ in range(8)]
+    finalization_id = str(uuid.uuid4())
+    finalization_job_id = f"job_{uuid.uuid4().hex}"
+    webhook_id = str(uuid.uuid4())
+    payment_id = str(uuid.uuid4())
+
+    await db_session.execute(
+        text(
+            "INSERT INTO users (id, email, name, role, email_verified, "
+            "subscription_plan, subscription_status, trial_used) "
+            "VALUES (:id, :email, 'Ops Metrics', 'user', true, 'free', 'active', false)"
+        ),
+        {"id": user_id, "email": f"test_ops_metrics_{user_id.replace('-', '')}@example.com"},
+    )
+
+    compilation_rows = [
+        ("queued", now - timedelta(hours=1), None),
+        ("pending", now - timedelta(hours=2), None),
+        ("processing", now - timedelta(minutes=5), None),
+        ("running", now - timedelta(hours=3), None),
+        ("processing", now - timedelta(minutes=40), None),
+        ("completed", now - timedelta(minutes=20), 10.0),
+        ("completed", now - timedelta(minutes=10), 40.0),
+        ("failed", now - timedelta(minutes=30), 1.0),
+    ]
+    for compilation_id, (status, created_at, duration) in zip(compilation_ids, compilation_rows):
+        await db_session.execute(
+            text(
+                "INSERT INTO compilations (id, job_id, status, created_at, compilation_time) "
+                "VALUES (:id, :job_id, :status, :created, :duration)"
+            ),
+            {
+                "id": compilation_id,
+                "job_id": f"job_{uuid.uuid4().hex}",
+                "status": status,
+                "created": created_at,
+                "duration": duration,
+            },
+        )
+    await db_session.execute(
+        text(
+            "INSERT INTO job_finalizations (id, job_id, state, created_at, expires_at) "
+            "VALUES (:id, :job_id, 'pending', :created, :expires)"
+        ),
+        {
+            "id": finalization_id,
+            "job_id": finalization_job_id,
+            "created": now - timedelta(minutes=45),
+            "expires": now + timedelta(hours=1),
+        },
+    )
+    await db_session.execute(
+        text(
+            "INSERT INTO billing_webhook_events "
+            "(id, provider, event_id, event_type, payload_sha256, status, attempts, received_at) "
+            "VALUES (:id, 'dodo', :event_id, 'payment.failed', :sha, 'failed', 1, :received)"
+        ),
+        {
+            "id": webhook_id,
+            "event_id": f"evt_{uuid.uuid4().hex}",
+            "sha": "b" * 64,
+            "received": now - timedelta(minutes=5),
+        },
+    )
+    await db_session.execute(
+        text(
+            "INSERT INTO payments (id, user_id, provider, provider_payment_id, "
+            "amount, currency, status, created_at) "
+            "VALUES (:id, :uid, 'dodo', :provider_payment, 100, 'INR', 'failed', :created)"
+        ),
+        {
+            "id": payment_id,
+            "uid": user_id,
+            "provider_payment": f"pay_{uuid.uuid4().hex}",
+            "created": now - timedelta(minutes=5),
+        },
+    )
+    await db_session.commit()
+
+    try:
+        jobs = await admin_operations_service._job_metrics(db_session, now)
+        compilations = await admin_operations_service._compilation_metrics(db_session, now)
+        billing = await admin_operations_service._billing_metrics(db_session, now)
+
+        assert jobs["queued"] - baseline_jobs["queued"] == 2
+        assert jobs["processing"] - baseline_jobs["processing"] == 3
+        assert jobs["stuck"] - baseline_jobs["stuck"] == 5
+        assert compilations["completed_24h"] - baseline_compilations["completed_24h"] == 2
+        assert compilations["failed_24h"] - baseline_compilations["failed_24h"] == 1
+        assert compilations["sample_size"] - baseline_compilations["sample_size"] == 8
+        synthetic = _zero_snapshot()
+        synthetic.update(
+            {
+                "completed_24h": 2,
+                "failed_24h": 1,
+                "total_24h": 3,
+                "durations": [10.0, 40.0],
+            }
+        )
+        synthetic_metrics = await admin_operations_service._compilation_metrics(
+            db_session, now, snapshot=synthetic
+        )
+        assert synthetic_metrics["p95_seconds"] == 40.0
+        assert synthetic_metrics["failure_rate"] == 33.3
+        assert billing["failed_webhooks"] - baseline_billing["failed_webhooks"] == 1
+        assert billing["failed_payments"] - baseline_billing["failed_payments"] == 1
+    finally:
+        await db_session.execute(
+            text("DELETE FROM job_finalizations WHERE id = :id"), {"id": finalization_id}
+        )
+        await db_session.execute(
+            text("DELETE FROM compilations WHERE id = ANY(:ids)"), {"ids": compilation_ids}
+        )
+        await db_session.execute(
+            text("DELETE FROM billing_webhook_events WHERE id = :id"), {"id": webhook_id}
+        )
+        await db_session.execute(text("DELETE FROM payments WHERE id = :id"), {"id": payment_id})
+        await db_session.execute(text("DELETE FROM users WHERE id = :id"), {"id": user_id})
+        await db_session.commit()
