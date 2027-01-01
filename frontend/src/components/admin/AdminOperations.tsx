@@ -16,6 +16,7 @@ import {
 } from '@/lib/api-client'
 import AdminDeadLetters from '@/components/admin/AdminDeadLetters'
 import AdminStuckJobs from '@/components/admin/AdminStuckJobs'
+import AdminLazyMount from '@/components/admin/AdminLazyMount'
 
 const SEVERITY_TONE: Record<AdminAttentionItem['severity'], string> = {
   critical: 'text-err',
@@ -702,13 +703,27 @@ export default function AdminOperations() {
           Refresh operations
         </button>
       </div>
-      <AlertStrip refreshKey={refreshKey} onUpdated={() => setRefreshKey((value) => value + 1)} />
-      <AttentionStrip refreshKey={refreshKey} />
-      <AdminStuckJobs refreshKey={refreshKey} />
-      <QueueStrip refreshKey={refreshKey} />
-      <AdminDeadLetters refreshKey={refreshKey} />
-      <AdminProviderStatus refreshKey={refreshKey} />
-      <AdminOperationsHealth refreshKey={refreshKey} />
+      <AdminLazyMount sectionIds={['admin-alerts-heading']} label="Loading active alerts when near view…">
+        <AlertStrip refreshKey={refreshKey} onUpdated={() => setRefreshKey((value) => value + 1)} />
+      </AdminLazyMount>
+      <AdminLazyMount sectionIds={['admin-attention-heading']} label="Loading attention queue when near view…">
+        <AttentionStrip refreshKey={refreshKey} />
+      </AdminLazyMount>
+      <AdminLazyMount sectionIds={['admin-stuck-jobs', 'admin-stuck-jobs-heading']} label="Loading stuck jobs when near view…">
+        <AdminStuckJobs refreshKey={refreshKey} />
+      </AdminLazyMount>
+      <AdminLazyMount sectionIds={['admin-queues-heading']} label="Loading queue metrics when near view…">
+        <QueueStrip refreshKey={refreshKey} />
+      </AdminLazyMount>
+      <AdminLazyMount sectionIds={['admin-dlq-heading']} label="Loading dead letters when near view…">
+        <AdminDeadLetters refreshKey={refreshKey} />
+      </AdminLazyMount>
+      <AdminLazyMount sectionIds={['admin-provider-status-heading']} label="Loading provider status when near view…">
+        <AdminProviderStatus refreshKey={refreshKey} />
+      </AdminLazyMount>
+      <AdminLazyMount sectionIds={['admin-worker-health-heading']} label="Loading system health when near view…">
+        <AdminOperationsHealth refreshKey={refreshKey} />
+      </AdminLazyMount>
     </div>
   )
 }
