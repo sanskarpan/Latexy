@@ -1074,23 +1074,12 @@ def run_scheduled_admin_alert_evaluation() -> None:
 
     The evaluator upserts one active row per dedupe key, reopens expired snoozes
     and auto-resolves conditions that have cleared. It never pages or mutates a
-    job/payment from this path.
+    job/payment from this path. Calls the same Celery task scheduled by VPS
+    Celery Beat so both deployment targets share one implementation.
     """
-    import asyncio
+    from app.workers.cleanup_worker import evaluate_admin_alerts_task
 
-    from app.database.connection import close_db, get_async_db_session
-    from app.services.admin_alert_service import evaluate_alerts
-
-    async def run() -> None:
-        try:
-            async with get_async_db_session() as db:
-                result = await evaluate_alerts(db)
-                await db.commit()
-                print(f"admin alert evaluation: {result}")
-        finally:
-            await close_db()
-
-    asyncio.run(run())
+    evaluate_admin_alerts_task.apply(throw=False)
 
 
 @app.function(
