@@ -56,11 +56,20 @@ class QuotaPolicyService:
             }
         return policies
 
-    async def resolve(self, plan: str | None) -> dict[str, dict]:
+    async def resolve(
+        self,
+        plan: str | None,
+        *,
+        session: AsyncSession | None = None,
+    ) -> dict[str, dict]:
         sku = canonical_quota_sku(plan)
-        async with get_async_db_session() as db:
-            result = await db.execute(select(PlanQuotaOverride).where(PlanQuotaOverride.sku == sku))
+        if session is not None:
+            result = await session.execute(select(PlanQuotaOverride).where(PlanQuotaOverride.sku == sku))
             rows = {(row.sku, row.dimension): row for row in result.scalars().all()}
+        else:
+            async with get_async_db_session() as db:
+                result = await db.execute(select(PlanQuotaOverride).where(PlanQuotaOverride.sku == sku))
+                rows = {(row.sku, row.dimension): row for row in result.scalars().all()}
         return {
             dimension: {"limit": policy["limit"], "window": policy["window"]}
             for dimension, policy in self.catalog_policy(sku, rows).items()
