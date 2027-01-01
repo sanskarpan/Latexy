@@ -2392,6 +2392,49 @@ def refresh_daily_metrics_task(self, days: Optional[int] = None) -> Dict[str, An
     return result
 
 
+@celery_app.task(
+    bind=True,
+    name="app.workers.cleanup_worker.evaluate_admin_alerts_task",
+)
+def evaluate_admin_alerts_task(self) -> Dict[str, Any]:
+    """Evaluate durable admin alerts (issue #2184 / VPS-native Beat parity).
+
+    Runs every five minutes via Celery Beat. Modal runs the same Celery task
+    through ``run_scheduled_admin_alert_evaluation``. The evaluator owns
+    idempotency (partial unique index plus advisory lock), upserts one active
+    row per dedupe key and auto-resolves cleared conditions; this wrapper only
+    supplies a worker-owned session and keeps a database failure from crashing
+    beat.
+    """
+    from ..database.connection import close_db, get_async_db_session
+    from ..services.admin_alert_service import evaluate_alerts
+
+    async def _run() -> Dict[str, Any]:
+        try:
+            async with get_async_db_session() as db:
+                result = await evaluate_alerts(db)
+                await db.commit()
+                return result
+        finally:
+            await close_db()
+
+    try:
+        return asyncio.run(_run())
+    except Exception as exc:  # noqa: BLE001 — beat must keep running
+        logger.error(
+            "Admin alert evaluation task failed",
+            extra={"error_type": type(exc).__name__},
+        )
+        return {
+            "opened": 0,
+            "updated": 0,
+            "resolved": 0,
+            "status": "failed",
+            "reason": "task_failed",
+            "error_type": type(exc).__name__,
+        }
+
+
 # Utility functions to submit cleanup jobs
 def submit_temp_files_cleanup(
     max_age_hours: int = 24,

@@ -337,6 +337,14 @@ celery_app.conf.update(
             "task": "app.workers.cleanup_worker.cleanup_temp_files_task",
             "schedule": 1800.0,  # Run every 30 minutes
         },
+        # Fast recovery contract (#2299): VPS-native production runs Celery
+        # Beat, so schedule the minute-level stuck-job reaper directly. Modal
+        # runs the same task through scheduled_minute_recovery.
+        "stuck-job-reaper": {
+            "task": "app.workers.cleanup_worker.reap_stuck_jobs_task",
+            "schedule": 60.0,
+            "options": {"queue": "cleanup"},
+        },
         # Retention schedules are review cadences: due policies get a dry-run
         # preview only. A purge always requires a confirmed admin action.
         "retention-due-previews": {
@@ -360,6 +368,14 @@ celery_app.conf.update(
         "refresh-daily-metrics": {
             "task": "app.workers.cleanup_worker.refresh_daily_metrics_task",
             "schedule": 600.0,
+            "options": {"queue": "cleanup"},
+        },
+        # Durable admin alerts (#2184): evaluate every five minutes on the
+        # VPS-native Celery Beat schedule. Modal runs the same task through
+        # scheduled_five_minute_maintenance.
+        "admin-alert-evaluation": {
+            "task": "app.workers.cleanup_worker.evaluate_admin_alerts_task",
+            "schedule": 300.0,
             "options": {"queue": "cleanup"},
         },
         # Feature 19 — weekly digest every Monday at 09:00 UTC
