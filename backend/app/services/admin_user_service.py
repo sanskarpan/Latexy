@@ -143,6 +143,23 @@ async def invalidate_user_360_cache(user_id: str) -> None:
 
 
 TRIAL_METADATA_KEY = "trial"
+# Enforcement resolves admin/support accounts with plan=None, so they are
+# metered as Free even when a paid plan is stored. Admin views must pass the
+# same plan into quota_snapshot instead of echoing the stored paid plan.
+_ADMIN_METERED_ROLES = frozenset({"admin", "support"})
+
+
+def quota_plan_for_user(user: Any) -> str | None:
+    """Return the plan argument quota_snapshot must use for this account.
+
+    Non-admin accounts keep their stored plan as the historical lookup hint
+    (billing authority still verifies it from the database). Admin/support
+    accounts must use plan=None so quota display matches enforcement
+    (_resolve_user_plan), which always resolves them as Free.
+    """
+    if getattr(user, "role", None) in _ADMIN_METERED_ROLES:
+        return None
+    return getattr(user, "subscription_plan", None)
 
 
 def _metadata_dict(user: User) -> dict[str, Any]:
@@ -460,7 +477,9 @@ async def _compose_user_360(
     # snapshot; global and role restrictions are already folded into effective.
     override_map = entitlement_overrides_from_metadata(user.user_metadata)
     effective_snapshot = await entitlement_service.effective_snapshot(user_id)
-    quota_snapshot = await entitlement_service.quota_snapshot(user_id, user.subscription_plan)
+    quota_snapshot = await entitlement_service.quota_snapshot(
+        user_id, quota_plan_for_user(user)
+    )
     gateable_features = [
         {
             "key": feature.key,
@@ -1006,7 +1025,7 @@ async def set_user_feature_override(
     _ensure_not_self_target(actor, user_id)
 
     user = await _locked_user(db, user_id)
-    plan = user.subscription_plan
+    quota_plan = quota_plan_for_user(user)
     metadata = _metadata_dict(user)
     container = _override_container(metadata)
     current = _override_enabled(metadata, feature_key)
@@ -1015,7 +1034,7 @@ async def set_user_feature_override(
         # must not create a duplicate audit row or rewrite metadata.
         await db.rollback()
         effective = await _effective_feature_state(user_id, feature_key)
-        quota = await entitlement_service.quota_snapshot(user_id, plan)
+        quota = await entitlement_service.quota_snapshot(user_id, quota_plan)
         return {
             "feature_key": feature_key,
             "changed": False,
@@ -1057,7 +1076,7 @@ async def set_user_feature_override(
     await invalidate_user_360_cache(user_id)
     await invalidate_entitlement_cache()
     effective = await _effective_feature_state(user_id, feature_key)
-    quota = await entitlement_service.quota_snapshot(user_id, plan)
+    quota = await entitlement_service.quota_snapshot(user_id, quota_plan)
     return {
         "feature_key": feature_key,
         "changed": True,
@@ -1375,11 +1394,12 @@ async def reset_user_quota(
         request=request,
         commit=True,
     )
+    quota_plan = quota_plan_for_user(user)
     try:
         reset = await entitlement_service.reset_quota(
             user_id=user_id,
             dimensions=dimensions,
-            plan=user.subscription_plan,
+            plan=quota_plan,
         )
     except Exception:
         await record_admin_audit(
@@ -1396,7 +1416,7 @@ async def reset_user_quota(
             commit=True,
         )
         raise
-    quota = await entitlement_service.quota_snapshot(user_id, user.subscription_plan)
+    quota = await entitlement_service.quota_snapshot(user_id, quota_plan)
     await record_admin_audit(
         db,
         actor=actor,
