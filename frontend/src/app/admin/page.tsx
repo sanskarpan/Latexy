@@ -1247,6 +1247,7 @@ function AuthorizedAdminPage({ role }: { role: 'support' | 'admin' }) {
                 'admin-alerts-heading',
                 'admin-attention-heading',
                 'admin-stuck-jobs',
+                'admin-stuck-jobs-heading',
                 'admin-queues-heading',
                 'admin-dlq-heading',
                 'admin-provider-status-heading',

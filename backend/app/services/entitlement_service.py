@@ -598,7 +598,10 @@ class EntitlementService:
                     user_id,
                     plan,
                     product_capability=True,
-                    session=db,
+                    # Pass a shared scope through so a failed statement rolls
+                    # back the scope-owned transaction even when the resolver
+                    # catches the error and returns a fail-closed fallback.
+                    session=session if isinstance(session, ReadSessionScope) else db,
                     subject_identity=raw_identity,
                 )
                 # Quota display must keep the same authority as enforcement
@@ -842,7 +845,10 @@ class EntitlementService:
                         )
                     stored_plan = (row.subscription_plan or stored_plan).strip().lower() or "free"
                     if stored_plan == "team_member":
-                        return await self._effective_team_member_state(user_id, session=db)
+                        return await self._effective_team_member_state(
+                            user_id,
+                            session=session if isinstance(session, ReadSessionScope) else db,
+                        )
                     subscription_status = row.subscription_status or subscription_status
                     subscription_id = row.subscription_id or subscription_id
                     trial_used = bool(row.trial_used)
