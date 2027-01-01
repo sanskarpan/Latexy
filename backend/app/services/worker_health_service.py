@@ -28,6 +28,7 @@ logger = get_logger(__name__)
 HEARTBEAT_KEY_PREFIX = "latexy:ops:worker:heartbeat:"
 HEARTBEAT_TTL_SECONDS = 900
 HEARTBEAT_INTERVAL_SECONDS = 30
+HEARTBEAT_STOP_JOIN_TIMEOUT_SECONDS = 1.5
 DEGRADED_AFTER_SECONDS = 60
 STALE_AFTER_SECONDS = 120
 
@@ -65,6 +66,7 @@ _sync_client = None
 _sync_client_lock = threading.Lock()
 
 _heartbeat_thread: threading.Thread | None = None
+_heartbeat_key: str | None = None
 _heartbeat_stop = threading.Event()
 
 
@@ -296,6 +298,18 @@ def close_worker_heartbeat_client() -> None:
             client.close()
         except Exception:  # noqa: BLE001
             pass
+
+
+def _delete_worker_heartbeat_key(key: str) -> None:
+    """Best-effort removal of this process's own heartbeat key."""
+    try:
+        writer = _get_sync_client()
+        writer.delete(key)
+    except Exception as exc:  # noqa: BLE001 - cleanup is advisory
+        logger.warning(
+            "worker heartbeat delete failed",
+            extra={"error_type": type(exc).__name__},
+        )
 
 
 def record_worker_heartbeat(
@@ -697,7 +711,7 @@ def queues_from_worker(sender) -> list[str]:
 
 def start_celery_worker_heartbeat(sender=None) -> None:
     """Start one daemon heartbeat thread per Celery worker parent process."""
-    global _heartbeat_thread, _heartbeat_stop
+    global _heartbeat_thread, _heartbeat_stop, _heartbeat_key
     if _heartbeat_thread is not None and _heartbeat_thread.is_alive():
         return
     queues = queues_from_worker(sender)
@@ -716,15 +730,30 @@ def start_celery_worker_heartbeat(sender=None) -> None:
         daemon=True,
     )
     _heartbeat_thread = thread
+    _heartbeat_key = f"{HEARTBEAT_KEY_PREFIX}{_process_worker_id('celery')}"
     thread.start()
 
 
 def stop_celery_worker_heartbeat() -> None:
     """Stop the worker heartbeat thread and release its fallback Redis client."""
-    global _heartbeat_thread, _heartbeat_stop
-    _heartbeat_stop.set()
+    global _heartbeat_thread, _heartbeat_stop, _heartbeat_key
+    stop = _heartbeat_stop
     thread = _heartbeat_thread
+    key = _heartbeat_key
     _heartbeat_thread = None
-    if thread is not None and thread.is_alive():
-        thread.join(timeout=1)
+    _heartbeat_key = None
+    _heartbeat_stop = threading.Event()
+    if thread is None:
+        return
+    stop.set()
+    if thread.is_alive():
+        thread.join(timeout=HEARTBEAT_STOP_JOIN_TIMEOUT_SECONDS)
+    if thread.is_alive():
+        logger.warning(
+            "worker heartbeat thread still alive after stop timeout",
+            extra={"timeout_seconds": HEARTBEAT_STOP_JOIN_TIMEOUT_SECONDS},
+        )
+        return
+    if key is not None:
+        _delete_worker_heartbeat_key(key)
     close_worker_heartbeat_client()

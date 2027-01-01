@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -573,3 +574,292 @@ async def test_health_ignores_untrusted_heartbeat_fields(
         "missing_metrics",
         "missing_queue_ownership",
     }
+
+
+class _FakeSyncHeartbeatWriter:
+    def __init__(self, initial: dict[str, object] | None = None):
+        self.values = dict(initial or {})
+        self.set_calls: list[tuple[str, object, object]] = []
+        self.delete_calls: list[str] = []
+        self.closed = 0
+        self.fail_delete = False
+
+    def set(self, key, value, ex=None):
+        self.set_calls.append((key, value, ex))
+        self.values[key] = value
+
+    def delete(self, key):
+        self.delete_calls.append(key)
+        if self.fail_delete:
+            raise RuntimeError("delete failed")
+        return 1 if self.values.pop(key, None) is not None else 0
+
+    def close(self):
+        self.closed += 1
+
+
+class _FakeHeartbeatThread:
+    def __init__(self, *, target=None, name=None, daemon=None, stay_alive_on_join=False):
+        self.target = target
+        self.name = name
+        self.daemon = daemon
+        self.stay_alive_on_join = stay_alive_on_join
+        self.started = False
+        self._alive = False
+        self.join_calls = 0
+        self.join_timeouts: list[float | None] = []
+
+    def start(self):
+        self.started = True
+        self._alive = True
+
+    def is_alive(self):
+        return self._alive
+
+    def join(self, timeout=None):
+        self.join_calls += 1
+        self.join_timeouts.append(timeout)
+        if not self.stay_alive_on_join:
+            self._alive = False
+
+    def finish(self):
+        self._alive = False
+
+
+class _HeartbeatThreadFactory:
+    def __init__(self, *, stay_alive_on_join=False):
+        self.created: list[_FakeHeartbeatThread] = []
+        self.stay_alive_on_join = stay_alive_on_join
+
+    def Thread(self, *, target=None, name=None, daemon=None):
+        thread = _FakeHeartbeatThread(
+            target=target,
+            name=name,
+            daemon=daemon,
+            stay_alive_on_join=self.stay_alive_on_join,
+        )
+        self.created.append(thread)
+        return thread
+
+    @staticmethod
+    def Event():
+        return threading.Event()
+
+    @staticmethod
+    def Lock():
+        return threading.Lock()
+
+
+@pytest.fixture
+def worker_heartbeat_runtime(monkeypatch: pytest.MonkeyPatch):
+    from app.core import redis as redis_module
+    from app.workers import event_publisher
+
+    monkeypatch.setattr(worker_health_service, "_heartbeat_thread", None)
+    monkeypatch.setattr(worker_health_service, "_heartbeat_key", None)
+    monkeypatch.setattr(worker_health_service, "_heartbeat_stop", threading.Event())
+    monkeypatch.setattr(worker_health_service, "_sync_client", None)
+    monkeypatch.setattr(worker_health_service, "_process_worker_ids", {})
+    monkeypatch.setattr(redis_module.redis_manager, "sync_redis_client", None)
+    monkeypatch.setattr(event_publisher, "_worker_redis", None)
+    return redis_module
+
+
+def _install_fake_heartbeat_threads(
+    monkeypatch: pytest.MonkeyPatch, *, stay_alive_on_join: bool = False
+) -> _HeartbeatThreadFactory:
+    factory = _HeartbeatThreadFactory(stay_alive_on_join=stay_alive_on_join)
+    monkeypatch.setattr(worker_health_service, "threading", factory)
+    return factory
+
+
+def test_heartbeat_stop_deletes_only_own_key_and_closes_fallback_once(
+    monkeypatch: pytest.MonkeyPatch, worker_heartbeat_runtime
+):
+    factory = _install_fake_heartbeat_threads(monkeypatch)
+    other_key = f"{HEARTBEAT_PREFIX}celery-otherworker"
+    modal_key = f"{HEARTBEAT_PREFIX}modal-container01"
+    writer = _FakeSyncHeartbeatWriter({other_key: "other", modal_key: "modal"})
+    monkeypatch.setattr(worker_health_service, "_sync_client", writer)
+
+    worker_health_service.start_celery_worker_heartbeat()
+    own_key = f"{HEARTBEAT_PREFIX}{worker_health_service._process_worker_id('celery')}"
+    writer.values[own_key] = "own"
+    stop_event = worker_health_service._heartbeat_stop
+
+    worker_health_service.stop_celery_worker_heartbeat()
+
+    assert stop_event.is_set()
+    assert factory.created[0].join_timeouts == [worker_health_service.HEARTBEAT_STOP_JOIN_TIMEOUT_SECONDS]
+    assert writer.delete_calls == [own_key]
+    assert own_key not in writer.values
+    assert writer.values == {other_key: "other", modal_key: "modal"}
+    assert writer.closed == 1
+    assert worker_health_service._sync_client is None
+    assert worker_health_service._heartbeat_thread is None
+    assert worker_health_service._heartbeat_key is None
+
+
+def test_heartbeat_stop_does_not_close_configured_shared_client(
+    monkeypatch: pytest.MonkeyPatch, worker_heartbeat_runtime
+):
+    _install_fake_heartbeat_threads(monkeypatch)
+    shared = _FakeSyncHeartbeatWriter()
+    monkeypatch.setattr(worker_heartbeat_runtime.redis_manager, "sync_redis_client", shared)
+
+    worker_health_service.start_celery_worker_heartbeat()
+    own_key = f"{HEARTBEAT_PREFIX}{worker_health_service._process_worker_id('celery')}"
+    shared.values[own_key] = "own"
+
+    worker_health_service.stop_celery_worker_heartbeat()
+
+    assert shared.delete_calls == [own_key]
+    assert shared.closed == 0
+    assert worker_heartbeat_runtime.redis_manager.sync_redis_client is shared
+    assert worker_health_service._sync_client is None
+
+
+def test_heartbeat_stop_is_idempotent_after_clean_shutdown(monkeypatch: pytest.MonkeyPatch, worker_heartbeat_runtime):
+    factory = _install_fake_heartbeat_threads(monkeypatch)
+    writer = _FakeSyncHeartbeatWriter()
+    monkeypatch.setattr(worker_health_service, "_sync_client", writer)
+
+    worker_health_service.start_celery_worker_heartbeat()
+    own_key = f"{HEARTBEAT_PREFIX}{worker_health_service._process_worker_id('celery')}"
+    writer.values[own_key] = "own"
+    worker_health_service.stop_celery_worker_heartbeat()
+    thread = factory.created[0]
+
+    worker_health_service.stop_celery_worker_heartbeat()
+
+    assert writer.delete_calls == [own_key]
+    assert writer.closed == 1
+    assert thread.join_calls == 1
+    assert worker_health_service._heartbeat_thread is None
+    assert worker_health_service._heartbeat_key is None
+
+
+def test_heartbeat_stop_without_start_does_not_touch_redis(monkeypatch: pytest.MonkeyPatch, worker_heartbeat_runtime):
+    shared = _FakeSyncHeartbeatWriter()
+    fallback = _FakeSyncHeartbeatWriter()
+    monkeypatch.setattr(worker_heartbeat_runtime.redis_manager, "sync_redis_client", shared)
+    monkeypatch.setattr(worker_health_service, "_sync_client", fallback)
+
+    def fail_get_sync_client(client=None):
+        raise AssertionError("heartbeat shutdown must not connect to Redis when never started")
+
+    monkeypatch.setattr(worker_health_service, "_get_sync_client", fail_get_sync_client)
+
+    worker_health_service.stop_celery_worker_heartbeat()
+
+    assert shared.delete_calls == []
+    assert shared.closed == 0
+    assert fallback.delete_calls == []
+    assert fallback.closed == 0
+    assert worker_health_service._sync_client is fallback
+    assert worker_health_service._heartbeat_thread is None
+    assert worker_health_service._heartbeat_key is None
+
+
+def test_heartbeat_stop_keeps_client_when_thread_outlives_join_timeout(
+    monkeypatch: pytest.MonkeyPatch, worker_heartbeat_runtime
+):
+    factory = _install_fake_heartbeat_threads(monkeypatch, stay_alive_on_join=True)
+    other_key = f"{HEARTBEAT_PREFIX}celery-otherworker"
+    writer = _FakeSyncHeartbeatWriter({other_key: "other"})
+    monkeypatch.setattr(worker_health_service, "_sync_client", writer)
+
+    worker_health_service.start_celery_worker_heartbeat()
+    own_key = f"{HEARTBEAT_PREFIX}{worker_health_service._process_worker_id('celery')}"
+    writer.values[own_key] = "own"
+    stop_event = worker_health_service._heartbeat_stop
+    thread = factory.created[0]
+
+    worker_health_service.stop_celery_worker_heartbeat()
+
+    assert stop_event.is_set()
+    assert thread.join_timeouts == [worker_health_service.HEARTBEAT_STOP_JOIN_TIMEOUT_SECONDS]
+    assert thread.is_alive()
+    assert writer.delete_calls == []
+    assert writer.closed == 0
+    assert worker_health_service._sync_client is writer
+    assert own_key in writer.values
+    assert worker_health_service._heartbeat_thread is None
+    assert worker_health_service._heartbeat_key is None
+
+    worker_health_service.stop_celery_worker_heartbeat()
+    thread.finish()
+    worker_health_service.stop_celery_worker_heartbeat()
+
+    assert thread.join_calls == 1
+    assert writer.delete_calls == []
+    assert writer.closed == 0
+    assert worker_health_service._sync_client is writer
+
+
+def test_heartbeat_start_stop_can_restart_and_tracks_new_key(monkeypatch: pytest.MonkeyPatch, worker_heartbeat_runtime):
+    factory = _install_fake_heartbeat_threads(monkeypatch)
+    first_writer = _FakeSyncHeartbeatWriter()
+    monkeypatch.setattr(worker_health_service, "_sync_client", first_writer)
+
+    worker_health_service.start_celery_worker_heartbeat()
+    first_thread = factory.created[0]
+    own_key = f"{HEARTBEAT_PREFIX}{worker_health_service._process_worker_id('celery')}"
+    first_writer.values[own_key] = "first"
+    first_stop = worker_health_service._heartbeat_stop
+
+    worker_health_service.start_celery_worker_heartbeat()
+    assert len(factory.created) == 1
+    assert worker_health_service._heartbeat_thread is first_thread
+
+    worker_health_service.stop_celery_worker_heartbeat()
+    assert first_stop.is_set()
+    assert first_writer.delete_calls == [own_key]
+    assert first_writer.closed == 1
+    assert worker_health_service._heartbeat_thread is None
+
+    second_writer = _FakeSyncHeartbeatWriter()
+    monkeypatch.setattr(worker_health_service, "_sync_client", second_writer)
+    worker_health_service.start_celery_worker_heartbeat()
+    second_thread = factory.created[1]
+    second_stop = worker_health_service._heartbeat_stop
+    second_writer.values[own_key] = "second"
+
+    assert len(factory.created) == 2
+    assert second_thread is not first_thread
+    assert second_thread.started
+    assert worker_health_service._heartbeat_thread is second_thread
+    assert worker_health_service._heartbeat_key == own_key
+    assert second_stop is not first_stop
+
+    worker_health_service.stop_celery_worker_heartbeat()
+
+    assert second_stop.is_set()
+    assert second_writer.delete_calls == [own_key]
+    assert second_writer.closed == 1
+    assert first_writer.closed == 1
+    assert first_thread.join_calls == 1
+    assert second_thread.join_calls == 1
+    assert worker_health_service._heartbeat_thread is None
+    assert worker_health_service._heartbeat_key is None
+
+
+def test_heartbeat_stop_swallows_delete_failure_and_still_closes_fallback(
+    monkeypatch: pytest.MonkeyPatch, worker_heartbeat_runtime
+):
+    _install_fake_heartbeat_threads(monkeypatch)
+    writer = _FakeSyncHeartbeatWriter()
+    writer.fail_delete = True
+    monkeypatch.setattr(worker_health_service, "_sync_client", writer)
+
+    worker_health_service.start_celery_worker_heartbeat()
+    own_key = f"{HEARTBEAT_PREFIX}{worker_health_service._process_worker_id('celery')}"
+    writer.values[own_key] = "own"
+
+    worker_health_service.stop_celery_worker_heartbeat()
+
+    assert writer.delete_calls == [own_key]
+    assert writer.closed == 1
+    assert worker_health_service._sync_client is None
+    assert worker_health_service._heartbeat_thread is None
+    assert worker_health_service._heartbeat_key is None
