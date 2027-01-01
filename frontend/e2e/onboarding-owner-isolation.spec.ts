@@ -470,9 +470,10 @@ test.describe('onboarding owner-isolation acceptance', () => {
     const state = await installFixture(page, { initialOwner: 'B', onboarded: { A: false, B: true }, holdInitialMe: 'B' })
     await page.goto('/workspace', { waitUntil: 'domcontentloaded' })
     await waitForSessionOwner(page, 'B')
-    // Header, theme and onboarding each reconcile /me. Hold all three so the
-    // control cannot accidentally hold only the unrelated theme request.
-    await expect.poll(() => state.heldMeRegistrations.filter((owner) => owner === 'B').length).toBe(3)
+    // Header, theme and onboarding reconcile /me concurrently, and in-flight
+    // coalescing keeps that to one shared request. Hold it so the control
+    // cannot accidentally ignore the held server-true reconciliation.
+    await expect.poll(() => state.heldMeRegistrations.filter((owner) => owner === 'B').length).toBe(1)
     await expect(page.getByRole('dialog')).toHaveCount(0)
     state.releaseHeldMe('B')
     await waitForMeOwner(page, 'B')
@@ -489,7 +490,9 @@ test.describe('onboarding owner-isolation acceptance', () => {
     })
     await page.goto('/workspace', { waitUntil: 'domcontentloaded' })
     await waitForSessionOwner(page, 'A')
-    await expect.poll(() => state.heldMeRegistrations.filter((owner) => owner === 'A').length).toBe(3)
+    // Concurrent mount-time consumers share one held A read through in-flight
+    // coalescing; returning to A must still issue a fresh read after A→B→A.
+    await expect.poll(() => state.heldMeRegistrations.filter((owner) => owner === 'A').length).toBe(1)
     await switchOwner(page, state, 'B')
     await waitForMeOwner(page, 'B')
     await switchOwner(page, state, 'A')

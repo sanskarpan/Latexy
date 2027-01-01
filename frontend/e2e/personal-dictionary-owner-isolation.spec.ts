@@ -185,7 +185,8 @@ test('retained account switch resets private entry and restores only each owner 
 test('fully consumed first-A responses cannot enter a fresh A dictionary after A→B→A', async ({ page }) => {
   const state = await fixture(page, { holdFirstAReads: true })
   await page.goto('/settings', { waitUntil: 'domcontentloaded' })
-  await expect.poll(state.heldCount).toBeGreaterThanOrEqual(3)
+  // Concurrent settings consumers coalesce into one in-flight A read.
+  await expect.poll(state.heldCount).toBe(1)
   const dictionary = page.getByRole('list', { name: 'Personal dictionary words' })
   await switchOwner(page, state, 'B')
   await expect(dictionary.getByText(word('B'), { exact: true })).toBeVisible()
