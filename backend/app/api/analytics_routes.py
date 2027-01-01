@@ -2,6 +2,7 @@
 Analytics API routes for tracking and retrieving usage data.
 """
 
+import asyncio
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional
@@ -63,11 +64,26 @@ UiLocale = Literal["en", "hi", "mr", "te", "pa", "bn"]
 
 _ADMIN_OVERVIEW_CACHE_SECONDS = 60
 _admin_overview_cache: Dict[tuple[int, bool], tuple[float, Dict[str, Any]]] = {}
+_admin_overview_locks: Dict[tuple[int, bool], asyncio.Lock] = {}
 
 
 def reset_admin_overview_cache() -> None:
-    """Test/operator seam: discard the in-process overview cache."""
+    """Test/operator seam: discard the in-process overview cache and locks."""
     _admin_overview_cache.clear()
+    _admin_overview_locks.clear()
+
+
+def _admin_overview_lock(cache_bucket: tuple[int, bool]) -> asyncio.Lock:
+    """Return the per-query single-flight lock, creating it lazily.
+
+    The key space is bounded by the validated query parameters (days 1..365 and
+    the include_internal flag), so locks do not grow without bound.
+    """
+    lock = _admin_overview_locks.get(cache_bucket)
+    if lock is None:
+        lock = asyncio.Lock()
+        _admin_overview_locks[cache_bucket] = lock
+    return lock
 
 # Limits for untrusted, client-supplied event metadata (SEC/DoS guard).
 # Keep these private names as compatibility aliases for existing tests and
@@ -760,48 +776,58 @@ async def get_admin_analytics_overview(
         pass  # Redis unavailable or malformed entry — fall through to the database
 
     try:
-        window_now = datetime.now(timezone.utc)
-        system = await analytics_service.get_system_analytics(
-            db=db, days=days, include_internal=include_internal, now=window_now
-        )
-        funnel = await analytics_service.get_conversion_funnel(
-            db=db, days=days, include_internal=include_internal, now=window_now
-        )
-        timeseries, metrics_freshness = await admin_daily_series(
-            db=db, days=days, include_internal=include_internal, now=window_now
-        )
-        top_features = await analytics_service.get_admin_top_features(
-            db=db, days=days, include_internal=include_internal, now=window_now
-        )
-        recent_events = await analytics_service.get_admin_recent_events(db=db)
-        operations = await analytics_service.get_admin_operations(
-            db=db, include_internal=include_internal
-        )
-        kpi_trends = await analytics_service.get_admin_kpi_trends(
-            db=db,
-            days=days,
-            system=system,
-            timeseries=timeseries,
-            include_internal=include_internal,
-            now=window_now,
-        )
-        response = AdminAnalyticsOverviewResponse(
-            period_days=days,
-            system=SystemAnalyticsResponse(**system),
-            conversion_funnel=ConversionFunnelResponse(**funnel),
-            timeseries=[AdminAnalyticsTimeseriesPoint(**point) for point in timeseries],
-            top_features=[AdminFeatureUsage(**feature) for feature in top_features],
-            recent_events=[AdminRecentEvent(**event) for event in recent_events],
-            operations=AdminOperationsSummary(**operations),
-            kpi_trends=[AdminKpiTrend(**trend) for trend in kpi_trends],
-            metrics_freshness=metrics_freshness,
-            generated_at=datetime.now().isoformat(),
-        )
-        payload = response.model_dump()
-        _admin_overview_cache[cache_bucket] = (
-            time.monotonic() + _ADMIN_OVERVIEW_CACHE_SECONDS,
-            payload,
-        )
+        # Single-flight the cold miss per query so concurrent requests (and
+        # multiple admin tabs) run the expensive fan-out once and share the
+        # payload instead of multiplying SQL round trips under load.
+        async with _admin_overview_lock(cache_bucket):
+            # A request may have refilled the cache while we waited for the lock.
+            cached = _admin_overview_cache.get(cache_bucket)
+            if cached is not None and time.monotonic() < cached[0]:
+                return AdminAnalyticsOverviewResponse(**cached[1])
+
+            window_now = datetime.now(timezone.utc)
+            system = await analytics_service.get_system_analytics(
+                db=db, days=days, include_internal=include_internal, now=window_now
+            )
+            funnel = await analytics_service.get_conversion_funnel(
+                db=db, days=days, include_internal=include_internal, now=window_now
+            )
+            timeseries, metrics_freshness = await admin_daily_series(
+                db=db, days=days, include_internal=include_internal, now=window_now
+            )
+            top_features = await analytics_service.get_admin_top_features(
+                db=db, days=days, include_internal=include_internal, now=window_now
+            )
+            recent_events = await analytics_service.get_admin_recent_events(db=db)
+            operations = await analytics_service.get_admin_operations(
+                db=db, include_internal=include_internal
+            )
+            kpi_trends = await analytics_service.get_admin_kpi_trends(
+                db=db,
+                days=days,
+                system=system,
+                timeseries=timeseries,
+                include_internal=include_internal,
+                now=window_now,
+            )
+            response = AdminAnalyticsOverviewResponse(
+                period_days=days,
+                system=SystemAnalyticsResponse(**system),
+                conversion_funnel=ConversionFunnelResponse(**funnel),
+                timeseries=[AdminAnalyticsTimeseriesPoint(**point) for point in timeseries],
+                top_features=[AdminFeatureUsage(**feature) for feature in top_features],
+                recent_events=[AdminRecentEvent(**event) for event in recent_events],
+                operations=AdminOperationsSummary(**operations),
+                kpi_trends=[AdminKpiTrend(**trend) for trend in kpi_trends],
+                metrics_freshness=metrics_freshness,
+                generated_at=datetime.now().isoformat(),
+            )
+            payload = response.model_dump()
+            _admin_overview_cache[cache_bucket] = (
+                time.monotonic() + _ADMIN_OVERVIEW_CACHE_SECONDS,
+                payload,
+            )
+
         try:
             await cache_manager.set(cache_key, payload, ttl=_ADMIN_OVERVIEW_CACHE_SECONDS)
         except Exception:
