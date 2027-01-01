@@ -32,6 +32,7 @@ DOMAIN_CRITICAL_WINDOW = timedelta(days=7)
 HEALTH_CACHE_SECONDS = 45
 
 _health_cache: tuple[float, dict[str, Any]] | None = None
+_health_refill_lock = asyncio.Lock()
 
 
 def reset_admin_operations_cache() -> None:
@@ -584,117 +585,169 @@ async def _probe_capacity() -> tuple[str, str | None, dict[str, Any]]:
         return "unhealthy", "Redis capacity probe failed", {}
 
 
-async def _billing_metrics(db: AsyncSession, now: datetime) -> dict[str, Any]:
-    failed_webhooks = int(
-        (
-            await db.execute(
-                select(func.count(models.BillingWebhookEvent.id)).where(
-                    models.BillingWebhookEvent.status == "failed",
-                    models.BillingWebhookEvent.acknowledged_at.is_(None),
-                )
-            )
-        ).scalar_one()
-        or 0
+def _compilation_status_columns(since: datetime) -> list[Any]:
+    created_in_window = models.Compilation.created_at >= since
+    columns: list[Any] = [
+        func.count().filter(created_in_window).label("total_24h"),
+    ]
+    for label, status in (
+        ("queued_24h", "queued"),
+        ("pending_24h", "pending"),
+        ("processing_24h", "processing"),
+        ("running_24h", "running"),
+        ("completed_24h", "completed"),
+        ("failed_24h", "failed"),
+    ):
+        columns.append(
+            func.count()
+            .filter(created_in_window, models.Compilation.status == status)
+            .label(label)
+        )
+    return columns
+
+
+def _stuck_columns(now: datetime) -> list[Any]:
+    cutoff = now - STUCK_AFTER
+    active = models.Compilation.status.in_(ACTIVE_JOB_STATUSES)
+    return [
+        func.count()
+        .filter(active, models.Compilation.created_at < cutoff)
+        .label("stuck_compilations"),
+        select(func.count(models.JobFinalization.id))
+        .where(
+            models.JobFinalization.state.in_(("pending", "committing")),
+            models.JobFinalization.created_at < cutoff,
+        )
+        .scalar_subquery()
+        .label("stale_finalizations"),
+        func.min(models.Compilation.created_at)
+        .filter(active)
+        .label("oldest_active_at"),
+    ]
+
+
+def _duration_columns(now: datetime) -> list[Any]:
+    since = now - timedelta(hours=24)
+    recent_completed = (
+        select(models.Compilation.compilation_time)
+        .where(
+            models.Compilation.created_at >= since,
+            models.Compilation.status == "completed",
+            models.Compilation.compilation_time.is_not(None),
+        )
+        .order_by(models.Compilation.created_at.desc())
+        .limit(500)
+        .subquery()
     )
-    failed_payments = int(
-        (
-            await db.execute(
-                select(func.count(models.Payment.id)).where(models.Payment.status == "failed")
-            )
-        ).scalar_one()
-        or 0
-    )
-    past_due = int(
-        (
-            await db.execute(
-                select(func.count(models.Subscription.id)).where(
-                    models.Subscription.status.in_(PAST_DUE_STATUSES)
-                )
-            )
-        ).scalar_one()
-        or 0
-    )
+    return [
+        select(func.array_agg(recent_completed.c.compilation_time))
+        .scalar_subquery()
+        .label("durations")
+    ]
+
+
+def _snapshot_from_row(row: Any) -> dict[str, Any]:
+    data = row._mapping
     return {
-        "failed_webhooks": failed_webhooks,
-        "failed_payments": failed_payments,
-        "past_due_subscriptions": past_due,
+        "total_24h": int(data.get("total_24h") or 0),
+        "queued_24h": int(data.get("queued_24h") or 0),
+        "pending_24h": int(data.get("pending_24h") or 0),
+        "processing_24h": int(data.get("processing_24h") or 0),
+        "running_24h": int(data.get("running_24h") or 0),
+        "completed_24h": int(data.get("completed_24h") or 0),
+        "failed_24h": int(data.get("failed_24h") or 0),
+        "stuck_compilations": int(data.get("stuck_compilations") or 0),
+        "stale_finalizations": int(data.get("stale_finalizations") or 0),
+        "oldest_active_at": data.get("oldest_active_at"),
+        "durations": list(data.get("durations") or []),
+    }
+
+
+async def _load_snapshot(db: AsyncSession, columns: list[Any]) -> dict[str, Any]:
+    row = (await db.execute(select(*columns))).one()
+    return _snapshot_from_row(row)
+
+
+async def _compilation_job_snapshot(db: AsyncSession, now: datetime) -> dict[str, Any]:
+    since = now - timedelta(hours=24)
+    return await _load_snapshot(
+        db,
+        [
+            *_compilation_status_columns(since),
+            *_stuck_columns(now),
+            *_duration_columns(now),
+        ],
+    )
+
+
+async def _billing_metrics(db: AsyncSession, now: datetime) -> dict[str, Any]:
+    failed_webhooks = (
+        select(func.count(models.BillingWebhookEvent.id))
+        .where(
+            models.BillingWebhookEvent.status == "failed",
+            models.BillingWebhookEvent.acknowledged_at.is_(None),
+        )
+        .scalar_subquery()
+    )
+    failed_payments = (
+        select(func.count(models.Payment.id))
+        .where(models.Payment.status == "failed")
+        .scalar_subquery()
+    )
+    past_due = (
+        select(func.count(models.Subscription.id))
+        .where(models.Subscription.status.in_(PAST_DUE_STATUSES))
+        .scalar_subquery()
+    )
+    row = (await db.execute(select(failed_webhooks, failed_payments, past_due))).one()
+    return {
+        "failed_webhooks": int(row[0] or 0),
+        "failed_payments": int(row[1] or 0),
+        "past_due_subscriptions": int(row[2] or 0),
         "observed_at": now.isoformat(),
     }
 
 
-async def _job_metrics(db: AsyncSession, now: datetime) -> dict[str, Any]:
-    status_rows = (
-        await db.execute(
-            select(models.Compilation.status, func.count(models.Compilation.id))
-            .where(models.Compilation.created_at >= now - timedelta(hours=24))
-            .group_by(models.Compilation.status)
+async def _job_metrics(
+    db: AsyncSession,
+    now: datetime,
+    *,
+    snapshot: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    if snapshot is None:
+        since = now - timedelta(hours=24)
+        snapshot = await _load_snapshot(
+            db,
+            [*_compilation_status_columns(since), *_stuck_columns(now)],
         )
-    ).all()
-    counts = {str(status or "unknown"): int(count or 0) for status, count in status_rows}
-    cutoff = now - STUCK_AFTER
-    stuck_compilations = int(
-        (
-            await db.execute(
-                select(func.count(models.Compilation.id)).where(
-                    models.Compilation.status.in_(ACTIVE_JOB_STATUSES),
-                    models.Compilation.created_at < cutoff,
-                )
-            )
-        ).scalar_one()
-        or 0
-    )
-    stale_finalizations = int(
-        (
-            await db.execute(
-                select(func.count(models.JobFinalization.id)).where(
-                    models.JobFinalization.state.in_(("pending", "committing")),
-                    models.JobFinalization.created_at < cutoff,
-                )
-            )
-        ).scalar_one()
-        or 0
-    )
-    oldest = (
-        await db.execute(
-            select(func.min(models.Compilation.created_at)).where(
-                models.Compilation.status.in_(ACTIVE_JOB_STATUSES)
-            )
-        )
-    ).scalar_one()
     return {
-        "queued": counts.get("queued", 0) + counts.get("pending", 0),
-        "processing": counts.get("processing", 0) + counts.get("running", 0),
-        "stuck": stuck_compilations + stale_finalizations,
-        "oldest_active_age_seconds": _age_seconds(oldest, now),
+        "queued": snapshot["queued_24h"] + snapshot["pending_24h"],
+        "processing": snapshot["processing_24h"] + snapshot["running_24h"],
+        "stuck": snapshot["stuck_compilations"] + snapshot["stale_finalizations"],
+        "oldest_active_age_seconds": _age_seconds(snapshot["oldest_active_at"], now),
     }
 
 
-async def _compilation_metrics(db: AsyncSession, now: datetime) -> dict[str, Any]:
-    since = now - timedelta(hours=24)
-    status_rows = (
-        await db.execute(
-            select(models.Compilation.status, func.count(models.Compilation.id))
-            .where(models.Compilation.created_at >= since)
-            .group_by(models.Compilation.status)
+async def _compilation_metrics(
+    db: AsyncSession,
+    now: datetime,
+    *,
+    snapshot: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    if snapshot is None:
+        since = now - timedelta(hours=24)
+        snapshot = await _load_snapshot(
+            db,
+            [*_compilation_status_columns(since), *_duration_columns(now)],
         )
-    ).all()
-    counts = {str(status or "unknown"): int(count or 0) for status, count in status_rows}
-    completed = counts.get("completed", 0)
-    failed = counts.get("failed", 0)
-    total = sum(counts.values())
-    durations = (
-        await db.execute(
-            select(models.Compilation.compilation_time)
-            .where(
-                models.Compilation.created_at >= since,
-                models.Compilation.status == "completed",
-                models.Compilation.compilation_time.is_not(None),
-            )
-            .order_by(models.Compilation.created_at.desc())
-            .limit(500)
-        )
-    ).scalars().all()
-    values = sorted(float(value) for value in durations if value is not None and float(value) >= 0)
+    completed = snapshot["completed_24h"]
+    failed = snapshot["failed_24h"]
+    total = snapshot["total_24h"]
+    values = sorted(
+        float(value)
+        for value in snapshot["durations"]
+        if value is not None and float(value) >= 0
+    )
     p95 = values[min(len(values) - 1, int(len(values) * 0.95))] if values else None
     return {
         "completed_24h": completed,
@@ -705,13 +758,17 @@ async def _compilation_metrics(db: AsyncSession, now: datetime) -> dict[str, Any
     }
 
 
-async def get_health(db: AsyncSession, *, use_cache: bool = True) -> dict[str, Any]:
-    """Compose dependency, queue, billing and compile health for admins."""
-    global _health_cache
-    now_mono = time.monotonic()
-    if use_cache and _health_cache is not None and now_mono < _health_cache[0]:
-        return _health_cache[1]
+async def _collect_worker_health(now: datetime) -> dict[str, Any]:
+    try:
+        return await worker_health_service.get_worker_health(now=now)
+    except Exception:
+        # The worker reader already returns a fixed outage payload; keep this
+        # boundary so an unexpected bug cannot blank the rest of the aggregate.
+        return worker_health_service.unavailable_worker_health(now=now)
 
+
+async def _compute_health(db: AsyncSession, now_mono: float) -> dict[str, Any]:
+    global _health_cache
     now = datetime.now(timezone.utc)
     observed = now.isoformat()
     sections: dict[str, dict[str, Any]] = {}
@@ -746,49 +803,61 @@ async def get_health(db: AsyncSession, *, use_cache: bool = True) -> dict[str, A
             status, detail = result
         sections[key] = _section(status, observed, detail)
 
+    workers_task = asyncio.create_task(_collect_worker_health(now))
     try:
-        billing = await _billing_metrics(db, now)
-        billing_observed = billing.pop("observed_at")
-        billing_status = (
-            "degraded"
-            if any(billing[key] for key in ("failed_webhooks", "failed_payments", "past_due_subscriptions"))
-            else "healthy"
-        )
-        sections["billing"] = _section(billing_status, billing_observed, **billing)
-    except Exception:
-        await _safe_rollback(db)
-        sections["billing"] = _section("unhealthy", observed, "Billing counters could not be checked")
+        try:
+            billing = await _billing_metrics(db, now)
+            billing_observed = billing.pop("observed_at")
+            billing_status = (
+                "degraded"
+                if any(
+                    billing[key]
+                    for key in ("failed_webhooks", "failed_payments", "past_due_subscriptions")
+                )
+                else "healthy"
+            )
+            sections["billing"] = _section(billing_status, billing_observed, **billing)
+        except Exception:
+            await _safe_rollback(db)
+            sections["billing"] = _section(
+                "unhealthy", observed, "Billing counters could not be checked"
+            )
 
-    try:
-        jobs = await _job_metrics(db, now)
-        stuck = jobs["stuck"]
-        jobs_status = "unhealthy" if stuck >= 5 else ("degraded" if stuck else "healthy")
-        sections["job_queue"] = _section(jobs_status, observed, **jobs)
-    except Exception:
-        await _safe_rollback(db)
-        sections["job_queue"] = _section("unhealthy", observed, "Job queue metrics could not be checked")
+        snapshot: dict[str, Any] | None = None
+        try:
+            snapshot = await _compilation_job_snapshot(db, now)
+        except Exception:
+            await _safe_rollback(db)
 
-    try:
-        compilations = await _compilation_metrics(db, now)
-        failure_rate = compilations["failure_rate"]
-        p95 = compilations["p95_seconds"]
-        if failure_rate >= 50 or (p95 is not None and p95 >= 60):
-            compile_status = "unhealthy"
-        elif failure_rate >= 25 or (p95 is not None and p95 >= 30):
-            compile_status = "degraded"
-        else:
-            compile_status = "healthy"
-        sections["compilations"] = _section(compile_status, observed, **compilations)
-    except Exception:
-        await _safe_rollback(db)
-        sections["compilations"] = _section("unhealthy", observed, "Compile metrics could not be checked")
+        try:
+            jobs = await _job_metrics(db, now, snapshot=snapshot)
+            stuck = jobs["stuck"]
+            jobs_status = "unhealthy" if stuck >= 5 else ("degraded" if stuck else "healthy")
+            sections["job_queue"] = _section(jobs_status, observed, **jobs)
+        except Exception:
+            await _safe_rollback(db)
+            sections["job_queue"] = _section(
+                "unhealthy", observed, "Job queue metrics could not be checked"
+            )
 
-    try:
-        workers = await worker_health_service.get_worker_health(now=now)
-    except Exception:
-        # The worker reader already returns a fixed outage payload; keep this
-        # boundary so an unexpected bug cannot blank the rest of the aggregate.
-        workers = worker_health_service.unavailable_worker_health(now=now)
+        try:
+            compilations = await _compilation_metrics(db, now, snapshot=snapshot)
+            failure_rate = compilations["failure_rate"]
+            p95 = compilations["p95_seconds"]
+            if failure_rate >= 50 or (p95 is not None and p95 >= 60):
+                compile_status = "unhealthy"
+            elif failure_rate >= 25 or (p95 is not None and p95 >= 30):
+                compile_status = "degraded"
+            else:
+                compile_status = "healthy"
+            sections["compilations"] = _section(compile_status, observed, **compilations)
+        except Exception:
+            await _safe_rollback(db)
+            sections["compilations"] = _section(
+                "unhealthy", observed, "Compile metrics could not be checked"
+            )
+    finally:
+        workers = await workers_task
     sections["workers"] = worker_health_service.worker_health_section(workers)
 
     payload = {
@@ -799,3 +868,18 @@ async def get_health(db: AsyncSession, *, use_cache: bool = True) -> dict[str, A
     }
     _health_cache = (now_mono + HEALTH_CACHE_SECONDS, payload)
     return payload
+
+
+async def get_health(db: AsyncSession, *, use_cache: bool = True) -> dict[str, Any]:
+    """Compose dependency, queue, billing and compile health for admins."""
+    global _health_cache
+    now_mono = time.monotonic()
+    if use_cache and _health_cache is not None and now_mono < _health_cache[0]:
+        return _health_cache[1]
+    if not use_cache:
+        return await _compute_health(db, now_mono)
+    async with _health_refill_lock:
+        now_mono = time.monotonic()
+        if _health_cache is not None and now_mono < _health_cache[0]:
+            return _health_cache[1]
+        return await _compute_health(db, now_mono)
