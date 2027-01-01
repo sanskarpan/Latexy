@@ -226,6 +226,11 @@ async def _insert_test_coupon(db: AsyncSession, code: str | None = None) -> tupl
     return coupon_id, code
 
 
+def _future_provider_timestamp(*, days: int = 30) -> str:
+    """Return a provider-API UTC timestamp safely in the future for calendar tests."""
+    return (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _provider_discount_fixture(code: str, **overrides: object) -> dict[str, object]:
     return {
         "code": code,
@@ -342,8 +347,8 @@ async def test_incompatible_provider_coupon_fails_before_reservation_or_checkout
     "changes",
     [
         {"subscription_cycles": 3},
-        {"expires_at": "2027-01-01T00:00:00Z"},
-        {"starts_at": "2027-01-01T00:00:00Z"},
+        {"expires_at": _future_provider_timestamp()},
+        {"starts_at": _future_provider_timestamp()},
         {"restricted_to": ["p_other"]},
         {"currency_options": {"INR": {"maximum_discount_amount": 1000}}},
         {"customer_eligibility": "first_time"},
