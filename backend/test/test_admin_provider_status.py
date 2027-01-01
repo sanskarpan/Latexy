@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
+import logging
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -713,12 +715,29 @@ async def test_cache_hit_avoids_repeated_upstream_requests() -> None:
     assert all(route.call_count == 1 for route in routes.values())
 
 
+class _FakeClock:
+    def __init__(self, *, monotonic: float = 1000.0) -> None:
+        self.monotonic = monotonic
+        self.utc = datetime(2027, 1, 1, tzinfo=timezone.utc)
+
+    def advance(self, seconds: float) -> None:
+        self.monotonic += seconds
+        self.utc += timedelta(seconds=seconds)
+
+
+def _install_clock(monkeypatch: pytest.MonkeyPatch, clock: _FakeClock) -> None:
+    monkeypatch.setattr(status_service, "_monotonic", lambda: clock.monotonic)
+    monkeypatch.setattr(status_service, "_utcnow", lambda: clock.utc)
+
+
 class _FakeRedis:
     def __init__(self) -> None:
         self.values: dict[str, str] = {}
         self.expiries: dict[str, int | None] = {}
+        self.get_calls: list[str] = []
 
     async def get(self, key: str) -> str | None:
+        self.get_calls.append(key)
         return self.values.get(key)
 
     async def set(self, key: str, value: str, ex: int | None = None) -> None:
@@ -749,6 +768,317 @@ async def test_redis_cache_snapshot_avoids_upstream_fetch(
     second = await status_service.get_provider_statuses()
     assert second["cached"] is True
     assert all(route.call_count == 1 for route in routes.values())
+
+
+@respx.mock
+async def test_stale_cache_returns_immediately_and_coalesces_background_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _FakeClock()
+    _install_clock(monkeypatch, clock)
+    routes = _mock_healthy_feeds(respx.mock)
+    first = await status_service.get_provider_statuses()
+    assert first["cached"] is False
+
+    clock.advance(status_service.CACHE_TTL_SECONDS + 5)
+    started = asyncio.Event()
+    gate = asyncio.Event()
+    real_build = status_service._build_snapshot
+    build_calls = 0
+
+    async def gated_build() -> dict:
+        nonlocal build_calls
+        build_calls += 1
+        started.set()
+        await gate.wait()
+        return await real_build()
+
+    monkeypatch.setattr(status_service, "_build_snapshot", gated_build)
+
+    stale_first = await status_service.get_provider_statuses()
+    stale_second = await status_service.get_provider_statuses()
+    task = status_service._refresh_task
+
+    assert stale_first["cached"] is True
+    assert stale_first["generated_at"] == first["generated_at"]
+    assert stale_second["cached"] is True
+    assert stale_second["generated_at"] == first["generated_at"]
+    assert task is not None
+    assert status_service._refresh_task is task
+
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    assert build_calls == 1
+    assert all(route.call_count == 1 for route in routes.values())
+
+    gate.set()
+    await asyncio.wait_for(task, timeout=1.0)
+    assert status_service._refresh_task is None
+
+    refreshed = await status_service.get_provider_statuses()
+    assert refreshed["cached"] is True
+    assert refreshed["generated_at"] != first["generated_at"]
+    assert build_calls == 1
+    assert all(route.call_count == 2 for route in routes.values())
+
+
+@respx.mock
+async def test_stale_cache_beyond_max_age_refreshes_synchronously(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _FakeClock()
+    _install_clock(monkeypatch, clock)
+    routes = _mock_healthy_feeds(respx.mock)
+    first = await status_service.get_provider_statuses()
+
+    real_build = status_service._build_snapshot
+    build_calls = 0
+
+    async def counting_build() -> dict:
+        nonlocal build_calls
+        build_calls += 1
+        return await real_build()
+
+    monkeypatch.setattr(status_service, "_build_snapshot", counting_build)
+    clock.advance(status_service.STALE_TTL_SECONDS)
+
+    refreshed = await status_service.get_provider_statuses()
+
+    assert refreshed["cached"] is False
+    assert refreshed["generated_at"] != first["generated_at"]
+    assert build_calls == 1
+    assert status_service._refresh_task is None
+    assert all(route.call_count == 2 for route in routes.values())
+
+
+@respx.mock
+async def test_background_refresh_failure_retains_stale_cache(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock = _FakeClock()
+    _install_clock(monkeypatch, clock)
+    routes = _mock_healthy_feeds(respx.mock)
+    first = await status_service.get_provider_statuses()
+    success = _provider(first, "upstash")["last_success"]
+    assert success is not None
+
+    clock.advance(status_service.CACHE_TTL_SECONDS + 1)
+    real_build = status_service._build_snapshot
+
+    async def failing_build() -> dict:
+        raise RuntimeError("refresh-secret-sentinel")
+
+    monkeypatch.setattr(status_service, "_build_snapshot", failing_build)
+
+    stale = await status_service.get_provider_statuses()
+    assert stale["cached"] is True
+    assert stale["generated_at"] == first["generated_at"]
+    task = status_service._refresh_task
+    assert task is not None
+
+    with caplog.at_level(logging.WARNING, logger=status_service.logger.name):
+        with pytest.raises(RuntimeError):
+            await task
+
+    assert status_service._refresh_task is None
+    assert status_service._cache is not None
+    assert status_service._cache[1]["generated_at"] == first["generated_at"]
+    assert status_service._last_success["upstash"] == success
+    assert any(getattr(record, "error_type", None) == "RuntimeError" for record in caplog.records)
+    assert "refresh-secret-sentinel" not in caplog.text
+
+    monkeypatch.setattr(status_service, "_build_snapshot", real_build)
+    recovered_stale = await status_service.get_provider_statuses()
+    assert recovered_stale["generated_at"] == first["generated_at"]
+    recovery_task = status_service._refresh_task
+    assert recovery_task is not None
+    await asyncio.wait_for(recovery_task, timeout=1.0)
+
+    refreshed = await status_service.get_provider_statuses()
+    assert refreshed["cached"] is True
+    assert refreshed["generated_at"] != first["generated_at"]
+    assert _provider(refreshed, "upstash")["status"] == "operational"
+    assert all(route.call_count == 2 for route in routes.values())
+
+
+@respx.mock
+async def test_background_refresh_provider_failure_keeps_last_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _FakeClock()
+    _install_clock(monkeypatch, clock)
+    routes = _mock_healthy_feeds(respx.mock)
+    first = await status_service.get_provider_statuses()
+    success = _provider(first, "upstash")["last_success"]
+    assert success is not None
+
+    clock.advance(status_service.CACHE_TTL_SECONDS + 1)
+    routes["upstash"].mock(return_value=httpx.Response(503, text="upstream down"))
+
+    stale = await status_service.get_provider_statuses()
+    assert stale["generated_at"] == first["generated_at"]
+    task = status_service._refresh_task
+    assert task is not None
+    await asyncio.wait_for(task, timeout=1.0)
+
+    refreshed = await status_service.get_provider_statuses()
+    assert refreshed["cached"] is True
+    assert refreshed["generated_at"] != first["generated_at"]
+    upstash = _provider(refreshed, "upstash")
+    assert upstash["status"] == "unknown"
+    assert upstash["detail"] == "unavailable"
+    assert upstash["last_success"] == success
+    assert _provider(refreshed, "neon")["status"] == "operational"
+
+
+@respx.mock
+async def test_shutdown_cancels_background_refresh_task(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _FakeClock()
+    _install_clock(monkeypatch, clock)
+    _mock_healthy_feeds(respx.mock)
+    first = await status_service.get_provider_statuses()
+
+    clock.advance(status_service.CACHE_TTL_SECONDS + 1)
+    started = asyncio.Event()
+    cancelled = False
+
+    async def blocked_build() -> dict:
+        nonlocal cancelled
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+
+    monkeypatch.setattr(status_service, "_build_snapshot", blocked_build)
+    stale = await status_service.get_provider_statuses()
+    assert stale["generated_at"] == first["generated_at"]
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    task = status_service._refresh_task
+    assert task is not None
+    assert not task.done()
+
+    await status_service.shutdown_provider_status_refresh()
+
+    assert cancelled is True
+    assert task.done()
+    assert task.cancelled()
+    assert status_service._refresh_task is None
+
+
+@respx.mock
+async def test_background_refresh_uses_public_headers_without_captured_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _FakeClock()
+    _install_clock(monkeypatch, clock)
+    routes = _mock_healthy_feeds(respx.mock)
+    first = await status_service.get_provider_statuses()
+
+    clock.advance(status_service.CACHE_TTL_SECONDS + 1)
+    request_secret = contextvars.ContextVar("provider_status_request_secret", default=None)
+    real_build = status_service._build_snapshot
+    observed_context: list[Any] = []
+
+    async def checking_build() -> dict:
+        observed_context.append(request_secret.get())
+        return await real_build()
+
+    monkeypatch.setattr(status_service, "_build_snapshot", checking_build)
+    token = request_secret.set("request-secret-sentinel")
+    try:
+        stale = await status_service.get_provider_statuses()
+        assert stale["generated_at"] == first["generated_at"]
+        task = status_service._refresh_task
+        assert task is not None
+        await asyncio.wait_for(task, timeout=1.0)
+    finally:
+        request_secret.reset(token)
+
+    assert observed_context == [None]
+    assert request_secret.get() is None
+    for route in routes.values():
+        assert route.call_count == 2
+        request = route.calls.last.request
+        header_names = {name.lower() for name in request.headers}
+        assert "authorization" not in header_names
+        assert "cookie" not in header_names
+        assert "x-api-key" not in header_names
+        rendered_headers = str(request.headers)
+        assert "request-secret-sentinel" not in rendered_headers
+        assert "dodo-secret-sentinel" not in rendered_headers
+        assert "resend-secret-sentinel" not in rendered_headers
+        assert request.headers["user-agent"] == status_service.USER_AGENT
+        assert request.headers["accept"] == status_service.PUBLIC_FEED_HEADERS["Accept"]
+
+
+@respx.mock
+async def test_redis_snapshot_populates_local_cache_without_repeat_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core import redis as redis_core
+
+    clock = _FakeClock()
+    _install_clock(monkeypatch, clock)
+    fake = _FakeRedis()
+    monkeypatch.setattr(redis_core, "redis_cache_client", fake)
+    monkeypatch.setattr(redis_core.redis_manager, "redis_cache_client", fake)
+    routes = _mock_healthy_feeds(respx.mock)
+
+    first = await status_service.get_provider_statuses()
+    assert first["cached"] is False
+    generated_at = first["generated_at"]
+    status_service.reset_provider_status_cache()
+    fake.get_calls.clear()
+
+    second = await status_service.get_provider_statuses()
+    assert second["cached"] is True
+    assert second["generated_at"] == generated_at
+    assert fake.get_calls == [status_service.REDIS_CACHE_KEY]
+    assert all(route.call_count == 1 for route in routes.values())
+
+    fake.get_calls.clear()
+    third = await status_service.get_provider_statuses()
+    assert third["cached"] is True
+    assert third["generated_at"] == generated_at
+    assert fake.get_calls == []
+    assert all(route.call_count == 1 for route in routes.values())
+
+    clock.advance(status_service.CACHE_TTL_SECONDS + 1)
+    fake.get_calls.clear()
+    stale = await status_service.get_provider_statuses()
+    assert stale["cached"] is True
+    assert stale["generated_at"] == generated_at
+    assert fake.get_calls == []
+    assert all(route.call_count == 1 for route in routes.values())
+    await status_service.shutdown_provider_status_refresh()
+
+
+@respx.mock
+async def test_stale_redis_snapshot_is_not_treated_as_fresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core import redis as redis_core
+
+    clock = _FakeClock()
+    _install_clock(monkeypatch, clock)
+    fake = _FakeRedis()
+    monkeypatch.setattr(redis_core, "redis_cache_client", fake)
+    monkeypatch.setattr(redis_core.redis_manager, "redis_cache_client", fake)
+    routes = _mock_healthy_feeds(respx.mock)
+
+    first = await status_service.get_provider_statuses()
+    status_service.reset_provider_status_cache()
+    clock.advance(status_service.CACHE_TTL_SECONDS + 1)
+
+    refreshed = await status_service.get_provider_statuses()
+
+    assert refreshed["cached"] is False
+    assert refreshed["generated_at"] != first["generated_at"]
+    assert all(route.call_count == 2 for route in routes.values())
 
 
 @respx.mock

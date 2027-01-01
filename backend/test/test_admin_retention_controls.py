@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.models import (
@@ -144,6 +144,98 @@ async def _seed_export(
     db.add(row)
     await db.commit()
     return str(row.id)
+
+
+def _stage_analytics(
+    db: AsyncSession,
+    *,
+    action: str,
+    created_at: datetime,
+    user_id: str | None = None,
+) -> None:
+    db.add(
+        UsageAnalytics(
+            id=str(uuid.uuid4()),
+            user_id=user_id,
+            action=action,
+            resource_type="retention_test",
+            created_at=created_at,
+        )
+    )
+
+
+def _stage_finalization(
+    db: AsyncSession,
+    *,
+    job_id: str,
+    state: str,
+    expires_at: datetime,
+    user_id: str | None = None,
+) -> None:
+    db.add(
+        JobFinalization(
+            id=str(uuid.uuid4()),
+            job_id=job_id,
+            user_id=user_id,
+            owner_token="owner",
+            owner_epoch=1,
+            state=state,
+            expires_at=expires_at,
+        )
+    )
+
+
+def _stage_manifest(db: AsyncSession, *, job_id: str, expires_at: datetime) -> None:
+    artifact_id = uuid.uuid4().hex * 2
+    db.add(
+        RenderArtifactManifest(
+            artifact_id=artifact_id[:64],
+            job_id=job_id,
+            owner_epoch=1,
+            owner_token_sha256="c" * 64,
+            owner_scope_kind="user",
+            manifest_key=f"{PREFIX}manifests/{artifact_id}.json",
+            pdf_key=f"{PREFIX}pdf/{artifact_id}.pdf",
+            payload={"pdf": {"key": f"{PREFIX}pdf/{artifact_id}.pdf", "size": 10}},
+            created_at=expires_at - timedelta(days=1),
+            expires_at=expires_at,
+        )
+    )
+
+
+def _stage_audit(db: AsyncSession, *, action: str, created_at: datetime) -> None:
+    db.add(
+        AdminAuditLog(
+            id=str(uuid.uuid4()),
+            action=action,
+            target_type="retention_test",
+            created_at=created_at,
+        )
+    )
+
+
+def _stage_export(
+    db: AsyncSession,
+    *,
+    request_type: str = "export",
+    status: str = "ready",
+    user_id: str | None,
+    expires_at: datetime | None,
+    token_hash: str | None,
+) -> None:
+    db.add(
+        GdprRequest(
+            id=str(uuid.uuid4()),
+            user_id=user_id,
+            request_type=request_type,
+            status=status,
+            export_token_hash=token_hash,
+            export_issued_at=(
+                expires_at - timedelta(hours=1) if expires_at is not None else None
+            ),
+            export_expires_at=expires_at,
+        )
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -621,3 +713,441 @@ async def test_concurrent_run_is_refused(
         assert response.status_code == 409, response.text
         assert response.json()["detail"]["code"] == "retention_run_in_progress"
         await blocker.rollback()
+
+
+def _expected_after_seed(before: dict[str, int], deltas: dict[str, int]) -> dict[str, int]:
+    after = dict(before)
+    for key, delta in deltas.items():
+        after[key] += delta
+    after["recent"] = max(0, after["total"] - after["older_than_policy"])
+    return after
+
+
+async def test_batched_pdf_counts_are_equivalent_with_active_holds_and_boundaries(
+    db_session: AsyncSession,
+) -> None:
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    cutoff = now - timedelta(hours=24)
+    window = timedelta(hours=24)
+    spec = admin_retention_service.DATA_CLASSES["pdfs"]
+
+    held_user, _ = await _create_user(db_session)
+    # Two active holds on the same user must not multiply row counts.
+    await _seed_hold(db_session, held_user)
+    await _seed_hold(db_session, held_user)
+
+    before = await admin_retention_service._counts_for(
+        db_session, spec, cutoff=cutoff, now=now
+    )
+
+    finalizations = [
+        # old + eligible (exact cutoff is included in scanned and outside_24h)
+        (f"{MARKER}_pdf_old_eligible", "completed", cutoff, None),
+        # old + active work
+        (f"{MARKER}_pdf_old_active", "pending", cutoff - timedelta(hours=1), None),
+        # old + legal hold (active holds de-duplicated)
+        (f"{MARKER}_pdf_old_held", "completed", cutoff - timedelta(hours=2), held_user),
+        # old + active work wins over legal hold in protected_legal_hold
+        (
+            f"{MARKER}_pdf_old_active_held",
+            "pending",
+            cutoff - timedelta(hours=3),
+            held_user,
+        ),
+        # manifest FK targets need finalizations for the window/recent rows too
+        (f"{MARKER}_pdf_inside", "completed", cutoff + timedelta(hours=1), None),
+        (f"{MARKER}_pdf_inside_exact", "completed", cutoff + window, None),
+        (
+            f"{MARKER}_pdf_beyond_inside",
+            "completed",
+            cutoff + window + timedelta(seconds=1),
+            None,
+        ),
+        (f"{MARKER}_pdf_outside_lower_exact", "completed", cutoff - window, None),
+        (
+            f"{MARKER}_pdf_outside_lower_inside",
+            "completed",
+            cutoff - window + timedelta(seconds=1),
+            None,
+        ),
+        (
+            f"{MARKER}_pdf_recent",
+            "completed",
+            cutoff + window + timedelta(hours=72),
+            None,
+        ),
+    ]
+    for job_id, state, expires_at, user_id in finalizations:
+        _stage_finalization(
+            db_session,
+            job_id=job_id,
+            state=state,
+            expires_at=expires_at,
+            user_id=user_id,
+        )
+    await db_session.flush()
+
+    manifests = [
+        (f"{MARKER}_pdf_old_eligible", cutoff),
+        (f"{MARKER}_pdf_old_active", cutoff - timedelta(hours=1)),
+        (f"{MARKER}_pdf_old_held", cutoff - timedelta(hours=2)),
+        (f"{MARKER}_pdf_old_active_held", cutoff - timedelta(hours=3)),
+        # recent rows and exact 24h window boundaries
+        (f"{MARKER}_pdf_inside", cutoff + timedelta(hours=1)),
+        (f"{MARKER}_pdf_inside_exact", cutoff + window),
+        (f"{MARKER}_pdf_beyond_inside", cutoff + window + timedelta(seconds=1)),
+        (f"{MARKER}_pdf_outside_lower_exact", cutoff - window),
+        (f"{MARKER}_pdf_outside_lower_inside", cutoff - window + timedelta(seconds=1)),
+        (f"{MARKER}_pdf_recent", cutoff + window + timedelta(hours=72)),
+    ]
+    for job_id, expires_at in manifests:
+        _stage_manifest(db_session, job_id=job_id, expires_at=expires_at)
+    await db_session.flush()
+
+    after = await admin_retention_service._counts_for(
+        db_session, spec, cutoff=cutoff, now=now
+    )
+    expected = _expected_after_seed(
+        before,
+        {
+            "total": 10,
+            "older_than_policy": 6,
+            "eligible": 3,
+            "protected_active_jobs": 2,
+            "protected_legal_hold": 1,
+            "inside_24h": 2,
+            "outside_24h": 5,
+        },
+    )
+    assert after == expected
+    assert after["protected_immutable"] == 0
+    assert after["already_scrubbed"] == 0
+
+
+async def test_batched_job_finalization_counts_are_equivalent_with_live_holds_and_boundaries(
+    db_session: AsyncSession,
+) -> None:
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    cutoff = now - timedelta(hours=24)
+    window = timedelta(hours=24)
+    spec = admin_retention_service.DATA_CLASSES["job_finalizations"]
+
+    held_user, _ = await _create_user(db_session)
+    await _seed_hold(db_session, held_user)
+    await _seed_hold(db_session, held_user)
+
+    before = await admin_retention_service._counts_for(
+        db_session, spec, cutoff=cutoff, now=now
+    )
+
+    rows = [
+        # terminal + old + eligible (exact cutoff)
+        (f"{MARKER}_fin_old_eligible", "completed", cutoff, None),
+        # terminal + old + live manifest reference
+        (f"{MARKER}_fin_old_live", "completed", cutoff - timedelta(hours=1), None),
+        # live reference at expires_at == now is not live (strict > now)
+        (f"{MARKER}_fin_live_equality", "failed", cutoff - timedelta(hours=2), None),
+        # terminal + old + held (two active holds still count one row)
+        (
+            f"{MARKER}_fin_old_held",
+            "cancelled",
+            cutoff - timedelta(hours=3),
+            held_user,
+        ),
+        # live reference protects before hold classification
+        (
+            f"{MARKER}_fin_old_live_held",
+            "fenced",
+            cutoff - timedelta(hours=4),
+            held_user,
+        ),
+        # non-terminal rows count toward active jobs even when old/held
+        (
+            f"{MARKER}_fin_pending_old_held",
+            "pending",
+            cutoff - timedelta(hours=5),
+            held_user,
+        ),
+        # non-terminal rows are excluded from boundary counts
+        (f"{MARKER}_fin_committing_inside", "committing", cutoff + timedelta(hours=1), None),
+        # terminal boundary rows
+        (f"{MARKER}_fin_inside", "completed", cutoff + timedelta(hours=1), None),
+        (f"{MARKER}_fin_inside_exact", "failed", cutoff + window, None),
+        (
+            f"{MARKER}_fin_beyond_inside",
+            "completed",
+            cutoff + window + timedelta(seconds=1),
+            None,
+        ),
+        (f"{MARKER}_fin_outside_lower_exact", "completed", cutoff - window, None),
+        (
+            f"{MARKER}_fin_outside_lower_inside",
+            "failed",
+            cutoff - window + timedelta(seconds=1),
+            None,
+        ),
+        (f"{MARKER}_fin_pending_recent", "pending", cutoff + timedelta(hours=2), None),
+    ]
+    for job_id, state, expires_at, user_id in rows:
+        _stage_finalization(
+            db_session,
+            job_id=job_id,
+            state=state,
+            expires_at=expires_at,
+            user_id=user_id,
+        )
+    await db_session.flush()
+
+    _stage_manifest(
+        db_session,
+        job_id=f"{MARKER}_fin_old_live",
+        expires_at=now + timedelta(hours=1),
+    )
+    _stage_manifest(
+        db_session,
+        job_id=f"{MARKER}_fin_live_equality",
+        expires_at=now,
+    )
+    _stage_manifest(
+        db_session,
+        job_id=f"{MARKER}_fin_old_live_held",
+        expires_at=now + timedelta(hours=1),
+    )
+    await db_session.flush()
+
+    after = await admin_retention_service._counts_for(
+        db_session, spec, cutoff=cutoff, now=now
+    )
+    expected = _expected_after_seed(
+        before,
+        {
+            "total": 13,
+            "older_than_policy": 7,
+            "eligible": 4,
+            # active_rows (3) + live (2)
+            "protected_active_jobs": 5,
+            "protected_legal_hold": 1,
+            "inside_24h": 2,
+            "outside_24h": 6,
+        },
+    )
+    assert after == expected
+    assert after["protected_immutable"] == 0
+    assert after["already_scrubbed"] == 0
+
+
+async def test_batched_analytics_counts_are_equivalent_with_null_user_and_boundaries(
+    db_session: AsyncSession,
+) -> None:
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    cutoff = now - timedelta(hours=24)
+    window = timedelta(hours=24)
+    spec = admin_retention_service.DATA_CLASSES["analytics"]
+
+    held_user, _ = await _create_user(db_session)
+    await _seed_hold(db_session, held_user)
+    await _seed_hold(db_session, held_user)
+    normal_user, _ = await _create_user(db_session)
+
+    before = await admin_retention_service._counts_for(
+        db_session, spec, cutoff=cutoff, now=now
+    )
+
+    rows = [
+        # anonymous old row: NULL user_id is eligible, not held
+        (f"{MARKER}_analytics_old_null", cutoff, None),
+        (f"{MARKER}_analytics_old_user", cutoff - timedelta(hours=1), normal_user),
+        # held old row with two active holds counts once
+        (f"{MARKER}_analytics_old_held", cutoff - timedelta(hours=2), held_user),
+        (f"{MARKER}_analytics_inside", cutoff + timedelta(hours=1), None),
+        (f"{MARKER}_analytics_inside_exact", cutoff + window, None),
+        (
+            f"{MARKER}_analytics_beyond_inside",
+            cutoff + window + timedelta(seconds=1),
+            None,
+        ),
+        (f"{MARKER}_analytics_outside_lower_exact", cutoff - window, None),
+        (
+            f"{MARKER}_analytics_outside_lower_inside",
+            cutoff - window + timedelta(seconds=1),
+            None,
+        ),
+        (f"{MARKER}_analytics_recent", cutoff + window + timedelta(hours=72), None),
+    ]
+    for action, created_at, user_id in rows:
+        _stage_analytics(
+            db_session,
+            action=action,
+            created_at=created_at,
+            user_id=user_id,
+        )
+    await db_session.flush()
+
+    after = await admin_retention_service._counts_for(
+        db_session, spec, cutoff=cutoff, now=now
+    )
+    expected = _expected_after_seed(
+        before,
+        {
+            "total": 9,
+            "older_than_policy": 5,
+            "eligible": 4,
+            "protected_active_jobs": 0,
+            "protected_legal_hold": 1,
+            "inside_24h": 2,
+            "outside_24h": 4,
+        },
+    )
+    assert after == expected
+    assert after["protected_immutable"] == 0
+    assert after["already_scrubbed"] == 0
+
+
+async def test_batched_audit_counts_are_equivalent_and_immutable(
+    db_session: AsyncSession,
+) -> None:
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    cutoff = now - timedelta(hours=24)
+    window = timedelta(hours=24)
+    spec = admin_retention_service.DATA_CLASSES["audit"]
+
+    before = await admin_retention_service._counts_for(
+        db_session, spec, cutoff=cutoff, now=now
+    )
+
+    rows = [
+        (cutoff,),
+        (cutoff - timedelta(hours=1),),
+        (cutoff + timedelta(hours=1),),
+        (cutoff + window,),
+        (cutoff + window + timedelta(seconds=1),),
+        (cutoff - window,),
+        (cutoff - window + timedelta(seconds=1),),
+    ]
+    for index, (created_at,) in enumerate(rows):
+        _stage_audit(
+            db_session,
+            action=f"{MARKER}_audit_{index}",
+            created_at=created_at,
+        )
+    await db_session.flush()
+
+    after = await admin_retention_service._counts_for(
+        db_session, spec, cutoff=cutoff, now=now
+    )
+    expected = _expected_after_seed(
+        before,
+        {
+            "total": 7,
+            "older_than_policy": 4,
+            "protected_immutable": 4,
+            "inside_24h": 2,
+            "outside_24h": 3,
+        },
+    )
+    assert after == expected
+    assert after["eligible"] == 0
+    assert after["protected_active_jobs"] == 0
+    assert after["protected_legal_hold"] == 0
+    assert after["already_scrubbed"] == 0
+    assert after["protected_immutable"] == after["older_than_policy"]
+
+
+async def test_batched_export_counts_are_equivalent_with_scrubbed_rows_and_legacy_boundary(
+    db_session: AsyncSession,
+) -> None:
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    cutoff = now - timedelta(hours=24)
+    window = timedelta(hours=24)
+    spec = admin_retention_service.DATA_CLASSES["exports"]
+
+    held_user, _ = await _create_user(db_session)
+    await _seed_hold(db_session, held_user)
+    await _seed_hold(db_session, held_user)
+    normal_user, _ = await _create_user(db_session)
+
+    before = await admin_retention_service._counts_for(
+        db_session, spec, cutoff=cutoff, now=now
+    )
+
+    rows = [
+        # old eligible exports (anonymous NULL user is eligible)
+        ("export", cutoff, None, "a" * 64),
+        ("export", cutoff - timedelta(hours=1), normal_user, "b" * 64),
+        # held export with two active holds counts once
+        ("export", cutoff - timedelta(hours=2), held_user, "c" * 64),
+        # held + scrubbed row increments both held and already_scrubbed
+        ("export", cutoff - timedelta(hours=3), held_user, None),
+        ("export", cutoff - timedelta(hours=4), None, None),
+        # NULL expiry counts in total but not scanned/boundary/eligible
+        ("export", None, normal_user, "e" * 64),
+        ("export", cutoff + timedelta(hours=1), None, "f" * 64),
+        ("export", cutoff + window, None, "f" * 64),
+        ("export", cutoff + window + timedelta(seconds=1), None, "f" * 64),
+        ("export", cutoff - window, None, "g" * 64),
+        ("export", cutoff - window + timedelta(seconds=1), None, "h" * 64),
+    ]
+    for request_type, expires_at, user_id, token_hash in rows:
+        _stage_export(
+            db_session,
+            request_type=request_type,
+            user_id=user_id,
+            expires_at=expires_at,
+            token_hash=token_hash,
+        )
+    # Existing boundary predicate ignores request_type and only checks non-null
+    # export_expires_at; a deletion row inside the window still counts there.
+    _stage_export(
+        db_session,
+        request_type="deletion",
+        status="pending",
+        user_id=None,
+        expires_at=cutoff + timedelta(hours=1),
+        token_hash=None,
+    )
+    await db_session.flush()
+
+    after = await admin_retention_service._counts_for(
+        db_session, spec, cutoff=cutoff, now=now
+    )
+    expected = _expected_after_seed(
+        before,
+        {
+            "total": 11,
+            "older_than_policy": 7,
+            "eligible": 4,
+            "protected_active_jobs": 0,
+            "protected_legal_hold": 2,
+            "protected_immutable": 0,
+            "already_scrubbed": 2,
+            "inside_24h": 3,
+            "outside_24h": 6,
+        },
+    )
+    assert after == expected
+
+
+async def test_get_overview_batches_class_counts_within_select_budget(
+    db_session: AsyncSession,
+) -> None:
+    statements: list[str] = []
+
+    def record_select(
+        connection, cursor, statement, parameters, context, executemany
+    ) -> None:
+        if statement.lstrip().upper().startswith("SELECT"):
+            statements.append(statement)
+
+    engine = db_session.bind.sync_engine
+    event.listen(engine, "before_cursor_execute", record_select)
+    try:
+        overview = await admin_retention_service.get_overview(
+            db_session, now=datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", record_select)
+
+    assert [item["data_class"] for item in overview["classes"]] == list(
+        admin_retention_service.DATA_CLASS_ORDER
+    )
+    assert len(statements) <= 8, statements

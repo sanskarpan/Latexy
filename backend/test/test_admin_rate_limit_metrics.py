@@ -1123,6 +1123,146 @@ class TestRateLimitMetricsUnit:
         assert other_instance["fail_open"] is True
         assert "limiter_fail_open" in other_instance["degrade_reason"]
 
+    async def test_mark_limiter_fail_open_queues_marker_without_sync_redis_write(
+        self, fake_redis, monkeypatch
+    ):
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS", 10.0)
+        pipeline_calls: list[bool] = []
+        original_pipeline = fake_redis.pipeline
+
+        def counting_pipeline(transaction: bool = True):
+            pipeline_calls.append(transaction)
+            return original_pipeline(transaction=transaction)
+
+        monkeypatch.setattr(fake_redis, "pipeline", counting_pipeline)
+        fake_redis.pipeline_delay = 1.0
+
+        started = time.monotonic()
+        await metrics.mark_limiter_fail_open("limiter_fail_open:TimeoutError")
+        elapsed = time.monotonic() - started
+
+        # Request path only sets local state and queues the shared marker.
+        assert elapsed < 0.1
+        assert pipeline_calls == []
+        assert metrics.DEGRADED_KEY not in fake_redis.strings
+        assert metrics.degraded_recently() is True
+        assert metrics._pending_degraded_reason == "limiter_fail_open:TimeoutError"
+        assert metrics._pending_degraded_at is not None
+
+        # The existing bounded flush persists the queued marker and clears it.
+        fake_redis.pipeline_delay = 0.0
+        assert await metrics.flush_pending() is True
+        assert fake_redis.strings[metrics.DEGRADED_KEY] == "limiter_fail_open:TimeoutError"
+        assert fake_redis.ttls[metrics.DEGRADED_KEY] > 0
+        assert metrics._pending_degraded_reason is None
+        assert metrics._pending_degraded_at is None
+
+        dashboard = await metrics.get_dashboard("minute", now=FIXED_NOW)
+        assert dashboard["status"] == "unavailable"
+        assert dashboard["fail_open"] is True
+
+        # Other instances see the shared marker even after local state resets.
+        metrics.reset_state()
+        other_instance = await metrics.get_dashboard("minute", now=FIXED_NOW)
+        assert other_instance["status"] == "unavailable"
+        assert other_instance["fail_open"] is True
+        assert "limiter_fail_open" in other_instance["degrade_reason"]
+
+    async def test_failed_degraded_marker_flush_retains_pending_and_retries(
+        self, fake_redis, monkeypatch
+    ):
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS", 10.0)
+        await metrics.mark_limiter_fail_open("limiter_fail_open:ConnectionError")
+        assert fake_redis.strings == {}
+
+        fake_redis.fail_pipeline = True
+        assert await metrics.flush_pending(timeout=0.05) is False
+        assert metrics.DEGRADED_KEY not in fake_redis.strings
+        assert metrics._pending_degraded_reason == "limiter_fail_open:ConnectionError"
+        assert metrics._pending_degraded_at is not None
+        assert metrics.degraded_recently() is True
+
+        fake_redis.fail_pipeline = False
+        assert await metrics.flush_pending() is True
+        assert fake_redis.strings[metrics.DEGRADED_KEY] == "limiter_fail_open:ConnectionError"
+        assert metrics._pending_degraded_reason is None
+        assert metrics._pending_degraded_at is None
+        dashboard = await metrics.get_dashboard("minute", now=FIXED_NOW)
+        assert dashboard["status"] == "unavailable"
+        assert dashboard["fail_open"] is True
+
+    async def test_background_worker_persists_queued_fail_open_marker(
+        self, fake_redis, monkeypatch
+    ):
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS", 0.05)
+        await metrics.mark_limiter_fail_open("limiter_fail_open:TimeoutError")
+        assert metrics.DEGRADED_KEY not in fake_redis.strings
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline and metrics.DEGRADED_KEY not in fake_redis.strings:
+            await asyncio.sleep(0.01)
+        assert fake_redis.strings[metrics.DEGRADED_KEY] == "limiter_fail_open:TimeoutError"
+        assert metrics._pending_degraded_reason is None
+        assert metrics._pending_degraded_at is None
+
+    async def test_default_write_timeout_tolerates_managed_redis_rtt(
+        self, fake_redis, monkeypatch
+    ):
+        assert 0.35 <= metrics.settings.RATE_LIMIT_METRICS_WRITE_TIMEOUT_SECONDS <= 0.5
+        assert 0.35 <= metrics._write_timeout() <= 0.5
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS", 10.0)
+        fake_redis.pipeline_delay = 0.2
+        assert (
+            await metrics.record_outcome(
+                client_id="ip:203.0.113.200",
+                route_bucket="default:compile",
+                outcome="allowed",
+                now=FIXED_NOW,
+            )
+            is True
+        )
+        assert (
+            fake_redis.hashes[f"{metrics.KEY_PREFIX}:minute:120:counts"]["total:allowed"]
+            == "1"
+        )
+
+    async def test_fail_open_request_skips_slow_marker_write_and_flushes_later(
+        self, fake_redis, monkeypatch
+    ):
+        monkeypatch.setattr(rate_limiting.time, "time", lambda: FIXED_NOW)
+        monkeypatch.setattr(metrics.settings, "RATE_LIMIT_METRICS_FLUSH_INTERVAL_SECONDS", 10.0)
+        fake_redis.fail_eval = True
+        fake_redis.pipeline_delay = 2.0
+        app = FastAPI()
+        app.add_middleware(rate_limiting.RateLimitMiddleware, calls_per_minute=60, calls_per_hour=100)
+        app.add_middleware(RequestContextMiddleware)
+
+        @app.get("/compile")
+        async def compile_endpoint():
+            return {"ok": True}
+
+        started = time.monotonic()
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.get(
+                "/compile",
+                headers={"Authorization": "Bearer raw-secret-token", "X-Request-ID": REQ_ALLOWED},
+            )
+        elapsed = time.monotonic() - started
+        assert response.status_code == 200
+        # Old request-path marker write would have waited on pipeline_delay.
+        assert elapsed < 0.25
+        assert metrics.DEGRADED_KEY not in fake_redis.strings
+        assert metrics._pending_degraded_reason
+        assert metrics._pending_degraded_reason.startswith("limiter_fail_open")
+
+        fake_redis.pipeline_delay = 0.0
+        assert await metrics.flush_pending() is True
+        assert fake_redis.strings[metrics.DEGRADED_KEY].startswith("limiter_fail_open")
+        dashboard = await metrics.get_dashboard("minute", now=FIXED_NOW)
+        assert dashboard["status"] == "unavailable"
+        assert dashboard["fail_open"] is True
+
     async def test_rotating_bearer_tokens_attribute_ip_budget_block_to_ip_hash(
         self, fake_redis, monkeypatch
     ):

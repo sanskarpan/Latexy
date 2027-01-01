@@ -30,6 +30,7 @@ from .middleware.tenant_middleware import TenantMiddleware, VerifiedTenantCORSMi
 from .middleware.view_as_guard import ViewAsReadOnlyMiddleware
 from .services.latex_compiler import latex_compiler
 from .services.latex_service import latex_service
+from .services.provider_status_service import shutdown_provider_status_refresh
 
 # Setup logging
 setup_logging()
@@ -153,6 +154,7 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     logger.info("Latexy Backend shutting down...")
+    await shutdown_provider_status_refresh()
     # WebSocket event and collaboration bridges own Redis Pub/Sub connections
     # and must finish their asynchronous unsubscribe/close paths while Redis
     # and the event loop are still available.

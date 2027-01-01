@@ -39,6 +39,7 @@ CACHE_TTL = 300  # 5 minutes (Redis)
 # short-circuit to "no tenant" without touching Redis/DB.
 _FIRST_PARTY_EXACT = frozenset({
     "latexy.xyz", "www.latexy.xyz",
+    "latexy.io", "www.latexy.io",
     "localhost", "127.0.0.1", "",
 })
 _FIRST_PARTY_SUFFIX = (".vercel.app", ".modal.run")
@@ -142,6 +143,10 @@ async def resolve_verified_tenant_domain(domain: str) -> dict | None:
 
 async def resolve_tenant_origin_hostname(hostname: str) -> dict | None:
     """Resolve either an official tenant subdomain or a verified custom host."""
+    hostname = (hostname or "").strip().lower().rstrip(".")
+    if not hostname or _is_first_party(hostname):
+        # First-party app hosts are never tenants — skip cache/DB entirely.
+        return None
     if hostname.endswith(LATEXY_DOMAIN_SUFFIX):
         slug = hostname[: -len(LATEXY_DOMAIN_SUFFIX)]
         if slug and "." not in slug:
