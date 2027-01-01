@@ -22,16 +22,26 @@ EXPECTED_QUEUES = list(worker_health_service.EXPECTED_QUEUES)
 class _FakeAsyncRedis:
     """In-memory Redis surface used by the heartbeat reader and health probe."""
 
-    def __init__(self, values: dict[str, str] | None = None):
+    def __init__(self, values: dict[str, object] | None = None):
         self.values = dict(values or {})
+        self.get_calls: list[str] = []
+        self.mget_calls: list[list[str]] = []
+        self.scan_calls: list[tuple[str, int]] = []
 
     async def ping(self) -> bool:
         return True
 
-    async def get(self, key: str) -> str | None:
+    async def get(self, key: str) -> object | None:
+        self.get_calls.append(key)
         return self.values.get(key)
 
+    async def mget(self, keys: list[str]) -> list[object | None]:
+        batch = list(keys)
+        self.mget_calls.append(batch)
+        return [self.values.get(key) for key in batch]
+
     async def scan_iter(self, match: str = "*", count: int = 100):
+        self.scan_calls.append((match, count))
         for key in list(self.values):
             if fnmatch.fnmatch(key, match):
                 yield key
@@ -249,6 +259,135 @@ def test_heartbeat_writer_sanitizes_identity_queues_and_metrics(monkeypatch):
 
     assert not worker_health_service.record_worker_heartbeat(kind="not-a-worker", client=writer)
     assert len(writer.calls) == 1
+
+
+async def test_heartbeat_reads_batch_multiple_workers_with_one_mget():
+    now = datetime.now(timezone.utc)
+    client = _FakeAsyncRedis()
+    _write_heartbeat(
+        client,
+        worker_id="celery-healthy0001",
+        queues=["latex"],
+        recorded_at=now - timedelta(seconds=10),
+    )
+    _write_heartbeat(
+        client,
+        worker_id="modal-degraded01",
+        kind="modal",
+        queues=["llm"],
+        recorded_at=now - timedelta(seconds=90),
+        memory_percent=None,
+    )
+    _write_heartbeat(
+        client,
+        worker_id="celery-stale00001",
+        queues=["email"],
+        recorded_at=now - timedelta(seconds=300),
+    )
+
+    health = await worker_health_service.get_worker_health(client=client, now=now)
+
+    assert client.get_calls == []
+    assert client.scan_calls == [(f"{HEARTBEAT_PREFIX}*", worker_health_service.HEARTBEAT_SCAN_COUNT)]
+    assert len(client.mget_calls) == 1
+    assert sorted(client.mget_calls[0]) == sorted(
+        [
+            f"{HEARTBEAT_PREFIX}celery-healthy0001",
+            f"{HEARTBEAT_PREFIX}modal-degraded01",
+            f"{HEARTBEAT_PREFIX}celery-stale00001",
+        ]
+    )
+    assert health["read_ok"] is True
+    assert health["status"] == "unhealthy"
+    assert health["ttl_seconds"] == worker_health_service.HEARTBEAT_TTL_SECONDS
+    assert health["stale_after_seconds"] == worker_health_service.STALE_AFTER_SECONDS
+    assert health["active_workers"] == 2
+    assert health["stale_workers"] == 1
+    assert health["missing_metrics"] == 1
+    assert health["queue_ownership"] == {"latex": 1, "llm": 1}
+    assert health["unowned_queues"] == [queue for queue in EXPECTED_QUEUES if queue not in {"latex", "llm"}]
+    components = {component["worker_id"]: component for component in health["components"]}
+    assert set(components) == {
+        "celery-healthy0001",
+        "modal-degraded01",
+        "celery-stale00001",
+    }
+    assert components["celery-healthy0001"]["status"] == "healthy"
+    assert components["modal-degraded01"]["status"] == "degraded"
+    assert components["celery-stale00001"]["status"] == "unhealthy"
+
+
+async def test_heartbeat_read_chunks_mget_calls():
+    client = _FakeAsyncRedis()
+    batch_size = worker_health_service.HEARTBEAT_MGET_BATCH_SIZE
+    for index in range(batch_size + 1):
+        client.values[f"{HEARTBEAT_PREFIX}worker-{index:04d}"] = json.dumps({"index": index})
+
+    payloads = await worker_health_service._read_heartbeat_payloads(client)
+
+    assert [len(call) for call in client.mget_calls] == [batch_size, 1]
+    assert client.get_calls == []
+    assert len(payloads) == batch_size + 1
+    assert sorted(payload["index"] for payload in payloads) == list(range(batch_size + 1))
+
+
+async def test_heartbeat_read_handles_bytes_missing_invalid_and_oversized_values():
+    now = datetime.now(timezone.utc)
+    valid_str = _heartbeat_payload(recorded_at=now - timedelta(seconds=5))
+    valid_bytes = _heartbeat_payload(recorded_at=now - timedelta(seconds=10))
+    valid_bytes["worker_id"] = "celery-bytes000001"
+    oversized = '{"padding":"' + ("x" * worker_health_service.HEARTBEAT_MAX_VALUE_BYTES) + '"}'
+    client = _FakeAsyncRedis(
+        {
+            f"{HEARTBEAT_PREFIX}str": json.dumps(valid_str),
+            f"{HEARTBEAT_PREFIX}bytes": json.dumps(valid_bytes).encode("utf-8"),
+            f"{HEARTBEAT_PREFIX}missing": None,
+            f"{HEARTBEAT_PREFIX}broken": "{not-json",
+            f"{HEARTBEAT_PREFIX}badutf8": b"\xff\xfe{not-json",
+            f"{HEARTBEAT_PREFIX}list": "[1, 2, 3]",
+            f"{HEARTBEAT_PREFIX}oversized": oversized,
+        }
+    )
+
+    health = await worker_health_service.get_worker_health(client=client, now=now)
+
+    assert health["read_ok"] is True
+    assert health["status"] == "healthy"
+    assert health["active_workers"] == 2
+    assert {component["worker_id"] for component in health["components"]} == {
+        "celery-classify",
+        "celery-bytes000001",
+    }
+    assert client.get_calls == []
+    assert len(client.mget_calls) == 1
+
+
+async def test_heartbeat_scan_over_limit_fails_closed(monkeypatch: pytest.MonkeyPatch):
+    client = _FakeAsyncRedis()
+    monkeypatch.setattr(worker_health_service, "HEARTBEAT_MAX_SCAN_KEYS", 2)
+    for index in range(3):
+        _write_heartbeat(client, worker_id=f"celery-limit{index:04d}")
+
+    health = await worker_health_service.get_worker_health(client=client)
+
+    assert health["read_ok"] is False
+    assert health["status"] == "unhealthy"
+    assert health["detail"] == "Worker heartbeats could not be read"
+    assert health["components"] == []
+    assert client.mget_calls == []
+    assert client.get_calls == []
+
+
+async def test_heartbeat_empty_scan_skips_mget():
+    client = _FakeAsyncRedis()
+
+    health = await worker_health_service.get_worker_health(client=client)
+
+    assert health["read_ok"] is True
+    assert health["status"] == "unhealthy"
+    assert health["detail"] == "No worker heartbeats have been received"
+    assert client.mget_calls == []
+    assert client.get_calls == []
 
 
 async def test_worker_health_requires_admin(client: AsyncClient, db_session: AsyncSession, heartbeat_redis):
