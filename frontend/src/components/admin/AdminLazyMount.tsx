@@ -87,20 +87,47 @@ export default function AdminLazyMount({
     if (!mounted) return
     const targets = sectionKey ? sectionKey.split('\u0000') : []
     let frame = 0
-    const scrollToHash = () => {
+    let attempts = 0
+    let observer: MutationObserver | null = null
+    const scrollIfPresent = (): boolean => {
       const target = hashTarget()
-      if (!target || (target !== id && !targets.includes(target))) return
+      if (!target || (target !== id && !targets.includes(target))) return true
+      const node = document.getElementById(target)
+      if (!node) return false
+      node.scrollIntoView?.({ block: 'start' })
+      return true
+    }
+    const scheduleScroll = () => {
       window.cancelAnimationFrame(frame)
       frame = window.requestAnimationFrame(() => {
-        const node = document.getElementById(target)
-        node?.scrollIntoView?.({ block: 'start' })
+        if (scrollIfPresent()) {
+          observer?.disconnect()
+          observer = null
+          return
+        }
+        if (attempts++ < 180) scheduleScroll()
       })
     }
-    scrollToHash()
-    window.addEventListener('hashchange', scrollToHash)
+    const start = () => {
+      attempts = 0
+      scheduleScroll()
+      if (typeof MutationObserver !== 'undefined') {
+        observer?.disconnect()
+        observer = new MutationObserver(() => {
+          if (scrollIfPresent()) {
+            observer?.disconnect()
+            observer = null
+          }
+        })
+        observer.observe(document.body, { childList: true, subtree: true })
+      }
+    }
+    start()
+    window.addEventListener('hashchange', start)
     return () => {
       window.cancelAnimationFrame(frame)
-      window.removeEventListener('hashchange', scrollToHash)
+      observer?.disconnect()
+      window.removeEventListener('hashchange', start)
     }
   }, [id, mounted, sectionKey])
 
@@ -119,7 +146,7 @@ export default function AdminLazyMount({
           role="status"
           aria-live="polite"
           data-admin-lazy-placeholder
-          className="flex min-h-[96px] items-center justify-center rounded-[var(--radius-lg)] border border-dashed border-line bg-surface px-4 py-6 text-center text-xs text-fg-3"
+          className="flex min-h-[240px] items-center justify-center rounded-[var(--radius-lg)] border border-dashed border-line bg-surface px-4 py-6 text-center text-xs text-fg-3"
         >
           {label}
         </div>
