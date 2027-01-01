@@ -449,7 +449,7 @@ async def test_rule_failure_does_not_stop_other_signals(
 
 async def test_redis_capacity_signal_is_durable_and_typed(monkeypatch, db_session: AsyncSession):
     for status, severity in (
-        ("warning", "warning"),
+        ("warning", "high"),
         ("critical", "critical"),
         ("exhausted", "critical"),
         ("unavailable", "critical"),
@@ -473,6 +473,36 @@ async def test_redis_capacity_signal_is_durable_and_typed(monkeypatch, db_sessio
         assert capacity["owner"] == "Platform"
         assert capacity["payload"]["status"] == status
         assert capacity["payload"]["utilization_ratio"] == 0.95
+        assert capacity["severity"] in {"critical", "high", "medium", "low"}
+
+
+async def test_redis_capacity_warning_alert_persists(monkeypatch, db_session: AsyncSession):
+    await _clear_signals(db_session, now=FIXED_NOW)
+
+    async def snapshot_for():
+        return RedisCapacitySnapshot(
+            provider="upstash",
+            status="warning",
+            configured=True,
+            monthly_requests=950,
+            request_limit=1000,
+            utilization_ratio=0.95,
+        )
+
+    monkeypatch.setattr(redis_capacity_service, "snapshot", snapshot_for)
+    await admin_alert_service.evaluate_alerts(db_session, now=FIXED_NOW)
+    row = (
+        await db_session.execute(
+            text(
+                "SELECT kind, severity, state, dedupe_key FROM admin_alerts "
+                "WHERE dedupe_key = 'capacity.redis'"
+            )
+        )
+    ).first()
+    assert row is not None
+    assert row.kind == "capacity.redis"
+    assert row.severity == "high"
+    assert row.state == "open"
 
 
 async def test_healthy_redis_capacity_does_not_alert(monkeypatch, db_session: AsyncSession):

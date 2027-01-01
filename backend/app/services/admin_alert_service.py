@@ -360,10 +360,14 @@ async def collect_signals(db: AsyncSession, now: datetime) -> list[dict[str, Any
         snapshot = await redis_capacity_service.snapshot()
         if snapshot.status in {"ok", "not_applicable"}:
             return None
+        # AdminAlert severity is constrained to critical/high/medium/low by both
+        # the database check constraint and the admin API contract. Map the
+        # non-critical capacity warning state to "high" (the UI's warn tone)
+        # instead of emitting an unpersistable "warning" value.
         severity = (
             "critical"
             if snapshot.status in {"critical", "exhausted", "unavailable", "misconfigured"}
-            else "warning"
+            else "high"
         )
         return _signal(
             kind="capacity.redis",
