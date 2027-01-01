@@ -268,6 +268,7 @@ class RateLimitExceeded(HTTPException):
         window: int,
         message: str,
         remaining: int = 0,
+        scope: str = "token",
     ) -> None:
         super().__init__(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -278,6 +279,9 @@ class RateLimitExceeded(HTTPException):
         self.remaining = remaining
         self.reset = reset
         self.window = window
+        # "token" for the credential bucket, "ip" for the shared-IP bucket.
+        # Dispatch uses this to attribute blocks to the right metric client.
+        self.scope = scope
 
 
 def _rate_limit_headers(
@@ -357,31 +361,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # a fresh random Bearer value per request, so authenticated calls also
         # consume a shared IP budget. The budget is split by endpoint class so
         # bootstrap polling cannot starve an expensive read on the same IP.
+        # Authenticated requests check both budgets in one atomic Redis EVAL
+        # (one Upstash RTT) instead of two sequential round-trips.
         try:
-            budget = await self.check_rate_limit(client_id, request.url.path)
-        except HTTPException as e:
-            _set_metric_context(
-                request,
-                client_id=client_id,
-                route_bucket=metric_route,
-                category=metric_category,
-            )
-            request.state.rate_limit_blocked = True
-            response = _rate_limit_response(request, e)
-            _finalize_metric(request, response)
-            return response
-
-        if client_id != ip_id:
-            ip_suffix, ip_minute, ip_hour = self.ip_budget(request.url.path)
-            try:
-                ip_budget = await self.check_rate_limit(
-                    ip_id,
-                    request.url.path,
-                    per_minute=ip_minute,
-                    per_hour=ip_hour,
-                    bucket_suffix=ip_suffix,
+            if client_id != ip_id:
+                budget = await self.check_paired_rate_limits(
+                    client_id, ip_id, request.url.path
                 )
-            except HTTPException as e:
+            else:
+                budget = await self.check_rate_limit(client_id, request.url.path)
+        except HTTPException as e:
+            if getattr(e, "scope", "token") == "ip":
                 # A shared IP-budget block must be attributed to the IP hash:
                 # rotating bearer tokens must not evade the offender view.
                 existing_descriptor = getattr(request.state, "rate_limit_metric", None)
@@ -397,12 +387,17 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                         route_bucket=metric_route,
                         category=metric_category,
                     )
-                request.state.rate_limit_blocked = True
-                response = _rate_limit_response(request, e)
-                _finalize_metric(request, response)
-                return response
-            if ip_budget["remaining"] < budget["remaining"]:
-                budget = ip_budget
+            else:
+                _set_metric_context(
+                    request,
+                    client_id=client_id,
+                    route_bucket=metric_route,
+                    category=metric_category,
+                )
+            request.state.rate_limit_blocked = True
+            response = _rate_limit_response(request, e)
+            _finalize_metric(request, response)
+            return response
 
         _set_metric_context(
             request,
@@ -461,6 +456,95 @@ if h == 1 then redis.call('EXPIRE', KEYS[2], ARGV[2]) end
 return {m, h}
 """
 
+    # Lua script: atomically INCR+EXPIRE BOTH windows for the credential bucket
+    # AND the shared-IP bucket in one EVAL. Authenticated requests previously
+    # ran two sequential scripts (~400ms Upstash RTT total); this keeps the
+    # exact two-budget behavior in a single round-trip. The IP windows are only
+    # consumed when the credential budget passes, preserving the old
+    # short-circuit where a token 429 never charged the IP bucket.
+    # KEYS: token minute, token hour, ip minute, ip hour.
+    # ARGV: token minute TTL, token hour TTL, ip minute TTL, ip hour TTL,
+    #       token minute limit, token hour limit.
+    # Returns {token_minute, token_hour, ip_minute, ip_hour}.
+    _LUA_INCR_EXPIRE_PAIRED = """
+local tm = redis.call('INCR', KEYS[1])
+if tm == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+local th = redis.call('INCR', KEYS[2])
+if th == 1 then redis.call('EXPIRE', KEYS[2], ARGV[2]) end
+if tm > tonumber(ARGV[5]) or th > tonumber(ARGV[6]) then
+  return {tm, th, 0, 0}
+end
+local im = redis.call('INCR', KEYS[3])
+if im == 1 then redis.call('EXPIRE', KEYS[3], ARGV[3]) end
+local ih = redis.call('INCR', KEYS[4])
+if ih == 1 then redis.call('EXPIRE', KEYS[4], ARGV[4]) end
+return {tm, th, im, ih}
+"""
+
+    def _resolve_budget(
+        self,
+        client_id: str,
+        endpoint: str,
+        *,
+        per_minute: int | None = None,
+        per_hour: int | None = None,
+        bucket_suffix: str = "",
+    ) -> tuple[int, int, str]:
+        """Resolve (minute limit, hour limit, bucket) for a budget class."""
+        if per_minute is not None:
+            minute_limit, hour_limit = per_minute, per_hour or per_minute * 20
+            bucket = f"rate_limit:{client_id}{bucket_suffix}"
+        # Lightweight paths get their own bucket (namespaced ":lw:") so they
+        # never share budget with compile/AI calls — see _LIGHTWEIGHT_PATHS.
+        elif endpoint in _LIGHTWEIGHT_PATHS:
+            minute_limit, hour_limit = _LIGHTWEIGHT_CALLS_PER_MINUTE, _LIGHTWEIGHT_CALLS_PER_HOUR
+            bucket = f"rate_limit:{client_id}:lw"
+        # OAuth "Connect" buttons get their own, distinct bucket (namespaced
+        # ":int:") so a busy session's default-bucket usage can never 429 a
+        # deliberate, infrequent click — see _INTEGRATION_PATHS.
+        elif endpoint in _INTEGRATION_PATHS:
+            minute_limit, hour_limit = _INTEGRATION_CALLS_PER_MINUTE, _INTEGRATION_CALLS_PER_HOUR
+            bucket = f"rate_limit:{client_id}:int"
+        else:
+            minute_limit, hour_limit = self.calls_per_minute, self.calls_per_hour
+            bucket = f"rate_limit:{client_id}"
+        return minute_limit, hour_limit, bucket
+
+    @staticmethod
+    def _enforce_budget(
+        minute_count: int,
+        hour_count: int,
+        minute_limit: int,
+        hour_limit: int,
+        minute_reset: int,
+        hour_reset: int,
+        *,
+        scope: str = "token",
+    ) -> dict[str, int]:
+        """Raise the same minute/hour 429s and return the minute budget."""
+        if minute_count > minute_limit:
+            raise RateLimitExceeded(
+                limit=minute_limit,
+                reset=minute_reset,
+                window=60,
+                message=f"Rate limit exceeded: {minute_limit} calls per minute",
+                scope=scope,
+            )
+        if hour_count > hour_limit:
+            raise RateLimitExceeded(
+                limit=hour_limit,
+                reset=hour_reset,
+                window=3600,
+                message=f"Rate limit exceeded: {hour_limit} calls per hour",
+                scope=scope,
+            )
+        return {
+            "limit": minute_limit,
+            "remaining": max(0, minute_limit - minute_count),
+            "reset": minute_reset,
+            "window": 60,
+        }
+
     async def check_rate_limit(
         self,
         client_id: str,
@@ -479,23 +563,13 @@ return {m, h}
             await _note_fail_open("rate limiting", "redis_unavailable")
             return {"limit": 0, "remaining": 0, "reset": 60, "window": 60}
 
-        if per_minute is not None:
-            minute_limit, hour_limit = per_minute, per_hour or per_minute * 20
-            bucket = f"rate_limit:{client_id}{bucket_suffix}"
-        # Lightweight paths get their own bucket (namespaced ":lw:") so they
-        # never share budget with compile/AI calls — see _LIGHTWEIGHT_PATHS.
-        elif endpoint in _LIGHTWEIGHT_PATHS:
-            minute_limit, hour_limit = _LIGHTWEIGHT_CALLS_PER_MINUTE, _LIGHTWEIGHT_CALLS_PER_HOUR
-            bucket = f"rate_limit:{client_id}:lw"
-        # OAuth "Connect" buttons get their own, distinct bucket (namespaced
-        # ":int:") so a busy session's default-bucket usage can never 429 a
-        # deliberate, infrequent click — see _INTEGRATION_PATHS.
-        elif endpoint in _INTEGRATION_PATHS:
-            minute_limit, hour_limit = _INTEGRATION_CALLS_PER_MINUTE, _INTEGRATION_CALLS_PER_HOUR
-            bucket = f"rate_limit:{client_id}:int"
-        else:
-            minute_limit, hour_limit = self.calls_per_minute, self.calls_per_hour
-            bucket = f"rate_limit:{client_id}"
+        minute_limit, hour_limit, bucket = self._resolve_budget(
+            client_id,
+            endpoint,
+            per_minute=per_minute,
+            per_hour=per_hour,
+            bucket_suffix=bucket_suffix,
+        )
 
         current_time = int(time.time())
         minute_key = f"{bucket}:minute:{current_time // 60}"
@@ -512,28 +586,110 @@ return {m, h}
                 timeout=max(0.01, limiter_timeout),
             )
             minute_count, hour_count = int(counts[0]), int(counts[1])
+            return self._enforce_budget(
+                minute_count,
+                hour_count,
+                minute_limit,
+                hour_limit,
+                60 - (current_time % 60),
+                3600 - (current_time % 3600),
+            )
+
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error("Rate limiting error", extra={"error_type": type(e).__name__})
+            # If there's an error with rate limiting, allow the request but
+            # leave a shared degraded marker so the ops dashboard reflects it.
+            await _note_fail_open("rate limiting", f"limiter_fail_open:{type(e).__name__}")
+            return {"limit": 0, "remaining": 0, "reset": 60, "window": 60}
+
+    async def check_paired_rate_limits(
+        self,
+        client_id: str,
+        ip_id: str,
+        endpoint: str,
+    ) -> dict[str, int]:
+        """Check credential and shared-IP budgets in one atomic Redis EVAL.
+
+        Enforces the same bucket classes, limits, 429 ordering/headers, fail-open
+        behavior, and strictest-minute-budget selection as two sequential
+        ``check_rate_limit`` calls. Raises ``RateLimitExceeded`` with
+        ``scope="token"`` or ``scope="ip"`` so dispatch can attribute blocks and
+        metrics to the offending bucket.
+        """
+        if not redis_manager.redis_client:
+            # If Redis is not available, allow the request (fail-open).
+            await _note_fail_open("rate limiting", "redis_unavailable")
+            return {"limit": 0, "remaining": 0, "reset": 60, "window": 60}
+
+        token_minute_limit, token_hour_limit, token_bucket = self._resolve_budget(
+            client_id, endpoint
+        )
+        ip_suffix, ip_minute_limit, ip_hour_limit = self.ip_budget(endpoint)
+        _, _, ip_bucket = self._resolve_budget(
+            ip_id,
+            endpoint,
+            per_minute=ip_minute_limit,
+            per_hour=ip_hour_limit,
+            bucket_suffix=ip_suffix,
+        )
+
+        current_time = int(time.time())
+        token_minute_key = f"{token_bucket}:minute:{current_time // 60}"
+        token_hour_key = f"{token_bucket}:hour:{current_time // 3600}"
+        ip_minute_key = f"{ip_bucket}:minute:{current_time // 60}"
+        ip_hour_key = f"{ip_bucket}:hour:{current_time // 3600}"
+
+        try:
+            limiter_timeout = float(
+                getattr(settings, "RATE_LIMIT_REDIS_TIMEOUT_SECONDS", 0.25) or 0.25
+            )
+            counts = await asyncio.wait_for(
+                redis_manager.redis_client.eval(
+                    self._LUA_INCR_EXPIRE_PAIRED,
+                    4,
+                    token_minute_key,
+                    token_hour_key,
+                    ip_minute_key,
+                    ip_hour_key,
+                    60,
+                    3600,
+                    60,
+                    3600,
+                    token_minute_limit,
+                    token_hour_limit,
+                ),
+                timeout=max(0.01, limiter_timeout),
+            )
+            token_minute_count, token_hour_count = int(counts[0]), int(counts[1])
+            ip_minute_count, ip_hour_count = int(counts[2]), int(counts[3])
             minute_reset = 60 - (current_time % 60)
             hour_reset = 3600 - (current_time % 3600)
-            if minute_count > minute_limit:
-                raise RateLimitExceeded(
-                    limit=minute_limit,
-                    reset=minute_reset,
-                    window=60,
-                    message=f"Rate limit exceeded: {minute_limit} calls per minute",
-                )
-            if hour_count > hour_limit:
-                raise RateLimitExceeded(
-                    limit=hour_limit,
-                    reset=hour_reset,
-                    window=3600,
-                    message=f"Rate limit exceeded: {hour_limit} calls per hour",
-                )
-            return {
-                "limit": minute_limit,
-                "remaining": max(0, minute_limit - minute_count),
-                "reset": minute_reset,
-                "window": 60,
-            }
+
+            token_budget = self._enforce_budget(
+                token_minute_count,
+                token_hour_count,
+                token_minute_limit,
+                token_hour_limit,
+                minute_reset,
+                hour_reset,
+                scope="token",
+            )
+            ip_budget = self._enforce_budget(
+                ip_minute_count,
+                ip_hour_count,
+                ip_minute_limit,
+                ip_hour_limit,
+                minute_reset,
+                hour_reset,
+                scope="ip",
+            )
+            # Preserve the old selection: proxy headers come from the stricter
+            # (smaller remaining) of the two minute budgets; ties keep token.
+            if ip_budget["remaining"] < token_budget["remaining"]:
+                return ip_budget
+            return token_budget
 
         except HTTPException:
             raise

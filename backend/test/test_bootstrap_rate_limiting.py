@@ -11,17 +11,55 @@ from app.middleware import rate_limiting
 
 
 class CounterRedis:
-    """Model the existing atomic counter script with time frozen per test."""
+    """Model the atomic counter scripts with time frozen per test."""
 
     def __init__(self):
         self.counts = defaultdict(int)
+        self.eval_calls = 0
 
-    async def eval(self, script, key_count, minute_key, hour_key, minute_ttl, hour_ttl):
-        assert script == rate_limiting.RateLimitMiddleware._LUA_INCR_EXPIRE_2
-        assert (key_count, minute_ttl, hour_ttl) == (2, 60, 3600)
-        self.counts[minute_key] += 1
-        self.counts[hour_key] += 1
-        return [self.counts[minute_key], self.counts[hour_key]]
+    async def eval(self, script, key_count, *args):
+        self.eval_calls += 1
+        if script == rate_limiting.RateLimitMiddleware._LUA_INCR_EXPIRE_2:
+            minute_key, hour_key, minute_ttl, hour_ttl = args
+            assert (key_count, minute_ttl, hour_ttl) == (2, 60, 3600)
+            self.counts[minute_key] += 1
+            self.counts[hour_key] += 1
+            return [self.counts[minute_key], self.counts[hour_key]]
+
+        assert script == rate_limiting.RateLimitMiddleware._LUA_INCR_EXPIRE_PAIRED
+        assert key_count == 4
+        (
+            token_minute_key,
+            token_hour_key,
+            ip_minute_key,
+            ip_hour_key,
+            token_minute_ttl,
+            token_hour_ttl,
+            ip_minute_ttl,
+            ip_hour_ttl,
+            token_minute_limit,
+            token_hour_limit,
+        ) = args
+        assert (token_minute_ttl, token_hour_ttl, ip_minute_ttl, ip_hour_ttl) == (
+            60,
+            3600,
+            60,
+            3600,
+        )
+        self.counts[token_minute_key] += 1
+        self.counts[token_hour_key] += 1
+        token_minute = self.counts[token_minute_key]
+        token_hour = self.counts[token_hour_key]
+        if token_minute > token_minute_limit or token_hour > token_hour_limit:
+            return [token_minute, token_hour, 0, 0]
+        self.counts[ip_minute_key] += 1
+        self.counts[ip_hour_key] += 1
+        return [
+            token_minute,
+            token_hour,
+            self.counts[ip_minute_key],
+            self.counts[ip_hour_key],
+        ]
 
 
 @pytest.fixture
