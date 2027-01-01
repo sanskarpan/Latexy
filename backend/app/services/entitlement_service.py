@@ -135,6 +135,19 @@ class ReadSessionScope:
         if context is not None:
             await context.__aexit__(None, None, None)
 
+    async def rollback(self) -> None:
+        """Reset an owned read transaction after a statement error.
+
+        Only applies when this scope owns the connection; caller-supplied
+        sessions are never rolled back by the scope.
+        """
+        if self._context is None or self._session is None:
+            return
+        try:
+            await self._session.rollback()
+        except Exception:
+            pass
+
     async def __aenter__(self) -> "ReadSessionScope":
         return self
 
@@ -146,7 +159,15 @@ class ReadSessionScope:
 async def _dedicated_read_session(session: AsyncSession | ReadSessionScope | None = None):
     """Yield the supplied shared read session, or open an isolated one."""
     if isinstance(session, ReadSessionScope):
-        yield await session.get()
+        db = await session.get()
+        try:
+            yield db
+        except Exception:
+            # A failed statement aborts the shared transaction; reset only the
+            # scope-owned connection so later independent reads on the same
+            # request session remain usable (and caller sessions stay untouched).
+            await session.rollback()
+            raise
         return
     if session is not None:
         yield session
@@ -580,10 +601,24 @@ class EntitlementService:
                     session=db,
                     subject_identity=raw_identity,
                 )
+                # Quota display must keep the same authority as enforcement
+                # (_resolve_user_plan passes plan=None/product_capability=False):
+                # admin/support rows are metered as Free regardless of any
+                # stored paid plan, while product capabilities use ``state``.
+                quota_state = (
+                    _effective_state(
+                        stored_plan="free",
+                        effective_plan="free",
+                        status=state.subscription_status or "inactive",
+                        reason="admin_role",
+                    )
+                    if role in _ADMIN_ROLES
+                    else state
+                )
                 blob["overrides"] = overrides
-                return role, state.effective_plan, blob, state
+                return role, state.effective_plan, blob, state, quota_state
         role, plan = await self._resolve_user_role_plan(user)
-        return role, plan, await self._get_blob(), None
+        return role, plan, await self._get_blob(), None, None
 
     async def has_feature(self, key: str, *, user: Any, db: AsyncSession | None = None) -> bool:
         """Resolve one capability without touching the caller's transaction.
@@ -1298,8 +1333,9 @@ class EntitlementService:
         """Return grants plus availability without disguising an outage as a plan limit."""
         available = True
         plan_state: EffectivePlanState | None = None
+        quota_plan_state: EffectivePlanState | None = None
         try:
-            role, plan, blob, plan_state = await self._snapshot_for_user_with_state(
+            role, plan, blob, plan_state, quota_plan_state = await self._snapshot_for_user_with_state(
                 user, session=session,
             )
         except Exception:
@@ -1318,6 +1354,7 @@ class EntitlementService:
             "plan_family": resolve_plan_family(plan),
             # Reused by the config route so plan resolution happens once.
             "effective_plan_state": plan_state,
+            "quota_plan_state": quota_plan_state,
         }
 
     async def effective_features(self, user: Any, db: AsyncSession | None = None) -> dict[str, bool]:

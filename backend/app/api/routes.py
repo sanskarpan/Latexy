@@ -722,7 +722,7 @@ async def get_entitlements_for_user(
         if user_id:
             payload["plan_sku"] = snapshot.get("plan")
         if user_id and include_quotas:
-            plan_state = snapshot.get("effective_plan_state")
+            plan_state = snapshot.get("quota_plan_state") or snapshot.get("effective_plan_state")
             if plan_state is not None and read_scope is not None:
                 payload["quotas"] = await entitlement_service.quota_snapshot(
                     user_id,

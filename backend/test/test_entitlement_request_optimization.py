@@ -16,7 +16,12 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import QUOTA_DIMENSIONS, get_plan_quota, resolve_plan_family
+from app.core.config import (
+    QUOTA_DIMENSIONS,
+    get_plan_quota,
+    get_plan_quota_window,
+    resolve_plan_family,
+)
 from app.core.feature_registry import FEATURE_REGISTRY
 from app.database import connection as db_connection
 from app.services import entitlement_service as entitlement_module
@@ -470,6 +475,46 @@ async def test_team_member_config_uses_single_plan_resolution_and_shared_session
     assert body["quotas"]["dimensions"]["compilations"]["limit"] == get_plan_quota("team", "compilations")
     assert len(opened) == 1
     assert len(resolved) == 1
+
+
+@pytest.mark.parametrize("role", ["admin", "support"])
+async def test_config_entitlements_quotas_match_enforcement_for_admin_roles(
+    role,
+    client,
+    db_session,
+):
+    """Quota display must keep enforcement authority for admin/support rows.
+
+    Product capabilities use product_capability=True (so a stored paid plan is
+    evaluated), while quota enforcement resolves with plan=None and therefore
+    meters admin/support accounts as Free. The config endpoint must match that
+    quota authority for accounts with a stored paid plan.
+    """
+    user_id = await _create_billing_user(db_session, role=role, plan="pro")
+    headers = await _auth_headers(db_session, user_id)
+
+    response = await client.get("/config/entitlements", headers=headers)
+    assert response.status_code == 200, response.text
+    quotas = response.json()["quotas"]
+    for dimension in QUOTA_DIMENSIONS:
+        cell = quotas["dimensions"][dimension]
+        assert cell["limit"] == get_plan_quota("free", dimension)
+        assert cell["window"] == get_plan_quota_window("free", dimension)
+
+
+async def test_shared_read_scope_rolls_back_aborted_transaction():
+    from sqlalchemy import text as sql_text
+
+    scope = entitlement_module.ReadSessionScope()
+    session = await scope.get()
+    try:
+        with pytest.raises(Exception):
+            async with entitlement_module._dedicated_read_session(scope) as db:
+                await db.execute(sql_text("SELECT 1 / 0"))
+        # The scope-owned read connection recovers after the statement error.
+        assert (await session.execute(sql_text("SELECT 1"))).scalar_one() == 1
+    finally:
+        await scope.close()
 
 
 async def test_effective_snapshot_does_not_touch_pending_caller_transaction(db_session):

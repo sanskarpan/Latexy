@@ -83,6 +83,27 @@ export default function AdminLazyMount({
     }
   }, [id, mounted, sectionKey])
 
+  useEffect(() => {
+    if (!mounted) return
+    const targets = sectionKey ? sectionKey.split('\u0000') : []
+    let frame = 0
+    const scrollToHash = () => {
+      const target = hashTarget()
+      if (!target || (target !== id && !targets.includes(target))) return
+      window.cancelAnimationFrame(frame)
+      frame = window.requestAnimationFrame(() => {
+        const node = document.getElementById(target)
+        node?.scrollIntoView?.({ block: 'start' })
+      })
+    }
+    scrollToHash()
+    window.addEventListener('hashchange', scrollToHash)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      window.removeEventListener('hashchange', scrollToHash)
+    }
+  }, [id, mounted, sectionKey])
+
   return (
     <div
       ref={ref}
