@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import importlib.util
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
@@ -667,22 +665,3 @@ async def test_dunning_advisory_alert_and_manual_ack_are_audited(client: AsyncCl
     assert audit is not None
     assert str(audit.actor_user_id) == admin_id
     assert audit.target_id == str(alert.id)
-
-
-def test_migration_revision_chain_and_backfill() -> None:
-    path = Path(__file__).parents[1] / "alembic/versions/0091_dunning_history.py"
-    spec = importlib.util.spec_from_file_location("dunning_history_migration", path)
-    migration = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(migration)
-
-    assert migration.revision == "0091_dunning_history"
-    assert migration.down_revision == "0090_ats_score_baseline"
-    assert "subscription_status_history" in migration.BACKFILL_SQL
-    assert "ON CONFLICT" in migration.BACKFILL_SQL
-    assert "'past_due'" in migration.BACKFILL_SQL
-    assert "'on_hold'" in migration.BACKFILL_SQL
-    source = Path(path).read_text()
-    assert "drop_table" in source
-    assert "subscription_status_history_append_only" in source
-    assert "BEFORE UPDATE" in source

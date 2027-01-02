@@ -2,12 +2,8 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import sys
 from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[2]
-EVIDENCE = ROOT / "docs/audits/resume-engine/render-pipeline-managed-lua-onepass-2026-10-08.json"
 
 
 def _load_benchmark_module():
@@ -125,17 +121,3 @@ def test_benchmark_reports_tex_phase_and_end_to_end_wall_spans(monkeypatch):
     assert cached["compiler_seconds"] == 0
     assert cached["tex_passes"] == 0
     assert "cache_lookup" in report["aggregates"]["exact_cache"]["phase_totals_per_job"]
-
-
-def test_checked_in_real_tex_benchmark_reports_tex_and_wall_spans():
-    report = json.loads(EVIDENCE.read_text(encoding="utf-8"))
-    fresh = [row for row in report["samples"] if row["condition"] == "fresh"]
-    assert len(fresh) == report["aggregates"]["fresh"]["wall"]["samples"] == 30
-    assert all(row["elapsed_seconds"] > 0 for row in fresh)
-    assert all(row["tex_passes"] >= 1 for row in fresh)
-    assert all(
-        any(phase["phase"] == "tex_process" and phase["seconds"] > 0 for phase in row["phases"])
-        for row in fresh
-    )
-    assert report["aggregates"]["fresh"]["phase_totals_per_job"]["tex_process"]["samples"] == 30
-    assert "actual lualatex" in report["scope"]

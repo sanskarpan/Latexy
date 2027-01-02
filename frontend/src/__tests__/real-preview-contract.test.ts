@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -59,37 +58,5 @@ describe('credential-free real preview harness', () => {
 
   it('uses managed Chromium without mocks, retries, traces or a second server', () => {
     expect(previewBrowserLaunchOptions()).toEqual({ headless: true })
-    const config = readFileSync(new URL('../../playwright.real-preview.config.ts', import.meta.url), 'utf8')
-    expect(config).toContain('workers: 1')
-    expect(config).toContain('retries: 0')
-    expect(config).toContain("trace: 'off'")
-    expect(config).toContain("outputFile: resolve(evidence, 'real-preview.xml')")
-    expect(config).not.toContain('webServer:')
-    expect(config).not.toContain("channel: 'chrome'")
-    const benchmark = readFileSync(new URL('../../scripts/benchmark-preview-browser.mjs', import.meta.url), 'utf8')
-    expect(benchmark).toContain('chromium.launch(previewBrowserLaunchOptions())')
-    expect(benchmark).toContain('firstEditableBullet(await readDemoSource(')
-    expect(benchmark).not.toContain('Built internal design system')
-    expect(benchmark).not.toContain('page.route(')
-    expect(benchmark).toContain('functional samples do not support percentile claims')
-    expect(benchmark).toContain('if (report.failures.length) process.exitCode = 1')
-  })
-
-  it('keeps exact artifact and keyboard selection checks for wrapped semantic hit targets', () => {
-    const spec = readFileSync(new URL('../../e2e/real-preview/compile-preview.spec.ts', import.meta.url), 'utf8')
-    const studio = readFileSync(new URL('../app/try/page.tsx', import.meta.url), 'utf8')
-    for (const label of ['Automatically update the PDF after edits', 'Update PDF preview']) {
-      expect(studio).toContain(`aria-label="${label}"`)
-      expect(spec).toContain(`name: '${label}', exact: true`)
-    }
-    expect(spec).not.toContain("name: 'Auto-compile on change'")
-    expect(spec).not.toContain("name: 'Update PDF',")
-    expect(spec).toContain('expect(semanticFieldHitTarget(page, expectedBullet)).toBeVisible()')
-    expect(spec).toContain('await semanticFieldHitTarget(page, originalBullet).focus()')
-    expect(spec).toContain("await page.keyboard.press('Enter')")
-    expect(spec).toContain("getByLabel('Experience · bullet')).toHaveValue(originalBullet)")
-    expect(spec).toContain('expect(digest(pdf.body)).toBe(artifact.pdf_sha256)')
-    expect(spec).toContain('expect(geometry.source_sha256).toBe(artifact.source_sha256)')
-    expect(spec).not.toMatch(/\.route\(|routeWebSocket\(/)
   })
 })

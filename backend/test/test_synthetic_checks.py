@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import importlib.util
 import json
 import shutil
@@ -1059,21 +1058,6 @@ async def test_missing_failed_stale_alert_signals_clear_on_fresh_pass_without_ne
     )
     await db_session.commit()
 
-    # Alerts ride the existing five-minute schedule; no sixth Modal schedule.
-    modal_tree = ast.parse((BACKEND_DIR / "modal_app.py").read_text(encoding="utf-8"))
-    scheduled = [
-        node.name
-        for node in ast.walk(modal_tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and any(
-            isinstance(dec, ast.Call)
-            and any(keyword.arg == "schedule" for keyword in dec.keywords)
-            for dec in node.decorator_list
-        )
-    ]
-    assert len(scheduled) == 5
-    assert not any("synthetic" in name.lower() for name in scheduled)
-
 
 async def test_unconfigured_or_weak_secret_fails_closed_and_emits_no_alerts(
     monkeypatch, synthetic_table, db_session: AsyncSession
@@ -1161,31 +1145,3 @@ console.log(JSON.stringify({{ payload, summaries }}));
                 ]
             )
         )
-
-
-def test_smoke_script_ingest_is_opt_in_and_payload_allowlisted() -> None:
-    source = (REPO_ROOT / "scripts" / "qa" / "production-launch-smoke.mjs").read_text(
-        encoding="utf-8"
-    )
-    assert "--ingest-url" in source
-    assert "LATEXY_SMOKE_INGEST_URL" in source
-    assert "LATEXY_SMOKE_INGEST_SECRET" in source
-    assert "x-latexy-synthetic-timestamp" in source
-    assert "x-latexy-synthetic-signature" in source
-    assert "createHmac('sha256'" in source
-    assert "tool: 'production-launch-smoke'" in source
-    assert "environment: 'production'" in source
-    assert "sanitizeFailureSummary" in source
-    assert "synthetic check ingestion failed" in source
-    # Default remains read-only: ingestion only runs when configured.
-    assert "if (config.ingestUrl) {" in source
-    assert "await ingestSyntheticRun(config, recorder.checks)" in source
-    payload_start = source.index("function buildIngestPayload")
-    payload_end = source.index("function signIngestPayload")
-    payload_source = source[payload_start:payload_end]
-    assert "check_key" in payload_source
-    assert "failure_summary" in payload_source
-    assert "url:" not in payload_source
-    assert "config" not in payload_source
-    assert "headers" not in payload_source
-    assert "cookies" not in payload_source

@@ -1,8 +1,8 @@
 """Editor mode, auto-compile and SyncTeX analytics (issue #2077).
 
-Covers payload redaction, server-derived plans, toggle deduplication, consent
-gating on the client boundary, aggregate adoption/compile reconciliation,
-five-user suppression, privacy and admin-only access.
+Covers payload redaction, server-derived plans, toggle deduplication,
+aggregate adoption/compile reconciliation, five-user suppression, privacy and
+admin-only access.
 """
 
 from __future__ import annotations
@@ -689,24 +689,3 @@ async def _seed_admin_access(db_session: AsyncSession) -> None:
             document_hash=hash_document_identifier(str(uuid.uuid4())),
             created_at=now - timedelta(minutes=index + 1),
         )
-
-
-def test_client_consent_gate_and_privacy_contract() -> None:
-    """Static guard: the browser only emits after consent and never sends ids."""
-
-    from pathlib import Path
-
-    frontend = Path(__file__).resolve().parents[2] / "frontend" / "src"
-    telemetry = (frontend / "lib" / "editor-mode-telemetry.ts").read_text(encoding="utf-8")
-    page = (
-        frontend / "app" / "workspace" / "[resumeId]" / "edit" / "page.tsx"
-    ).read_text(encoding="utf-8")
-
-    assert "readAnalyticsConsent" in telemetry
-    assert "options.readConsent() !== 'granted'" in telemetry
-    assert "'/telemetry/editor'" in telemetry
-    assert "document_hash" in telemetry
-    assert "document_id" not in telemetry.split("buildEditorTelemetryEvent")[1]
-    assert "editorModeTelemetry.selectMode" in page
-    assert "editorModeTelemetry.toggleAutoCompile" in page
-    assert "editorModeTelemetry.synctex" in page

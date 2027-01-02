@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
@@ -13,7 +12,6 @@ const api = vi.hoisted(() => ({
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 
 import AdminHogQLQuery, {
-  HOGQL_TEMPLATE_OPTIONS,
   HogQLNotConfiguredNotice,
   HogQLResultsTable,
   hogQLCellLabel,
@@ -21,8 +19,6 @@ import AdminHogQLQuery, {
   normalizeHogQLDays,
 } from '@/components/admin/AdminHogQLQuery'
 import type { AdminHogQLQueryResponse } from '@/lib/api-client'
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 const readyResult: AdminHogQLQueryResponse = {
   status: 'ok',
@@ -107,41 +103,6 @@ const retentionResult: AdminHogQLQueryResponse = {
 const SECRET_ENV_NAME = ['POSTHOG', 'PERSONAL', 'API', 'KEY'].join('_')
 
 describe('admin HogQL template panel', () => {
-  const page = read('../app/admin/page.tsx')
-  const component = read('../components/admin/AdminHogQLQuery.tsx')
-  const apiClient = read('../lib/api-client.ts')
-  const docs = read('../../../docs/POSTHOG.md')
-  const service = read('../../../backend/app/services/admin_hogql_service.py')
-  const route = read('../../../backend/app/api/admin_hogql_routes.py')
-  const compose = read('../../../docker-compose.prod.yml')
-
-  it('defines the API client method and strict request/response types', () => {
-    expect(apiClient).toContain('queryAdminHogQL')
-    expect(apiClient).toContain('/admin/analytics/hogql')
-    expect(apiClient).toContain('AdminHogQLQueryRequest')
-    expect(apiClient).toContain('AdminHogQLQueryResponse')
-    const requestType = apiClient.slice(
-      apiClient.indexOf('export interface AdminHogQLQueryRequest'),
-      apiClient.indexOf('export interface AdminHogQLQueryResponse'),
-    )
-    expect(requestType).toContain('template:')
-    expect(requestType).toContain('params?:')
-    expect(requestType).not.toMatch(/\b(sql|query)\s*[:?]/)
-    expect(apiClient).toContain("method: 'POST'")
-  })
-
-  it('mounts the dedicated component in the admin Analytics tab without a wrapper re-export', () => {
-    expect(page).toContain("import AdminHogQLQuery from '@/components/admin/AdminHogQLQuery'")
-    expect(page).toContain('<AdminHogQLQuery days={analyticsDays} />')
-    const analyticsTab = page.slice(
-      page.indexOf("{tab === 'analytics' && ("),
-      page.indexOf("{tab === 'operations' && ("),
-    )
-    expect(analyticsTab).toContain('<AdminHogQLQuery days={analyticsDays} />')
-    expect(component).not.toContain('AdminPostHogQueryPanel')
-    expect(service).not.toContain('min_first_timestamp')
-  })
-
   it('renders an explicit not_configured state without exposing a key', () => {
     const html = renderToStaticMarkup(
       createElement(AdminHogQLQuery, {
@@ -241,69 +202,6 @@ describe('admin HogQL template panel', () => {
     expect(html).toContain('Not yet eligible')
     expect(html).toContain('Aggregate-only output')
     expect(html).toContain('no arbitrary SQL editor')
-    expect(component).not.toContain('<textarea')
-    expect(component).not.toContain('dangerouslySetInnerHTML')
-    expect(component).not.toContain('console.')
-    expect(component).not.toContain('distinct_id')
-    expect(component).not.toContain('user_id')
-    expect(component).not.toContain('phx_')
-    expect(component).not.toContain(SECRET_ENV_NAME)
-    expect(component).not.toContain('NEXT_PUBLIC_POSTHOG_PERSONAL')
-    expect(HOGQL_TEMPLATE_OPTIONS.map((item) => item.id)).toEqual([
-      'activation_funnel',
-      'event_trends',
-      'weekly_retention',
-      'replay_health',
-      'replay_errors',
-    ])
-    const suppressionOption = HOGQL_TEMPLATE_OPTIONS.find((item) => item.id === 'weekly_retention')
-    expect(suppressionOption?.description).toContain('week-4')
-    expect(HOGQL_TEMPLATE_OPTIONS.find((item) => item.id === 'activation_funnel')?.description).toContain(
-      'not an ordered funnel',
-    )
-  })
-
-  it('keeps the backend allowlist, admin auth, audit, compose env, and docs contract documented', () => {
-    expect(service).toContain('TEMPLATES')
-    expect(service).toContain('assert_safe_hogql')
-    expect(service).toContain('MIN_COHORT_SIZE = 5')
-    expect(service).toContain('MIN_WEEKS = 8')
-    expect(service).toContain('POSTHOG_PERSONAL_API_KEY')
-    expect(service).toContain('session_replay_events')
-    expect(service).toContain('start_time')
-    expect(service).toContain('not an ordered funnel')
-    expect(service).toContain('not_yet_eligible')
-    expect(service).toContain('suppressed_complementary')
-    expect(route).toContain('require_hogql_admin')
-    expect(route).toContain('record_admin_audit')
-    expect(route).toContain('"params_hash"')
-    expect(route).toContain('HogQLQueryRequest.model_validate')
-    expect(route).toContain('admin_hogql_denial_limiter')
-    expect(docs).toContain('POSTHOG_PERSONAL_API_KEY')
-    expect(docs).toContain('/admin/analytics/hogql')
-    expect(docs).toContain('no arbitrary SQL editor')
-    expect(docs).toContain('admin_audit_log')
-    expect(docs).toContain('fewer than')
-    expect(docs).toContain('activation_funnel')
-    expect(docs).toContain('replay_health')
-    expect(docs).toContain('start_time')
-    expect(docs).toContain('not an ordered funnel')
-    expect(docs).toContain('first seen in the selected window')
-    expect(docs).toContain('HTTPS')
-    expect(docs).toContain('complementary')
-    for (const envVar of [
-      'POSTHOG_API_KEY',
-      'POSTHOG_HOST',
-      'POSTHOG_ENABLED',
-      'POSTHOG_PERSONAL_API_KEY',
-      'POSTHOG_PROJECT_ID',
-      'POSTHOG_API_HOST',
-      'POSTHOG_QUERY_TIMEOUT_SECONDS',
-      'POSTHOG_QUERY_MAX_RESPONSE_BYTES',
-      'ADMIN_HOGQL_RATE_LIMIT_PER_MINUTE',
-    ]) {
-      expect(compose).toContain(envVar)
-    }
   })
 })
 

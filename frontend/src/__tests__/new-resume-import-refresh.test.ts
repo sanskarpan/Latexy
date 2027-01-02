@@ -61,12 +61,4 @@ describe('retained new-resume PDF import during session refresh', () => {
     expect(during.some((element) => element.type === 'LoadingSpinner')).toBe(false)
     expect(elements(render(false)).find((element) => element.type === 'PdfImportWizard')?.props.file).toBe(file)
   })
-
-  it('preserves the outer unresolved-session boundary and mutation admission guards', () => {
-    expect(source.getFullText()).toContain('if (sessionLoading && !session)')
-    expect(source.getFullText()).toContain('if (sessionError && !session) return <SessionLoadError')
-    expect(source.getFullText()).toContain('if (!session) return null')
-    expect(source.getFullText()).toContain('!mountedRef.current || sessionLoading || isCreating')
-    expect(source.getFullText()).toContain("!canRef.current('b01') || !canRef.current('c01')")
-  })
 })

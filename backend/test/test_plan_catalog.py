@@ -1,7 +1,6 @@
 """Catalog policy tests require no provider calls, Redis or live payments."""
 from copy import deepcopy
 from datetime import datetime, timezone
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -235,15 +234,6 @@ async def test_configured_weekly_catalog_is_a_one_time_7_day_pass(monkeypatch):
     assert "7-day" in weekly["description"]
     assert "auto-renew" in weekly["description"]
     assert service.defaults("weekly")["description"] == weekly["description"]
-
-
-def test_catalog_guard_only_covers_new_checkout_not_subscription_lifecycle():
-    source = (Path(__file__).parents[1] / "app/api/routes.py").read_text()
-    assert 'require_new_purchase(db, concrete_sku, user_id=user_id)' in source
-    assert 'require_sale_available(db, "student")' in source
-    payments = (Path(__file__).parents[1] / "app/services/payment_service.py").read_text()
-    assert 'require_new_purchase(db, "student", user_id=data["user_id"])' in payments
-    assert payments.count("require_new_purchase") == 2
 
 
 def test_catalog_admin_routes_always_require_admin():

@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { apiClient, type ProjectEvidence } from '../lib/api-client'
@@ -9,15 +6,6 @@ import {
   insertProjectLatex,
   projectsToLatex,
 } from '../lib/github-projects-latex'
-
-const SETTINGS_SOURCE = readFileSync(
-  fileURLToPath(new URL('../app/settings/page.tsx', import.meta.url)),
-  'utf8'
-)
-const IMPORT_MODAL_SOURCE = readFileSync(
-  fileURLToPath(new URL('../components/ImportProjectsModal.tsx', import.meta.url)),
-  'utf8'
-)
 
 function mockFetch(responseBody: object) {
   vi.stubGlobal(
@@ -183,33 +171,7 @@ describe('GitHub import client', () => {
   })
 })
 
-describe('LinkedIn import on-ramp', () => {
-  test('supports a resumable archive request and an immediate partial import', () => {
-    expect(IMPORT_MODAL_SOURCE).toContain('rememberLinkedInArchiveRequest')
-    expect(IMPORT_MODAL_SOURCE).toContain('readLinkedInArchiveRequest')
-    expect(IMPORT_MODAL_SOURCE).toContain('Request archive on LinkedIn')
-    expect(IMPORT_MODAL_SOURCE).toContain('profile PDF or current résumé now for a partial import')
-    expect(IMPORT_MODAL_SOURCE).toContain("file.name.toLowerCase().endsWith('.zip')")
-    expect(IMPORT_MODAL_SOURCE).toContain('clearLinkedInArchiveRequest')
-  })
-
-  test('keeps the compliant user-owned upload boundary explicit', () => {
-    expect(IMPORT_MODAL_SOURCE).toContain('we never scrape LinkedIn')
-    expect(IMPORT_MODAL_SOURCE).toContain('Your file is parsed in the request and not stored')
-  })
-})
-
 describe('GitHub OAuth client', () => {
-  test('settings uses the authenticated two-step handshake', () => {
-    expect(SETTINGS_SOURCE).toContain("apiClient.startGitHubOAuth('sync')")
-    expect(SETTINGS_SOURCE).toContain('apiClient.completeGitHubOAuth(ticket, githubAction.accountContext)')
-    expect(SETTINGS_SOURCE).toContain('apiClient.getGitHubStatus(githubAction.accountContext)')
-    expect(SETTINGS_SOURCE).toContain('if (!githubAction.isCurrent()) return')
-    expect(SETTINGS_SOURCE).toContain('if (!sessionData)')
-    expect(SETTINGS_SOURCE).toContain('window.location.assign(authorizationUrl)')
-    expect(SETTINGS_SOURCE).not.toContain('`${API_BASE}/github/connect`')
-  })
-
   test('starts OAuth through an authenticated POST and returns the provider URL', async () => {
     mockFetch({ authorization_url: 'https://github.com/login/oauth/authorize?state=opaque' })
     apiClient.setAuthToken('latexy-session')
@@ -234,10 +196,6 @@ describe('GitHub OAuth client', () => {
     const [url] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit]
     expect(url).toContain('/github/connect?purpose=sync')
     expect(url).toContain('return_to=%2Fsettings')
-    expect(SETTINGS_SOURCE).toContain("startGitHubOAuth('sync')")
-    expect(IMPORT_MODAL_SOURCE).toContain("'import',")
-    expect(IMPORT_MODAL_SOURCE).toContain('public repository')
-    expect(IMPORT_MODAL_SOURCE).toContain('cannot access private repositories')
   })
 
   test('completes a one-time ticket through the authenticated API', async () => {

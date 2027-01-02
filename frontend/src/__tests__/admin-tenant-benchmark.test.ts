@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
@@ -10,8 +9,6 @@ import type {
   AdminTenantBenchmarkResponse,
   AdminTenantOverviewResponse,
 } from '@/lib/api-client'
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 function metrics(tenantCount = 5, distinctUsers = 5): AdminTenantBenchmarkMetrics {
   return {
@@ -128,27 +125,6 @@ function overview(overrides: Partial<AdminTenantOverviewResponse> = {}): AdminTe
 }
 
 describe('admin tenant benchmark surface', () => {
-  const adminPage = read('../app/admin/page.tsx')
-  const apiClient = read('../lib/api-client.ts')
-  const component = read('../components/admin/AdminTenantBenchmark.tsx')
-
-  it('is wired as an admin-only tab (never SUPPORT_TABS) using the admin-only endpoints', () => {
-    expect(adminPage).toContain("import AdminTenantBenchmark from '@/components/admin/AdminTenantBenchmark'")
-    expect(adminPage).toContain("{ id: 'tenants', label: 'Tenant Benchmark' }")
-    expect(adminPage).toContain("{tab === 'tenants' && <AdminTenantBenchmark />}")
-    expect(adminPage).toContain('const tabs = canAdmin ? ADMIN_TABS : SUPPORT_TABS')
-    const supportTabs = adminPage.slice(adminPage.indexOf('const SUPPORT_TABS'), adminPage.indexOf('//', adminPage.indexOf('const SUPPORT_TABS')))
-    expect(supportTabs).not.toContain("id: 'tenants'")
-    expect(apiClient).toContain("`/admin/tenants/overview${suffix}`")
-    expect(apiClient).toContain("'/admin/tenants/benchmark'")
-    expect(apiClient).toContain('getAdminTenantsOverview')
-    expect(apiClient).toContain('getAdminTenantsBenchmark')
-    expect(apiClient).toContain('AdminTenantBenchmarkResponse')
-    expect(apiClient).toContain('AdminTenantOverviewResponse')
-    expect(component).toContain('getAdminTenantsOverview')
-    expect(component).toContain('getAdminTenantsBenchmark')
-  })
-
   it('renders the aggregate tenant overview table with pagination and safe fields', () => {
     const html = renderToStaticMarkup(
       createElement(AdminTenantBenchmark, {

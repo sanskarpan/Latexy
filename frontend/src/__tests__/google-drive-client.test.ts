@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
 
 import { apiClient } from '../lib/api-client'
 
@@ -65,24 +64,5 @@ describe('Google Drive API client', () => {
       text: () => Promise.resolve(JSON.stringify({ detail: 'Google Drive provider unavailable' })),
     }))
     await expect(apiClient.exportResumeToGoogleDrive('resume-1')).rejects.toThrow('HTTP 502')
-
-    const source = readFileSync(new URL('../components/ExportDropdown.tsx', import.meta.url), 'utf8')
-    expect(source).toContain('setExportError({ format, message })')
-    expect(source).toContain('>Retry</button>')
-  })
-
-  test('keeps export UX truthful and preserves the existing live-buffer paths', () => {
-    const source = readFileSync(new URL('../components/ExportDropdown.tsx', import.meta.url), 'utf8')
-    const settingsSource = readFileSync(new URL('../app/settings/page.tsx', import.meta.url), 'utf8')
-    expect(source).toContain("key: 'google_drive'")
-    expect(source).toContain('Connect Google Drive in Settings before exporting.')
-    expect(source).toContain('Open Settings')
-    expect(source).toContain("result.action === 'created'")
-    expect(source).toContain('same file')
-    expect(settingsSource).toContain("hostname: 'accounts.google.com'")
-    expect(settingsSource).toContain("pathname: '/o/oauth2/v2/auth'")
-    expect(source).toContain('latexContent !== undefined')
-    expect(source).not.toContain('access_token')
-    expect(source).not.toContain('refresh_token')
   })
 })

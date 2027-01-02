@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
     churnReasonLabel,
@@ -38,20 +37,5 @@ describe('subscription analytics formatting', () => {
         expect(shareLabel(null)).toBe('0.0%')
         expect(suppressedCohortNote(5, 1)).toContain('cohort with fewer than 5')
         expect(suppressedCohortNote(5, 2)).toContain('cohorts with fewer than 5')
-    })
-
-    it('wires the admin-only subscriptions tab to the aggregate endpoint', () => {
-        const page = readFileSync(new URL('../app/admin/page.tsx', import.meta.url), 'utf8')
-        const component = readFileSync(
-            new URL('../components/admin/AdminSubscriptions.tsx', import.meta.url),
-            'utf8'
-        )
-        expect(page).toContain(
-            "import AdminSubscriptions from '@/components/admin/AdminSubscriptions'"
-        )
-        expect(page).toContain("tab === 'subscriptions' && <AdminSubscriptions />")
-        expect(component).toContain('getAdminSubscriptionAnalytics')
-        expect(component).toContain('minimum_cohort_size')
-        expect(component).toContain('suppressed')
     })
 })

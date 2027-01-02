@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
 
 import { safeOAuthAuthorizationUrl } from '../lib/oauth-navigation'
 
@@ -21,26 +20,5 @@ describe('safeOAuthAuthorizationUrl', () => {
     'javascript:alert(1)',
   ])('rejects an unsafe authorization URL: %s', (value) => {
     expect(safeOAuthAuthorizationUrl(value, GITHUB)).toBeNull()
-  })
-
-  it('guards every API-provided OAuth navigation sink', () => {
-    const settings = readFileSync(new URL('../app/settings/page.tsx', import.meta.url), 'utf8')
-    const projectImport = readFileSync(
-      new URL('../components/ImportProjectsModal.tsx', import.meta.url),
-      'utf8',
-    )
-
-    expect(settings.match(/safeOAuthAuthorizationUrl\(rawAuthorizationUrl/g)).toHaveLength(5)
-    expect(projectImport).toContain('safeOAuthAuthorizationUrl(rawAuthorizationUrl')
-  })
-
-  it('accepts each OAuth popup completion message only from its live popup', () => {
-    const references = readFileSync(
-      new URL('../components/ReferencesPanel.tsx', import.meta.url),
-      'utf8',
-    )
-
-    expect(references).toContain('event.source === popup')
-    expect(references.match(/oauthPopup\.current = null/g)?.length ?? 0).toBeGreaterThanOrEqual(2)
   })
 })

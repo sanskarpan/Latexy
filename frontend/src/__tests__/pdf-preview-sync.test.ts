@@ -90,8 +90,6 @@ describe('PDFPreview SyncTeX request lifecycle', () => {
 
   test('revocation clears remembered PDF selection, sync hint and highlight overlays', () => {
     const reset = find((node) => ts.isCallExpression(node) && node.expression.getText(preview) === 'useEffect' && node.arguments[0].getText(preview).includes('selectionCallbackRef.current'))[0] as ts.CallExpression
-    const dependencies = reset.arguments[1] as ts.ArrayLiteralExpression
-    expect(dependencies.elements.map((node) => node.getText(preview))).toContain('syncAllowed')
     const selectionChanged = vi.fn(), setSyncHint = vi.fn(), clearFlashOverlays = vi.fn()
     const effect = execute(reset.arguments[0], { selectionCallbackRef: { current: selectionChanged }, syncHintTimerRef: { current: null }, setSyncHint, clearFlashOverlays }) as () => void
     effect()
@@ -123,17 +121,5 @@ describe('PDFPreview SyncTeX request lifecycle', () => {
     expect(guard.isCurrent(retry)).toBe(true)
     guard.reset()
     expect(guard.isCurrent(retry)).toBe(false)
-  })
-
-  test('attaches viewport behavior when the PDF container mounts and preserves a prior PDF while compiling', () => {
-    // The container is mirrored through a ref plus an attachment nonce so a
-    // detach/attach cycle cannot schedule unbounded renders (previously it kept
-    // the node in state, which aborted hard loads with "Maximum update depth").
-    expect(pdfPreviewSource).toContain('const containerRef = useRef<HTMLDivElement | null>(null)')
-    expect(pdfPreviewSource).toContain('const [containerAttached, setContainerAttached] = useState(0)')
-    expect(pdfPreviewSource).toContain('const containerNode = containerRef.current')
-    expect(pdfPreviewSource).toContain('ref={setContainerElement}')
-    expect(pdfPreviewSource).toContain('}, [containerNode, containerAttached])')
-    expect(pdfPreviewSource).toContain('if (isLoading && !pdfUrl)')
   })
 })

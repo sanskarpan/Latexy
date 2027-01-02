@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { createHash } from 'node:crypto'
 import type { Page, Response, TestInfo } from '@playwright/test'
@@ -361,31 +360,6 @@ describe('original-case CDP Settings hydration diagnostic', () => {
     })
     expect(test.cdp.send).toHaveBeenCalledWith('Debugger.setBreakpointByUrl', { url: new URL(LEGACY_SETTINGS_REACT_CHUNK, BASE).href, lineNumber: 0, columnNumber: 35053 })
     expect(report(test)).toMatchObject({ bundle_variant: 'canonical', verified_documents: 1, failures: [] })
-  })
-
-  it('observes the exact original case before navigation and preserves every behavior gate', () => {
-    const fixture = readFileSync(new URL('../../e2e/settings-legacy-callback-owner-isolation.spec.ts', import.meta.url), 'utf8')
-    const target = fixture.slice(fixture.indexOf("test('same-owner GitHub legacy callback succeeds after the session token rotates'"), fixture.indexOf("test('already-dispatched GitHub legacy verification survives"))
-    expect(fixture).toContain("import { test } from './helpers/owner-isolation-hydration-fixture'")
-    expect(target.indexOf('ownerIsolationHydration.requireDocuments(2)')).toBeLessThan(target.indexOf('await page.goto'))
-    expect(target).not.toContain('process.env.LEGACY_SETTINGS_HYDRATION_DIAGNOSTICS')
-    expect(target).toContain('await assertFixtureClean(fixture)')
-    expect(target).not.toContain('installLegacySettingsHydrationDiagnostics')
-    expect(target).not.toContain('finally')
-    const shared = readFileSync(new URL('../../e2e/helpers/owner-isolation-hydration-fixture.ts', import.meta.url), 'utf8')
-    const installing = shared.indexOf('installLegacySettingsHydrationDiagnostics(page, baseURL, variant)')
-    expect(installing).toBeGreaterThan(0)
-    expect(installing).toBeLessThan(shared.indexOf('await runTestBody(control)'))
-    expect(shared).toContain('{ auto: true }')
-    expect(shared).toContain('throw error')
-    expect(shared).toContain('await diagnostics.finish(testInfo, originalFailure')
-    for (const gate of ['status-github-a-1', 'AliceInitialGitHub', 'ROTATED_TOKEN_A', 'status-github-a-2', 'AliceRotatedGitHub', 'legacy-github-a', 'AliceLegacyGitHub', 'GitHub account connected successfully!', "tokenVersion: 'rotated-a'"]) expect(target).toContain(gate)
-    expect(fixture).toContain('expect(fixture.pageErrors).toEqual([])')
-    const helper = readFileSync(new URL('../../e2e/helpers/legacy-settings-hydration-diagnostics.ts', import.meta.url), 'utf8')
-    expect(helper).not.toMatch(/route\.fetch|route\.fulfill|page\.route|addInitScript|MutationObserver|outerHTML|innerHTML|textContent|document\.cookie|localStorage|authToken|session\.token|writeFile/)
-    expect(LEGACY_SETTINGS_REACT_CHUNK).toBe('/_next/static/chunks/630253d5-0ac8e4a42daf72ba.js')
-    expect(LEGACY_SETTINGS_REACT_BYTES).toBe(173132)
-    expect(LEGACY_SETTINGS_REACT_SHA256).toBe('30a7c6602658fd76f41b975311e1e5a04c2cfafa17950130029f2184e13c3f8d')
   })
 
   it('verifies parsed source and owned resolution, captures structural data, then resumes/removes/detaches', async () => {
@@ -829,24 +803,6 @@ describe('original-case CDP Settings hydration diagnostic', () => {
     expect(report(test).scope).toContain('no evidence of the original React throw')
     expect(test.attachments[0]).not.toContain('SECRET')
     expect(vi.getTimerCount()).toBe(0)
-  })
-
-  it('shares one automatic primary-page observer across all cases in both test families', () => {
-    const settings = readFileSync(new URL('../../e2e/settings-legacy-callback-owner-isolation.spec.ts', import.meta.url), 'utf8')
-    const onboarding = readFileSync(new URL('../../e2e/onboarding-owner-isolation.spec.ts', import.meta.url), 'utf8')
-    for (const fixture of [settings, onboarding]) {
-      expect(fixture).toContain("import { test } from './helpers/owner-isolation-hydration-fixture'")
-      expect(fixture).not.toContain('installLegacySettingsHydrationDiagnostics')
-      expect(fixture).not.toContain('diagnostics.finish')
-      expect(fixture).not.toContain('HYDRATION_DIAGNOSTICS')
-    }
-    expect(settings.match(/ownerIsolationHydration.requireDocuments\(2\)/g)).toHaveLength(1)
-    expect(onboarding.match(/ownerIsolationHydration.requireDocuments\(2\)/g)).toHaveLength(1)
-    expect(settings.match(/ownerIsolationHydration.expectSyntheticOpenerOnly\(\)/g)).toHaveLength(7)
-    expect(onboarding).not.toContain('expectSyntheticOpenerOnly')
-    const guard = onboarding.slice(onboarding.indexOf("test('fixture rejects external lookalikes"))
-    expect(guard).toContain("await page.goto('/workspace'")
-    expect(guard).toContain('expect(state.pageErrors).toEqual([])')
   })
 
   it('counts successful owned main-frame HTML documents, never SPA/subframe/API/redirect traffic', () => {

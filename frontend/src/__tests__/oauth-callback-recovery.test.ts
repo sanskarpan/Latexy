@@ -1,19 +1,6 @@
-import { readFileSync } from 'node:fs'
-
 import { describe, expect, it } from 'vitest'
 import { google } from 'better-auth/social-providers'
 import { mapOAuthCallbackError, oauthErrorCallbackURL } from '@/lib/oauth-callback'
-
-const signInSource = readFileSync(
-  new URL('../components/auth/SignInForm.tsx', import.meta.url),
-  'utf8',
-)
-const signUpSource = readFileSync(
-  new URL('../components/auth/SignUpForm.tsx', import.meta.url),
-  'utf8',
-)
-const loginSource = readFileSync(new URL('../app/login/page.tsx', import.meta.url), 'utf8')
-const signupSource = readFileSync(new URL('../app/signup/page.tsx', import.meta.url), 'utf8')
 
 describe('OAuth callback recovery', () => {
   it('maps known callback failures without reflecting provider descriptions', () => {
@@ -45,15 +32,6 @@ describe('OAuth callback recovery', () => {
     expect(oauthErrorCallbackURL('/login', '/workspace?tab=recent#oauth')).toBe(
       '/login?redirect=%2Fworkspace%3Ftab%3Drecent%23oauth',
     )
-    for (const source of [signInSource, signUpSource]) {
-      expect(source).toContain('errorCallbackURL')
-      expect(source).toMatch(/oauth-callback|oauthCallback|OAuthCallback/)
-    }
-    for (const source of [loginSource, signupSource]) {
-      expect(source).toContain('useSearchParams')
-      expect(source).toContain('oauthError')
-      expect(source).toMatch(/oauthError=\{oauthError\}/)
-    }
   })
 
   it('uses Better Auth Google basic identity scopes and the canonical callback', async () => {

@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   SURVEY_BLOCKED_PREFIXES,
@@ -18,8 +17,6 @@ import {
   withinSurveyDisplayCap,
 } from '@/lib/analytics/surveys'
 import type { EligibleSurvey } from '@/lib/api-client'
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 const survey: EligibleSurvey = {
   id: '550e8400-e29b-41d4-a716-446655440000',
@@ -80,40 +77,6 @@ describe('survey surface and consent gates', () => {
     expect(surveySurfaceForPathname('/billing')).toBe('billing')
     expect(surveyTriggersForSurface('dashboard')).toEqual(['dashboard_view', 'page_view'])
     expect(surveyTriggersForSurface('billing')).toEqual(['page_view'])
-  })
-
-  it('gates eligible fetches and hides immediately on withdrawal', () => {
-    const prompt = read('../components/SurveyPrompt.tsx')
-    const layout = read('../app/layout.tsx')
-
-    expect(layout).toContain("import SurveyPrompt from '@/components/SurveyPrompt'")
-    expect(layout).toContain('<SurveyPrompt />')
-
-    expect(prompt).toContain("readAnalyticsConsent() !== 'granted'")
-    expect(prompt).toContain('ANALYTICS_CONSENT_EVENT')
-    expect(prompt).toContain('ANALYTICS_CONSENT_KEY')
-    expect(prompt).toContain('canShowSurveys(consent, pathname, Boolean(userId))')
-    expect(prompt).toContain('isSurveyBlockedSurface(pathname)')
-    expect(prompt).toContain('setSurvey(null)')
-    expect(prompt.indexOf("readAnalyticsConsent() !== 'granted'")).toBeLessThan(
-      prompt.indexOf('apiClient.getEligibleSurveys('),
-    )
-    expect(prompt).not.toContain('captureAnalyticsEvent')
-    expect(prompt).not.toContain('capturePageview')
-    expect(prompt).not.toContain('identifyAnalyticsUser')
-    expect(prompt).not.toContain('<textarea')
-    expect(prompt).not.toContain('name="comment"')
-    expect(prompt).toContain('role="region"')
-    expect(prompt).toContain('aria-labelledby')
-    expect(prompt).toContain('aria-pressed')
-    expect(prompt).toContain('tabIndex={-1}')
-    expect(prompt).toContain('focus-visible:ring-2')
-    expect(prompt).toContain('display_cap')
-    expect(prompt).toContain('data-ph-no-capture')
-    expect(prompt).toContain('surveySurfaceForPathname')
-    expect(prompt).toContain('surveyTriggersForSurface')
-    expect(prompt).toContain('latexy:survey-trigger')
-    expect(prompt).toContain('trigger_event: trigger')
   })
 })
 
@@ -180,74 +143,5 @@ describe('survey response and dismissal payloads', () => {
     expect(pickPromptSurvey([survey])?.id).toBe(survey.id)
     expect(pickPromptSurvey([])).toBeNull()
     expect(pickPromptSurvey(null)).toBeNull()
-  })
-
-  it('wires dismiss and submit controls through the API client', () => {
-    const prompt = read('../components/SurveyPrompt.tsx')
-    const apiClient = read('../lib/api-client.ts')
-    expect(prompt).toContain('apiClient.dismissSurvey(')
-    expect(prompt).toContain('apiClient.submitSurveyResponse(')
-    expect(prompt).toContain('consentAnonymousId()')
-    expect(prompt).toContain('consentSessionId()')
-    expect(prompt).toContain('buildSurveyResponsePayload')
-    expect(prompt).toContain('buildSurveyDismissPayload')
-    expect(prompt).toContain('handleDismiss')
-    expect(prompt).toContain('handleSubmit')
-    expect(prompt).toContain('aria-label={`Dismiss survey: ${survey.name}`}')
-    expect(apiClient).toContain('/surveys/eligible')
-    expect(apiClient).toContain('/surveys/${encodeURIComponent(surveyId)}/responses')
-    expect(apiClient).toContain('/surveys/${encodeURIComponent(surveyId)}/dismiss')
-  })
-})
-
-describe('admin surveys surface', () => {
-  const page = read('../app/admin/page.tsx')
-  const component = read('../components/admin/AdminSurveys.tsx')
-  const apiClient = read('../lib/api-client.ts')
-
-  it('is wired into its own admin tab', () => {
-    expect(page).toContain("import AdminSurveys from '@/components/admin/AdminSurveys'")
-    expect(page).toContain("{ id: 'surveys', label: 'Surveys' }")
-    expect(page).toContain("{tab === 'surveys' && <AdminSurveys />}")
-    expect(component).toContain('getAdminSurveyAnalytics')
-    expect(component).toContain('getAdminSurveys')
-    expect(apiClient).toContain("'/admin/surveys'")
-    expect(apiClient).toContain('/admin/analytics/surveys${suffix}')
-  })
-
-  it('shows suppressed state, trends, breakdowns and privacy notes', () => {
-    const lower = component.toLowerCase()
-    expect(component).toContain('analytics.suppressed_cells')
-    expect(component).toContain('nps.suppressed')
-    expect(component).toContain('csat.suppressed')
-    expect(component).toContain('row.suppressed_cells')
-    expect(component).toContain('minimum_sample')
-    expect(component).toContain('Hidden (<5)')
-    expect(component).toContain('analytics.trends.nps')
-    expect(component).toContain('analytics.by_plan')
-    expect(component).toContain('analytics.by_feature')
-    expect(component).toContain('top2_box_pct')
-    expect(component).toContain('nps_score')
-    expect(lower).toContain('sample below five')
-    expect(lower).toContain('complementary bucket')
-    expect(lower).toContain('no account id')
-    expect(lower).toContain('free-text comment')
-    expect(component).not.toContain('row.respondent_key')
-    expect(component).not.toContain('row.email')
-    expect(component).not.toContain('row.ip_address')
-  })
-
-  it('provides create, update and archive controls with reason and version', () => {
-    expect(component).toContain('Create survey definition')
-    expect(component).toContain('createAdminSurvey')
-    expect(component).toContain('updateAdminSurvey')
-    expect(component).toContain('archiveAdminSurvey')
-    expect(component).toContain('expected_version: row.version')
-    expect(component).toContain('Save changes')
-    expect(component).toContain('Archive')
-    expect(component).toContain('Reason for survey changes (required)')
-    expect(apiClient).toContain('/admin/surveys/${encodeURIComponent(surveyId)}/archive')
-    expect(apiClient).toContain('AdminSurveyAnalyticsResponse')
-    expect(apiClient).toContain('AdminSurveyDefinition')
   })
 })

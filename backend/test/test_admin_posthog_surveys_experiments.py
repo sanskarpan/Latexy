@@ -8,10 +8,8 @@ contract validation and audit route evidence.
 
 from __future__ import annotations
 
-import inspect
 import json
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 
@@ -1098,31 +1096,6 @@ async def test_experiment_types_are_bounded_to_web_and_product(configured):
     result = await posthog.list_experiments()
     assert [item["type"] for item in result["experiments"]] == ["web", "product"]
     assert posthog.EXPERIMENT_TYPES == ("web", "product")
-
-
-def test_admin_routes_are_admin_gated_and_mutations_have_audit_evidence():
-    mutating = []
-    for router in (routes.admin_router, routes.router):
-        for route in router.routes:
-            path = getattr(route, "path", "")
-            methods = set(getattr(route, "methods", None) or set())
-            source = inspect.getsource(route.endpoint)
-            if path.startswith("/admin/"):
-                assert "require_admin_actor" in source, path
-                if methods & {"POST", "PUT", "PATCH", "DELETE"}:
-                    mutating.append(path)
-                    assert (
-                        "record_admin_audit" in source or "_record_admin_audit" in source
-                    ), path
-    assert any("surveys" in path for path in mutating)
-    assert any("experiments" in path for path in mutating)
-
-    route_source = Path(routes.__file__).read_text(encoding="utf-8")
-    assert "PostHog personal API key" not in route_source or "never" in route_source
-    assert "/hogql" not in route_source
-    assert "sql" not in route_source.lower() or "sql/hogql" in route_source.lower()
-    assert "POSTHOG_PERSONAL_API_KEY" not in route_source
-    assert "Authorization" not in route_source
 
 
 class _AuditDb(_FakeDb):

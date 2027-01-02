@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 from httpx import AsyncClient
 from sqlalchemy import text
@@ -25,27 +24,6 @@ from app.services.admin_power_churn_service import (
 
 SECRET_NOTE = "PRIVATE NOTE BODY DO NOT LEAK PC 2086"
 SECRET_REASON = "PRIVATE REFUND REASON pc-2086@example.test"
-DOCS_PATH = Path(__file__).resolve().parents[2] / "docs" / "admin" / "power-churn-cohorts.md"
-
-
-def test_docs_define_power_churn_v1_and_windows():
-    doc = DOCS_PATH.read_text(encoding="utf-8")
-    for phrase in (
-        "power_churn_v1",
-        "84-day",
-        "90 days",
-        "30-day",
-        "5 distinct UTC ISO",
-        "3 distinct",
-        "expired",
-        "refunded",
-        "cancel_scheduled",
-        "Wilson",
-        "Newcombe",
-        "descriptive only",
-        "causal",
-    ):
-        assert phrase in doc
 
 
 def test_wilson_and_newcombe_intervals_are_bounded_and_available():

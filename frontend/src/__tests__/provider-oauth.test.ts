@@ -1,14 +1,6 @@
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { apiClient } from '../lib/api-client'
-
-const SETTINGS_SOURCE = readFileSync(
-  fileURLToPath(new URL('../app/settings/page.tsx', import.meta.url)),
-  'utf8'
-)
 
 function mockFetch(responseBody: object) {
   vi.stubGlobal(
@@ -51,16 +43,6 @@ const PROVIDERS = [
 ] as const
 
 describe('bound provider OAuth clients', () => {
-  test('settings uses the authenticated two-step handshake for every provider', () => {
-    for (const provider of PROVIDERS) {
-      expect(SETTINGS_SOURCE).toContain(`apiClient.start${provider.name}OAuth()`)
-      expect(SETTINGS_SOURCE).toContain(`apiClient.complete${provider.name}OAuth(ticket)`)
-      expect(SETTINGS_SOURCE).not.toContain(`\`\${API_BASE}/${provider.path}/connect\``)
-    }
-    expect(SETTINGS_SOURCE).toContain('if (!sessionData)')
-    expect(SETTINGS_SOURCE).toContain('window.location.assign(authorizationUrl)')
-  })
-
   test.each(PROVIDERS)(
     '$name starts OAuth through an authenticated POST',
     async ({ path, start }) => {

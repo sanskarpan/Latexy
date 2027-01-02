@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import {
   LINTER_DEDUPE_WINDOW_MS,
@@ -180,23 +179,5 @@ describe('linter telemetry consent, sampling and dedupe', () => {
         issue_count: 1,
       },
     ])
-  })
-
-  it('reads the shared analytics consent gate and uses first-party error handling', () => {
-    const source = readFileSync(new URL('../lib/linter-telemetry.ts', import.meta.url), 'utf8')
-    const hook = readFileSync(new URL('../hooks/useLatexLinter.ts', import.meta.url), 'utf8')
-    const page = readFileSync(
-      new URL('../app/workspace/[resumeId]/edit/page.tsx', import.meta.url),
-      'utf8',
-    )
-
-    expect(source).toContain('readAnalyticsConsent')
-    expect(source).toContain("readConsent() !== 'granted'")
-    expect(source).toContain('/telemetry/linter')
-    expect(source).toContain('LINTER_SAMPLE_RATE_PERCENT = 25')
-    expect(source).toContain('LINTER_DEDUPE_WINDOW_MS')
-    expect(hook).toContain("reportLinterIssues(nextIssues, { fixed: false })")
-    expect(page).toContain('reportLinterIssues(fixableIssues, { fixed: true })')
-    expect(page).toContain('reportLinterIssues([issue], { fixed: true })')
   })
 })

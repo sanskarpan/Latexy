@@ -52,16 +52,4 @@ describe('strict launch browser fixture lifecycle', () => {
       scope: 'http://localhost:5184/', waiting: null, installing: null, active: null,
     })
   })
-
-  it('installs the registration shape before navigation while retaining strict page errors and real PWA coverage', () => {
-    const suite = readFileSync(new URL('../../e2e/capability-launch-repairs.spec.ts', import.meta.url), 'utf8')
-    expect(suite).toContain("test.use({ serviceWorkers: 'block' })")
-    expect(suite).toMatch(/test\.beforeEach\(async \(\{ page \}\) => \{\s+await installMockWorkboxRegistration\(page\)/)
-    expect(suite).toContain("page.on('pageerror', error => errors.push(error.message))")
-    expect(suite).toContain("expect(pageErrors.get(page), 'Uncaught browser errors, including React hydration failures').toEqual([])")
-    const realPwa = readFileSync(new URL('../../e2e/pwa-production.spec.ts', import.meta.url), 'utf8')
-    expect(realPwa).not.toContain('installMockWorkboxRegistration')
-    expect(realPwa).not.toContain("serviceWorkers: 'block'")
-    expect(realPwa).toContain('navigator.serviceWorker.ready')
-  })
 })

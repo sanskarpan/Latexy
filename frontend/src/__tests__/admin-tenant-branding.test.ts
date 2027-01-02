@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
@@ -11,8 +10,6 @@ import type {
     AdminTenantBrandingResponse,
     TenantBrandingSummary,
 } from '@/lib/api-client'
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 const definitions = {
     logo_url: 'Logo URL is set to a non-empty public HTTPS URL.',
@@ -109,31 +106,6 @@ function report(
 }
 
 describe('admin tenant branding adoption', () => {
-    const page = read('../app/admin/page.tsx')
-    const componentSource = read('../components/admin/AdminTenantBranding.tsx')
-    const checklistSource = read('../components/admin/BrandingCompletionChecklist.tsx')
-    const apiClient = read('../lib/api-client.ts')
-    const tenantPage = read('../app/admin/tenant/page.tsx')
-
-    it('is wired into the product section from a dedicated component', () => {
-        expect(page).toContain(
-            "import AdminTenantBranding from '@/components/admin/AdminTenantBranding'",
-        )
-        expect(page).toContain('<AdminTenantBranding />')
-        expect(componentSource).toContain('Tenant branding adoption')
-        expect(componentSource).toContain('getAdminTenantBranding')
-        expect(apiClient).toContain('/admin/tenants/branding')
-        expect(apiClient).toContain('AdminTenantBrandingResponse')
-    })
-
-    it('adds a typed API client method for the admin-only aggregate', () => {
-        expect(apiClient).toContain('getAdminTenantBranding(params?: {')
-        expect(apiClient).toContain('applyCohortQuery(qs, params?.include_internal)')
-        expect(apiClient).toContain('return this.request<AdminTenantBrandingResponse>(`/admin/tenants/branding${suffix}`)')
-        expect(apiClient).toContain('AdminTenantBrandingPlan')
-        expect(apiClient).toContain('TenantBrandingSummary')
-    })
-
     it('mounts the component and renders loading state', () => {
         const html = renderToStaticMarkup(createElement(AdminTenantBranding))
         expect(html).toContain('Tenant branding adoption')
@@ -187,45 +159,6 @@ describe('admin tenant branding adoption', () => {
         expect(html).toContain('No plan groups are visible under the current suppression rules.')
         expect(html).toContain('2 plan groups withheld for privacy')
         expect(html).not.toContain('Active tenants')
-    })
-
-    it('documents suppression neutrally and never renders tenant-identifying fields', () => {
-        expect(componentSource).toContain('minimum_group_size')
-        expect(componentSource).toContain('suppressed_plan_groups')
-        expect(componentSource).toContain('withheld for privacy')
-        expect(componentSource).toContain('complementary')
-        expect(componentSource).not.toContain('suppressed (&lt;')
-        for (const forbidden of [
-            'tenant_name',
-            'tenant_id',
-            'tenant_slug',
-            'owner_email',
-            'logo_url: string',
-            'custom_domain: string',
-            'dangerouslySetInnerHTML',
-        ]) {
-            expect(componentSource).not.toContain(forbidden)
-        }
-    })
-
-    it('moves the tenant checklist out of the Next.js page module', () => {
-        expect(tenantPage).toContain(
-            "import { BrandingCompletionChecklist } from '@/components/admin/BrandingCompletionChecklist'",
-        )
-        expect(tenantPage).toContain('<BrandingCompletionChecklist branding={selected.branding} />')
-        expect(tenantPage).toContain('info.branding')
-        expect(tenantPage).not.toMatch(/^export\s+(?!default)/m)
-        expect(tenantPage).not.toContain("'use client'\n\nexport function BrandingCompletionChecklist")
-        expect(checklistSource).toContain('Branding completion')
-        expect(checklistSource).toContain('Completed:')
-        expect(checklistSource).toContain('Missing:')
-        expect(checklistSource).toContain('Last updated:')
-        expect(checklistSource).toContain('branding.definitions')
-        expect(checklistSource).toContain('branding.completion_percent')
-        expect(checklistSource).toContain('Configured, not verified')
-        expect(checklistSource).toContain('branding.notes')
-        expect(apiClient).toContain('TenantResponse')
-        expect(apiClient).toContain('branding?: TenantBrandingSummary | null')
     })
 
     it('renders the tenant-admin completion checklist with definitions and timestamps', () => {

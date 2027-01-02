@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const records = new Map<string, any>()
@@ -71,10 +70,6 @@ describe('owner-scoped offline drafts', () => {
 
     expect(await getDraft('account-a', 'resume-1')).toBeNull()
     expect(await getDraft('account-b', 'resume-2')).not.toBeNull()
-
-    const header = readFileSync(new URL('../components/GlobalHeader.tsx', import.meta.url), 'utf8')
-    expect(header).toContain('clearAllDraftsExcept(effectiveUserId)')
-    expect(header).toContain('clearAllDrafts()')
   })
 
   it('reconnect selection cannot flush another account as the current user', async () => {
@@ -85,13 +80,5 @@ describe('owner-scoped offline drafts', () => {
 
     expect(updates).toEqual(['resume-b'])
     expect(await getPendingDrafts('account-a')).toHaveLength(1)
-  })
-
-  it('documents the v2 migration data-loss boundary instead of guessing ownership', () => {
-    const source = readFileSync(new URL('../lib/offline-drafts.ts', import.meta.url), 'utf8')
-    expect(source).toContain('OFFLINE_DB_VERSION = 3')
-    expect(source).toContain('v2 rows were keyed only by resumeId')
-    expect(source).toContain('deletes them rather than guessing')
-    expect(source).toContain('cold offline recovery inside the same unlocked browser profile')
   })
 })

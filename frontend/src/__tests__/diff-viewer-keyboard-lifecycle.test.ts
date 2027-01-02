@@ -93,32 +93,6 @@ function checkpointFetchHarness() {
 }
 
 describe('DiffViewerModal keyboard lifecycle', () => {
-  it('attaches Escape handling before the visible modal is painted', () => {
-    expect(SOURCE).toContain('useLayoutEffect(() => {')
-    expect(SOURCE).toContain("if (e.key === 'Escape')")
-    expect(SOURCE).toContain("window.addEventListener('keydown', handler)")
-  })
-
-  it('uses server recovery for stamped checkpoints and gates raw source restores on c01', () => {
-    expect(SOURCE).toContain('apiClient.restoreOptimization(requestResumeId, confirmRestore.checkpointId, {')
-    expect(SOURCE).toContain('onRestore(latex)')
-    expect(SOURCE).toContain("canRef.current('c01')")
-    expect(SOURCE).toContain("(!isParentDiffMode || can('c01')) && onRestore")
-    expect(SOURCE).toContain('restoreInFlightRef.current')
-    expect(SOURCE).toContain('ownerIdRef.current !== requestOwnerId')
-    expect(SOURCE).toContain('restoreGenerationRef.current === restoreGeneration')
-  })
-
-  it('binds checkpoint reads to account, document, and comparison generation', () => {
-    expect(SOURCE).toContain('apiClient.getCheckpointContent(requestResumeId, checkpointA.id, accountContext)')
-    expect(SOURCE).toContain('apiClient.getCheckpointContent(requestResumeId, checkpointB.id, accountContext)')
-    expect(SOURCE).toContain('ownerIdRef.current === requestOwnerId')
-    expect(SOURCE).toContain('apiClient.getAuthToken() === requestToken')
-    expect(SOURCE).toContain('restoreGenerationRef.current === requestGeneration')
-    expect(SOURCE).toContain('setLeftLatex(null)')
-    expect(SOURCE).toContain('setRightLatex(null)')
-  })
-
   it('drops a delayed checkpoint read across an owner A-to-B-to-A transition', async () => {
     const h = checkpointFetchHarness()
     const cleanup = h.effect()

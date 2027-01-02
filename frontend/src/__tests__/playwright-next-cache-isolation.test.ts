@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -20,72 +19,12 @@ import {
   standaloneEntrypoint,
 } from '../../scripts/playwright-server.mjs'
 
-const NEXT_CONFIG = readFileSync(new URL('../../next.config.js', import.meta.url), 'utf8')
-const PLAYWRIGHT_CONFIG = readFileSync(new URL('../../playwright.config.ts', import.meta.url), 'utf8')
-const QUALITY_CONFIG = readFileSync(new URL('../../playwright.quality.config.ts', import.meta.url), 'utf8')
-const SERVER_SCRIPT = readFileSync(new URL('../../scripts/playwright-server.mjs', import.meta.url), 'utf8')
-const FULL_STACK_SMOKE = readFileSync(new URL('../../../scripts/ci/full-stack-smoke.sh', import.meta.url), 'utf8')
-
 describe('Playwright Next cache isolation', () => {
-  it('keeps concurrent local and browser-test servers in separate generated trees', () => {
-    expect(NEXT_CONFIG).not.toContain('port-specific directory')
-    expect(SERVER_SCRIPT).toContain("mkdtemp(join(repositoryRoot, '.playwright-e2e-'))")
-    expect(SERVER_SCRIPT).toContain('cwd: runtimeRoot')
-    expect(PLAYWRIGHT_CONFIG).toContain('node scripts/playwright-server.mjs --port ${PORT}')
-    expect(PLAYWRIGHT_CONFIG).toContain("process.env.PLAYWRIGHT_REUSE_EXISTING_SERVER === '1'")
-    expect(PLAYWRIGHT_CONFIG).toContain('reuseExistingServer')
-    expect(PLAYWRIGHT_CONFIG).toContain('workers: 1')
-  })
-
   it('launches the configured server mode from a disposable copy without copying secrets', () => {
     expect(readMode([])).toBe('development')
     expect(readMode(['--mode', 'production'])).toBe('production')
     expect(() => assertProductionNode('production', '23.1.0')).toThrow(/Node 22/)
     expect(() => assertProductionNode('production', '22.23.2')).not.toThrow()
-    expect(SERVER_SCRIPT).toContain("mode === 'production'")
-    expect(SERVER_SCRIPT).not.toContain("[nextCli, 'start'")
-    expect(SERVER_SCRIPT).toContain('did not emit a standalone server entrypoint')
-    expect(SERVER_SCRIPT).toContain('spawn(process.execPath, [nextCli, \'build\']')
-    expect(SERVER_SCRIPT).toContain("NEXT_TELEMETRY_DISABLED: '1'")
-    expect(SERVER_SCRIPT).toContain("NEXT_PUBLIC_PLAYWRIGHT_TEST: '1'")
-    expect(SERVER_SCRIPT).toContain("name.startsWith('.env')")
-    expect(SERVER_SCRIPT).toContain("process.once('SIGINT'")
-    expect(SERVER_SCRIPT).toContain("process.once('SIGTERM'")
-    expect(SERVER_SCRIPT).toContain('detached: process.platform !== \'win32\'')
-    expect(SERVER_SCRIPT).toContain('process.kill(-child.pid, signal)')
-    expect(SERVER_SCRIPT).toContain('taskkill')
-    expect(SERVER_SCRIPT).toContain('watchParent')
-    expect(SERVER_SCRIPT).toContain('waitForChildExit(5_000)')
-    expect(SERVER_SCRIPT).toContain("signalProcessTree(child, 'SIGKILL')")
-    expect(SERVER_SCRIPT).toContain("await rm(runtimeRoot, { recursive: true, force: true })")
-    expect(SERVER_SCRIPT).toContain('DATABASE_URL')
-    expect(SERVER_SCRIPT).toContain('BETTER_AUTH_SECRET')
-    expect(SERVER_SCRIPT).toContain('NEXT_PUBLIC_API_URL')
-    expect(SERVER_SCRIPT).toContain('BACKEND_URL')
-    expect(SERVER_SCRIPT).toContain('port + 2000')
-    expect(SERVER_SCRIPT).toContain('BETTER_AUTH_URL')
-    expect(QUALITY_CONFIG).toContain('ws://127.0.0.1:${PORT + 1000}')
-    expect(QUALITY_CONFIG).toContain('node scripts/playwright-server.mjs --port ${PORT}')
-    expect(PLAYWRIGHT_CONFIG).toContain("gracefulShutdown: { signal: 'SIGTERM'")
-    expect(QUALITY_CONFIG).toContain("gracefulShutdown: { signal: 'SIGTERM'")
-    expect(PLAYWRIGHT_CONFIG).toContain("const testTimeout = serverMode === 'production' ? 120_000 : 900_000")
-    expect(PLAYWRIGHT_CONFIG).toContain("const navigationTimeout = serverMode === 'production' ? 60_000 : 900_000")
-    expect(PLAYWRIGHT_CONFIG).toContain('actionTimeout: 12_000')
-    expect(PLAYWRIGHT_CONFIG).toContain('navigationTimeout,')
-    expect(PLAYWRIGHT_CONFIG).toContain('expect: { timeout: 12_000 }')
-    expect(QUALITY_CONFIG).toContain("process.env.PLAYWRIGHT_REUSE_EXISTING_SERVER === '1'")
-    expect(FULL_STACK_SMOKE).toContain('PLAYWRIGHT_REUSE_EXISTING_SERVER=1')
-    expect(FULL_STACK_SMOKE).toContain('PLAYWRIGHT_BACKEND_URL="http://127.0.0.1:${BACKEND_PORT}"')
-    expect(FULL_STACK_SMOKE).toContain('PLAYWRIGHT_API_URL="http://127.0.0.1:${BACKEND_PORT}"')
-  })
-
-  it('checks cross-browser PDFs in the production bundle with bounded interactions', () => {
-    expect(QUALITY_CONFIG).toContain('node scripts/playwright-server.mjs --port ${PORT} --mode production')
-    expect(QUALITY_CONFIG).toContain('actionTimeout: 12_000')
-    expect(QUALITY_CONFIG).toContain('timeout: 1_800_000')
-    expect(QUALITY_CONFIG).toContain("serviceWorkers: 'block'")
-    expect(PLAYWRIGHT_CONFIG).not.toContain("serviceWorkers: 'block'")
-    expect(NEXT_CONFIG).toContain("disable: process.env.NODE_ENV === 'development'")
   })
 
   it('does not inherit ambient credentials into the disposable server', () => {

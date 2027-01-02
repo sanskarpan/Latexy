@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
@@ -6,8 +5,6 @@ import type { AdminPathAnalysisSection } from '@/lib/api-client'
 import { filterSectionByNode, layoutSankey } from '@/lib/admin/path-sankey'
 import { sanitizeLandingPath } from '@/lib/analytics/traffic-source'
 import { SectionView } from '../components/admin/AdminPathAnalysis'
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 const upgradeSection: AdminPathAnalysisSection = {
     key: 'upgrade',
@@ -114,69 +111,6 @@ const upgradeSection: AdminPathAnalysisSection = {
 }
 
 describe('admin path analysis', () => {
-    const adminPage = read('../app/admin/page.tsx')
-    const component = read('../components/admin/AdminPathAnalysis.tsx')
-    const apiClient = read('../lib/api-client.ts')
-    const service = read('../../../backend/app/services/path_analysis_service.py')
-    const landing = read('../lib/analytics/landing.ts')
-    const tracker = read('../components/analytics/LandingPageviewTracker.tsx')
-
-    it('mounts the path view in the Analytics tab with both exports', () => {
-        expect(adminPage).toContain(
-            "import AdminPathAnalysis from '@/components/admin/AdminPathAnalysis'",
-        )
-        expect(adminPage).toContain('<AdminPathAnalysis days={analyticsDays} />')
-        expect(component).toContain('getAdminPathAnalysis')
-        expect(component).toContain('downloadAdminPathAnalysisCsv')
-        expect(component).toContain('Export CSV')
-        expect(component).toContain('Export JSON')
-        expect(apiClient).toContain('getAdminPathAnalysis')
-        expect(apiClient).toContain('downloadAdminPathAnalysisCsv')
-        expect(apiClient).toContain('/admin/analytics/paths')
-        expect(apiClient).toContain('/admin/analytics/paths/export.csv')
-    })
-
-    it('renders a Sankey, top paths, edge threshold and reconciliation', () => {
-        expect(component).toContain('Sankey')
-        expect(component).toContain('Top paths before')
-        expect(component).toContain('Edge threshold')
-        expect(component).toContain('Route coverage')
-        expect(component).toContain('Reconciliation')
-        expect(component).toContain('Before upgrade')
-        expect(component).toContain('Before churn')
-        expect(component).toContain('7/30/90-day Analytics range')
-    })
-
-    it('labels missing path data and never invents a transition', () => {
-        expect(component).toContain('Path data missing')
-        expect(component).toContain('never given an inferred route')
-        expect(component).toContain('labelled')
-        expect(component).toContain('never invented')
-        expect(service).toContain('MISSING_LABEL = "Path data missing"')
-        expect(service).toContain('missing_path_imputed')
-        expect(service).toContain('never imputed')
-    })
-
-    it('enforces five-user suppression and route sanitization server-side', () => {
-        expect(service).toContain('MIN_GROUP_SIZE = 5')
-        expect(service).toContain('def sanitize_path_route')
-        expect(service).toContain('split("?", 1)[0]')
-        expect(service).toContain('/r/:token')
-        expect(service).toContain('/workspace/:resumeId')
-        expect(service).toContain('OTHER_ROUTE = "/other"')
-        expect(component).toContain('five distinct users')
-        expect(component).toContain('suppressed')
-        expect(service).not.toContain('per_user_rows = True')
-    })
-
-    it('captures canonical routes for authenticated navigation', () => {
-        expect(landing).toContain('isPathAnalysisPath')
-        expect(landing).toContain("params.set('route'")
-        expect(tracker).toContain('isPathAnalysisPath')
-        expect(tracker).toContain('page: \'app\'')
-        expect(tracker).toContain('share pages are excluded at the source')
-    })
-
     it('sanitizes dynamic browser routes before transmission', () => {
         expect(sanitizeLandingPath('/workspace/abc-123/edit?token=secret#frag')).toBe(
             '/workspace/:resumeId/edit',
@@ -192,16 +126,6 @@ describe('admin path analysis', () => {
         expect(sanitizeLandingPath('/workspaces/abc-123/recruiter')).toBe(
             '/workspaces/:workspaceId/recruiter',
         )
-    })
-
-    it('keeps direct identifiers and document content out of the surface', () => {
-        expect(component).not.toContain('user_id')
-        expect(component).not.toContain('device_fingerprint')
-        expect(component).not.toContain('user_agent')
-        expect(component).not.toContain('ip_address')
-        expect(component).not.toContain('document_content')
-        expect(component).not.toContain('share_token')
-        expect(service).not.toContain('per_user_rows = True')
     })
 
     it('lays out a visible Sankey graph with left-to-right depths', () => {

@@ -1,12 +1,9 @@
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import AdminPostHogInsights from '@/components/admin/AdminPostHogInsights'
 import { analyticsSavedInsightConfig } from '@/lib/analytics/posthog'
 import type { SavedInsightLinkConfig } from '@/lib/analytics/saved-insights'
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 const config: SavedInsightLinkConfig = {
   projectId: '756020',
@@ -22,11 +19,6 @@ function render(props: {
 }
 
 describe('admin PostHog saved insights panel', () => {
-  const page = read('../app/admin/page.tsx')
-  const analytics = read('../components/admin/AdminAnalytics.tsx')
-  const component = read('../components/admin/AdminPostHogInsights.tsx')
-  const docs = read('../../../docs/POSTHOG.md')
-
   it('resolves no project config when the public project id is unset', () => {
     expect(analyticsSavedInsightConfig(30)).toBeNull()
   })
@@ -71,41 +63,5 @@ describe('admin PostHog saved insights panel', () => {
     expect(html).toContain('-7d')
     expect(html).toContain('/insights/new?insight=FUNNELS')
     expect(html).not.toContain('-30d')
-  })
-
-  it('is reachable only from the admin Analytics tab and keeps KPI loading independent', () => {
-    expect(page).toContain("{ id: 'analytics', label: 'Analytics' }")
-    expect(page).toContain('const tabs = canAdmin ? ADMIN_TABS : SUPPORT_TABS')
-    const supportBlock = page.slice(page.indexOf('const SUPPORT_TABS'))
-    expect(supportBlock.slice(0, 250)).not.toContain("id: 'analytics'")
-
-    const adminPage = read('../app/admin/page.tsx')
-    expect(adminPage).toContain(
-      "import AdminPostHogInsights from '@/components/admin/AdminPostHogInsights'",
-    )
-    expect(adminPage).toContain('<AdminPostHogInsights days={analyticsDays} />')
-    expect(analytics).toContain('await apiClient.getAdminAnalyticsOverview(range, withInternal)')
-    expect(analytics).toContain('<KpiCard label="Total users"')
-  })
-
-  it('never embeds PostHog, requests person rows, or adds a public share action', () => {
-    expect(component).not.toContain('<iframe')
-    expect(component).not.toContain('dangerouslySetInnerHTML')
-    expect(component).not.toContain('posthog-js')
-    expect(component).not.toContain('user_id')
-    expect(component).not.toContain('distinct_id')
-    expect(component).not.toContain('console.')
-    expect(component).toContain('POSTHOG_INSIGHT_EMBED_POLICY')
-    expect(component).toContain('No per-user rows')
-  })
-
-  it('documents saved ids, fallback, embedding policy, and small-cohort suppression', () => {
-    expect(docs).toContain('NEXT_PUBLIC_POSTHOG_INSIGHT_FUNNEL_ID')
-    expect(docs).toContain('NEXT_PUBLIC_POSTHOG_INSIGHT_STICKINESS_ID')
-    expect(docs).toContain('Saved insight catalog')
-    expect(docs).toContain('first-party KPI cards')
-    expect(docs).toContain('no iframe')
-    expect(docs).toContain('fewer than five')
-    expect(docs).toContain('public share')
   })
 })

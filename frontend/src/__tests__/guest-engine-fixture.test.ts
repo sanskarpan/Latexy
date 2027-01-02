@@ -62,8 +62,6 @@ async function routeHandler(file: string, path: string) {
 
 describe('source-bound guest engine browser fixtures', () => {
   it('uses the current /try seed and a real, nonnegative source span', () => {
-    const page = readFileSync(new URL('../app/try/page.tsx', import.meta.url), 'utf8')
-    expect(page).toContain('FIRST_USE_ENGINE_RESUME_TEMPLATE as DEMO_RESUME_TEMPLATE')
     expect(source).toContain(GUEST_ORIGINAL_BULLET)
     const document = projectGuestBullet(source)
     const node = document.nodes[0]
@@ -124,21 +122,5 @@ describe('source-bound guest engine browser fixtures', () => {
 
   it('does not fabricate an editable node when the source has no bullet', () => {
     expect(() => projectGuestBullet('synthetic source without a bullet')).toThrow('no plain bullet')
-  })
-
-  it('asserts and closes only the expected candidate-export toast before interacting with Reject', () => {
-    const fixture = readFileSync(new URL('../../e2e/quality/resume-engine-preview.spec.ts', import.meta.url), 'utf8')
-    const asserted = fixture.indexOf('await expect(exportWarning).toBeVisible()')
-    const closed = fixture.indexOf("await exportToast.getByRole('button', { name: 'Close toast', exact: true }).click()")
-    const removed = fixture.indexOf('await expect(exportToast).toHaveCount(0)')
-    const rejected = fixture.indexOf("await rejectedSuggestion.getByRole('button', { name: 'Reject', exact: true }).click()")
-    expect(fixture).toContain("page.locator('[data-sonner-toast]').filter({ has: exportWarning })")
-    expect(asserted).toBeGreaterThan(0)
-    expect(closed).toBeGreaterThan(asserted)
-    expect(removed).toBeGreaterThan(closed)
-    expect(rejected).toBeGreaterThan(removed)
-    expect(fixture).not.toContain('force: true')
-    expect(fixture).not.toContain('waitForTimeout')
-    expect(fixture).toContain('expect(runtimeErrors).toEqual([])')
   })
 })

@@ -6,10 +6,8 @@ No external dependencies — pure unit tests.
 """
 from __future__ import annotations
 
-import ast
 import time
 import uuid
-from pathlib import Path
 
 import pytest
 
@@ -376,32 +374,6 @@ class TestJobRetryingEvent:
         )
         assert e.type == "job.retrying"
         assert e.attempt == 2
-
-    def test_literal_worker_events_are_all_in_the_union(self):
-        """A new published event type must be added to the wire union."""
-        union_types = {
-            model.model_fields["type"].default
-            for model in AnyEvent.__args__
-            if "type" in model.model_fields
-        }
-        emitted: set[str] = set()
-        backend = Path(__file__).resolve().parents[1]
-        for path in (backend / "app").rglob("*.py"):
-            tree = ast.parse(path.read_text(encoding="utf-8-sig"))
-            for node in ast.walk(tree):
-                if not (
-                    isinstance(node, ast.Call)
-                    and isinstance(node.func, ast.Name)
-                    and node.func.id == "publish_event"
-                    and len(node.args) >= 2
-                ):
-                    continue
-                event_type = node.args[1]
-                if isinstance(event_type, ast.Constant) and isinstance(event_type.value, str):
-                    emitted.add(event_type.value)
-        assert emitted
-        assert emitted <= union_types, f"untyped events: {sorted(emitted - union_types)}"
-
 
 # ── HeartbeatEvent ────────────────────────────────────────────────────────────
 

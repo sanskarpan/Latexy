@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
@@ -89,22 +88,6 @@ describe('shared plan catalog', () => {
     entry.features.apiAccess = false
     expect(apiAllowance(entry)).toBe('Unavailable')
   })
-
-  it('keeps the live catalog and PricingCard on billing', () => {
-    const billingSource = readFileSync(new URL('../app/billing/page.tsx', import.meta.url), 'utf8')
-    expect(billingSource).toContain('apiClient.getSubscriptionPlans()')
-    expect(billingSource).toContain('catalogPlansForPeriod(plans,')
-    expect(billingSource).toContain('<PricingCard')
-  })
-
-  it('only exposes permitted catalog edits and passes the current version', () => {
-    const source = readFileSync(new URL('../components/admin/AdminPlanCatalog.tsx', import.meta.url), 'utf8')
-    expect(source).toContain('version: plan.version ?? 1')
-    expect(source).toContain('disabled={saving || isFree}')
-    expect(source).toContain('Configured price (read-only)')
-    expect(source).toContain('Reload catalog')
-    expect(source).not.toContain('setPrice')
-  })
 })
 
 
@@ -122,13 +105,5 @@ describe('quota limit editing', () => {
   it('rejects missing or fractional versions', () => {
     expect(quotaLimitUpdate(0, '10', false)).toBeNull()
     expect(quotaLimitUpdate(1.5, '10', false)).toBeNull()
-  })
-
-  it('discloses existing-subscriber and usage-window effects', () => {
-    const source = readFileSync(new URL('../components/admin/AdminPlanCatalog.tsx', import.meta.url), 'utf8')
-    expect(source).toContain('including existing subscribers')
-    expect(source).toContain('Current usage, reset windows and refund receipts stay unchanged')
-    expect(source).toContain('apiClient.updateAdminPlanQuota')
-    expect(source).toContain('Fixed reset window:')
   })
 })

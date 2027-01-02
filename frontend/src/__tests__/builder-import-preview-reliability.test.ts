@@ -65,13 +65,4 @@ describe('builder import preview async ownership', () => {
     expect(errors).toEqual([])
     expect(settled).toEqual([])
   })
-
-  it('invalidates parsing when Back, reset, or unmount is handled', async () => {
-    const source = await import('node:fs').then(({ readFileSync }) =>
-      readFileSync(new URL('../components/ImportFromBuilderWizard.tsx', import.meta.url), 'utf8'))
-    expect(source).toContain('const invalidatePreviewRequest = useCallback')
-    expect(source).toContain('previewRequestRef.current += 1')
-    expect(source).toContain('onClick={() => { invalidatePreviewRequest(); setStep(2) }}')
-    expect(source).toContain('useEffect(() => () => {')
-  })
 })

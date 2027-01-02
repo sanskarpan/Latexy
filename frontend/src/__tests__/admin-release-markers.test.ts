@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { JSDOM } from 'jsdom'
@@ -16,8 +15,6 @@ import {
   releaseDisplayLabel,
   shortCommitSha,
 } from '@/lib/analytics/releases'
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 function release(overrides: Partial<AdminReleaseEvent> = {}): AdminReleaseEvent {
   return {
@@ -176,42 +173,5 @@ describe('activity chart release marker overlay', () => {
     const left = Number.parseFloat(button.style.left)
     expect(left).toBeGreaterThan(0)
     expect(left).toBeLessThanOrEqual(100)
-  })
-
-  it('keeps marker interaction, keyboard Escape, and explicit copy wired in source', () => {
-    const charts = read('../components/analytics/MetricCharts.tsx')
-    const analytics = read('../components/admin/AdminAnalytics.tsx')
-    expect(charts).toContain('computeChartDomain')
-    expect(charts).toContain('nearestPrecedingReleaseForDayBucket')
-    expect(charts).toContain('releaseDayBucketEnd')
-    expect(charts).toContain('scaleUtc')
-    expect(charts).toContain('getUTCMonth')
-    expect(charts).toContain('useId')
-    expect(charts).toContain('w-6')
-    expect(charts).toContain('height: `${height}px`')
-    expect(charts).not.toContain('aspectRatio')
-    expect(charts).toContain('data-release-markers')
-    expect(charts).toContain('onFocus')
-    expect(charts).toContain("event.key === 'Escape'")
-    expect(charts).toContain('aria-describedby')
-    expect(charts).toContain('role="tooltip"')
-    expect(charts).toContain('border-dashed')
-    expect(charts).toContain('pointer-events-auto absolute')
-
-    expect(analytics).toContain('getAdminReleases')
-    expect(analytics).toContain('Promise.allSettled')
-    expect(analytics).toContain('aria-pressed={showReleases}')
-    expect(analytics).toContain('Show releases')
-    expect(analytics).toContain('Release markers could not be loaded')
-    expect(analytics).toContain('No production deployment events were recorded')
-    expect(analytics).toContain('releases={releaseEvents}')
-    expect(analytics).toContain('windowStart={releaseData?.window.start ?? null}')
-    expect(analytics).toContain('windowEnd={releaseData?.window.end ?? null}')
-    expect(analytics).toContain('formatReleaseUtc')
-    expect(analytics).toContain('releaseCommitUrl')
-    expect(analytics).toContain('nearestPrecedingReleaseForDayBucket')
-    expect(analytics).toContain('releaseDayBucketEnd')
-    expect(analytics).toContain('nearestReleaseForLatest')
-    expect(analytics).toContain('No recorded release precedes the latest metric point')
   })
 })

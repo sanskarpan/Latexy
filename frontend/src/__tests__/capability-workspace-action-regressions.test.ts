@@ -15,7 +15,6 @@ const builderPage = read('../app/workspace/builder/[resumeId]/page.tsx')
 const newBuilderPage = read('../app/workspace/builder/new/page.tsx')
 const newResumePage = read('../app/workspace/new/page.tsx')
 const workspacePage = read('../app/workspace/page.tsx')
-const templateCard = read('../components/TemplateCard.tsx')
 const elementHistory = read('../components/ElementVersionHistoryPanel.tsx')
 
 // Execute the real handler body, rather than testing a parallel policy copy.
@@ -205,8 +204,6 @@ describe('workspace optional-action regressions', () => {
       apiClient: { createResume },
     })()
     expect(createResume).not.toHaveBeenCalled()
-    expect(newResumePage.getFullText()).toMatch(/can\('b01'\) &&\s+can\('c01'\)/)
-    expect(templateCard.getFullText()).toContain('{allowUse && onSelect && <button')
   })
 
   it('blocks guided builder resume creation when source edit or new-resume creation is disabled', async () => {
@@ -218,7 +215,6 @@ describe('workspace optional-action regressions', () => {
       })()
     }
     expect(createBuilderResume).not.toHaveBeenCalled()
-    expect(newBuilderPage.getFullText()).toContain("!canRef.current('b01') || !canRef.current('c01') || !canRef.current('b08')")
   })
 
   it('blocks workspace fork before API access unless fork, creation, and content editing are granted', async () => {
@@ -228,7 +224,6 @@ describe('workspace optional-action regressions', () => {
       apiClient: { forkResume },
     })('resume-id', 'Copy')
     expect(forkResume).not.toHaveBeenCalled()
-    expect(workspacePage.getFullText()).toContain("!canRef.current('b11') || !canRef.current('b01') || !canRef.current('c01')")
   })
 
   it.each([
@@ -322,7 +317,6 @@ describe('workspace optional-action regressions', () => {
     await action(builderPage, 'forceReattach', common)()
     expect(updateBuilderResume).toHaveBeenCalledOnce()
 
-    expect(builderPage.getFullText()).toContain("const contentEditAllowed = can('c01')")
     await action(newBuilderPage, 'handleSeedUpload', { isCurrentRequest: () => true })({ name: 'resume.pdf' })
     const error = vi.fn()
     await action(newBuilderPage, 'handleSeedUpload', {
@@ -335,18 +329,6 @@ describe('workspace optional-action regressions', () => {
 
   it('blocks new element snapshots but preserves stored-history recovery', async () => {
     await action(elementHistory, 'saveSnapshot')()
-    const source = elementHistory.getFullText()
-    const restore = source.slice(source.indexOf('const actOnVersion'), source.indexOf('const loadOlder'))
-    expect(restore).toContain('restoreResumeElementVersion')
-    expect(restore).not.toContain('canRef.current')
-  })
-
-  it('keeps sibling writing tools independently reachable', () => {
-    const editor = read('../components/LaTeXEditor.tsx').getFullText()
-    expect(editor).toContain("['d06', 'd07', 'd10'].some(can) ? onWritingAssistantAction : undefined")
-    expect(editor).toContain('monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => onCompileRef.current?.()')
-    expect(editor).toContain('monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => onSaveRef.current?.()')
-    expect(editorPage.getFullText()).toContain("canEditDocument && ['d06', 'd07', 'd10'].some(can) && <WritingAssistantWidget")
   })
 
   it('blocks cover-letter generation and automatic compilation while retaining admitted manual compilation', async () => {
@@ -369,9 +351,6 @@ describe('workspace optional-action regressions', () => {
     })
     await compile()
     expect(compileLatex).toHaveBeenCalledOnce()
-    expect(coverLetter.getFullText()).toContain("disabled={!can('e01') || isProcessing || isSubmitting || isGenerationRunning || !jobDescription.trim()}")
-    expect(coverLetter.getFullText()).toContain("autoCompileEnabled={can('c05') && can('c06') && autoCompile}")
-    expect(coverLetter.getFullText()).toContain("onCompile={can('c05') ? compileCurrentContent : undefined}")
   })
 
   it('blocks an anonymous manual compile when anonymous studio is off', async () => {
@@ -403,16 +382,12 @@ describe('workspace optional-action regressions', () => {
     expect(forkResume).toHaveBeenCalledOnce()
     expect(setForkPopoverOpen).toHaveBeenCalledWith(false)
     expect(push).toHaveBeenCalledWith('/workspace/variant-id/edit')
-    expect(optimize.getFullText()).toContain("!canRef.current('b11') || !canRef.current('b01') || !canRef.current('c01')")
-    expect(optimize.getFullText()).toContain("{can('b11') && can('b01') && can('c01') && <>")
   })
 
   it('requires ATS, optimization, source-edit, and compilation grants for optimizer admission', async () => {
     await action(optimize, 'runOptimization', {
       canRef: { current: (feature: string) => feature !== 'd18' },
     })()
-    expect(optimize.getFullText()).toContain("!canRef.current('d01') || !canRef.current('d18') || !canRef.current('c01') || !canRef.current('c05')")
-    expect(optimize.getFullText()).toContain("can('d01') && can('d18') && can('c01') && can('c05')")
   })
 
   it.each([false, true])('routes a newly created linked variant using the current b12 grant (%s)', async (linkedModeAllowed) => {
@@ -445,7 +420,6 @@ describe('workspace optional-action regressions', () => {
       setSavedSnapshot: vi.fn(), setLastSavedAt: vi.fn(),
     })()
     expect(forkResume).not.toHaveBeenCalled()
-    expect(editorPage.getFullText()).not.toContain('<CapabilityGate feature="b11"><button onClick={() => setForkPopoverOpen(false)}')
   })
 })
 

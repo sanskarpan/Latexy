@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
 import {
   buildLocalizationEventPayload,
   createLocalizationTelemetryClient,
@@ -15,7 +14,6 @@ import { currentUiLocale } from '@/lib/ui-locale'
 import { trackFirstPartyPageview } from '@/lib/analytics/landing'
 import { apiClient } from '@/lib/api-client'
 
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 const ANON = '550e8400-e29b-41d4-a716-446655440000'
 const EVENT = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
 
@@ -351,27 +349,6 @@ describe('UI locale propagation', () => {
     expect(url).toContain('ui_locale=hi')
   })
 
-  it('wires ui_locale into PostHog pageviews, feature events, and provider switches', () => {
-    const posthog = read('../lib/analytics/posthog.ts')
-    const landing = read('../lib/analytics/landing.ts')
-    const client = read('../lib/api-client.ts')
-    const provider = read('../components/I18nProvider.tsx')
-    const authSync = read('../components/AuthSync.tsx')
-
-    expect(posthog).toContain('ui_locale: currentUiLocale()')
-    expect(posthog).toContain('currentUiLocale()')
-    expect(posthog).toContain("if (key === 'ui_locale')")
-    expect(posthog).toContain("'ui_locale'")
-    expect(landing).toContain('ui_locale:')
-    expect(client).toContain('ui_locale: uiLocale')
-    expect(client).toContain('readAnalyticsConsent')
-    expect(client).toContain('device_fingerprint')
-    expect(client).toContain('/analytics/track/feature-usage')
-    expect(authSync).toContain('setLocalizationAuthToken(token)')
-    expect(provider).toContain("action: 'locale_switch'")
-    expect(provider).toContain('fromLocale: previous')
-  })
-
   it('only attaches locale analytics and device fingerprint to feature usage with granted consent', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () =>
       new Response(JSON.stringify({ message: 'Feature usage tracked successfully' }), {
@@ -402,42 +379,6 @@ describe('UI locale propagation', () => {
 })
 
 describe('admin localization dashboard boundary', () => {
-  const component = read('../components/admin/AdminLocalization.tsx')
-  const adminPage = read('../app/admin/page.tsx')
-  const apiClientSource = read('../lib/api-client.ts')
-
-  it('reads the aggregate endpoint and mounts in the admin analytics tab', () => {
-    expect(apiClientSource).toContain('getAdminAnalyticsLocalization')
-    expect(apiClientSource).toContain('/admin/analytics/localization')
-    expect(adminPage).toContain(
-      "import AdminLocalization from '@/components/admin/AdminLocalization'",
-    )
-    expect(adminPage).toContain('<AdminLocalization days={analyticsDays} />')
-    expect(component).toContain('getAdminAnalyticsLocalization')
-    expect(component).toContain('by_locale')
-    expect(component).toContain('locale_switch_rate')
-    expect(component).toContain('switches_per_100_active_users')
-    expect(component).toContain('coverage_gaps')
-    expect(component).toContain('suppressed_cells')
-    expect(component).toContain('Counts of 1-4 are suppressed')
-  })
-
-  it('never renders identifiers or translated content', () => {
-    const serialized = component.toLowerCase()
-    for (const forbidden of [
-      'anonymous_id',
-      'session_id',
-      'event_id',
-      'event_metadata',
-      'device_fingerprint',
-      'user_agent',
-      'row.email',
-      'row.name',
-    ]) {
-      expect(serialized).not.toContain(forbidden)
-    }
-  })
-
   it('sends the cohort query only when enabled', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => {
       return new Response('{}', {

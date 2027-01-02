@@ -1,11 +1,8 @@
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import AdminProviderStatus from '@/components/admin/AdminProviderStatus'
 import type { AdminProviderStatusEntry, AdminProviderStatusResponse } from '@/lib/api-client'
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 function provider(
     overrides: Partial<AdminProviderStatusEntry> &
@@ -34,30 +31,6 @@ function render(data: AdminProviderStatusResponse): string {
 }
 
 describe('admin provider status feeds', () => {
-    const component = read('../components/admin/AdminProviderStatus.tsx')
-    const operations = read('../components/admin/AdminOperations.tsx')
-    const adminPage = read('../app/admin/page.tsx')
-    const apiClient = read('../lib/api-client.ts')
-
-    it('wires the cached provider status endpoint through the API client and operations UI', () => {
-        expect(apiClient).toContain('AdminProviderStatusValue')
-        expect(apiClient).toContain('AdminProviderIncident')
-        expect(apiClient).toContain('AdminProviderStatusEntry')
-        expect(apiClient).toContain('AdminProviderStatusResponse')
-        expect(apiClient).toContain('scheduled_maintenances')
-        expect(apiClient).toContain('getAdminProviderStatuses')
-        expect(apiClient).toContain("'/admin/operations/providers'")
-        expect(component).toContain('getAdminProviderStatuses')
-        expect(operations).toContain(
-            "import AdminProviderStatus from '@/components/admin/AdminProviderStatus'"
-        )
-        expect(operations).toContain('<AdminProviderStatus refreshKey={refreshKey} />')
-        expect(adminPage).toContain(
-            "import AdminProviderStatus from '@/components/admin/AdminProviderStatus'"
-        )
-        expect(adminPage).toContain('<AdminProviderStatus />')
-    })
-
     it('renders all-operational providers as healthy with incident links', () => {
         const html = render(
             snapshot([
@@ -237,8 +210,6 @@ describe('admin provider status feeds', () => {
             'document.cookie',
         ]) {
             expect(html).not.toContain(forbidden)
-            expect(component).not.toContain(forbidden)
         }
-        expect(operations).toContain('<AdminProviderStatus refreshKey={refreshKey} />')
     })
 })

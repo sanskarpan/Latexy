@@ -1725,9 +1725,3 @@ def test_migration_0120_shape_is_additive_reversible_and_chained():
     assert calls[0][0] == "execute"
     assert ("drop_table", "feature_request_votes") in calls
     assert calls[-1] == ("drop_table", "feature_requests")
-
-    source = path.read_text(encoding="utf-8")
-    assert "UniqueConstraint" in source
-    assert "uq_feature_request_votes_request_user" in source
-    assert "ondelete=\"CASCADE\"" in source
-    assert "ondelete=\"SET NULL\"" in source

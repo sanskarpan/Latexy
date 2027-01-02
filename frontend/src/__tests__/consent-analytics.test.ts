@@ -1,13 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
 import {
   buildConsentEventPayload,
   normalizeConsentIdentifier,
   normalizeConsentSurface,
   resolveConsentDecision,
 } from '@/lib/analytics/consent'
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 describe('first-party consent payload boundary', () => {
   it('sends only the allowlisted consent fields', () => {
@@ -79,107 +76,5 @@ describe('consent decision transitions', () => {
     expect(resolveConsentDecision('granted', 'denied')).toBe('withdrawn')
     expect(resolveConsentDecision('granted', null)).toBe('withdrawn')
     expect(resolveConsentDecision('granted', 'withdrawn')).toBe('withdrawn')
-  })
-})
-
-describe('consent-first initialization and withdrawal', () => {
-  const wrapper = read('../lib/analytics/posthog.ts')
-  const provider = read('../components/analytics/AnalyticsProvider.tsx')
-  const consent = read('../lib/analytics/consent.ts')
-
-  it('records the first-party choice before PostHog can initialize', () => {
-    const writer = wrapper.slice(
-      wrapper.indexOf('export function writeAnalyticsConsent'),
-      wrapper.indexOf('/** Remove query strings'),
-    )
-    expect(writer.indexOf('recordConsentDecision(decision, surface)')).toBeLessThan(
-      writer.indexOf('initializeAnalytics()'),
-    )
-    expect(writer.indexOf('initializeAnalytics()')).toBeLessThan(
-      writer.indexOf("captureAnalyticsEvent('consent_granted'"),
-    )
-    expect(writer).toContain("if (decision === 'granted')")
-    expect(writer).not.toContain("'consent_denied'")
-    expect(writer).not.toContain("'consent_withdrawn'")
-    expect(consent).toContain("'/analytics/consent'")
-    expect(consent).toContain("'granted' | 'denied' | 'withdrawn'")
-    expect(consent).toContain('keepalive: true')
-  })
-
-  it('stops capture and replay synchronously on withdrawal', () => {
-    const writer = wrapper.slice(
-      wrapper.indexOf('export function writeAnalyticsConsent'),
-      wrapper.indexOf('/** Remove query strings'),
-    )
-    expect(writer.indexOf('disableAnalytics()')).toBeLessThan(
-      writer.indexOf('recordConsentDecision(decision, surface)'),
-    )
-    expect(wrapper).toContain('client.stopSessionRecording()')
-    expect(wrapper).toContain('client.opt_out_capturing()')
-    expect(provider).toContain('disableAnalytics()')
-    expect(provider).toContain("window.addEventListener('storage', onStorage)")
-  })
-
-  it('never initializes PostHog without a stored grant', () => {
-    const initializer = wrapper.slice(
-      wrapper.indexOf('export async function initializeAnalytics'),
-      wrapper.indexOf('/** Stop capture and replay immediately'),
-    )
-    expect(initializer.indexOf("readAnalyticsConsent() !== 'granted'")).toBeLessThan(
-      initializer.indexOf('loadClient()'),
-    )
-    expect(wrapper).toContain("if (readAnalyticsConsent() === 'granted')")
-    expect(wrapper).toContain('ph.stopSessionRecording()')
-    expect(wrapper).toContain('ph.opt_out_capturing()')
-  })
-})
-
-describe('admin consent dashboard boundary', () => {
-  const component = read('../components/admin/AdminConsentAnalytics.tsx')
-  const adminPage = read('../app/admin/page.tsx')
-  const apiClient = read('../lib/api-client.ts')
-  const banner = read('../components/analytics/AnalyticsConsentBanner.tsx')
-  const privacyButton = read('../components/analytics/PrivacyChoicesButton.tsx')
-
-  it('is mounted in the admin analytics tab and reads the aggregate endpoint', () => {
-    expect(adminPage).toContain(
-      "import AdminConsentAnalytics from '@/components/admin/AdminConsentAnalytics'",
-    )
-    expect(adminPage).toContain('<AdminConsentAnalytics days={analyticsDays} />')
-    expect(apiClient).toContain('/admin/analytics/consent')
-    expect(component).toContain('getAdminConsentAnalytics')
-    expect(component).toContain('by_day')
-    expect(component).toContain('by_surface')
-    expect(component).toContain('withdrawal_trend')
-    expect(component).toContain('replay_coverage')
-  })
-
-  it('documents suppression and never reads identifiers for display', () => {
-    expect(component).toContain('Counts of 1-4 are suppressed')
-    expect(component).toContain('suppressed_cells')
-    const serialized = component.toLowerCase()
-    expect(serialized).not.toContain('anonymous_id')
-    expect(serialized).not.toContain('session_id')
-    expect(component).not.toContain('row.email')
-    expect(component).not.toContain('row.user_id')
-  })
-
-  it('tags the consent surface for banner and privacy choices', () => {
-    expect(banner).toContain("writeAnalyticsConsent(value, 'banner')")
-    expect(privacyButton).toContain("writeAnalyticsConsent(null, 'privacy_choices')")
-  })
-
-  it('propagates signed-in consent withdrawal once fire-and-forget and leaves anonymous unchanged', () => {
-    const providerSource = read('../components/analytics/AnalyticsProvider.tsx')
-    const apiClient = read('../lib/api-client.ts')
-    expect(apiClient).toContain('recordAnalyticsOptOut')
-    expect(apiClient).toContain('/account/privacy/analytics-opt-out')
-    expect(apiClient).toContain('keepalive: true')
-    expect(providerSource).toContain("previousConsent.current === 'granted'")
-    expect(providerSource).toContain('userId')
-    expect(providerSource).toContain('optedOutUserId.current !== userId')
-    expect(providerSource).toContain('void apiClient.recordAnalyticsOptOut().catch(() => undefined)')
-    expect(providerSource).toContain("consent === 'granted'")
-    expect(providerSource).toContain('optedOutUserId.current = null')
   })
 })

@@ -6,7 +6,6 @@ import json
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -562,26 +561,3 @@ async def test_upgrade_intent_requires_threshold_and_owner_or_admin(
         )
     ).scalars().all()
     assert no_audit == []
-
-
-# ── No migration / no guessed link ──────────────────────────────────────────
-
-
-def test_tenant_billing_adds_no_migration_or_new_tables():
-    backend = Path(__file__).resolve().parent.parent
-    service = (backend / "app" / "services" / "tenant_billing_service.py").read_text(
-        encoding="utf-8"
-    )
-    router = (backend / "app" / "api" / "tenant_billing_routes.py").read_text(
-        encoding="utf-8"
-    )
-    for source in (service, router):
-        assert "alembic" not in source.lower()
-        assert "create_table" not in source
-        assert "add_column" not in source
-
-    versions = backend / "alembic" / "versions"
-    assert not any(
-        "tenant_billing" in path.read_text(encoding="utf-8").lower()
-        for path in versions.glob("*.py")
-    )

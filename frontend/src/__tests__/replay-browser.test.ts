@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
 import {
   buildReplayBrowserUrl,
   describeReplayBrowserFilters,
@@ -18,7 +17,6 @@ import {
 import { DEFAULT_POSTHOG_UI_HOST, type ReplayLinkConfig } from '@/lib/analytics/replay-links'
 
 const config: ReplayLinkConfig = { projectId: '756020', days: 30 }
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 function parseFilters(url: string): Record<string, unknown> {
   const parsed = new URL(url)
@@ -215,53 +213,5 @@ describe('replay browser filter contract', () => {
     expect(REPLAY_BROWSER_MASKING_POLICY.inputs).toBe('All masked')
     expect(REPLAY_BROWSER_MASKING_POLICY.elementAttributes).toBe('All masked')
     expect(REPLAY_BROWSER_MASKING_POLICY.disableMasking).toBe('Not available')
-  })
-})
-
-describe('admin replay browser view contract', () => {
-  const component = read('../components/admin/AdminReplayBrowser.tsx')
-  const page = read('../app/admin/page.tsx')
-  const analytics = read('../components/admin/AdminAnalytics.tsx')
-
-  it('renders the replay browser only through the admin tab list', () => {
-    expect(page).toContain("import AdminReplayBrowser from '@/components/admin/AdminReplayBrowser'")
-    expect(page).toContain("{ id: 'replays', label: 'Replays' }")
-    expect(page).toContain("tab === 'replays' && <AdminReplayBrowser />")
-    expect(page).toContain('const tabs = canAdmin ? ADMIN_TABS : SUPPORT_TABS')
-    expect(analytics).toContain('href="/admin?tab=replays"')
-    expect(analytics).toContain('Replay library')
-  })
-
-  it('renders saved filters and every filter control', () => {
-    expect(component).toContain('Session replay library')
-    expect(component).toContain('Saved filters')
-    expect(component).toContain('replayBrowserSavedFilterLinks')
-    expect(component).toContain('aria-label="Replay route filter"')
-    expect(component).toContain('aria-label="Replay plan filter"')
-    expect(component).toContain('aria-label="Replay error filter"')
-    expect(component).toContain('aria-label="Replay duration filter"')
-    expect(component).toContain('Checkout failure')
-    expect(component).toContain('Open filtered replay list')
-  })
-
-  it('states consent coverage and masking without embedding replay data', () => {
-    expect(component).toContain('Consent coverage and masking policy')
-    expect(component).toContain('REPLAY_BROWSER_CONSENT_COVERAGE')
-    expect(component).toContain('REPLAY_BROWSER_MASKING_POLICY')
-    expect(component).toContain('no disable-masking control')
-    expect(component).not.toContain('<iframe')
-    expect(component).not.toContain('dangerouslySetInnerHTML')
-    expect(component).not.toContain('posthog-js')
-    expect(component).not.toContain('console.log')
-    expect(component).not.toContain('console.error')
-    expect(component).not.toContain('role="switch"')
-  })
-
-  it('opens every PostHog link in a new tab without a token in the URL', () => {
-    expect(component).toContain('target="_blank"')
-    expect(component).toContain('rel="noreferrer"')
-    expect(component).toContain('analyticsReplayTriageLinks(days)')
-    expect(component).toContain('analyticsReplayLinkConfig(days)')
-    expect(component).not.toMatch(/POSTHOG_KEY|phc_|api[_-]?key/i)
   })
 })

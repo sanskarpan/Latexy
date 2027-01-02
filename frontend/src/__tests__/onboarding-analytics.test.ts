@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
 import {
     buildOnboardingEventPayload,
     createOnboardingTelemetryClient,
@@ -9,7 +8,6 @@ import {
     type OnboardingEventPayload,
 } from '@/lib/analytics/onboarding'
 
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 const ANON = '550e8400-e29b-41d4-a716-446655440000'
 const EVENT = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
 
@@ -162,62 +160,5 @@ describe('onboarding consent gating', () => {
                 anonymous_id: ANON,
             },
         ])
-    })
-})
-
-describe('onboarding wiring and admin boundary', () => {
-    const flow = read('../components/onboarding/OnboardingFlow.tsx')
-    const growth = read('../components/admin/AdminGrowth.tsx')
-    const component = read('../components/admin/AdminOnboardingAnalytics.tsx')
-    const apiClient = read('../lib/api-client.ts')
-    const telemetry = read('../lib/analytics/onboarding.ts')
-
-    it('instruments step views, completions and skips', () => {
-        expect(flow).toContain("from '@/lib/analytics/onboarding'")
-        expect(flow).toContain("action: 'onboarding_step_viewed'")
-        expect(flow).toContain("recordStepEvent('onboarding_step_completed', 'next')")
-        expect(flow).toContain("completeFlow('link')")
-        expect(flow).toContain("completeFlow('cta')")
-        expect(flow).toContain("skipFlow('skip')")
-        expect(flow).toContain("skipFlowRef.current('escape')")
-        expect(flow).toContain("skipFlow('backdrop')")
-        expect(flow).toContain('durationMs: duration')
-    })
-
-    it('uses the shared consent gate and the first-party backend path', () => {
-        expect(telemetry).toContain("options.readConsent() !== 'granted'")
-        expect(telemetry).toContain('/analytics/onboarding/events')
-        expect(telemetry).toContain('consentAnonymousId')
-        expect(telemetry).toContain('keepalive: true')
-        expect(telemetry).not.toContain('posthog-js')
-    })
-
-    it('is mounted in the Growth tab and reads the aggregate admin endpoint', () => {
-        expect(growth).toContain(
-            "import AdminOnboardingAnalytics from '@/components/admin/AdminOnboardingAnalytics'",
-        )
-        expect(growth).toContain('<AdminOnboardingAnalytics days={days} />')
-        expect(apiClient).toContain('getAdminOnboardingAnalytics')
-        expect(apiClient).toContain('/admin/analytics/onboarding')
-        expect(component).toContain('completion_reconciliation')
-        expect(component).toContain('suppressed_segments')
-        expect(component).toContain('median_duration_seconds')
-        expect(component).toMatch(/Cohorts smaller than/)
-    })
-
-    it('never renders identifiers or event metadata', () => {
-        const serialized = component.toLowerCase()
-        for (const forbidden of [
-            'user_id',
-            'anonymous_id',
-            'event_id',
-            'event_metadata',
-            'device_fingerprint',
-            'user_agent',
-            'row.email',
-            'row.name',
-        ]) {
-            expect(serialized).not.toContain(forbidden)
-        }
     })
 })

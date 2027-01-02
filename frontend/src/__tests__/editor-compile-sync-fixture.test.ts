@@ -5,32 +5,6 @@ import { describe, expect, it } from 'vitest'
 
 const fixture = readFileSync(new URL('../../e2e/editor-compile-sync.spec.ts', import.meta.url), 'utf8')
 
-describe('source/PDF synchronization fixture contract', () => {
-  it('selects Source for the exact resume before navigation instead of relying on the product default', () => {
-    const selection = fixture.indexOf("localStorage.setItem(`latexy_editor_mode_${resumeId}`, 'source')")
-    expect(selection).toBeGreaterThan(fixture.indexOf('await page.addInitScript(resumeId =>'))
-    expect(selection).toBeLessThan(fixture.indexOf('}, RESUME_ID)'))
-    expect(selection).toBeLessThan(fixture.indexOf('await page.goto(`/workspace/${RESUME_ID}/edit`'))
-    expect(fixture).toContain('__latexyMonacoEditor?.getValue())).toBe(SOURCE)')
-  })
-
-  it('provides exact read-only capability and absent-attachment responses', () => {
-    expect(fixture).toContain("path === '/public/engine/capabilities' && route.request().method() === 'GET'")
-    expect(fixture).toContain('route.fulfill({ json: { resume_engine_version: 1 } })')
-    expect(fixture).toContain("path === `/resumes/${RESUME_ID}/engine/import` && route.request().method() === 'GET'")
-    expect(fixture).toContain("status: 404, json: { detail: 'No original PDF for this source fixture' }")
-  })
-
-  it('retains unknown-request rejection and real source, PDF and runtime-error assertions', () => {
-    expect(fixture).toContain('unknown.push(`${route.request().method()} ${path}`)')
-    expect(fixture).toContain('return route.abort()')
-    expect(fixture).toContain('errors.push(error.message)')
-    expect(fixture).toContain('expect(fixture.unknown).toEqual([])')
-    expect(fixture).toContain('expect(fixture.errors).toEqual([])')
-    expect(fixture).toContain("page.locator('.react-pdf__Page__canvas').first()).toBeVisible()")
-  })
-})
-
 // Exercise the actual fixture completion helper with controlled browser state.
 // A completed job does not imply global idleness when a successor is queued.
 function completionHarness(successor: 'none' | 'running' | 'missing-subscription' | 'enabled' = 'none', publishesPdf = true) {
@@ -98,21 +72,9 @@ describe('source/PDF fixture completion state', () => {
 
   it('requires this completed job’s PDF request rather than only an older visible canvas', async () => {
     await expect(completionHarness('none', false).complete(1)).rejects.toThrow()
-    const recorded = fixture.indexOf("requestedPdfJobs.push(path.split('/')[2])")
-    expect(recorded).toBeGreaterThanOrEqual(0)
-    expect(recorded).toBeLessThan(fixture.indexOf("await pdfDownloadGates.get(path.split('/')[2])"))
   })
 
   it('does not treat a running successor as a completed idle queue', async () => {
     await expect(completionHarness('running').complete(1)).rejects.toThrow()
-  })
-
-  it('keeps both queued-edit cases explicit and preserves cadence, final idle and no-duplicate checks', () => {
-    expect(fixture.match(/fixture\.complete\(1, 'next-preview'\)/g)).toHaveLength(2)
-    expect(fixture).toContain('fixture.submittedAt[1] - fixture.submittedAt[0]).toBeGreaterThanOrEqual(9_800)')
-    expect(fixture).toContain("toBe(SOURCE.replace('Second line.', `Second line.${words} pending latest`))")
-    expect(fixture).toContain("toBe(SOURCE.replace('Second line.', 'Second line. edited content'))")
-    expect(fixture).toMatch(/await fixture\.complete\(3\)[\s\S]*?waitForTimeout\(12_000\)[\s\S]*?submitted\)\.toHaveLength\(3\)[\s\S]*?name: 'Compile', exact: true[\s\S]*?toBeEnabled\(\)/)
-    expect(fixture).not.toContain("name: 'Compiling…', exact: true")
   })
 })

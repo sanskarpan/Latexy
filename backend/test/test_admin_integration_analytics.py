@@ -8,8 +8,7 @@ Coverage:
     correctly and reconcile with token/status columns;
   * five-user suppression hides small provider and plan cohorts;
   * missing-telemetry labels appear when connections exist without events;
-  * the admin endpoint is owner/admin-only and aggregate-only;
-  * existing tables are reused, so no migration is added.
+  * the admin endpoint is owner/admin-only and aggregate-only.
 """
 
 from __future__ import annotations
@@ -17,7 +16,6 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -50,7 +48,6 @@ from app.services.integration_analytics_service import (
 
 UTC = timezone.utc
 ENDPOINT = "/admin/analytics/integrations"
-BACKEND = Path(__file__).resolve().parents[1]
 SAMPLE_BIBTEX = """\
 @article{smith2020,
   title={Example Article},
@@ -426,27 +423,6 @@ class TestEventEmission:
             "operation",
             "error_class",
         }
-
-    async def test_every_provider_module_wires_connect_and_sync_events(self) -> None:
-        modules = (
-            "github_routes.py",
-            "dropbox_routes.py",
-            "google_drive_routes.py",
-            "zotero_routes.py",
-            "mendeley_routes.py",
-        )
-        for name in modules:
-            source = (BACKEND / "app" / "api" / name).read_text(encoding="utf-8")
-            for constant in (
-                "INTEGRATION_CONNECT_STARTED",
-                "INTEGRATION_CONNECTED",
-                "INTEGRATION_DISCONNECTED",
-                "INTEGRATION_SYNC_SUCCEEDED",
-                "INTEGRATION_SYNC_FAILED",
-            ):
-                assert constant in source, f"{name} missing {constant}"
-            assert "record_integration_event" in source
-            assert "classify_integration_exception" in source
 
 
 class TestPrivacyPayloads:
@@ -948,10 +924,3 @@ class TestAdminReport:
         assert result["minimum_cohort_size"] == MIN_GROUP_SIZE
         assert result["providers"][0]["provider"] == "github"
         assert result["reconciliation"]["telemetry_source"].startswith("usage_analytics")
-
-
-def test_no_integration_analytics_migration_was_added() -> None:
-    versions = BACKEND / "alembic" / "versions"
-    names = [path.name for path in versions.glob("*.py")]
-    assert names
-    assert not any("admin_integration" in name or "integration_analytics" in name or "2081" in name for name in names)

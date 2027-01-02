@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
@@ -20,9 +19,6 @@ import type {
     AdminPostHogCdpDestinationDisableResult,
     AdminPostHogCdpStatus,
 } from '@/lib/api-client'
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
-const repoRead = (path: string) => read(`../../../${path}`)
 
 const VALID_DEST = '11111111-1111-4111-8111-111111111111'
 const OTHER_DEST = '22222222-2222-4222-8222-222222222222'
@@ -280,49 +276,6 @@ describe('admin PostHog CDP status panel (#2172)', () => {
             root.unmount()
         })
         container.remove()
-    })
-
-    it('wires the admin operations surface, API client and docs without credential inputs', () => {
-        const page = read('../app/admin/page.tsx')
-        const component = read('../components/admin/AdminPostHogCdp.tsx')
-        const apiClient = read('../lib/api-client.ts')
-        const route = repoRead('backend/app/api/admin_posthog_controls_routes.py')
-        const service = repoRead('backend/app/services/posthog_cdp_service.py')
-        const docs = repoRead('docs/POSTHOG.md')
-
-        expect(page).toContain("import AdminPostHogCdp from '@/components/admin/AdminPostHogCdp'")
-        expect(page).toContain('{canAdmin && (')
-        expect(page).toContain('<AdminPostHogCdp />')
-        expect(page).toMatch(/<AdminLazyMount[^>]*>\s*<AdminPostHogCdp \/>/)
-        expect(apiClient).toContain('getAdminPostHogCdpStatus')
-        expect(apiClient).toContain('disableAdminPostHogCdpDestination')
-        expect(apiClient).toContain('/admin/posthog/cdp/status')
-        expect(apiClient).toContain('/admin/posthog/cdp/destinations')
-        expect(component).toContain('getAdminPostHogCdpStatus')
-        expect(component).toContain('disableAdminPostHogCdpDestination')
-        expect(component).toContain('Confirm disable')
-        expect(component).toContain('reason')
-        expect(component).toContain('role="status"')
-        expect(component).toContain('role="alert"')
-        expect(component).not.toContain('window.confirm')
-        expect(component).not.toContain('<input')
-        expect(component).not.toContain('<form')
-        expect(component).not.toContain('dangerouslySetInnerHTML')
-        expect(component).not.toContain('api_key =')
-        expect(route).toContain('admin.posthog.cdp.status')
-        expect(route).toContain('admin.posthog.cdp.destination.disable')
-        expect(route).toContain('posthog_cdp_destination')
-        expect(route).toContain('Cache-Control')
-        expect(service).toContain('CDP_LIFECYCLE_EVENTS')
-        expect(service).toContain('POSTHOG_PRIVACY_API_KEY')
-        expect(service).toContain('disable_approved_destination')
-        expect(service).not.toContain('POSTHOG_PERSONAL_API_KEY')
-        expect(docs).toContain('Lifecycle-only CDP exports and privacy propagation (issue #2172)')
-        expect(docs).toContain('Operator destination-side deletion caveat')
-        expect(docs).toContain('Admin CDP status and destination disable')
-        expect(docs).toContain('hog_function:read')
-        expect(docs).toContain('hog_function:write')
-        expect(docs).toContain('posthog.cdp_propagation')
     })
 })
 

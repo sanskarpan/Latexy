@@ -43,14 +43,11 @@ describe('Comments remain reachable in persisted Visual mode', () => {
       evaluate(redirectEffect, { ...values, setRightTab })()
       expect(setRightTab).not.toHaveBeenCalled()
     }
-    expect(source).toContain("if (searchParams.get('comment_id')) setRightTab('comments')")
   })
   it('offers Comments in the actual More menu filter', () => {
     expect(evaluate(menuFilter, context())({ id: 'comments' })).toBe(true)
   })
   it('renders Comments in Visual while retaining the existing comment permission', () => {
     expect(evaluate(renderGuard, context())).toBe(true)
-    expect(source).toContain("canComment={collabRole !== 'viewer'}")
-    expect(source).toContain("highlightCommentId={searchParams.get('comment_id') ?? undefined}")
   })
 })

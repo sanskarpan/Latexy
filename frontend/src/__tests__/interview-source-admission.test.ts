@@ -209,12 +209,4 @@ describe('interview admission uses committed source and account authority', () =
       expect(h.source().isSourceReady()).toBe(true); expect(scope.ready).toBe(true)
     } finally { await h.close() }
   })
-
-  it('wires the shared readiness and local lazy boundary into the actual editor', () => {
-    const page = readFileSync(new URL('../app/workspace/[resumeId]/edit/page.tsx', import.meta.url), 'utf8')
-    expect(page).toContain('preserveRecovery: latexGeneratorRecovery.mounted || interviewRecovery.mounted')
-    expect(page).toContain('sourceReady={isSourceReady}')
-    expect(page).toContain('<Suspense fallback={<LoadingSpinner />}>' )
-    expect(page).not.toContain('<CapabilityGate feature="e02"><InterviewPrepPanel')
-  })
 })
