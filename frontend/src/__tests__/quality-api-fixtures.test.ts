@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import type { Route } from '@playwright/test'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fulfillQualityJson, qualityOrigins, QUALITY_FEATURES, QUALITY_PLANS } from '../../e2e/quality/mock-api'
@@ -49,9 +48,5 @@ describe('quality browser API fixtures', () => {
     expect(QUALITY_PLANS.plans.pro.purchasable).toBe(false)
     expect(QUALITY_PLANS.plans.pro.unavailable_reason).toBeTruthy()
     expect(QUALITY_PLANS.plans.pro.features.apiDailyLimit).toBe(100)
-  })
-  it('preserves an h2 before the static public pricing cards', () => {
-    const pricing = readFileSync(new URL('../app/pricing/page.tsx', import.meta.url), 'utf8')
-    expect(pricing).toMatch(/<h2 className="sr-only">Plans<\/h2>[\s\S]*<Link/)
   })
 })

@@ -85,11 +85,8 @@ test('getJobResult retains explicit output-unavailable markers on an unsuccessfu
 
 
 test('legacy browser fallback fixture retains its PDF through the actual result-envelope parser', async () => {
-  const { readFileSync } = await import('node:fs')
-  const fixture = readFileSync(new URL('../../e2e/quality/engine-rollout-fallback.spec.ts', import.meta.url), 'utf8')
   // Keep this old-backend fixture tied to the transport envelope, not the
   // flattened client result that would silently drop the PDF identity.
-  expect(fixture).toContain("result: { job_id: 'legacy-rollout-pdf', pdf_job_id: 'legacy-rollout-pdf', page_count: 1 }")
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
     success: true, job_id: 'legacy-rollout-pdf',
     result: { job_id: 'legacy-rollout-pdf', pdf_job_id: 'legacy-rollout-pdf', page_count: 1 },

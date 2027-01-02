@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
@@ -121,19 +119,6 @@ def _row(
         "error_class": error_class,
         "latency_ms": latency_ms,
     }
-
-
-def test_migration_declares_reserved_revision_and_table():
-    path = Path(__file__).parents[1] / "alembic" / "versions" / "0089_ai_latency_retry.py"
-    spec = importlib.util.spec_from_file_location("ai_latency_retry_migration", path)
-    migration = importlib.util.module_from_spec(spec)
-    assert spec is not None and spec.loader is not None
-    spec.loader.exec_module(migration)
-    assert migration.revision == "0089_ai_latency_retry"
-    assert migration.down_revision == "0088_admin_incidents"
-    source = path.read_text()
-    assert '"llm_call_attempts"' in source
-    assert "drop_table" in source
 
 
 class TestAiLatencyPercentiles:

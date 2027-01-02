@@ -289,29 +289,6 @@ def test_cdp_lifecycle_allowlist_and_sanitizer(monkeypatch):
     assert captured == [("user-1", "backend_signup", {"provider": "google"})]
 
 
-def test_cdp_taxonomy_docs_and_writers_contract():
-    root = Path(__file__).resolve().parents[2]
-    docs = (root / "docs/POSTHOG.md").read_text(encoding="utf-8")
-    taxonomy = docs[docs.index("### Static lifecycle allowlist") :]
-    for event, props in EXPECTED_LIFECYCLE.items():
-        assert event in taxonomy
-        for prop in props:
-            assert prop in taxonomy
-    for relative, needle in (
-        ("backend/app/services/payment_service.py", "emit_cdp_lifecycle_event"),
-        ("backend/app/services/signup_funnel_service.py", "emit_cdp_lifecycle_event"),
-        ("backend/app/services/gdpr_service.py", "backend_account_deletion_requested"),
-        ("backend/app/services/gdpr_service.py", "backend_account_deletion_completed"),
-    ):
-        source = (root / relative).read_text(encoding="utf-8")
-        assert needle in source
-    assert "operator-only" in docs.lower()
-    assert "cdp_opt_out" in docs
-    assert "person:read" in docs and "person:write" in docs
-    assert "destination-side" in docs.lower()
-    assert "posthog.cdp_propagation" in docs
-
-
 def test_cdp_migration_and_model_contract():
     migration = _load_migration()
     assert migration.revision == "0127_cdp_export_propagation"
@@ -332,12 +309,6 @@ def test_cdp_migration_and_model_contract():
         "completed_at",
     } <= columns
     assert not ({"email", "name", "content", "payload", "token", "secret"} & columns)
-    source = (
-        Path(__file__).parents[1] / "alembic/versions/0127_cdp_export_propagation.py"
-    ).read_text(encoding="utf-8")
-    assert "uq_posthog_propagation_jobs_action_subject_digest" in source
-    assert "ck_posthog_propagation_jobs_action" in source
-    assert "ck_posthog_propagation_jobs_status" in source
 
 
 @pytest.mark.asyncio

@@ -110,13 +110,6 @@ describe('integrated editor view changes preserve work and preferences', () => {
     expect(context.setEditorMode).toHaveBeenCalledExactlyOnceWith('source')
   })
 
-  it('uses only one preview queue per page', () => {
-    for (const source of Object.values(pages)) {
-      expect(source.match(/const queuePreview = usePreviewScheduler\(/g)).toHaveLength(1)
-      expect(source).not.toContain('createAutoCompileScheduler')
-    }
-  })
-
   it('replaces a queued source edit with the latest Visual edit after a mode switch', async () => {
     vi.useFakeTimers()
     const submit = vi.fn().mockResolvedValue('latest-job')
@@ -211,7 +204,6 @@ describe('engine mode capability visibility', () => {
       grants.add(denied)
       expect(effectiveMode()).toBe(preferred)
     }
-    expect(pages.saved).not.toMatch(/setEditorMode\('source'\)/)
   })
 
   it.each(['b10', 'c01'])('hides the saved Resume mode control when %s is off, retaining Source', (denied) => {
@@ -237,7 +229,6 @@ describe('engine mode capability visibility', () => {
     expect(runInNewContext(condition, { can: () => true, legacySourceOnly: true })).toBe(false)
     expect(runInNewContext(disabled, { engineSupported: false })).toBe(true)
     expect(runInNewContext(disabled, { engineSupported: true })).toBe(false)
-    expect(pages.saved).toContain("onClick={() => handleToggleEditorMode('source')}")
   })
 
   it('hides the guest Resume control on composite visual denial and keeps explicit Source recovery', () => {

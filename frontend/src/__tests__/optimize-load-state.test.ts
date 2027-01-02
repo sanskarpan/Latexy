@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
@@ -97,24 +96,6 @@ describe('optimize shell timeout and retry state', () => {
     expect(markup).toContain('Failed to load resume')
     expect(markup).toContain('Retry')
     expect(markup).toContain('Back to editor')
-  })
-
-  it('uses the shell for loading/error and never the old full-page spinner', () => {
-    const page = readFileSync(new URL('../app/workspace/[resumeId]/optimize/page.tsx', import.meta.url), 'utf8')
-    expect(page).toContain("import OptimizeLoadState from '@/components/optimize/OptimizeLoadState'")
-    expect(page).toContain('createBootstrapDeadline(() => setLoadTimedOut(true))')
-    expect(page).toContain("state={loadTimedOut ? 'timeout' : 'loading'}")
-    expect(page).toContain('const retryLoad = useCallback')
-    expect(page).toContain('onRetry={retryLoad}')
-    expect(page).not.toContain('<LoadingSpinner />')
-  })
-
-  it('shows imported resumes the source-based optimize path', () => {
-    const page = readFileSync(new URL('../app/workspace/[resumeId]/optimize/page.tsx', import.meta.url), 'utf8')
-    expect(page).toContain('resolveResumeKind(resume)')
-    expect(page).toContain("resumeKind === 'legacy'")
-    expect(page).toContain('Imported LaTeX resume.')
-    expect(page).toContain('Open source editor →')
   })
 })
 

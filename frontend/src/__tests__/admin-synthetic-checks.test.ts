@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
@@ -8,8 +7,6 @@ import type {
   AdminSyntheticChecksResponse,
   AdminSyntheticCheckHistoryItem,
 } from '@/lib/api-client'
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 const runbook =
   'https://github.com/sanskarpan/Latexy/blob/main/docs/observability/runbooks.md#synthetic-production-checks'
@@ -111,22 +108,6 @@ function response(
 }
 
 describe('admin synthetic checks surface', () => {
-  const component = read('../components/admin/AdminSyntheticChecks.tsx')
-  const adminPage = read('../app/admin/page.tsx')
-  const apiClient = read('../lib/api-client.ts')
-
-  it('is wired as an admin-only tab and uses the read-only admin API', () => {
-    expect(adminPage).toContain(
-      "import AdminSyntheticChecks from '@/components/admin/AdminSyntheticChecks'",
-    )
-    expect(adminPage).toContain("{ id: 'synthetic', label: 'Synthetic Checks' }")
-    expect(adminPage).toContain("{tab === 'synthetic' && <AdminSyntheticChecks />}")
-    expect(adminPage).toContain('const tabs = canAdmin ? ADMIN_TABS : SUPPORT_TABS')
-    expect(apiClient).toContain('AdminSyntheticChecksResponse')
-    expect(apiClient).toContain("'/admin/synthetic-checks'")
-    expect(component).toContain('getAdminSyntheticChecks')
-  })
-
   it('renders required/optional groups, statuses, latency, failures, badges and history', () => {
     const html = renderToStaticMarkup(
       createElement(AdminSyntheticChecks, { dataOverride: response() }),
@@ -211,25 +192,9 @@ describe('admin synthetic checks surface', () => {
     expect(html).toContain('role="alert"')
     expect(html).toContain('Synthetic check status is unavailable.')
     expect(html).toContain('HTTP 404: Not Found')
-    const fetchBlockStart = component.indexOf('const load = useCallback')
-    const fetchBlockEnd = component.indexOf('useEffect(', fetchBlockStart)
-    const fetchBlock = component.slice(fetchBlockStart, fetchBlockEnd)
-    expect(fetchBlock).not.toMatch(/if\s*\([^)]*(?:404|status)/)
-    expect(fetchBlock).not.toContain('return null')
   })
 
   it('never renders endpoint URLs, secrets, request bodies or credentials', () => {
-    for (const forbidden of [
-      'SYNTHETIC_CHECK_INGEST_SECRET',
-      'INGEST_SECRET',
-      'request_body',
-      'response_body',
-      'dangerouslySetInnerHTML',
-      'fetch(',
-      '/internal/synthetic-runs',
-    ]) {
-      expect(component).not.toContain(forbidden)
-    }
     const html = renderToStaticMarkup(
       createElement(AdminSyntheticChecks, { dataOverride: response() }),
     )

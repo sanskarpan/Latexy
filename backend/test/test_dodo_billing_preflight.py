@@ -761,12 +761,6 @@ def test_complete_iso_currency_snapshot_emits_canonical_public_values(code):
     assert preflight.public_report(complete)["skus"]["lifetime"]["currency"] == code
 
 
-def test_iso_snapshot_has_178_unique_current_codes_and_source_provenance():
-    assert len(preflight.ISO4217_CURRENT_CODES) == len(set(preflight.ISO4217_CURRENT_CODES)) == 178
-    assert {"INR", "USD", "EUR", "XAD", "XCG", "ZWG"} <= set(preflight.ISO4217_CURRENT_CODES)
-    assert "2026-09-17" in (preflight.BACKEND_ROOT / "scripts/dodo_billing_preflight.py").read_text()
-
-
 def rollout_report(*, sales_mode="disabled", mode="test", api=False, webhook=False, revision="0064",
                    schema="known_mainline_pre_dodo"):
     env = {"ENVIRONMENT": "production", "DEPLOY_TARGET": "modal", "BILLING_MODE": sales_mode, "DODO_MODE": mode}

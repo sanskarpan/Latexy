@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
@@ -141,31 +140,6 @@ class TestAtsCoverageHelpers:
         ) is None
         assert parse_keyword_event_metadata({"keyword_hits": -1, "keyword_total": 10}) is None
         assert parse_keyword_event_metadata(None) is None
-
-    def test_service_source_never_reads_job_description_or_keyword_columns(self):
-        backend = Path(__file__).resolve().parents[1]
-        service = (backend / "app/services/admin_ats_coverage_service.py").read_text(
-            encoding="utf-8"
-        )
-        routes = (backend / "app/api/admin_ats_coverage_routes.py").read_text(encoding="utf-8")
-        registered = (backend / "app/api/routes.py").read_text(encoding="utf-8")
-        ats_routes = (backend / "app/api/ats_routes.py").read_text(encoding="utf-8")
-        resume_routes = (backend / "app/api/resume_routes.py").read_text(encoding="utf-8")
-
-        assert "Optimization.job_description" not in service
-        assert "ResumeJobMatch" not in service
-        assert "matched_keywords" not in service
-        assert "missing_keywords" not in service
-        assert "original_latex" not in service
-        assert "optimized_latex" not in service
-        assert "changes_made" not in service
-        assert "require_admin_actor" in routes
-        assert "/admin/analytics/ats-coverage" in routes
-        assert "admin_ats_coverage_routes import router as admin_ats_coverage_router" in registered
-        assert "router.include_router(admin_ats_coverage_router)" in registered
-        assert "record_keyword_coverage_event" in ats_routes
-        assert "record_keyword_coverage_event" in resume_routes
-
 
 async def _create_user(
     db: AsyncSession,

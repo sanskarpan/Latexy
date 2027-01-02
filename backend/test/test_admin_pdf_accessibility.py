@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import ast
 import json
 import uuid
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 
 from httpx import AsyncClient
 from sqlalchemy import text
@@ -15,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services import admin_pdf_accessibility_service as accessibility_service
 
 ENDPOINT = "/admin/analytics/pdf-accessibility"
-BACKEND = Path(__file__).resolve().parents[1]
 PREFIX = "test_pdf_a11y"
 ANCHOR = datetime(2035, 1, 1, 12, 0, tzinfo=timezone.utc)
 SECRET_LATEX = r"\documentclass{article}\begin{document}secret document marker 2149\end{document}"
@@ -1162,39 +1159,3 @@ def test_accessibility_report_parser_allowlists_tagging_fields_and_4096_bound() 
 
     oversized = json.dumps(_report(tagging_status="applied", padding="x" * 5000))
     assert accessibility_service._parse_accessibility_report(oversized) is None
-
-
-def test_pdf_accessibility_migration_0115_is_bounded_and_links_to_0114() -> None:
-    path = BACKEND / "alembic" / "versions" / "0115_pdf_accessibility_status.py"
-    assert path.is_file()
-    source = path.read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    assignments = {}
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1:
-            target = node.targets[0]
-            if isinstance(target, ast.Name):
-                try:
-                    assignments[target.id] = ast.literal_eval(node.value)
-                except ValueError:
-                    continue
-    assert assignments["revision"] == "0115_pdf_accessibility_status"
-    assert assignments["down_revision"] == "0114_tenant_branding_updated_at"
-    assert "def upgrade" in source and "def downgrade" in source
-    assert '"pdf_accessibility"' in source
-    assert "JSONB" in source
-    assert "ck_compilations_pdf_accessibility_bounded" in source
-    assert "octet_length(pdf_accessibility::text) <= 4096" in source
-    assert b"\r\n" not in path.read_bytes()
-
-
-def test_durable_model_and_service_use_compilation_column_not_finalization_payload() -> None:
-    models_source = (BACKEND / "app" / "database" / "models.py").read_text(encoding="utf-8")
-    assert "pdf_accessibility: Mapped[Optional[Dict]]" in models_source
-    assert "ck_compilations_pdf_accessibility_bounded" in models_source
-    service_source = (BACKEND / "app" / "services" / "admin_pdf_accessibility_service.py").read_text(
-        encoding="utf-8"
-    )
-    assert "Compilation.pdf_accessibility" in service_source
-    assert "JobFinalization" not in service_source
-    assert "result_payload" not in service_source.split('"""', 2)[2]

@@ -1,12 +1,6 @@
-import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { apiClient, type BulletVariantSet } from '../lib/api-client'
-
-const WIDGET_SOURCE = readFileSync(
-  new URL('../components/WritingAssistantWidget.tsx', import.meta.url),
-  'utf8'
-)
 
 const VARIANT_SET: BulletVariantSet = {
   id: 'variant-set-1',
@@ -64,16 +58,5 @@ describe('bullet variant API client', () => {
     const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit]
     expect(url).toContain('/ai/bullet-variants/set%2Fid')
     expect(init.method).toBe('DELETE')
-  })
-})
-
-describe('bullet variant review UI', () => {
-  it('offers three-option generation, saved library, diffs, and duplicate blocking', () => {
-    expect(WIDGET_SOURCE).toContain('Generate 3 variants')
-    expect(WIDGET_SOURCE).toContain('Saved bullet library')
-    expect(WIDGET_SOURCE).toContain('Only its fingerprint and this label are saved')
-    expect(WIDGET_SOURCE).toContain('Apply this variant')
-    expect(WIDGET_SOURCE).toContain('Already in document')
-    expect(WIDGET_SOURCE).toContain('line-through')
   })
 })

@@ -73,7 +73,22 @@ def test_internal_probe_jobs_are_not_reaped_as_user_work(job_id):
     Treating them as stuck user jobs filled production logs with "marking
     failed" for work nobody submitted.
     """
-    from app.workers.cleanup_worker import _SYNTHETIC_JOB_PREFIXES
+    from app.workers.cleanup_worker import _count_active_job_states
 
-    assert job_id.startswith(_SYNTHETIC_JOB_PREFIXES)
-    assert "job_id_to_check.startswith(_SYNTHETIC_JOB_PREFIXES)" in SOURCE
+    keys = [
+        f"latexy:job:{job_id}:state",
+        "latexy:job:real-user-job:state",
+    ]
+    states = ['{"status": "processing"}', '{"status": "processing"}']
+
+    class FakeRedis:
+        def scan(self, *, cursor=0, match=None, count=None):
+            return 0, keys
+
+        def mget(self, requested):
+            assert requested == keys
+            return states
+
+    # Probe jobs are excluded from active work even while the transport state
+    # still says "processing"; the real user job remains counted.
+    assert _count_active_job_states(FakeRedis()) == 1

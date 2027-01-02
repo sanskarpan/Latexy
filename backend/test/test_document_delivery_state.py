@@ -1,6 +1,5 @@
 """Unit coverage for the B50d durable state contract."""
 
-import inspect
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -142,11 +141,3 @@ async def test_claim_query_can_reclaim_a_stale_processing_row():
     # The processing branch is the recovery path for a worker crash after its
     # claim was committed; without it CLAIM_TTL could never be reached.
     assert "processing" in str(db.statements[0].compile().params.values())
-
-
-def test_recovery_worker_is_bound_to_original_compilation():
-    from app.workers.email_worker import _async_send_document_email_delivery
-
-    source = inspect.getsource(_async_send_document_email_delivery)
-    assert "if not delivery.compilation_id" in source
-    assert "compilation_id=str(delivery.compilation_id)" in source

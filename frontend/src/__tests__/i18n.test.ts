@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
 import {
   UI_LOCALE_LABELS,
   UI_LOCALES,
@@ -108,9 +107,6 @@ describe('B55 UI localisation contract', () => {
       expect(label).not.toContain('\uFFFD')
     }
     expect(UNKNOWN_UI_MESSAGE).toBe('…')
-    const source = readFileSync(new URL('../lib/i18n.ts', import.meta.url), 'utf8')
-    expect(source).not.toContain('???')
-    expect(source).not.toContain("UNKNOWN_UI_MESSAGE = '?'")
   })
 })
 

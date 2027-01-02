@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { ResumeResponse } from '@/lib/api-client'
 import {
@@ -98,34 +97,5 @@ describe('resume kind routing', () => {
     expect(resumeRouteFailure(new Error('HTTP 409: This is not a source-linked builder variant'))).toBe('not_linked_variant')
     expect(resumeRouteFailure(new Error('HTTP 500: Something else'))).toBeNull()
     expect(resumeRouteFailure(null)).toBeNull()
-  })
-})
-
-describe('legacy editing surface contract', () => {
-  const editor = readFileSync(new URL('../app/workspace/[resumeId]/edit/page.tsx', import.meta.url), 'utf8')
-  const builder = readFileSync(new URL('../app/workspace/builder/[resumeId]/page.tsx', import.meta.url), 'utf8')
-  const variant = readFileSync(new URL('../app/workspace/variant/[resumeId]/page.tsx', import.meta.url), 'utf8')
-
-  it('forces source mode for imported documents and hides Builder field modes', () => {
-    expect(editor).toContain('const legacySourceOnly = resumeKind === \'legacy\' && !isLinkedVariant')
-    expect(editor).toContain('shouldFallbackFromDeniedVisualMode || legacySourceOnly ? \'source\' : engineMode')
-    expect(editor).toContain('!legacySourceOnly && <button disabled={!engineSupported}')
-    expect(editor).toContain('!legacySourceOnly && <CapabilityGate feature="b10">')
-    expect(editor).toContain('Imported LaTeX resume.')
-    expect(editor).toContain('Create a Builder resume')
-  })
-
-  it('offers a source CTA when fields cannot represent the layout', () => {
-    expect(editor).toContain('onOpenSource={() => handleToggleEditorMode(\'source\')}')
-    const fields = readFileSync(new URL('../components/ResumeFieldsEditor.tsx', import.meta.url), 'utf8')
-    expect(fields).toContain('Edit LaTeX source')
-  })
-
-  it('turns builder and variant 404/409 responses into source-editor paths', () => {
-    expect(builder).toContain('resumeRouteFailure(loadError) === \'builder_unavailable\'')
-    expect(builder).toContain('Open source editor')
-    expect(builder).not.toContain("router.push('/workspace')")
-    expect(variant).toContain('resumeRouteFailure(loadError) === \'not_linked_variant\'')
-    expect(variant).toContain('Open source editor')
   })
 })

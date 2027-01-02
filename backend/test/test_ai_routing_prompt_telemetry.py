@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
-from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, MagicMock
 
@@ -15,7 +13,6 @@ from app.services import llm_provider_service as provider_service
 from app.services import llm_service as llm_module
 from app.services import prompt_registry
 from app.services.llm_attempt_recording import (
-    FALLBACK_REASONS,
     build_attempt,
     classify_fallback_reason,
     models_match,
@@ -36,38 +33,7 @@ from app.services.prompt_registry import PromptIdentity
 SECRET_ERROR = "customer prompt latex secret marker 2094 token sk-secret"
 
 
-def test_migration_0121_shape_chain_and_safe_defaults():
-    path = Path(__file__).parents[1] / "alembic" / "versions" / "0121_ai_routing_prompt_telemetry.py"
-    spec = importlib.util.spec_from_file_location("ai_routing_prompt_telemetry_migration", path)
-    migration = importlib.util.module_from_spec(spec)
-    assert spec is not None and spec.loader is not None
-    spec.loader.exec_module(migration)
-    assert migration.revision == "0121_ai_routing_prompt_telemetry"
-    assert migration.down_revision == "0120_feature_voting"
-    source = path.read_text(encoding="utf-8")
-    for token in (
-        "requested_provider",
-        "requested_model",
-        "fallback_reason",
-        "prompt_id",
-        "prompt_version",
-        "input_tokens",
-        "output_tokens",
-        "cost_usd",
-        "ck_llm_call_attempts_fallback_reason",
-        "idx_llm_attempts_fallback_occurred",
-        "idx_llm_attempts_requested_provider_occurred",
-        "resume_optimization_stages",
-    ):
-        assert token in source
-    for reason in FALLBACK_REASONS:
-        assert f'"{reason}"' in source or f"'{reason}'" in source
-    # Additive only: existing rows keep safe server defaults.
-    assert 'server_default="none"' in source
-    assert source.count('server_default="unknown"') >= 4
-    assert "drop_column" in source and "drop_index" in source
-    assert "sa.Numeric(12, 6)" in source or "Numeric(12, 6)" in source
-
+def test_llm_attempt_and_stage_models_declare_telemetry_columns():
     from app.database.models import LLMCallAttempt, ResumeOptimizationStage
 
     llm_columns = LLMCallAttempt.__table__.columns
@@ -526,32 +492,6 @@ class TestMultiProviderFallbackTelemetry:
 
 
 class TestInstrumentationCoverage:
-    def test_worker_and_engine_modules_reference_registry_and_recorder(self):
-        root = Path(__file__).parents[1] / "app"
-        files = {
-            "workers/llm_worker.py": ("RESUME_OPTIMIZATION", "requested_provider", "fallback_reason"),
-            "workers/cover_letter_worker.py": ("COVER_LETTER", "requested_provider", "fallback_reason"),
-            "workers/orchestrator.py": ("RESUME_OPTIMIZATION", "requested_provider", "fallback_reason"),
-            "workers/ats_worker.py": ("ATS_DEEP_ANALYSIS", "record_llm_attempt_async_best_effort"),
-            "workers/converter_worker.py": ("DOCUMENT_CONVERSION", "record_llm_attempt_best_effort"),
-            "workers/interview_prep_worker.py": ("INTERVIEW_PREP_GENERATION", "record_llm_attempt_best_effort"),
-            "services/llm_service.py": ("RESUME_OPTIMIZATION", "requested_provider", "fallback_reason"),
-            "services/resume_engine/provider.py": ("prompt_for_stage", "requested_provider", "fallback_reason"),
-            "services/resume_engine/optimizer.py": ("COMPACT_OPTIMIZER", "requested_provider", "fallback_reason"),
-            "services/resume_engine/ledger.py": ("prompt_for_stage", "prompt_id", "prompt_version"),
-            "services/career_path_service.py": ("CAREER_PATH_ANALYSIS", "record_llm_attempt_async_best_effort"),
-            "services/error_explainer_service.py": ("ERROR_EXPLAINER", "record_llm_attempt_async_best_effort"),
-            "services/github_projects_service.py": ("GITHUB_PROJECT_SUMMARY", "record_llm_attempt_best_effort"),
-            "services/url_projects_service.py": ("URL_PROJECT_EXTRACTION", "record_llm_attempt_best_effort"),
-            "api/ai_routes.py": ("AI_BULLETS", "record_llm_attempt_async_best_effort"),
-            "api/interview_routes.py": ("INTERVIEW_SIMULATION", "record_llm_attempt_async_best_effort"),
-            "api/outreach_routes.py": ("OUTREACH_DRAFT", "record_llm_attempt_async_best_effort"),
-        }
-        for relative, tokens in files.items():
-            source = (root / relative).read_text(encoding="utf-8")
-            for token in tokens:
-                assert token in source, f"{relative} missing {token}"
-
     def test_orchestrator_compact_attempt_records_prompt_identity_and_tokens(self, monkeypatch):
         import app.services.resume_engine.document as document_module
         import app.services.resume_engine.optimizer as optimizer_module

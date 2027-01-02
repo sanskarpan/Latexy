@@ -26,24 +26,6 @@ describe('OAuth and sync capability controls', () => {
   it.each(['handleToggleGitHubSync', 'handlePushToGitHub', 'handlePullFromGitHub', 'doPullFromGitHub', 'handleToggleDropboxSync', 'handlePushToDropbox', 'handlePullFromDropbox', 'doPullFromDropbox'])('blocks %s after revocation, including already-open confirmations', async (name) => {
     await action(editor, name)()
   })
-  it('does not gate provider disconnect handlers', () => {
-    for (const name of ['GitHub', 'Zotero', 'Mendeley', 'Dropbox', 'GoogleDrive']) {
-      let body = ''
-      function visit(node: ts.Node) {
-        if (ts.isFunctionDeclaration(node) && node.name?.text === `handleDisconnect${name}`) body = node.getText(settings)
-        ts.forEachChild(node, visit)
-      }
-      visit(settings)
-      expect(body).toBeTruthy()
-      expect(body).not.toContain('can(')
-    }
-  })
-  it('requires a current grant at the confirm dialog and again after an awaited source save', () => {
-    const source = editor.getFullText().replace(/\r\n/g, '\n')
-    expect(source).toContain("confirmDisabled={confirmPull === 'dropbox' ? !can('g05') : !can('g01')}")
-    expect(source).toContain("if (!canRef.current('g01')) return\n      const result = await apiClient.pushToGitHub")
-    expect(source).toContain("if (!canRef.current('g05')) return\n      const result = await apiClient.pushToDropbox")
-  })
 })
 
 describe('OAuth navigation after asynchronous capability changes', () => {

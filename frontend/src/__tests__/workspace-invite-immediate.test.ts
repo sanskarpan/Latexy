@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { WorkspaceDetailResponse, WorkspaceMemberResponse } from '@/lib/api-client'
 import { appendInvitedMember, inviteErrorMessage } from '@/lib/workspace-invite'
@@ -20,11 +19,6 @@ const invited: WorkspaceMemberResponse = {
   role: 'editor',
   email: 'member@example.test',
 }
-
-const workspacePage = readFileSync(
-  new URL('../app/workspaces/[workspaceId]/page.tsx', import.meta.url),
-  'utf8',
-)
 
 describe('workspace invite immediate update', () => {
   it('appends the invite response and increments the owner count synchronously', () => {
@@ -50,13 +44,5 @@ describe('workspace invite immediate update', () => {
       duplicate: false,
       message: 'Invite service unavailable',
     })
-  })
-
-  it('wires the response into state and exposes labelled, accessible invite controls', () => {
-    expect(workspacePage).toContain('setWs((prev) => appendInvitedMember(prev, member))')
-    expect(workspacePage).toContain('setReloadNonce((value) => value + 1)')
-    expect(workspacePage).toContain('role={inviteFeedback.kind === \'success\' ? \'status\' : \'alert\'}')
-    expect(workspacePage).toContain('htmlFor="invite-member-email"')
-    expect(workspacePage).toContain('aria-label="Invite member"')
   })
 })

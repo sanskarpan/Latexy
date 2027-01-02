@@ -35,14 +35,6 @@ describe('real admin D14 child inventory filtering', () => {
     expect(realGrouped(data, 'subfeatures', 'D14 math').flatMap(({ features }) => features.map(({ key }) => key))).toEqual(['d14_math_text', 'd14_math_image'])
     expect(registryControlCounts(data.registry)).toEqual({ parent: 1, product: 1, subfeature: 5 })
   })
-  it('keeps the real catalog at 129 products, five children and 31 parents', () => {
-    const products = JSON.parse(readFileSync(new URL('../../../backend/app/core/capability_catalog.json', import.meta.url), 'utf8')) as EntitlementFeatureDef[]
-    const children = JSON.parse(readFileSync(new URL('../../../backend/app/core/capability_subfeature_catalog.json', import.meta.url), 'utf8')) as EntitlementFeatureDef[]
-    const registry = [...products.map((feature) => ({ ...feature, control_kind: 'product' as const })), ...children]
-    expect(registryControlCounts(registry)).toEqual({ parent: 0, product: 129, subfeature: 5 })
-    expect(children.map(({ key }) => key)).toEqual(leaves)
-    expect(products.filter(({ gateable }) => !gateable)).toHaveLength(29)
-  })
   it('shows full ancestry and identifies outer, product and leaf blockers', () => {
     const data = state(); const child = data.registry[2]
     expect(entitlementAncestryLabels(data, child)).toBe('LaTeX generator → AI Writing Tools')

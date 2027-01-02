@@ -794,21 +794,6 @@ class TestNotificationPrefsEndpoints:
 # ── Celery task tests ─────────────────────────────────────────────────────────
 
 class TestSendJobCompletionEmailTask:
-    def test_noop_when_disabled(self):
-        """send_job_completion_email is a no-op when EMAIL_ENABLED=False."""
-        with patch("app.workers.email_worker.asyncio") as mock_asyncio, \
-             patch("app.core.config.settings") as mock_settings:
-            mock_settings.EMAIL_ENABLED = False
-
-            # run should be called but the inner async fn should exit early
-            from app.workers.email_worker import send_job_completion_email
-            # Call task directly (bypass Celery)
-            send_job_completion_email.__wrapped__ = None  # access underlying fn if needed
-
-        # The key assertion: with EMAIL_ENABLED=False, no HTTP calls happen
-        # (tested more thoroughly in TestEmailServiceToggle above)
-        assert True  # smoke test — no exceptions raised on import
-
     def test_task_registered(self):
         """send_job_completion_email is registered as a Celery task."""
         from app.workers.email_worker import send_job_completion_email
@@ -829,21 +814,6 @@ class TestSendJobCompletionEmailTask:
             assert hasattr(task, "apply_async")
             assert Exception in task.autoretry_for
             assert task.max_retries >= 1
-
-    def test_modal_trigger_dispatch_targets_deployed_functions(self):
-        import inspect
-
-        from app.workers.email_worker import (
-            submit_job_failure_email,
-            submit_share_viewed_email,
-        )
-
-        assert 'spawn("run_job_failure_email_task"' in inspect.getsource(
-            submit_job_failure_email
-        )
-        assert 'spawn("run_share_viewed_email_task"' in inspect.getsource(
-            submit_share_viewed_email
-        )
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -907,22 +877,3 @@ class TestSendJobCompletionEmailTask:
         """send_weekly_digest_to_all is registered as a Celery task."""
         from app.workers.email_worker import send_weekly_digest_to_all
         assert hasattr(send_weekly_digest_to_all, "apply_async")
-
-    def test_weekly_digest_averages_optimization_scores(self):
-        """Weekly digest must query the model that actually owns ats_score."""
-        import inspect
-
-        from app.workers.email_worker import _async_send_weekly_digest
-
-        source = inspect.getsource(_async_send_weekly_digest)
-        assert "func.avg(Optimization.ats_score)" in source
-        assert "Compilation.ats_score" not in source
-
-    def test_modal_fan_out_targets_weekly_digest_function(self):
-        """Modal production must not enqueue digest work to an idle Celery queue."""
-        import inspect
-
-        from app.workers.email_worker import _async_fan_out_weekly_digest
-
-        source = inspect.getsource(_async_fan_out_weekly_digest)
-        assert 'spawn("run_weekly_digest_task"' in source

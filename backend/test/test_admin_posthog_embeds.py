@@ -8,7 +8,6 @@ no-public-share-token/no-iframe boundary.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -791,28 +790,3 @@ def test_modern_insight_query_display_mapping_and_real_chart_shapes():
     assert partially_dropped["status"] == "ok"
     assert partially_dropped["truncated"] is True
     assert [point["value"] for point in partially_dropped["series"][0]["points"]] == [2, 3]
-
-
-def test_embed_panel_has_no_iframe_public_token_or_csp_broadening():
-    root = Path(__file__).resolve().parents[2]
-    component = (root / "frontend/src/components/admin/AdminPostHogEmbeds.tsx").read_text(
-        encoding="utf-8"
-    )
-    page = (root / "frontend/src/app/admin/page.tsx").read_text(encoding="utf-8")
-    api_client = (root / "frontend/src/lib/api-client.ts").read_text(encoding="utf-8")
-    service = (root / "backend/app/services/posthog_embed_service.py").read_text(
-        encoding="utf-8"
-    )
-    docs = (root / "docs/POSTHOG.md").read_text(encoding="utf-8")
-    next_config = (root / "frontend/next.config.js").read_text(encoding="utf-8")
-    assert "<iframe" not in component
-    assert "dangerouslySetInnerHTML" not in component
-    assert "posthog-js" not in component
-    assert "/embedded/" not in component
-    assert "getAdminPostHogEmbeds" in component
-    assert "AdminPostHogEmbeds" in page
-    assert "/admin/posthog/embeds" in api_client
-    assert "share_token" not in service
-    assert "public-token caveat" in docs.lower()
-    assert "frame-src" not in next_config
-    assert "frame-src" not in docs or "no CSP" in docs

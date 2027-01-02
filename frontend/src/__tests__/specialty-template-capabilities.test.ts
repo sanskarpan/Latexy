@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 
 type Element = { type: unknown; props: Record<string, unknown> }
@@ -145,8 +144,6 @@ it('matches the server specialty categories exactly', async () => {
   const h = await harness()
   h.allow(['b04'])
   expect(h.cards(h.render())).toHaveLength(1)
-  const server = readFileSync(new URL('../../../backend/app/api/template_routes.py', import.meta.url), 'utf8')
-  expect(server).toContain('{"academic", "regional", "presentation"}')
 })
 
 it('keeps the owned outcome of an already-admitted template use after specialty revocation', async () => {

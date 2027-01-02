@@ -1,16 +1,34 @@
-import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
 
-const CONFIG = readFileSync(new URL('../../next.config.js', import.meta.url), 'utf8')
+const require = createRequire(import.meta.url)
+const loadConfig = require('../../next.config.js') as () => Promise<{
+  poweredByHeader?: boolean
+  headers(): Promise<Array<{ source: string; headers: Array<{ key: string; value: string }> }>>
+}>
 
 describe('frontend security header contract', () => {
-  it('protects every Next response with a safe baseline', () => {
-    expect(CONFIG).toContain('poweredByHeader: false')
-    expect(CONFIG).toContain("source: '/:path*'")
-    expect(CONFIG).toContain("{ key: 'X-Content-Type-Options', value: 'nosniff' }")
-    expect(CONFIG).toContain("{ key: 'X-Frame-Options', value: 'DENY' }")
-    expect(CONFIG).toContain("{ key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' }")
-    expect(CONFIG).toContain("value: 'camera=(), microphone=(), geolocation=()'")
-    expect(CONFIG).toContain("frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
+  it('protects every Next response with a safe baseline', async () => {
+    const config = await loadConfig()
+    expect(config.poweredByHeader).toBe(false)
+
+    const rules = await config.headers()
+    expect(rules.some(rule => rule.source === '/:path*')).toBe(true)
+    const globalHeaders = new Map(
+      rules
+        .filter(rule => rule.source === '/:path*')
+        .flatMap(rule => rule.headers.map(header => [header.key, header.value] as const)),
+    )
+
+    expect(globalHeaders.get('X-Content-Type-Options')).toBe('nosniff')
+    expect(globalHeaders.get('X-Frame-Options')).toBe('DENY')
+    expect(globalHeaders.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin')
+    expect(globalHeaders.get('Permissions-Policy')).toBe(
+      'camera=(), microphone=(), geolocation=()',
+    )
+    const csp = globalHeaders.get('Content-Security-Policy') ?? ''
+    expect(csp).toContain("frame-ancestors 'none'")
+    expect(csp).toContain("base-uri 'self'")
+    expect(csp).toContain("object-src 'none'")
   })
 })

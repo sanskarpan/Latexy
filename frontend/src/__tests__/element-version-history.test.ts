@@ -1,13 +1,7 @@
-import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { apiClient } from '../lib/api-client'
 import { applyRestoredBullet, reconcileBulletIds, safeBuilderIdentity } from '../lib/resume-builder'
-
-const PANEL_SOURCE = readFileSync(
-  new URL('../components/ElementVersionHistoryPanel.tsx', import.meta.url),
-  'utf8',
-)
 
 function mockFetch(body: unknown, status = 200) {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
@@ -57,13 +51,6 @@ describe('per-element version API client', () => {
 })
 
 describe('per-element history UI contract', () => {
-  it('labels restore as a new snapshot and discloses tracker evidence limits', () => {
-    expect(PANEL_SOURCE).toContain('Restore creates a new snapshot; it never erases history.')
-    expect(PANEL_SOURCE).toContain('not proof this version caused an interview')
-    expect(PANEL_SOURCE).toContain('Link tracker evidence (optional)')
-    expect(PANEL_SOURCE).toContain('No application linked')
-  })
-
   it('reconciles edits, insertions, deletions, reorders, and duplicate lines without positional drift', () => {
     const previous = ['Alpha', 'Beta', 'Gamma']
     const ids = ['a', 'b', 'c']

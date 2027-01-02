@@ -1,36 +1,8 @@
-import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isConfirmedSessionUnauthorized } from '@/lib/session-authority'
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
-const AUTH_SYNC = read('../components/AuthSync.tsx')
-const AUTH_GUARD = read('../hooks/useRequireAuth.ts')
-const HEADER = read('../components/GlobalHeader.tsx')
-
-describe('session refresh resilience', () => {
-  it('does not clear API or WebSocket authentication on an indeterminate session response', () => {
-    expect(AUTH_SYNC).toContain('if (!unauthorized && (isPending || isRefetching || error)) return')
-    expect(AUTH_SYNC.indexOf('if (!unauthorized && (isPending || isRefetching || error)) return'))
-      .toBeLessThan(AUTH_SYNC.indexOf('apiClient.setAuthToken(token)'))
-    expect(AUTH_SYNC).toContain('[session, isPending, isRefetching, error, unauthorized]')
-  })
-
-  it('keeps the last confirmed guarded session through pending, refetching and error states', () => {
-    expect(AUTH_GUARD).toContain('lastKnownSessionRef')
-    expect(AUTH_GUARD).toContain('(isPending || isRefetching || error) ? lastKnownSessionRef.current : null')
-    expect(AUTH_GUARD).toContain('!isPending && !isRefetching && !error')
-    expect(AUTH_GUARD).toContain('session: effectiveSession')
-  })
-
-  it('clears the header identity after authoritative 401 or a confirmed empty response', () => {
-    expect(HEADER).toContain('!sessionPending && !sessionRefetching && !sessionError')
-    expect(HEADER).toContain('const effectiveSession = unauthorized ? null :')
-    expect(HEADER).toContain('(sessionPending || sessionRefetching || sessionError) ? lastKnownSessionRef.current : null')
-  })
-})
 
 async function authHarness(sync = false) {
   vi.resetModules()

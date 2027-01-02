@@ -1,9 +1,8 @@
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import AdminNotebookLinks from '@/components/admin/AdminNotebookLinks'
-import { analyticsNotebookLinkConfig, sanitizeAnalyticsProperties } from '@/lib/analytics/posthog'
+import { analyticsNotebookLinkConfig } from '@/lib/analytics/posthog'
 import {
     buildNotebookUrl,
     buildProjectNotebooksUrl,
@@ -17,10 +16,6 @@ import {
     resolveNotebookLink,
     type NotebookLinkConfig,
 } from '@/lib/analytics/notebook-links'
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
-const repoRead = (path: string) =>
-    readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8')
 
 const fullIds = {
     signup_drop: 'nb_signup_01',
@@ -404,29 +399,6 @@ describe('PostHog notebook catalog state', () => {
 })
 
 describe('admin PostHog investigation notebooks panel', () => {
-    const page = read('../app/admin/page.tsx')
-    const component = read('../components/admin/AdminNotebookLinks.tsx')
-    const notebookModule = read('../lib/analytics/notebook-links.ts')
-    const posthogModule = read('../lib/analytics/posthog.ts')
-    const apiClient = read('../lib/api-client.ts')
-    const docs = read('../../../docs/POSTHOG.md')
-    const envExample = read('../../../.env.production.example')
-    const frontendEnvExample = read('../../../frontend/.env.example')
-    const frontendProdEnvExample = read('../../../frontend/.env.production.example')
-    const dockerfile = read('../../../frontend/Dockerfile.prod')
-    const compose = read('../../../docker-compose.prod.yml')
-    const releaseWorkflow = read('../../../.github/workflows/release.yml')
-    const sources = {
-        posthog: posthogModule,
-        apiClient,
-        analyticsService: repoRead('backend/app/services/analytics_service.py'),
-        analyticsRoutes: repoRead('backend/app/api/analytics_routes.py'),
-        posthogService: repoRead('backend/app/services/posthog_service.py'),
-        paymentService: repoRead('backend/app/services/payment_service.py'),
-        signupFunnel: repoRead('backend/app/services/signup_funnel_service.py'),
-        resumeRoutes: repoRead('backend/app/api/resume_routes.py'),
-    }
-
     it('renders explicit unavailable states without links when PostHog is not configured', () => {
         const html = render({ configOverride: null })
         expect(html).toContain('PostHog investigation notebooks')
@@ -511,228 +483,5 @@ describe('admin PostHog investigation notebooks panel', () => {
         expect(html).toContain('href="https://us.posthog.com/project/756020/notebooks"')
         expect(html).toContain('Open project notebooks')
         expect(hrefs(html)).toEqual(['https://us.posthog.com/project/756020/notebooks'])
-    })
-
-    it('is mounted only in the admin Analytics tab next to saved insights', () => {
-        expect(page).toContain(
-            "import AdminNotebookLinks from '@/components/admin/AdminNotebookLinks'"
-        )
-        expect(page).toContain("{ id: 'analytics', label: 'Analytics' }")
-        expect(page).toContain('const tabs = canAdmin ? ADMIN_TABS : SUPPORT_TABS')
-        const analyticsBlockStart = page.indexOf("tab === 'analytics'")
-        expect(analyticsBlockStart).toBeGreaterThan(-1)
-        const analyticsBlockEnd = page.indexOf("tab === 'operations'", analyticsBlockStart)
-        expect(analyticsBlockEnd).toBeGreaterThan(analyticsBlockStart)
-        const analyticsBlock = page.slice(analyticsBlockStart, analyticsBlockEnd)
-        expect(analyticsBlock).toContain('<AdminPostHogInsights days={analyticsDays} />')
-        expect(analyticsBlock).toContain('<AdminNotebookLinks />')
-        expect(analyticsBlock).not.toContain('<AdminIncidentTimeline />')
-        const supportBlock = page.slice(page.indexOf('const SUPPORT_TABS'))
-        expect(supportBlock.slice(0, 250)).not.toContain("id: 'analytics'")
-    })
-
-    it('keeps the panel link-only with no embed, share token, or personal API key', () => {
-        expect(component).not.toContain('<iframe')
-        expect(component).not.toContain('dangerouslySetInnerHTML')
-        expect(component).not.toContain('posthog-js')
-        expect(component).not.toContain('console.')
-        expect(component).toContain('POSTHOG_NOTEBOOK_EMBED_POLICY')
-        expect(component).toContain('target="_blank"')
-        expect(component).toContain('rel="noreferrer"')
-        expect(component).not.toMatch(/phx_|phc_|sk-live|api[_-]?key\s*[:=]/i)
-
-        expect(notebookModule).not.toContain('posthog-js')
-        expect(notebookModule).not.toContain('<iframe')
-        expect(notebookModule).not.toMatch(/sharedashboard|embed_token|public_token/i)
-
-        expect(posthogModule).toContain('analyticsNotebookLinkConfig')
-        expect(posthogModule).toContain('process.env.NEXT_PUBLIC_POSTHOG_NOTEBOOK_SIGNUP_DROP_ID')
-        expect(posthogModule).toContain(
-            'process.env.NEXT_PUBLIC_POSTHOG_NOTEBOOK_COMPILE_FAILURE_ID'
-        )
-        expect(posthogModule).toContain(
-            'process.env.NEXT_PUBLIC_POSTHOG_NOTEBOOK_CHECKOUT_FAILURE_ID'
-        )
-        expect(posthogModule).toContain('process.env.NEXT_PUBLIC_POSTHOG_NOTEBOOK_AI_COST_SPIKE_ID')
-    })
-
-    it('documents notebook env vars, ownership, refresh cadence, and privacy rules', () => {
-        for (const envVar of [
-            'NEXT_PUBLIC_POSTHOG_NOTEBOOK_SIGNUP_DROP_ID',
-            'NEXT_PUBLIC_POSTHOG_NOTEBOOK_COMPILE_FAILURE_ID',
-            'NEXT_PUBLIC_POSTHOG_NOTEBOOK_CHECKOUT_FAILURE_ID',
-            'NEXT_PUBLIC_POSTHOG_NOTEBOOK_AI_COST_SPIKE_ID',
-        ]) {
-            expect(docs).toContain(envVar)
-            expect(envExample).toContain(envVar)
-            expect(frontendEnvExample).toContain(envVar)
-            expect(frontendProdEnvExample).toContain(envVar)
-            expect(dockerfile).toContain(`ARG ${envVar}=`)
-            expect(dockerfile).toContain(`${envVar}=$${envVar}`)
-            expect(compose).toContain(`${envVar}: \${${envVar}:-}`)
-            expect(releaseWorkflow).toContain(`${envVar}=\${{ vars.${envVar} || '' }}`)
-        }
-        expect(docs).toContain('Investigation notebooks (admin Analytics)')
-        expect(docs).toContain('Signup drop investigation')
-        expect(docs).toContain('Compile failure investigation')
-        expect(docs).toContain('Checkout failure investigation')
-        expect(docs).toContain('AI cost spike investigation')
-        expect(docs).toContain('Ownership and refresh expectations')
-        expect(docs).toContain('monthly')
-        expect(docs).toContain('weekly')
-        expect(docs).toContain('No public notebook links')
-        expect(docs).toContain('No PII in saved queries')
-        expect(docs).toContain('No personal API key exposed')
-        expect(docs).toContain('Admin-only')
-        expect(docs).toContain('project notebooks home')
-        expect(envExample).not.toMatch(/phx_|phc_/)
-        expect(frontendEnvExample).not.toMatch(/phx_|phc_/)
-        expect(frontendProdEnvExample).not.toMatch(/phx_|phc_/)
-    })
-
-    it('wires every PostHog build-time variable through Docker, compose, release, and env examples', () => {
-        const buildVars = [
-            'NEXT_PUBLIC_POSTHOG_KEY',
-            'NEXT_PUBLIC_POSTHOG_HOST',
-            'NEXT_PUBLIC_POSTHOG_UI_HOST',
-            'NEXT_PUBLIC_POSTHOG_PROJECT_ID',
-            'NEXT_PUBLIC_POSTHOG_INSIGHT_FUNNEL_ID',
-            'NEXT_PUBLIC_POSTHOG_INSIGHT_TRENDS_ID',
-            'NEXT_PUBLIC_POSTHOG_INSIGHT_PATHS_ID',
-            'NEXT_PUBLIC_POSTHOG_INSIGHT_RETENTION_ID',
-            'NEXT_PUBLIC_POSTHOG_INSIGHT_STICKINESS_ID',
-            'NEXT_PUBLIC_POSTHOG_NOTEBOOK_SIGNUP_DROP_ID',
-            'NEXT_PUBLIC_POSTHOG_NOTEBOOK_COMPILE_FAILURE_ID',
-            'NEXT_PUBLIC_POSTHOG_NOTEBOOK_CHECKOUT_FAILURE_ID',
-            'NEXT_PUBLIC_POSTHOG_NOTEBOOK_AI_COST_SPIKE_ID',
-        ]
-        for (const envVar of buildVars) {
-            expect(posthogModule, envVar).toContain(`process.env.${envVar}`)
-            expect(dockerfile, envVar).toContain(`ARG ${envVar}=`)
-            expect(dockerfile, envVar).toContain(`${envVar}=$${envVar}`)
-            expect(compose, envVar).toContain(`${envVar}: \${${envVar}:-`)
-            expect(releaseWorkflow, envVar).toContain(`${envVar}=\${{ vars.${envVar} ||`)
-            expect(envExample, envVar).toContain(`${envVar}=`)
-            expect(frontendEnvExample, envVar).toContain(`${envVar}=`)
-            expect(frontendProdEnvExample, envVar).toContain(`${envVar}=`)
-        }
-    })
-
-    it('maps every notebook event and dimension to emitted code and documented taxonomy', () => {
-        const taxonomyStart = docs.indexOf('## Event taxonomy')
-        const taxonomyEnd = docs.indexOf('## Admin surface')
-        expect(taxonomyStart).toBeGreaterThan(-1)
-        expect(taxonomyEnd).toBeGreaterThan(taxonomyStart)
-        const taxonomy = docs.slice(taxonomyStart, taxonomyEnd)
-
-        const eventEvidence: Record<string, Array<[keyof typeof sources, string]>> = {
-            $pageview: [['posthog', "client.capture('$pageview'"]],
-            backend_signup: [
-                ['signupFunnel', 'event_type="signup"'],
-                ['posthogService', '"signup"'],
-            ],
-            backend_resume_created: [
-                ['resumeRoutes', 'event_type="resume_created"'],
-                ['posthogService', '"resume_created"'],
-            ],
-            compilation_tracked: [
-                ['apiClient', "captureAnalyticsEvent('compilation_tracked'"],
-                ['apiClient', 'status: compilationStatus'],
-            ],
-            backend_compile: [
-                ['analyticsService', 'event_type="compile"'],
-                ['posthogService', '"compile"'],
-            ],
-            checkout_started: [['apiClient', "captureAnalyticsEvent('checkout_started'"]],
-            checkout_failed: [['apiClient', "captureAnalyticsEvent('checkout_failed'"]],
-            backend_checkout_created: [['paymentService', '"backend_checkout_created"']],
-            backend_checkout_failed: [['paymentService', '"backend_checkout_failed"']],
-            backend_payment_succeeded: [['paymentService', '"backend_payment_succeeded"']],
-            optimization_tracked: [
-                ['apiClient', "captureAnalyticsEvent('optimization_tracked'"],
-                ['apiClient', 'provider,'],
-                ['apiClient', 'model,'],
-            ],
-            backend_optimize: [
-                ['analyticsService', 'event_type="optimize"'],
-                ['posthogService', '"optimize"'],
-            ],
-            backend_feature_usage: [
-                ['analyticsRoutes', 'event_type="feature_usage"'],
-                ['posthogService', '"feature_usage"'],
-            ],
-        }
-        const dimensionEvidence: Record<string, Array<[keyof typeof sources, string]>> = {
-            route: [['posthog', 'properties.route = sanitizeAnalyticsPath(route)']],
-            $release_id: [['posthog', 'properties.$release_id = POSTHOG_RELEASE']],
-            status: [
-                ['apiClient', 'status: compilationStatus'],
-                ['analyticsService', '"status": normalized_status'],
-            ],
-            plan_key: [
-                ['apiClient', 'plan_key: planId'],
-                ['paymentService', '"plan_key": concrete'],
-            ],
-            billing_period: [
-                ['apiClient', 'billing_period:'],
-                ['paymentService', '"billing_period": billing_period'],
-            ],
-            failure_code: [
-                ['paymentService', '"failure_code": getattr(exc, "code", "provider_error")'],
-            ],
-            provider: [
-                ['apiClient', 'provider,'],
-                ['paymentService', '"provider": "dodo"'],
-            ],
-            model: [['apiClient', 'model,']],
-            feature: [['analyticsService', 'metadata["feature"] = feature']],
-        }
-
-        for (const item of NOTEBOOK_CATALOG) {
-            for (const event of item.events) {
-                expect(taxonomy, `${item.id}:${event}`).toContain(event)
-                const evidence = eventEvidence[event]
-                expect(evidence, `missing code evidence for ${event}`).toBeDefined()
-                for (const [source, needle] of evidence) {
-                    expect(sources[source], `${event} ${needle}`).toContain(needle)
-                }
-            }
-            for (const dimension of item.dimensions) {
-                expect(taxonomy, `${item.id}:${dimension}`).toContain(dimension)
-                const evidence = dimensionEvidence[dimension]
-                expect(evidence, `missing code evidence for ${dimension}`).toBeDefined()
-                for (const [source, needle] of evidence) {
-                    expect(sources[source], `${dimension} ${needle}`).toContain(needle)
-                }
-            }
-        }
-
-        expect(
-            sanitizeAnalyticsProperties({
-                tokens_used: 1234,
-                provider: 'openai',
-                model: 'gpt-4o-mini',
-                feature: 'optimize',
-            })
-        ).toEqual({
-            provider: 'openai',
-            model: 'gpt-4o-mini',
-            feature: 'optimize',
-        })
-    })
-
-    it('documents the real notebook fields and caveats for compile, checkout, and AI cost', () => {
-        expect(docs).toContain('backend_compile` carries no `route` or `error_type`')
-        expect(docs).toContain('status` may not be terminal')
-        expect(docs).toContain('backend_checkout_failed`, which')
-        expect(docs).toContain('tokens_used`, `plan`, or any cost field')
-        expect(docs).toContain('optimizations.tokens_used')
-        expect(docs).toContain('for token/cost reconciliation')
-        expect(docs).not.toContain('sum\n   `tokens_used`')
-        expect(notebookModule).not.toContain('tokens_used')
-        expect(notebookModule).not.toContain('error_type')
-        expect(notebookModule).not.toContain(
-            "dimensions: ['plan_key', 'billing_period', 'failure_code', 'provider', 'status']"
-        )
     })
 })

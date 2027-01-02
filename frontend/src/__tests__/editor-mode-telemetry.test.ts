@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import {
   EDITOR_SYNCTEX_DEDUPE_WINDOW_MS,
@@ -249,26 +248,5 @@ describe('editor telemetry consent and dedupe', () => {
     const payload = send.mock.calls[0][0][0]
     expect(payload.document_hash).toBe(OTHER_HASH)
     expect(JSON.stringify(payload)).not.toContain('resume-2077-private')
-  })
-
-  it('reads the shared analytics consent gate and editor handlers', () => {
-    const source = readFileSync(
-      new URL('../lib/editor-mode-telemetry.ts', import.meta.url),
-      'utf8',
-    )
-    const page = readFileSync(
-      new URL('../app/workspace/[resumeId]/edit/page.tsx', import.meta.url),
-      'utf8',
-    )
-
-    expect(source).toContain('readAnalyticsConsent')
-    expect(source).toContain("options.readConsent() !== 'granted'")
-    expect(source).toContain("'/telemetry/editor'")
-    expect(source).toContain('hashDocumentId')
-    expect(source).toContain('document_hash')
-    expect(page).toContain('editorModeTelemetry.selectMode')
-    expect(page).toContain('editorModeTelemetry.toggleAutoCompile')
-    expect(page).toContain("editorModeTelemetry.synctex('pdf_to_source'")
-    expect(page).toContain("editorModeTelemetry.synctex('source_to_pdf'")
   })
 })

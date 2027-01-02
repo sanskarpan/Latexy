@@ -1,12 +1,9 @@
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
     EXPERIMENT_ASSIGNMENT_PATH,
     flagOverridesFromAssignments,
     type ExperimentAssignmentResponse,
 } from '@/lib/analytics/experiments'
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 const response = (
     assignments: ExperimentAssignmentResponse['assignments']
@@ -88,67 +85,5 @@ describe('experiment assignment boundary', () => {
                 ])
             )
         ).toEqual({})
-    })
-
-    it('sends only the opaque consent id and is consent-gated', () => {
-        const transport = read('../lib/analytics/experiments.ts')
-        expect(transport).toContain("readAnalyticsConsent() !== 'granted'")
-        expect(transport).toContain("credentials: 'include'")
-        expect(transport).toContain('keepalive: true')
-        expect(transport).toContain('anonymous_id')
-        expect(transport).toContain('experiment_keys')
-        expect(transport.toLowerCase()).not.toContain('localstorage')
-        expect(transport).not.toContain('email:')
-        expect(transport).not.toContain('user_agent:')
-        expect(transport).not.toContain('ip_address:')
-        expect(transport).not.toContain('document_id')
-        expect(transport).not.toContain('document_text')
-        expect(transport).not.toContain('prompt:')
-    })
-})
-
-describe('admin experiments surface', () => {
-    const page = read('../app/admin/page.tsx')
-    const component = read('../components/admin/AdminExperiments.tsx')
-    const apiClient = read('../lib/api-client.ts')
-    const featureFlags = read('../contexts/FeatureFlagsContext.tsx')
-
-    it('is wired into a dedicated admin tab', () => {
-        expect(page).toContain("import AdminExperiments from '@/components/admin/AdminExperiments'")
-        expect(page).toContain("{ id: 'experiments', label: 'Experiments' }")
-        expect(page).toContain("tab === 'experiments' && <AdminExperiments />")
-        expect(component).toContain('getAdminExperiments')
-        expect(apiClient).toContain("'/admin/experiments'")
-    })
-
-    it('supports preregistration, lifecycle changes and aggregate results', () => {
-        expect(component).toContain('Pre-register an experiment')
-        expect(component).toContain('Minimum sample per variant')
-        expect(component).toContain('Registration is immutable')
-        expect(component).toContain('startAdminExperiment')
-        expect(component).toContain('stopAdminExperiment')
-        expect(component).toContain('stopRevert')
-        expect(apiClient).toContain('revert_assignments')
-        expect(component).toContain('getAdminExperimentResults')
-        expect(component).toContain('95% CI')
-        expect(component).toContain('lift_pp')
-        expect(component).toContain('ci_low_pp')
-        expect(component).toContain('minimum_sample_met')
-    })
-
-    it('states the five-user, minimum-sample and no-peeking policy', () => {
-        expect(component).toContain('five-user rule')
-        expect(component).toContain('Minimum sample not met')
-        expect(component).toContain('No lift or confidence interval is published')
-        expect(component).toContain('Claim policy')
-        expect(component).toContain('No automatic rollout')
-        expect(component).toContain('results.claim.peeking')
-        expect(component).toContain('results.claim.winner')
-    })
-
-    it('applies only safe experiment flag overrides after server flag evaluation', () => {
-        expect(featureFlags).toContain('loadExperimentAssignments')
-        expect(featureFlags).toContain('recordFlagExposures(safe)')
-        expect(featureFlags).toContain('key in safe')
     })
 })

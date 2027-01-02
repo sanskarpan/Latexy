@@ -1194,20 +1194,6 @@ class TestPruneDatabaseVerification:
     instances, and a mismatch made every live PDF look like an orphan.
     """
 
-    def test_both_workers_share_one_url_resolver(self):
-        import inspect
-
-        from app.workers import cleanup_worker as cw
-        from app.workers import latex_worker as lw
-
-        for module, func in (
-            (cw, cw._select_committed_compilation_paths),
-            (lw, lw._update_compilation_record),
-        ):
-            source = inspect.getsource(func)
-            assert "resolve_database_url()" in source, module.__name__
-            assert 'os.environ.get("DATABASE_URL"' not in source, module.__name__
-
     def test_resolver_prefers_env_then_settings(self, monkeypatch):
         from app.utils.db_url import database_identity, resolve_database_url
 

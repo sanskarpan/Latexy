@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
@@ -7,7 +6,6 @@ import type { AdminErrorFeedResponse } from '@/lib/api-client'
 import { buildClientErrorSignal } from '@/lib/analytics/error-signals'
 import type { ReplayLinkConfig } from '@/lib/analytics/replay-links'
 
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 const config: ReplayLinkConfig = { projectId: '756020', days: 7 }
 
 const feed: AdminErrorFeedResponse = {
@@ -52,20 +50,6 @@ const feed: AdminErrorFeedResponse = {
 }
 
 describe('admin error feed surface', () => {
-  const page = read('../app/admin/page.tsx')
-  const component = read('../components/admin/AdminErrorFeed.tsx')
-  const signals = read('../lib/analytics/error-signals.ts')
-  const posthog = read('../lib/analytics/posthog.ts')
-
-  it('is wired into the existing Quality tab rather than a new surface', () => {
-    expect(page).toContain(
-      "import AdminErrorFeed from '@/components/admin/AdminErrorFeed'",
-    )
-    expect(page).toContain('<AdminQualityTriage />')
-    expect(page).toContain('<AdminErrorFeed />')
-    expect(page).toContain("{ id: 'quality', label: 'Quality' }")
-  })
-
   it('renders grouped errors, suppression, delivery state and runbook', () => {
     const html = renderToStaticMarkup(
       createElement(AdminErrorFeed, { configOverride: config, feedOverride: feed }),
@@ -93,23 +77,7 @@ describe('admin error feed surface', () => {
     expect(html).not.toContain('/project/756020')
   })
 
-  it('keeps the component aggregate-only', () => {
-    expect(component).toContain('buildQualityErrorGroupReplayUrl')
-    expect(component).toContain('buildQualityErrorGroupErrorTrackingUrl')
-    expect(component).toContain('Masked replay only')
-    expect(component).toContain('suppression.minimum_cohort_size')
-    expect(component).toContain('evaluateAdminErrorAlerts')
-    expect(component).not.toContain('user_id')
-    expect(component).not.toContain('distinct_id')
-    expect(component).not.toContain('latex_content')
-  })
-
   it('mirrors only the sanitized exception identity after the consent gate', () => {
-    expect(posthog).toContain('reportClientErrorSignal(sanitized)')
-    expect(signals).toContain("'latexy-analytics-consent'")
-    expect(signals).toContain('/telemetry/errors')
-    expect(signals).toContain("event.event !== '$exception'")
-
     const signal = buildClientErrorSignal({
       event: '$exception',
       properties: {

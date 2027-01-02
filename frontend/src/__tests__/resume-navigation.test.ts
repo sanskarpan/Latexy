@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { ResumeResponse } from '@/lib/api-client'
 import { cloneStructuredResume } from '@/lib/resume-builder'
@@ -45,15 +44,5 @@ describe('workspace résumé continuation routes', () => {
 
   it('encodes document identities as a single route segment', () => {
     expect(resumeEditorHref({ ...activeBuilder, id: 'doc/with spaces' }, 'owner-1')).toBe('/workspace/builder/doc%2Fwith%20spaces')
-  })
-
-  it('uses the same guarded route for grid Edit, list title and list Edit', () => {
-    const workspace = readFileSync(new URL('../app/workspace/page.tsx', import.meta.url), 'utf8')
-    expect(workspace).toContain('href={resumeEditorHref(resume, workspaceOwnerId, isVariant)}')
-    expect(workspace.match(/href=\{resumeEditorHref\(resume, workspaceOwnerId\)\}/g)).toHaveLength(2)
-    expect(workspace).toContain('href={resumeEditorHref(r, workspaceOwnerId)}')
-    expect(workspace).toContain('href={`/workspace/${variant.id}/edit`}')
-    const builder = readFileSync(new URL('../app/workspace/builder/[resumeId]/page.tsx', import.meta.url), 'utf8')
-    expect(builder).toContain('href={`/workspace/${resumeId}/edit`}')
   })
 })

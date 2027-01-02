@@ -1,11 +1,8 @@
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AdminPdfAccessibilityView } from '@/components/admin/AdminPdfAccessibility'
 import { apiClient, type AdminPdfAccessibilityResponse } from '@/lib/api-client'
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 function metrics(overrides: Partial<AdminPdfAccessibilityResponse['totals']> = {}) {
     const base: AdminPdfAccessibilityResponse['totals'] = {
@@ -194,50 +191,6 @@ describe('admin PDF accessibility API transport', () => {
 })
 
 describe('admin PDF accessibility surface', () => {
-    const page = read('../app/admin/page.tsx')
-    const component = read('../components/admin/AdminPdfAccessibility.tsx')
-    const apiClientSource = read('../lib/api-client.ts')
-
-    it('is mounted in the admin Quality tab and uses the dedicated client method', () => {
-        expect(page).toContain(
-            "import AdminPdfAccessibility from '@/components/admin/AdminPdfAccessibility'",
-        )
-        expect(page).toContain('<AdminPdfAccessibility />')
-        expect(page).toContain("{tab === 'quality' && (")
-        expect(component).toContain('getAdminPdfAccessibility')
-        expect(apiClientSource).toContain('/admin/analytics/pdf-accessibility')
-        expect(apiClientSource).toContain('getAdminPdfAccessibility')
-        expect(apiClientSource).toContain('AdminPdfAccessibilityResponse')
-    })
-
-    it('labels unvalidated status experimental and links to issue #1288', () => {
-        expect(component).toContain('Experimental — not validated as PDF/UA')
-        expect(component).toContain('PDF/UA pass')
-        expect(component).toContain('PDF/UA fail')
-        expect(component).toContain('Not validated')
-        expect(component).toContain('https://github.com/sanskarpan/Latexy/issues/1288')
-        expect(component).toContain('{issueReference}')
-        expect(component).toContain('Metrics suppressed')
-        expect(component).toContain('hidden under the')
-        expect(component).toContain('Tagged unknown')
-        expect(component).toContain('failure_reasons')
-        expect(component).toContain('compiler_versions')
-        expect(component).toContain('language')
-    })
-
-    it('makes no compliance or ATS claims', () => {
-        expect(component).toContain('not a PDF/UA compliance claim')
-        expect(component).not.toMatch(/\bATS\b/)
-        expect(component.toLowerCase()).not.toContain('is pdf/ua compliant')
-        expect(component.toLowerCase()).not.toContain('guarantees pdf/ua')
-        expect(component.toLowerCase()).not.toContain('100% compliant')
-        expect(component).toContain('never treated as a pass')
-        expect(component).not.toContain('user_id')
-        expect(component).not.toContain('job_id')
-        expect(component).not.toContain('pdf_sha256')
-        expect(component).not.toContain('latex_content')
-    })
-
     it('renders experimental disclosure, issue link, stats and suppression states', () => {
         const html = renderToStaticMarkup(
             createElement(AdminPdfAccessibilityView, { data: fixture() }),

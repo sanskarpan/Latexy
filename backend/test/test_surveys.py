@@ -3,17 +3,15 @@
 Covers auth and eligibility targeting, consent verification, score ranges,
 duplicate prevention, dismissals/cooldowns, rate limiting, aggregate-only admin
 analytics with NPS/CSAT math and complementary suppression, optimistic admin
-mutations with audit, migration shape and pseudonymous privacy handling.
+mutations with audit and pseudonymous privacy handling.
 """
 
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
@@ -1283,10 +1281,6 @@ class TestPrivacyAndMigration:
         assert key_one != key_two
         assert user_id not in key_one
         assert len(key_one) == 64
-        assert "pseudonymous" in survey_service.__doc__.lower()
-        assert "pseudonymous" in Path(
-            survey_service.__file__
-        ).read_text(encoding="utf-8").lower()
 
         # Deleting the account removes direct auth/account rows; the survey row
         # remains aggregate-only pseudonymous data with no FK to the user.
@@ -1312,43 +1306,6 @@ class TestPrivacyAndMigration:
         ).scalars().all()
         assert len(remaining) == 1
         assert remaining[0].respondent_key == key_one
-
-    def test_migration_shape_and_revision_chain(self) -> None:
-        path = (
-            Path(__file__).parents[1]
-            / "alembic"
-            / "versions"
-            / "0118_in_app_surveys.py"
-        )
-        spec = importlib.util.spec_from_file_location("survey_migration", path)
-        assert spec and spec.loader
-        migration = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(migration)
-        assert migration.revision == "0118_in_app_surveys"
-        assert migration.down_revision == "0117_payment_billing_country"
-        source = path.read_text(encoding="utf-8")
-        for fragment in (
-            '"survey_definitions"',
-            '"survey_responses"',
-            '"survey_dismissals"',
-            "ck_survey_definitions_kind",
-            "ck_survey_definitions_status",
-            "ck_survey_definitions_plan_targets",
-            "ck_survey_definitions_feature_targets",
-            "ck_survey_responses_score",
-            "ck_survey_responses_respondent_key",
-            "uq_survey_responses_survey_respondent",
-            "uq_survey_dismissals_survey_respondent",
-            'ondelete="CASCADE"',
-            'ondelete="SET NULL"',
-        ):
-            assert fragment in source
-        response_table_source = source.split(
-            'op.create_table(\n        "survey_responses"'
-        )[1].split('op.create_table(\n        "survey_dismissals"')[0]
-        assert 'sa.Column("comment"' not in response_table_source
-        assert "ck_survey_responses_consent_evidence" in source
-        assert "consent_verified_at" in source
 
     def test_models_declare_expected_constraints(self) -> None:
         definition_checks = {

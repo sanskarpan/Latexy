@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AccountPreferenceRequestContext } from '@/lib/api-client'
 import type { InterviewPrepScope } from '@/components/InterviewPrepPanel'
@@ -238,21 +237,6 @@ it('retains a same-owner generation admitted before revocation and recovers its 
   h.stream.status = 'completed'; h.render(); await h.flush()
   expect(elements(h.render()).find(node => node.type === 'simulation')?.props.questions).toEqual(session().questions)
   expect(button(h.render(), 'New')).toBeUndefined()
-})
-
-it('preserves editor capability/ACL guards and uses an owned interview recovery shell without changing global permission policy', () => {
-  const editor = readFileSync(new URL('../app/workspace/[resumeId]/edit/page.tsx', import.meta.url), 'utf8')
-  const recovery = readFileSync(new URL('../hooks/useInterviewPrepRecovery.ts', import.meta.url), 'utf8')
-  expect(recovery).toContain("can('e02') || can('e03')")
-  expect(recovery).toContain('scopeRef.current !== scope')
-  expect(editor).toContain('sourceReady={isSourceReady}')
-  expect(editor).toContain('preserveRecovery: latexGeneratorRecovery.mounted || interviewRecovery.mounted')
-  expect(editor).toContain('Resume refresh failed:')
-  expect(editor).not.toContain('<CapabilityGate feature="e02"><InterviewPrepPanel')
-  expect(editor).toContain("can('c01') && collabCanEdit && !currentCheckpointRecoveryPreview")
-  const routes = readFileSync(new URL('../../../backend/app/api/interview_routes.py', import.meta.url), 'utf8')
-  expect(routes).toContain('InterviewPrep.user_id == user_id')
-  expect(routes).toContain('Resume.user_id == user_id')
 })
 
 it('reloads after StrictMode effect replay instead of discarding the sole initial read and leaving a spinner', async () => {

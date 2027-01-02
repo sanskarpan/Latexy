@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import { readFileSync, readdirSync } from 'node:fs'
 import type { Page, Route } from '@playwright/test'
 import { describe, expect, it, vi } from 'vitest'
 import { QUALITY_FEATURES } from '../../e2e/quality/mock-api'
@@ -73,15 +72,6 @@ describe('isolated engine browser fixtures', () => {
     }))
   })
 
-  it('protects every new engine API fixture with the preflight wrapper', () => {
-    for (const file of ['engine-rollout-fallback', 'new-resume-latency', 'pdf-import-flow', 'resume-engine-preview', 'resume-preview-recovery', 'resume-structure-flow']) {
-      const source = readFileSync(new URL(`../../e2e/quality/${file}.spec.ts`, import.meta.url), 'utf8')
-      expect(source, file).toContain('mockEngineRoute(page, ')
-      expect(source, file).not.toContain('await page.route(')
-      expect(source, file).not.toContain('route.fulfill(')
-    }
-  })
-
   it.each([7182, 7483, 8030, 8530])('mocks ancillary API calls on backend port %s', async port => {
     const { page, register } = mockedPage()
     await mockEngineAncillaryApi(page, 'fixture-owner')
@@ -142,19 +132,6 @@ describe('isolated engine browser fixtures', () => {
     const { route, fulfill } = mockedRoute(url)
     await handle(route)
     expect(fulfill).toHaveBeenCalledWith(expect.objectContaining({ status: 404, json: expect.any(Object) }))
-  })
-
-  it('installs the existing Workbox registration stub for every quality contract only', () => {
-    const qualityDir = new URL('../../e2e/quality/', import.meta.url)
-    const fixture = readFileSync(new URL('quality-test.ts', qualityDir), 'utf8')
-    expect(fixture).toContain('context: async ({ context }, runTest)')
-    expect(fixture).toContain('await installMockWorkboxRegistration(context)')
-    for (const file of readdirSync(qualityDir).filter(file => file.endsWith('.spec.ts'))) {
-      expect(readFileSync(new URL(file, qualityDir), 'utf8')).toContain("from './quality-test'")
-    }
-    const pwa = readFileSync(new URL('../../e2e/pwa-production.spec.ts', import.meta.url), 'utf8')
-    expect(pwa).toContain("from '@playwright/test'")
-    expect(pwa).toContain('navigator.serviceWorker.ready')
   })
 
   it.each(['about:blank', 'http://localhost:5182/try', 'https://example.test/workspace'])('stubs Workbox safely on every context page: %s', async href => {

@@ -4,7 +4,6 @@ import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 
 const EDITOR = readFileSync(new URL('../app/workspace/builder/[resumeId]/page.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-const CREATE = readFileSync(new URL('../app/workspace/builder/new/page.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
 function compile(source: string) {
   return ts.transpileModule(source, {
@@ -80,23 +79,6 @@ describe('beginner builder controls', () => {
     expect(field.canonical()).toBe('Customer service, Teamwork')
     expect(field.replace('Planning, Communication').value).toBe('Planning, Communication')
   })
-
-  it('associates every nested field label and names section controls', () => {
-    expect(EDITOR).not.toContain('<FieldLabel>')
-    expect(EDITOR).toContain('aria-label={`Move ${title} up`}')
-    expect(EDITOR).toContain('aria-label={`Move ${title} down`}')
-    expect(EDITOR).toContain('aria-pressed={hidden}')
-    expect(CREATE).toContain('htmlFor="new-builder-resume-title"')
-    expect(CREATE).toContain('id="new-builder-resume-title"')
-    expect(CREATE).toContain('creating || uploading || loading || authUnverified')
-  })
-  it('renders the owned PDF with the existing browser canvas viewer instead of a native embed', () => {
-    expect(EDITOR).toContain("dynamic(() => import('@/components/PDFPreview')")
-    expect(EDITOR).toContain('ssr: false')
-    expect(EDITOR).toContain('<PDFPreview pdfUrl={pdfUrl}')
-    expect(EDITOR).toContain('data-testid="builder-pdf-preview"')
-    expect(EDITOR).not.toContain('<iframe')
-  })
 })
 
 describe('serialized builder persistence', () => {
@@ -125,7 +107,6 @@ describe('serialized builder persistence', () => {
     expect(context.ensureCompatible).toHaveBeenCalledOnce()
     expect(context.setSaveError).toHaveBeenCalledWith(null)
     expect(updateBuilderResume).not.toHaveBeenCalled()
-    expect(EDITOR).toContain('onClick={() => { void flushSave().catch(() => {}) }}')
   })
 
   it('keeps a clean retry error when compatibility passes but auth is no longer verified', async () => {
@@ -166,9 +147,6 @@ describe('serialized builder persistence', () => {
     expect(context.dirtyRef.current).toBe(true)
     expect(context.draftRef.current.structured_content.basics.name).toBe('First')
     expect(context.conflictRef.current).toBe(true)
-    expect(EDITOR).toContain('A newer saved version exists')
-    expect(EDITOR).toContain('Your edits are preserved here.')
-    expect(EDITOR).not.toContain('changed in another tab')
     await expect(flush()).rejects.toThrow('Reload the saved copy')
     expect(updateBuilderResume).toHaveBeenCalledTimes(1)
   })

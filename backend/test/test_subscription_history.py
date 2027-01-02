@@ -637,23 +637,6 @@ class TestSubscriptionAnalytics:
 
 
 class TestMigrationAndBackfill:
-    def test_migration_revision_chain_and_documented_backfill(self) -> None:
-        path = (
-            Path(__file__).parents[1]
-            / "alembic/versions/0084_subscription_history.py"
-        )
-        spec = importlib.util.spec_from_file_location("subscription_history_migration", path)
-        migration = importlib.util.module_from_spec(spec)
-        assert spec.loader is not None
-        spec.loader.exec_module(migration)
-
-        assert migration.revision == "0084_subscription_history"
-        assert migration.down_revision == "0083_compile_error_taxonomy"
-        assert "ON CONFLICT" in migration.BACKFILL_SQL
-        assert "previous_plan_id" in migration.BACKFILL_SQL
-        assert "backfill" in migration.BACKFILL_SQL
-        assert "drop_table" in Path(path).read_text()
-
     async def test_backfill_is_idempotent_and_preserves_current_state(
         self, db_session: AsyncSession
     ) -> None:

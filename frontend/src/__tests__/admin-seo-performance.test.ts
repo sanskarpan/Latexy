@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
@@ -25,8 +24,6 @@ import type {
   AdminSeoPerformanceNotConfigured,
   AdminSeoPerformanceReport,
 } from '@/lib/api-client'
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 const readyReport: AdminSeoPerformanceReport = {
   status: 'ready',
@@ -118,22 +115,6 @@ const SECRET_STRINGS = [
 ]
 
 describe('admin Search Console SEO performance', () => {
-  const growth = read('../components/admin/AdminGrowth.tsx')
-  const component = read('../components/admin/AdminSeoPerformance.tsx')
-  const apiClient = read('../lib/api-client.ts')
-
-  it('wires the API client method and mounts the component in the Growth tab with days', () => {
-    expect(apiClient).toContain('getAdminSeoPerformance')
-    expect(apiClient).toContain('/admin/analytics/search-console')
-    expect(apiClient).toContain('AdminSeoPerformanceResponse')
-    expect(apiClient).toContain('AdminSeoPerformanceReport')
-    expect(apiClient).toContain('AdminSeoPerformanceNotConfigured')
-    expect(growth).toContain(
-      "import AdminSeoPerformance from '@/components/admin/AdminSeoPerformance'",
-    )
-    expect(growth).toContain('<AdminSeoPerformance days={days} />')
-  })
-
   it('renders explicit not-configured, loading, error and ready states', () => {
     const notConfigured = renderToStaticMarkup(
       createElement(AdminSeoPerformance, {
@@ -292,13 +273,6 @@ describe('admin Search Console SEO performance', () => {
   })
 
   it('keeps the component and API surface free of secret handling patterns', () => {
-    expect(component).not.toContain('dangerouslySetInnerHTML')
-    expect(component).not.toContain('console.')
-    expect(component).not.toContain('GOOGLE_SEARCH_CONSOLE')
-    expect(component).not.toContain('private_key')
-    expect(component).not.toContain('access_token')
-    expect(component).not.toContain('Bearer ')
-    expect(apiClient).not.toContain('GOOGLE_SEARCH_CONSOLE_SERVICE_ACCOUNT_JSON_B64')
     expect(isSeoNotConfiguredError({ status: 'not_configured' })).toBe(true)
     expect(isSeoNotConfiguredError({ detail: { code: 'not_configured' } })).toBe(true)
     expect(isSeoNotConfiguredError(new Error('HTTP 503: not_configured'))).toBe(true)

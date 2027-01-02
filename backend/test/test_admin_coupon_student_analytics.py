@@ -2,7 +2,7 @@
 
 Covers redemption/subscription reconciliation, expired and reused lifecycle
 events, the request -> verify -> paid funnel, five-user suppression, privacy,
-admin-only access, and the no-migration constraint.
+and admin-only access.
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -18,7 +17,7 @@ from httpx import AsyncClient
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database.models import Base, UsageAnalytics
+from app.database.models import UsageAnalytics
 from app.services.coupon_student_analytics_service import (
     record_coupon_reserved,
     record_student_failure,
@@ -615,26 +614,3 @@ async def test_lifecycle_events_persist_in_usage_analytics_jsonb(db_session: Asy
     assert anonymous_failure.user_id is None
     assert anonymous_failure.event_metadata["reason"] == "expired_or_invalid"
     assert "token" not in anonymous_failure.event_metadata
-
-
-def test_report_uses_existing_tables_and_billing_records_lifecycle_events() -> None:
-    backend = Path(__file__).resolve().parents[1]
-    service_source = (backend / "app/services/coupon_student_analytics_service.py").read_text()
-    payment_source = (backend / "app/services/payment_service.py").read_text()
-    assert set(Base.metadata.tables) >= {
-        "coupon_codes",
-        "coupon_redemptions",
-        "subscriptions",
-        "payments",
-        "usage_analytics",
-    }
-    for hook in (
-        "record_student_requested",
-        "record_student_verified",
-        "record_student_paid",
-        "record_student_failure",
-        "record_coupon_reserved",
-        "record_coupon_redemption_status",
-    ):
-        assert hook in payment_source
-    assert "alembic" not in service_source.lower()

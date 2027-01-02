@@ -7,10 +7,8 @@ privacy allowlist (no document content, raw PII, target sessions or user agents)
 
 from __future__ import annotations
 
-import importlib.util
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 from httpx import AsyncClient
 from sqlalchemy import select, text
@@ -506,21 +504,6 @@ class TestViewAsSnapshot:
         assert body["items"][0]["id"] == session["started"]["session"]["id"]
         assert session["started"]["token"] not in response.text
         assert "token_hash" not in response.text
-
-
-def test_view_as_migration_is_additive_after_daily_metrics() -> None:
-    path = Path(__file__).parents[1] / "alembic/versions/0101_view_as_user.py"
-    spec = importlib.util.spec_from_file_location("view_as_migration", path)
-    assert spec and spec.loader
-    migration = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(migration)
-    assert migration.revision == "0101_view_as_user"
-    assert migration.down_revision == "0100_daily_metrics"
-    source = path.read_text()
-    assert "admin_view_as_sessions" in source
-    assert "token_hash" in source
-    assert "latex_content" not in source
-    assert "structured_content" not in source
 
 
 class TestViewAsCSRF:

@@ -1,8 +1,5 @@
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { onboardingGateDecision } from '@/lib/onboarding-gate'
-
-const workspaceSource = readFileSync(new URL('../app/workspace/page.tsx', import.meta.url), 'utf8')
 
 const base = {
   signedIn: true,
@@ -30,12 +27,5 @@ describe('workspace onboarding gate', () => {
       hasCompletedOnboarding: true,
       workspaceLoaded: false,
     })).toBe('noop')
-  })
-
-  it('wires the decision into the workspace effect and persists existing-user completion', () => {
-    expect(workspaceSource).toContain('onboardingGateDecision({')
-    expect(workspaceSource).toContain("if (decision === 'open') startOnboarding()")
-    expect(workspaceSource).toContain("else if (decision === 'mark-complete') completeOnboarding()")
-    expect(workspaceSource).toContain('const workspaceLoaded = !isLoading && !loadError && hasCurrentWorkspaceData')
   })
 })

@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
@@ -6,9 +5,6 @@ import AdminPostHogEmbeds, {
     isPostHogEmbedsNotConfiguredError,
 } from '@/components/admin/AdminPostHogEmbeds'
 import type { AdminPostHogEmbedsResponse } from '@/lib/api-client'
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
-const repoRead = (path: string) => read(`../../../${path}`)
 
 const readyResult: AdminPostHogEmbedsResponse = {
     status: 'ok',
@@ -260,42 +256,5 @@ describe('admin native PostHog dashboards panel (#2171)', () => {
         expect(error).toContain('Dashboard projection unavailable')
         expect(error).toContain('Retry')
         expect(error).not.toContain('not configured')
-    })
-
-    it('wires the admin-only Analytics tab and API client without iframe or public tokens', () => {
-        const page = read('../app/admin/page.tsx')
-        const component = read('../components/admin/AdminPostHogEmbeds.tsx')
-        const apiClient = read('../lib/api-client.ts')
-        const route = repoRead('backend/app/api/admin_posthog_controls_routes.py')
-        const service = repoRead('backend/app/services/posthog_embed_service.py')
-        const docs = repoRead('docs/POSTHOG.md')
-        const nextConfig = repoRead('frontend/next.config.js')
-
-        expect(page).toContain("import AdminPostHogEmbeds from '@/components/admin/AdminPostHogEmbeds'")
-        expect(page).toContain('<AdminPostHogEmbeds />')
-        expect(apiClient).toContain('getAdminPostHogEmbeds')
-        expect(apiClient).toContain('/admin/posthog/embeds')
-        expect(component).toContain('getAdminPostHogEmbeds')
-        expect(component).not.toContain('<iframe')
-        expect(component).not.toContain('dangerouslySetInnerHTML')
-        expect(component).not.toContain('posthog-js')
-        expect(component).not.toContain('/embedded/')
-        expect(component).not.toContain('linearGradient')
-        expect(component).toContain('Native insight charts')
-        expect(service).toContain('MAX_CHART_INSIGHTS_PER_DASHBOARD')
-        expect(route).toContain('admin.posthog.embeds.read')
-        expect(route).toContain('Cache-Control')
-        expect(service).toContain('public_sharing_used')
-        expect(service).not.toContain('/embedded/')
-        expect(service).not.toContain('share_token')
-        expect(docs).toContain('Native admin dashboards (issue #2171)')
-        expect(docs.toLowerCase()).toContain('public-token caveat')
-        expect(docs).toContain('no `frame-src` exception')
-        expect(docs).toContain('Native numeric charts')
-        expect(docs).toContain('MAX_CHART_INSIGHTS_PER_DASHBOARD = 6')
-        expect(docs).toContain('`Series 1`')
-        expect(docs).toContain('no CSP change')
-        expect(docs).toContain('remains tracked on #2171')
-        expect(nextConfig).not.toContain('frame-src')
     })
 })

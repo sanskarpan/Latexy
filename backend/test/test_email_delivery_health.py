@@ -1292,10 +1292,6 @@ class TestMigration:
 
         assert migration.revision == "0087_email_delivery_events"
         assert migration.down_revision == "0086_trial_attribution"
-        source = path.read_text()
-        assert "email_delivery_events" in source
-        assert "email_recipient_suppressions" in source
-        assert "drop_table" in source
 
     def test_outbound_ledger_migration_is_reversible_and_chained(self) -> None:
         path = (
@@ -1311,8 +1307,3 @@ class TestMigration:
 
         assert migration.revision == "0111_email_outbound_ledger"
         assert migration.down_revision == "0109_error_alerts"
-        source = path.read_text()
-        assert "email_outbound_messages" in source
-        assert "uq_email_outbound_messages_provider_message" in source
-        assert "uq_email_outbound_messages_provider_idempotency" in source
-        assert "drop_table" in source

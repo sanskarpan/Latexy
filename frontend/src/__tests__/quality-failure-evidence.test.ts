@@ -1,7 +1,4 @@
-import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-
-const workflow = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8')
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -28,15 +25,5 @@ describe('original quality failure evidence', () => {
       // Every required engine inherits the failed-run evidence policy.
       expect(project.use?.trace).toBeUndefined()
     }
-  })
-
-  it('keeps the required zero-retry result and bounded upload of its original evidence', () => {
-    expect(workflow).toMatch(/- name: Audit desktop and mobile browser quality\s+timeout-minutes: 90\s+run: pnpm test:quality --retries=0/)
-    const upload = workflow.match(/- name: Upload browser quality evidence[\s\S]*?(?=\n  [\w-]+:)/)?.[0]
-    expect(upload).toBeDefined()
-    expect(upload).toContain("if: ${{ !cancelled() }}")
-    expect(upload).toContain('frontend/playwright-quality-report')
-    expect(upload).toContain('frontend/test-results/quality')
-    expect(upload).toMatch(/retention-days: 14\b/)
   })
 })

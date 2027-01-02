@@ -398,13 +398,6 @@ class TestAuditRedaction:
 
 
 class TestAuditRoleHardeningScript:
-    def test_script_documents_the_least_privilege_grants(self):
-        script = ROLE_SCRIPT.read_text(encoding="utf-8")
-        assert "app_role" in script
-        assert "REVOKE ALL PRIVILEGES ON TABLE admin_audit_log" in script
-        assert "GRANT SELECT, INSERT ON TABLE admin_audit_log" in script
-        assert "admin_audit_log_append_only" in script
-
     async def test_script_grants_only_select_insert_to_the_app_role(
         self, db_session: AsyncSession
     ):

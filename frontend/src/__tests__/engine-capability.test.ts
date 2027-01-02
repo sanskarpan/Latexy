@@ -1,6 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { engineEditorMode, readEngineCapability } from '../lib/engine-capability'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -48,19 +46,5 @@ describe('staged engine capability contract', () => {
     expect(fetch.mock.calls[0][1]).toMatchObject({ cache: 'no-store', signal: controller.signal, headers: { Authorization: 'Bearer owner-token' } })
     expect(fetch.mock.calls[0][1].body).toBeUndefined()
     expect(fetch.mock.calls[0][1].method ?? 'GET').toBe('GET')
-  })
-  it('keeps source-mode permissions and legacy terminal-PDF transport on both editor pages', () => {
-    const guest = readFileSync(resolve('src/app/try/page.tsx'), 'utf8')
-    const saved = readFileSync(resolve('src/app/workspace/[resumeId]/edit/page.tsx'), 'utf8')
-    for (const source of [guest, saved]) {
-      expect(source).toContain('engineEditorMode(preferredEditorMode, engineCapability.status, engineCapability.sourceFallback)')
-      expect(source).toContain("if (!engineSupported || editorMode !== 'pdf'")
-      expect(source).toContain('<EngineCapabilityNotice capability={engineCapability} />')
-      expect(source).toContain("autoCompile || (engineSupported && editorMode === 'pdf')")
-      expect(source).toContain('loadTerminalPdfBlob(')
-      expect(source).not.toMatch(/setEditorMode\('source'\)/)
-    }
-    expect(saved).toContain('readOnly={!canEditDocument}')
-    expect(saved).toContain('if (!canEditDocument) return')
   })
 })

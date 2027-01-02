@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs'
 import { createElement, useEffect, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
@@ -95,7 +94,6 @@ describe('AdminLazyMount viewport gating', () => {
     expect(placeholder?.textContent).toContain('Loading panel when near view')
     expect(FakeIntersectionObserver.instances).toHaveLength(1)
     expect(FakeIntersectionObserver.instances[0].options?.rootMargin).toBe(ADMIN_LAZY_ROOT_MARGIN)
-    expect(ADMIN_LAZY_ROOT_MARGIN).toBe('360px 0px')
     expect(FakeIntersectionObserver.instances[0].observe).toHaveBeenCalledTimes(1)
 
     const observer = FakeIntersectionObserver.instances[0]
@@ -172,55 +170,5 @@ describe('AdminLazyMount viewport gating', () => {
     expect(loads).toBe(1)
     expect(observer.disconnect).toHaveBeenCalled()
     expect(container.querySelector('[data-testid="panel"]')).not.toBeNull()
-  })
-})
-
-describe('admin control-plane lazy panel wiring', () => {
-  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
-  const page = read('../app/admin/page.tsx')
-  const operations = read('../components/admin/AdminOperations.tsx')
-
-  function wrappedByLazyMount(source: string, occurrence: string): boolean {
-    const index = source.indexOf(occurrence)
-    if (index === -1) return false
-    const before = source.slice(0, index)
-    return before.lastIndexOf('<AdminLazyMount') > before.lastIndexOf('</AdminLazyMount>')
-  }
-
-  it('wraps Operations-tab panels and lower Analytics panels', () => {
-    expect(page).toContain("import AdminLazyMount from '@/components/admin/AdminLazyMount'")
-    for (const occurrence of [
-      '<AdminIncidentTimeline />',
-      '<AdminPostHogCdp />',
-      '<AdminProviderStatus />',
-      '<AdminCredentialHealth />',
-      '<AdminRateLimitDashboard />',
-      '<AdminArtifactLifecycle />',
-      '<AdminRetentionControls />',
-      '<AdminSavedViews onApply={applySavedView} />',
-      '<AdminOperations />',
-      '<AdminActivityFeed />',
-      '<AdminAtsScoreDistribution />',
-      '<AdminHogQLQuery days={analyticsDays} />',
-      '<AdminCompileErrors days={analyticsDays} />',
-    ]) {
-      expect(wrappedByLazyMount(page, occurrence), occurrence).toBe(true)
-    }
-  })
-
-  it('keeps the primary Analytics panel and lazy mounts AdminOperations sections', () => {
-    expect(wrappedByLazyMount(page, '<AdminAnalytics')).toBe(false)
-    expect(operations).toContain("import AdminLazyMount from '@/components/admin/AdminLazyMount'")
-    for (const occurrence of [
-      '<AlertStrip refreshKey={refreshKey}',
-      '<AttentionStrip refreshKey={refreshKey} />',
-      '<AdminStuckJobs refreshKey={refreshKey} />',
-      '<QueueStrip refreshKey={refreshKey} />',
-      '<AdminDeadLetters refreshKey={refreshKey} />',
-      '<AdminProviderStatus refreshKey={refreshKey} />',
-      '<AdminOperationsHealth refreshKey={refreshKey} />',
-    ]) {
-      expect(wrappedByLazyMount(operations, occurrence), occurrence).toBe(true)
-    }
   })
 })

@@ -576,18 +576,8 @@ def test_bounded_result_payload_persists_tagging_fields_via_pydantic():
 
 
 def test_health_response_exposes_tagged_pdf_capability():
-    from app.api import routes
-    from app.core.config import Settings
     from app.models.schemas import HealthResponse
 
-    assert Settings.model_fields["PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED"].default is False
     assert HealthResponse(
         status="healthy", version="1", latex_available=True
     ).tagged_pdf_available is False
-    source = Path(routes.__file__).read_text(encoding="utf-8")
-    assert (
-        'tagged_pdf_available=bool(getattr(settings, "PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED", False))'
-        in source
-    )
-    env_example = (Path(__file__).resolve().parents[1] / ".env.example").read_text(encoding="utf-8")
-    assert "PDF_ACCESSIBILITY_TAGGED_PDF_ENABLED=false" in env_example

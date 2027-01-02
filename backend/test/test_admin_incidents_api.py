@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import importlib.util
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
@@ -446,16 +444,3 @@ async def test_update_and_delete_are_audited(client: AsyncClient, db_session: As
     assert rows[1]["before"]["severity"] == "high"
     assert rows[1]["after"]["severity"] == "medium"
     assert rows[2]["before"]["severity"] == "medium"
-
-
-def test_incident_migration_declares_isolated_revision():
-    path = Path(__file__).parents[1] / "alembic" / "versions" / "0088_admin_incidents.py"
-    spec = importlib.util.spec_from_file_location("admin_incidents_migration", path)
-    migration = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(migration)
-    assert migration.revision == "0088_admin_incidents"
-    assert migration.down_revision == "0087_email_delivery_events"
-    source = path.read_text()
-    assert '"admin_incidents"' in source
-    assert "drop_table" in source

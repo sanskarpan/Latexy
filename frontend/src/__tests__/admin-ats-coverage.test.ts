@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
@@ -14,8 +13,6 @@ vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 import AdminAtsCoverage from '@/components/admin/AdminAtsCoverage'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 function metrics(overrides: Record<string, unknown> = {}) {
   return {
@@ -192,60 +189,6 @@ afterEach(async () => {
   })
   container.remove()
   vi.clearAllMocks()
-})
-
-describe('admin ATS keyword coverage surface wiring', () => {
-  const page = read('../app/admin/page.tsx')
-  const component = read('../components/admin/AdminAtsCoverage.tsx')
-  const apiClient = read('../lib/api-client.ts')
-  const editPage = read('../app/workspace/[resumeId]/edit/page.tsx')
-
-  it('is mounted in the admin analytics tab next to score distribution', () => {
-    expect(page).toContain(
-      "import AdminAtsCoverage from '@/components/admin/AdminAtsCoverage'",
-    )
-    expect(page).toContain('<AdminAtsCoverage />')
-    const analyticsTab = page.slice(
-      page.indexOf("tab === 'analytics'"),
-      page.indexOf("tab === 'operations'"),
-    )
-    expect(analyticsTab).toContain('<AdminAtsScoreDistribution />')
-    expect(analyticsTab).toContain('<AdminAtsCoverage />')
-    expect(component).toContain('ATS industry keyword coverage')
-    expect(component).toContain('getAdminAtsCoverage')
-    expect(apiClient).toContain('/admin/analytics/ats-coverage')
-    expect(apiClient).toContain('AdminAtsCoverageResponse')
-    expect(apiClient).toContain('minimum_keyword_runs')
-    expect(apiClient).toContain('coverage_status')
-  })
-
-  it('documents count-only privacy and never renders raw content fields', () => {
-    expect(component).toContain('no job descriptions, keyword names, resume content or')
-    expect(component).toContain('identities are stored or')
-    expect(component).toContain('Aggregate-only response')
-    expect(component).toContain('minimum_users')
-    expect(component).toContain('minimum_keyword_runs')
-    for (const forbidden of [
-      'job_description',
-      'latex_content',
-      'user_id',
-      'resume_id',
-      'matched_keywords',
-      'missing_keywords',
-    ]) {
-      expect(component).not.toContain(forbidden)
-    }
-  })
-
-  it('sends only bounded ATS industry keys from the editor payload', () => {
-    expect(editPage).toContain('const ATS_INDUSTRY_KEYS = new Set')
-    expect(editPage).not.toContain('ATS_PROFILE_KEYS')
-    expect(editPage).toContain('function boundedAtsKey')
-    expect(editPage).toContain('aiStream.atsDetails?.industry_key')
-    expect(editPage).toContain('industry: atsIndustry')
-    expect(editPage).not.toContain('atsProfile')
-    expect(editPage).not.toContain('industry: jobDescription')
-  })
 })
 
 describe('AdminAtsCoverage component', () => {

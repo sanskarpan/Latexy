@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
@@ -7,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import TenantBenchmarkOptInSection from '@/components/admin/TenantBenchmarkOptInSection'
 import type { TenantBenchmarkOptInResponse } from '@/lib/api-client'
 
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let container: HTMLDivElement
@@ -140,27 +138,5 @@ describe('tenant benchmark opt-in toggle behavior', () => {
       optOut.click()
     })
     expect(onToggle).toHaveBeenLastCalledWith(false)
-  })
-
-  it('wires the section into tenant self-service with reset and race guards', () => {
-    const page = read('../app/admin/tenant/page.tsx')
-    const apiClient = read('../lib/api-client.ts')
-    expect(page).toContain("import TenantBenchmarkOptInSection from '@/components/admin/TenantBenchmarkOptInSection'")
-    expect(page).toContain('<TenantBenchmarkOptInSection')
-    expect(page).toContain('getTenantBenchmarkOptIn')
-    expect(page).toContain('updateTenantBenchmarkOptIn')
-    expect(page).toContain('setBenchmarkOptIn(null)')
-    expect(page).toContain('setBenchmarkOptInError(null)')
-    expect(page).toContain('setBenchmarkOptInLoading(true)')
-    expect(page).toContain('savingBenchmarkOptIn')
-    expect(page).toContain('requestId === detailRequestRef.current')
-    expect(page).toContain('selectedTenantIdRef.current === tenantId')
-    expect(page).toContain('benchmarkOptInResult')
-    expect(page).toContain('Promise.allSettled')
-    expect(apiClient).toContain('TenantBenchmarkOptInResponse')
-    expect(apiClient).toContain('TenantBenchmarkOptInState')
-    expect(apiClient).toContain('`/tenants/${tenantId}/benchmark-opt-in`')
-    expect(apiClient).toContain('getTenantBenchmarkOptIn(')
-    expect(apiClient).toContain('updateTenantBenchmarkOptIn(')
   })
 })

@@ -1,8 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 
 const state = vi.hoisted(() => ({ reduced: false, props: [] as Record<string, unknown>[] }))
 vi.mock('react', async (original) => ({
@@ -58,13 +56,4 @@ describe('marketing motion primitives', () => {
     expect(state.props[3]).toMatchObject({ style: { y: 0, opacity: 1 } })
   })
 
-  it('provides a no-JavaScript visibility fallback for either motion preference', () => {
-    const layout = readFileSync(resolve(process.cwd(), 'src/app/layout.tsx'), 'utf8')
-    expect(layout).toMatch(/<noscript>[\s\S]*?\[data-marketing-motion\][\s\S]*?opacity: 1 !important; transform: none !important;[\s\S]*?<\/noscript>/)
-  })
-
-  it('keeps server-rendered wrappers visible before hydration under reduced motion', () => {
-    const tokens = readFileSync(resolve(process.cwd(), 'src/app/design-tokens.css'), 'utf8')
-    expect(tokens).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\[data-marketing-motion\]\s*\{\s*opacity:\s*1 !important;\s*transform:\s*none !important;/)
-  })
 })

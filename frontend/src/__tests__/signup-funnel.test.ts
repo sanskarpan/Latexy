@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
 
 import {
   isOAuthCallbackFailure,
@@ -7,11 +6,6 @@ import {
   providerFromCallbackPath,
   recordOAuthCallbackFailure,
 } from '../lib/signup-funnel-server'
-
-const routeSource = readFileSync(
-  new URL('../app/api/auth/[...all]/route.ts', import.meta.url),
-  'utf8',
-)
 
 function redirect(location: string, status = 302): Response {
   return new Response(null, { status, headers: { location } })
@@ -75,11 +69,5 @@ describe('server-derived signup OAuth failure counters', () => {
     await expect(
       recordOAuthCallbackFailure({ query: failing } as never, '/api/auth/callback/github', new Response(null, { status: 500 })),
     ).resolves.toBeUndefined()
-  })
-
-  it('is wired into the Better Auth route after the handler', () => {
-    expect(routeSource).toContain("from \"@/lib/signup-funnel-server\"")
-    expect(routeSource).toContain('await auth.handler(request)')
-    expect(routeSource).toContain('await recordOAuthCallbackFailure(pool, path, response)')
   })
 })

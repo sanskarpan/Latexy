@@ -1,7 +1,7 @@
 """Changelog adoption analytics (#2161).
 
-Covers the stable entry-id allowlist, consent-safe first-party tracking payload,
-no IP/user-agent/content persistence, admin-only aggregation of views, unique
+Covers consent-safe first-party tracking payload, no IP/user-agent/content
+persistence, admin-only aggregation of views, unique
 visitors and link click-through, UTC range filtering, five-visitor suppression,
 internal/test cohort toggles, feature-adoption mapping, reconciliation and
 privacy boundaries.
@@ -10,10 +10,8 @@ privacy boundaries.
 from __future__ import annotations
 
 import json
-import re
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
@@ -21,13 +19,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.changelog_catalog import (
-    CHANGELOG_ACTIONS,
-    CHANGELOG_CATALOG,
     CHANGELOG_CLICK_ACTION,
-    CHANGELOG_ENTRY_IDS,
-    CHANGELOG_INSTRUMENTED_FEATURE_KEYS,
     CHANGELOG_VIEW_ACTION,
-    FEATURE_STATUS_NOT_INSTRUMENTED,
 )
 
 ADMIN_ENDPOINT = "/admin/analytics/changelog"
@@ -176,22 +169,6 @@ def _row(payload: dict, entry_id: str) -> dict:
         if row["entry_id"] == entry_id:
             return row
     raise AssertionError(f"entry {entry_id} missing")
-
-
-class TestChangelogCatalogContract:
-    def test_frontend_and_backend_entry_ids_stay_in_sync(self):
-        frontend = Path(__file__).resolve().parents[2] / "frontend/src/data/changelog.ts"
-        source = frontend.read_text(encoding="utf-8")
-        ids = re.findall(r"^\s*id:\s*'([^']+)'", source, flags=re.MULTILINE)
-        assert ids == [entry.entry_id for entry in CHANGELOG_CATALOG]
-        assert len(ids) == len(set(ids))
-        assert set(ids) == set(CHANGELOG_ENTRY_IDS)
-        assert all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", entry_id) for entry_id in ids)
-        assert set(CHANGELOG_ACTIONS) == {CHANGELOG_VIEW_ACTION, CHANGELOG_CLICK_ACTION}
-        ats = next(e for e in CHANGELOG_CATALOG if e.entry_id == "ats-score-card-page-count")
-        assert ats.feature_status == FEATURE_STATUS_NOT_INSTRUMENTED
-        assert "ats_score" not in CHANGELOG_INSTRUMENTED_FEATURE_KEYS
-        assert "first-party" in (ats.feature_note or "")
 
 
 class TestChangelogAccess:

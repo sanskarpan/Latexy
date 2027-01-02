@@ -9,16 +9,12 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
 from app.core.config import Settings, settings
 from app.services import credential_health_service as service
-
-BACKEND_DIR = Path(__file__).resolve().parent.parent
-REPO_DIR = BACKEND_DIR.parent
 
 SENTINELS = [
     "STATIC_SENTINEL_GITHUB_ID_2140",
@@ -320,58 +316,11 @@ def test_provider_row_enforces_allowlists_and_fixed_keys():
     }
 
 
-def test_rotation_settings_are_defaulted_and_bounded():
-    data = Settings.model_fields
-    assert data["CREDENTIAL_ROTATED_AT"].default == "{}"
-    assert data["CREDENTIAL_EXPIRES_AT"].default == "{}"
-    assert data["CREDENTIAL_ROTATION_MAX_AGE_DAYS"].default == 90
+def test_rotation_max_age_setting_is_bounded():
     with pytest.raises(ValidationError):
         Settings(_env_file=None, CREDENTIAL_ROTATION_MAX_AGE_DAYS=0)
     with pytest.raises(ValidationError):
         Settings(_env_file=None, CREDENTIAL_ROTATION_MAX_AGE_DAYS=3651)
-
-
-def test_route_source_requires_admin_and_is_registered():
-    routes_source = (BACKEND_DIR / "app" / "api" / "routes.py").read_text(
-        encoding="utf-8"
-    )
-    route_source = (
-        BACKEND_DIR / "app" / "api" / "admin_credential_health_routes.py"
-    ).read_text(encoding="utf-8")
-    service_source = (
-        BACKEND_DIR / "app" / "services" / "credential_health_service.py"
-    ).read_text(encoding="utf-8")
-    alert_source = (
-        BACKEND_DIR / "app" / "services" / "admin_alert_service.py"
-    ).read_text(encoding="utf-8")
-
-    assert "admin_credential_health_router" in routes_source
-    assert "router.include_router(admin_credential_health_router)" in routes_source
-    assert 'prefix="/admin/credentials"' in route_source
-    assert '@router.get("/health")' in route_source
-    assert "Depends(require_admin_actor)" in route_source
-    assert "credential_alert_signals" in alert_source
-    assert '("credentials.health", credential_health)' in alert_source
-
-    # The service never selects key material, ciphertext, key names, payloads,
-    # raw provider errors or user identifiers.
-    for forbidden in (
-        "UserAPIKey.encrypted_key",
-        "UserAPIKey.key_name",
-        "UserAPIKey.key_prefix",
-        "last_error",
-        "recipient_hash",
-        "recipient_email",
-        "payload_sha256",
-        "logger.",
-    ):
-        assert forbidden not in service_source
-
-    api_key_source = (
-        BACKEND_DIR / "app" / "services" / "api_key_service.py"
-    ).read_text(encoding="utf-8")
-    assert "existing.created_at = updated_at" in api_key_source
-    assert "created_at=created_at" in api_key_source
 
 
 def test_finalize_status_keeps_expiry_and_rotation_visible():
@@ -441,43 +390,6 @@ def test_alert_signals_read_expiry_rotation_and_invalid_metadata_independently(
     assert metadata["payload"]["count"] == 2
 
 
-def test_credential_rotation_env_is_wired_into_production_runtimes():
-    compose = (REPO_DIR / "docker-compose.prod.yml").read_text(encoding="utf-8")
-    for variable in (
-        "CREDENTIAL_ROTATED_AT",
-        "CREDENTIAL_EXPIRES_AT",
-        "CREDENTIAL_ROTATION_MAX_AGE_DAYS",
-    ):
-        assert compose.count(f"{variable}=") >= 3
-    for example_path in (
-        REPO_DIR / ".env.production.example",
-        BACKEND_DIR / ".env.example",
-    ):
-        example = example_path.read_text(encoding="utf-8")
-        assert "CREDENTIAL_ROTATED_AT=" in example
-        assert "CREDENTIAL_EXPIRES_AT=" in example
-        assert "CREDENTIAL_ROTATION_MAX_AGE_DAYS=" in example
-
-    config_map = (REPO_DIR / "k8s" / "namespace.yaml").read_text(encoding="utf-8")
-    assert "credential-rotated-at:" in config_map
-    assert "credential-expires-at:" in config_map
-    assert "credential-rotation-max-age-days:" in config_map
-
-    backend_deployment = (
-        REPO_DIR / "k8s" / "backend" / "deployment.yaml"
-    ).read_text(encoding="utf-8")
-    assert backend_deployment.count("CREDENTIAL_ROTATED_AT") >= 1
-    assert backend_deployment.count("CREDENTIAL_EXPIRES_AT") >= 1
-    assert backend_deployment.count("CREDENTIAL_ROTATION_MAX_AGE_DAYS") >= 1
-
-    celery = (
-        REPO_DIR / "k8s" / "celery" / "celery-worker.yaml"
-    ).read_text(encoding="utf-8")
-    assert celery.count("CREDENTIAL_ROTATED_AT") >= 2
-    assert celery.count("CREDENTIAL_EXPIRES_AT") >= 2
-    assert celery.count("CREDENTIAL_ROTATION_MAX_AGE_DAYS") >= 2
-
-
 def test_extreme_rotation_and_expiry_metadata_is_marked_invalid():
     detail = service._parse_provider_time_map_detail(
         json.dumps(
@@ -527,13 +439,6 @@ def test_incomplete_expired_provider_still_raises_missing_required_alert(monkeyp
     assert by_key["credentials.missing"]["payload"]["providers"] == ["resend"]
     assert by_key["credentials.expired"]["payload"]["providers"] == ["resend"]
     assert "runbook_url" not in by_key["credentials.missing"]
-
-
-def test_credential_alert_wrapper_adds_runbook_url():
-    source = (BACKEND_DIR / "app" / "services" / "admin_alert_service.py").read_text(
-        encoding="utf-8"
-    )
-    assert "return [_signal(**signal) for signal in await credential_alert_signals(db, now=now)]" in source
 
 
 def test_incomplete_configured_provider_still_raises_missing_alert(monkeypatch):

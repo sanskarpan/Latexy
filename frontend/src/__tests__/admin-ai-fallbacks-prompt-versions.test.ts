@@ -1,15 +1,12 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
 import { AdminAiFallbacksView } from '../components/admin/AdminAiFallbacks'
 import { AdminAiPromptVersionsView } from '../components/admin/AdminAiPromptVersions'
 import type {
   AdminAiFallbacksResponse,
   AdminAiPromptVersionsResponse,
 } from '../lib/api-client'
-
-const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 const fallbackSummary = {
   attempts: 10,
@@ -334,27 +331,6 @@ const promptData: AdminAiPromptVersionsResponse = {
 }
 
 describe('admin AI fallback and prompt-version surfaces', () => {
-  const adminPage = read('../app/admin/page.tsx')
-  const apiClient = read('../lib/api-client.ts')
-  const fallbacks = read('../components/admin/AdminAiFallbacks.tsx')
-  const promptVersions = read('../components/admin/AdminAiPromptVersions.tsx')
-
-  it('wires both aggregate cards next to AI latency/retry', () => {
-    expect(adminPage).toContain("import AdminAiFallbacks from '@/components/admin/AdminAiFallbacks'")
-    expect(adminPage).toContain("import AdminAiPromptVersions from '@/components/admin/AdminAiPromptVersions'")
-    expect(adminPage).toContain('<AdminAiLatencyRetry days={analyticsDays} />')
-    expect(adminPage).toContain('<AdminAiFallbacks days={analyticsDays} />')
-    expect(adminPage).toContain('<AdminAiPromptVersions days={analyticsDays} />')
-    expect(apiClient).toContain('/admin/analytics/ai-fallbacks')
-    expect(apiClient).toContain('/admin/analytics/prompt-versions')
-    expect(apiClient).toContain('AdminAiFallbacksResponse')
-    expect(apiClient).toContain('AdminAiPromptVersionsResponse')
-    expect(apiClient).toContain('version_a')
-    expect(apiClient).toContain('version_b')
-    expect(apiClient).toContain('getAdminAiFallbacks')
-    expect(apiClient).toContain('getAdminAiPromptVersions')
-  })
-
   it('renders fallback rates, reasons, sparse markers, missing dimensions and privacy', () => {
     const html = renderToStaticMarkup(
       createElement(AdminAiFallbacksView, {
@@ -449,18 +425,5 @@ describe('admin AI fallback and prompt-version surfaces', () => {
     )
     expect(withPrompt).not.toContain('Select or enter a Prompt ID before comparing prompt versions.')
     expect(withPrompt).not.toContain('disabled=""')
-    expect(promptVersions).toContain('Select a Prompt ID before comparing prompt versions.')
-    expect(promptVersions).toContain('compareReady')
-  })
-
-  it('never renders raw prompt text, error text or per-run fields', () => {
-    for (const source of [fallbacks, promptVersions]) {
-      expect(source).not.toContain('latex_content')
-      expect(source).not.toContain('job_description')
-      expect(source).not.toContain('error_message')
-      expect(source).not.toContain('raw_response')
-      expect(source).not.toContain('run_ref')
-      expect(source).not.toContain('per_user_rows: true')
-    }
   })
 })

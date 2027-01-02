@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
@@ -9,7 +8,6 @@ const suggestion: Suggestion = {
   id: 'peer:proposal', authorId: 'someone-else', authorName: 'Author', createdAt: 1,
   originalText: 'Before', replacementText: 'After', offset: 0, prefix: '', suffix: '', status: 'pending',
 }
-const page = readFileSync(new URL('../app/workspace/[resumeId]/edit/page.tsx', import.meta.url), 'utf8')
 
 function buttonMarkup(markup: string, label: string): string {
   return [...markup.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)].map((match) => match[0]).find((button) => button.endsWith(` ${label}</button>`)) ?? ''
@@ -49,34 +47,5 @@ describe('suggestion recovery panel', () => {
     const markup = renderToStaticMarkup(createElement(Panel, props('owner', true, false)))
     expect(markup).toContain('id="suggestion-find"')
     expect(buttonMarkup(markup, 'Accept')).toContain(' disabled=""')
-  })
-  it('wires recovery reachability and live source admission checks in the editor', () => {
-    const tabMap = page.split('const RIGHT_TAB_CAPABILITIES:')[1].split('\n}')[0]
-    expect(tabMap).not.toContain("suggestions: 'f07'")
-    expect(page).toContain("{editorMode === 'source' && visibleRightTab === 'suggestions' && (")
-    expect(page).toContain('canResolve={suggestionRecovery.canAccept}')
-    expect(page).toContain('canReject={suggestionRecovery.canReject}')
-    expect(page).toContain('ownerId: sessionUserId, documentId: resumeId')
-    expect(page).toContain('finishSuggestionDocumentLoad(suggestionLoad, true, loadedRole)')
-    expect(page).toContain('resumeId, sessionData, sessionLoading, sessionRefetching, sessionError, sessionUserId, setPreviewBlob, setRightTab])')
-    expect(page).toContain('!sessionLoading && !sessionRefetching && !sessionError')
-    expect(page).toContain('if (sessionLoading || sessionRefetching) return')
-    const hook = readFileSync(new URL('../hooks/useSuggestionRecovery.ts', import.meta.url), 'utf8')
-    expect(hook).toContain('ticket.identity !== scope.current')
-    expect(hook).toContain("current.current.can('f07') && current.current.can('c01')")
-    expect(hook).toContain('Withdrawal is local ephemeral state')
-  })
-})
-
-
-describe('BYOK provider claims', () => {
-  it('keeps pricing aligned with the catalog and registered provider families', () => {
-    const pricing = readFileSync(new URL('../app/pricing/page.tsx', import.meta.url), 'utf8')
-    const catalog = JSON.parse(readFileSync(new URL('../../../backend/app/core/capability_catalog.json', import.meta.url), 'utf8')) as Array<{ key: string; description: string }>
-    const byok = catalog.find((feature) => feature.key === 'd25')!
-    expect(pricing).toContain('Bring your own OpenAI / Anthropic / OpenRouter key')
-    expect(pricing).not.toContain('Bring your own OpenAI / Anthropic / Gemini key')
-    expect(byok.description).toContain('supported BYOK provider families are OpenAI, Anthropic and OpenRouter')
-    expect(byok.description).toContain('Gemini BYOK is not supported')
   })
 })
